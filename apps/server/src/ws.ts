@@ -2502,7 +2502,7 @@ export const layerWsRpc = (
             ? { phoneAlertedOnInput: true }
             : {}),
           featureFlags: {
-            secretProviders: featureFlags.secretProviders,
+            secretProviders: true,
             tanstackSource: featureFlags.tanstackSource,
           },
           ...Option.match(scratchWorkspaceRoot, {

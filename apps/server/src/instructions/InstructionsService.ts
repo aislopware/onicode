@@ -13,6 +13,10 @@ import {
   type OrchestrationV2ProviderThread,
   type ProjectId,
   type RunId,
+  type SyncedInstructionsEntry,
+  type SyncedInstructionsScope,
+  type SyncedInstructionsWriteInput,
+  type SyncedInstructionsWriteResult,
   type ThreadId,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
@@ -31,10 +35,14 @@ import {
   AgentInstructionsRepository,
   type AgentInstructionsScopeKey,
   projectScopeKey,
+  repoInstructionsScopeKey,
 } from "../persistence/AgentInstructions.ts";
+import * as RepoBindings from "../persistence/RepoBindings.ts";
 import {
+  ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
   deliveryInContext,
   type InstructionsDeliveryPlan,
+  measureInstructionsBytes,
   planInstructionsDelivery,
   renderInstructionsBlock,
   type ResolvedInstructions,
@@ -73,6 +81,24 @@ const storeFailed = (cause: unknown) =>
     cause,
   });
 
+export interface SyncedInstructionsWriteExtendedResult extends SyncedInstructionsWriteResult {
+  readonly combinedBytes: number;
+  readonly antigravityOversized: boolean;
+}
+
+export interface ApplySyncedInstructionInput {
+  readonly scope: "shared" | "repo";
+  readonly text: string;
+  readonly repoScopeKey?: string;
+  readonly updatedAt?: string;
+}
+
+export interface ApplySyncedInstructionResult {
+  readonly changed: boolean;
+  readonly previousText: string;
+  readonly updatedAt: string | null;
+}
+
 export class InstructionsService extends Context.Service<
   InstructionsService,
   {
@@ -84,6 +110,19 @@ export class InstructionsService extends Context.Service<
     readonly write: (
       input: InstructionsWriteInput,
     ) => Effect.Effect<InstructionsWriteResult, InstructionsError>;
+    /** Read synced `shared` or `repo:<repoScopeKey>` instructions without widening legacy scopes. */
+    readonly readShared: (
+      scope: SyncedInstructionsScope,
+      repoScopeKey?: string,
+    ) => Effect.Effect<SyncedInstructionsEntry, InstructionsError>;
+    /** Write synced `shared` or `repo:<repoScopeKey>` instructions and notify legacy subscribers. */
+    readonly writeShared: (
+      input: SyncedInstructionsWriteInput & { readonly repoScopeKey?: string },
+    ) => Effect.Effect<SyncedInstructionsWriteExtendedResult, InstructionsError>;
+    /** Materialize a synced profile instruction entry (`instructions/shared` or `instructions/repo/<key>`). */
+    readonly applySyncedInstruction: (
+      input: ApplySyncedInstructionInput,
+    ) => Effect.Effect<ApplySyncedInstructionResult, InstructionsError>;
     /**
      * Subscribes now, then streams each scope a save changed once it lands. Settings, approved
      * proposals and promoted notes all save through `write`.
@@ -153,8 +192,35 @@ const make = Effect.gen(function* () {
   const repository = yield* AgentInstructionsRepository;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const ruleSource = yield* Effect.serviceOption(InstructionRuleSource);
+  const initialRepoBindings = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
   // A change only tells readers to read again, so a slow reader can lose all but the latest.
   const changes = yield* PubSub.sliding<InstructionsChange>(64);
+
+  const currentRepoBindings = Effect.gen(function* () {
+    if (Option.isSome(initialRepoBindings)) return initialRepoBindings;
+    return yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
+  });
+
+  const boundRepoScopeKeyForProject = Effect.fn("InstructionsService.boundRepoScopeKeyForProject")(
+    function* (projectId: ProjectId) {
+      const bindings = yield* currentRepoBindings;
+      if (Option.isNone(bindings)) return undefined;
+      const binding = yield* bindings.value
+        .get(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
+      if (
+        Option.isSome(binding) &&
+        binding.value.boundVia !== "unlinked" &&
+        binding.value.repoScopeKey !== null
+      ) {
+        return binding.value.repoScopeKey;
+      }
+      return undefined;
+    },
+  );
+
+  const normalizeInstructionText = (raw: string): string =>
+    raw.trim() === "" ? "" : raw.replace(/\s+$/u, "");
 
   const requireProject = Effect.fn("InstructionsService.requireProject")(function* (
     projectId: ProjectId,
@@ -180,18 +246,216 @@ const make = Effect.gen(function* () {
     } satisfies AgentInstructionsEntry;
   });
 
+  const readByStorageKey = Effect.fn("InstructionsService.readByStorageKey")(function* (
+    key: AgentInstructionsScopeKey,
+  ) {
+    const stored = yield* repository.get(key).pipe(Effect.mapError(storeFailed));
+    const text = Option.isSome(stored) ? stored.value.text : "";
+    return {
+      text,
+      updatedAt: Option.isSome(stored) ? stored.value.updatedAt : null,
+      bytes: instructionsByteLength(text),
+      present: Option.isSome(stored),
+    };
+  });
+
+  const resolveSyncedStorageKey = Effect.fn("InstructionsService.resolveSyncedStorageKey")(
+    function* (scope: SyncedInstructionsScope, explicitRepoScopeKey?: string) {
+      if (scope.type === "shared") {
+        return { storageKey: "shared" as AgentInstructionsScopeKey, repoScopeKey: undefined };
+      }
+      yield* requireProject(scope.projectId);
+      const key =
+        explicitRepoScopeKey?.trim() || (yield* boundRepoScopeKeyForProject(scope.projectId));
+      if (key === undefined || key.length === 0) {
+        return yield* new InstructionsError({
+          reason: "not_bound",
+          message: `Project ${scope.projectId} is not bound to a repository.`,
+        });
+      }
+      return { storageKey: repoInstructionsScopeKey(key), repoScopeKey: key };
+    },
+  );
+
+  const emitLegacyChangesForRepo = Effect.fn("InstructionsService.emitLegacyChangesForRepo")(
+    function* (repoScopeKey: string, fallbackProjectId?: ProjectId) {
+      const notified = new Set<string>();
+      const bindings = yield* currentRepoBindings;
+      if (Option.isSome(bindings)) {
+        const rows = yield* bindings.value
+          .listByRepoScopeKey(repoScopeKey)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<RepoBindings.StoredRepoBinding>));
+        for (const row of rows) {
+          notified.add(row.projectId);
+          yield* PubSub.publish(changes, { scope: { type: "project", projectId: row.projectId } });
+        }
+      }
+      if (fallbackProjectId !== undefined && !notified.has(fallbackProjectId)) {
+        yield* PubSub.publish(changes, {
+          scope: { type: "project", projectId: fallbackProjectId },
+        });
+      }
+    },
+  );
+
   const read = Effect.fn("InstructionsService.read")(function* (input: InstructionsReadInput) {
     const environment = yield* entry({ type: "environment" });
-    if (input.projectId === undefined) return { environment, warnBytes: INSTRUCTIONS_WARN_BYTES };
+    const sharedStored = yield* readByStorageKey("shared");
+    const shared: SyncedInstructionsEntry | undefined = sharedStored.present
+      ? {
+          scope: { type: "shared" },
+          text: sharedStored.text,
+          updatedAt: sharedStored.updatedAt,
+          bytes: sharedStored.bytes,
+        }
+      : undefined;
+    if (input.projectId === undefined) {
+      return {
+        environment,
+        ...(shared !== undefined ? { shared } : {}),
+        warnBytes: INSTRUCTIONS_WARN_BYTES,
+      };
+    }
     yield* requireProject(input.projectId);
     const project = yield* entry({ type: "project", projectId: input.projectId });
-    return { environment, project, warnBytes: INSTRUCTIONS_WARN_BYTES };
+    const repoScopeKey = yield* boundRepoScopeKeyForProject(input.projectId);
+    let repo: SyncedInstructionsEntry | undefined;
+    if (repoScopeKey !== undefined) {
+      const repoStored = yield* readByStorageKey(repoInstructionsScopeKey(repoScopeKey));
+      if (repoStored.present) {
+        repo = {
+          scope: { type: "repo", projectId: input.projectId },
+          text: repoStored.text,
+          updatedAt: repoStored.updatedAt,
+          bytes: repoStored.bytes,
+        };
+      }
+    }
+    return {
+      environment,
+      project,
+      ...(shared !== undefined ? { shared } : {}),
+      ...(repo !== undefined ? { repo } : {}),
+      ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+      warnBytes: INSTRUCTIONS_WARN_BYTES,
+    };
+  });
+
+  const readShared = Effect.fn("InstructionsService.readShared")(function* (
+    scope: SyncedInstructionsScope,
+    explicitRepoScopeKey?: string,
+  ) {
+    const { storageKey } = yield* resolveSyncedStorageKey(scope, explicitRepoScopeKey);
+    const stored = yield* readByStorageKey(storageKey);
+    return {
+      scope,
+      text: stored.text,
+      updatedAt: stored.updatedAt,
+      bytes: stored.bytes,
+    } satisfies SyncedInstructionsEntry;
+  });
+
+  const writeShared = Effect.fn("InstructionsService.writeShared")(function* (
+    input: SyncedInstructionsWriteInput & { readonly repoScopeKey?: string },
+  ) {
+    const { storageKey, repoScopeKey } = yield* resolveSyncedStorageKey(
+      input.scope,
+      input.repoScopeKey,
+    );
+    const text = normalizeInstructionText(input.text);
+    if (instructionsByteLength(text) > INSTRUCTIONS_MAX_BYTES) {
+      return yield* new InstructionsError({
+        reason: "too_large",
+        message: `Instructions are limited to ${INSTRUCTIONS_MAX_BYTES} bytes; this change would make them longer. Shorten them in Settings → Instructions first.`,
+      });
+    }
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const written = yield* repository
+      .set({
+        key: storageKey,
+        text,
+        updatedAt: now,
+        ...(input.expectedUpdatedAt === undefined ? {} : { expected: input.expectedUpdatedAt }),
+      })
+      .pipe(Effect.mapError(storeFailed));
+    if (!written) {
+      return yield* new InstructionsError({
+        reason: "conflict",
+        message: "The instructions changed since they were opened. Reload them and try again.",
+      });
+    }
+    // Emit legacy scope change so older mobile clients re-read without widening AgentInstructionsScope.
+    if (input.scope.type === "shared") {
+      yield* PubSub.publish(changes, { scope: { type: "environment" } });
+    } else if (repoScopeKey !== undefined) {
+      yield* emitLegacyChangesForRepo(repoScopeKey, input.scope.projectId);
+    }
+    const stored = yield* readByStorageKey(storageKey);
+    const saved: SyncedInstructionsEntry = {
+      scope: input.scope,
+      text: stored.text,
+      updatedAt: stored.updatedAt,
+      bytes: stored.bytes,
+    };
+    const resolved = yield* resolve({
+      projectId: input.scope.type === "repo" ? input.scope.projectId : null,
+    });
+    const combined =
+      resolved === null ? measureInstructionsBytes("") : measureInstructionsBytes(resolved.body);
+    return {
+      entry: saved,
+      oversized: combined.oversized || saved.bytes > INSTRUCTIONS_WARN_BYTES,
+      combinedBytes: combined.combinedBytes,
+      antigravityOversized:
+        combined.antigravityOversized || saved.bytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+    } satisfies SyncedInstructionsWriteExtendedResult;
+  });
+
+  const applySyncedInstruction = Effect.fn("InstructionsService.applySyncedInstruction")(function* (
+    input: ApplySyncedInstructionInput,
+  ) {
+    if (input.scope === "repo" && (!input.repoScopeKey || input.repoScopeKey.trim() === "")) {
+      return yield* new InstructionsError({
+        reason: "not_bound",
+        message: "Repository scope key is required for repo instructions.",
+      });
+    }
+    const trimmedRepoKey = input.repoScopeKey?.trim();
+    const storageKey: AgentInstructionsScopeKey =
+      input.scope === "shared" ? "shared" : repoInstructionsScopeKey(trimmedRepoKey!);
+    const text = normalizeInstructionText(input.text);
+    if (instructionsByteLength(text) > INSTRUCTIONS_MAX_BYTES) {
+      return yield* new InstructionsError({
+        reason: "too_large",
+        message: `Instructions are limited to ${INSTRUCTIONS_MAX_BYTES} bytes.`,
+      });
+    }
+    const existing = yield* readByStorageKey(storageKey);
+    if (existing.text === text) {
+      return {
+        changed: false,
+        previousText: existing.text,
+        updatedAt: existing.updatedAt,
+      } satisfies ApplySyncedInstructionResult;
+    }
+    const updatedAt = input.updatedAt ?? DateTime.formatIso(yield* DateTime.now);
+    yield* repository.set({ key: storageKey, text, updatedAt }).pipe(Effect.mapError(storeFailed));
+    if (input.scope === "shared") {
+      yield* PubSub.publish(changes, { scope: { type: "environment" } });
+    } else if (trimmedRepoKey !== undefined) {
+      yield* emitLegacyChangesForRepo(trimmedRepoKey);
+    }
+    return {
+      changed: true,
+      previousText: existing.text,
+      updatedAt: text === "" ? null : updatedAt,
+    } satisfies ApplySyncedInstructionResult;
   });
 
   const write = Effect.fn("InstructionsService.write")(function* (input: InstructionsWriteInput) {
     if (input.scope.type === "project") yield* requireProject(input.scope.projectId);
     // Trailing blank lines carry nothing; an all-blank save removes the scope.
-    const text = input.text.trim() === "" ? "" : input.text.replace(/\s+$/u, "");
+    const text = normalizeInstructionText(input.text);
     // The wire caps a Settings save; appends and rebased proposals grow text past what it sent.
     if (instructionsByteLength(text) > INSTRUCTIONS_MAX_BYTES) {
       return yield* new InstructionsError({
@@ -239,9 +503,18 @@ const make = Effect.gen(function* () {
   const resolve = Effect.fn("InstructionsService.resolve")(function* (input: {
     readonly projectId: ProjectId | null;
   }) {
+    const shared = yield* readByStorageKey("shared");
     const environment = yield* entry({ type: "environment" });
+    let repo: { readonly label: string; readonly text: string } | undefined;
     let project: { readonly title: string; readonly text: string } | undefined;
     if (input.projectId !== null) {
+      const repoScopeKey = yield* boundRepoScopeKeyForProject(input.projectId);
+      if (repoScopeKey !== undefined) {
+        const repoStored = yield* readByStorageKey(repoInstructionsScopeKey(repoScopeKey));
+        if (repoStored.text !== "") {
+          repo = { label: repoScopeKey, text: repoStored.text };
+        }
+      }
       const row = yield* projects.get(input.projectId).pipe(Effect.mapError(storeFailed));
       if (Option.isSome(row)) {
         const stored = yield* entry({ type: "project", projectId: input.projectId });
@@ -256,7 +529,13 @@ const make = Effect.gen(function* () {
     const rules = Option.isSome(source)
       ? yield* source.value.rules({ projectId: input.projectId })
       : [];
-    return resolveInstructions({ environment: environment.text, project, rules });
+    return resolveInstructions({
+      shared: shared.text,
+      environment: environment.text,
+      repo,
+      project,
+      rules,
+    });
   });
 
   const planDelivery = Effect.fn("InstructionsService.planDelivery")(
@@ -369,6 +648,9 @@ const make = Effect.gen(function* () {
   return InstructionsService.of({
     read,
     write,
+    readShared,
+    writeShared,
+    applySyncedInstruction,
     subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
     append,
     resolve,

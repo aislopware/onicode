@@ -9,7 +9,24 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import type { SecretProviderDriver, SecretProviderDriverServices } from "./driver.ts";
+import {
+  SecretProviderOperationError,
+  type DriverInvocationContext,
+  type SecretProviderAuthCredentials,
+  type SecretProviderDriver,
+  type SecretProviderDriverServices,
+  type SecretProviderItemSummary,
+  type SecretProviderOperation,
+  type SecretProviderStatus,
+} from "./driver.ts";
+
+export type SecretResolverInvalidateTarget =
+  | ReadonlyArray<SecretReference>
+  | { readonly providerId?: string | undefined };
+
+const isReferenceList = (
+  target: SecretResolverInvalidateTarget,
+): target is ReadonlyArray<SecretReference> => Array.isArray(target);
 
 export class SecretResolver extends Context.Service<
   SecretResolver,
@@ -23,10 +40,28 @@ export class SecretResolver extends Context.Service<
       references: ReadonlyArray<SecretReference>,
       options?: { readonly fresh?: boolean },
     ) => Effect.Effect<ReadonlyArray<string | undefined>>;
-    /** Forgets the given references, or every reference, so the next read asks the provider again. */
-    readonly invalidate: (references?: ReadonlyArray<SecretReference>) => Effect.Effect<void>;
+    /** Forgets the named references, one provider's entries, or every cached reference. */
+    readonly invalidate: (target?: SecretResolverInvalidateTarget) => Effect.Effect<void>;
     /** The name the user gave a secret provider, or its id when it has none or is gone. */
     readonly label: (provider: SecretReference["provider"]) => Effect.Effect<string>;
+    readonly status?: (
+      providerId: SecretReference["provider"],
+    ) => Effect.Effect<SecretProviderStatus, SecretProviderOperationError>;
+    readonly authenticate?: (
+      providerId: SecretReference["provider"],
+      credentials: SecretProviderAuthCredentials,
+    ) => Effect.Effect<void, SecretProviderOperationError>;
+    readonly unlock?: (
+      providerId: SecretReference["provider"],
+      masterPassword: string,
+    ) => Effect.Effect<void, SecretProviderOperationError>;
+    readonly lock?: (
+      providerId: SecretReference["provider"],
+    ) => Effect.Effect<void, SecretProviderOperationError>;
+    readonly searchItems?: (
+      providerId: SecretReference["provider"],
+      query: string,
+    ) => Effect.Effect<ReadonlyArray<SecretProviderItemSummary>, SecretProviderOperationError>;
   }
 >()("@onicode/secret-provider-core/server/SecretResolver") {}
 
@@ -47,11 +82,28 @@ interface ReadablePlan {
   readonly configKey: string;
 }
 
+interface UnlockedProviderEntry {
+  readonly driver: SecretProviderDriver;
+  readonly config: unknown;
+  readonly ctx: DriverInvocationContext;
+}
+
+const unsupportedError = (providerId: string, operation: SecretProviderOperation) =>
+  new SecretProviderOperationError({
+    providerId,
+    operation,
+    reason: "unsupported",
+    detail: `This secret provider does not support ${operation}.`,
+  });
+
 export const make = Effect.fn("SecretResolver.make")(function* (options: {
   readonly drivers: ReadonlyArray<SecretProviderDriver>;
   readonly secretProviders: Effect.Effect<ServerSettings["secretProviders"]>;
+  readonly appDataDir?: string;
 }) {
   const context = yield* Effect.context<SecretProviderDriverServices>();
+  const scope = yield* Effect.scope;
+  const appDataDir = options.appDataDir ?? "";
   const driversByKind = new Map(
     options.drivers.map((driver) => [
       driver.kind,
@@ -59,7 +111,23 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     ]),
   );
   const cache = new Map<string, CachedSecret>();
+  const unlockedProviders = new Map<string, UnlockedProviderEntry>();
   const semaphore = yield* Semaphore.make(1);
+
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      [...unlockedProviders.entries()],
+      ([providerId, entry]) => {
+        unlockedProviders.delete(providerId);
+        return entry.driver.lock === undefined
+          ? Effect.void
+          : entry.driver
+              .lock(entry.config, entry.ctx)
+              .pipe(Effect.ignoreCause({ log: true }), Effect.provideContext(context));
+      },
+      { discard: true },
+    ),
+  );
 
   // Only a provider this build can read is cached; anything else fails fast and is checked again
   // on the next read.
@@ -77,6 +145,38 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
       ? undefined
       : { driver, config: config.value, configKey: JSON.stringify(config.value) };
   };
+
+  // Shares the enclosing lifecycle operation's span.
+  const resolveProvider = Effect.fnUntraced(function* (
+    providerId: SecretReference["provider"],
+    operation: SecretProviderOperation,
+  ) {
+    const providers = yield* options.secretProviders;
+    const provider = Object.hasOwn(providers, providerId) ? providers[providerId] : undefined;
+    if (provider === undefined) {
+      return yield* new SecretProviderOperationError({
+        providerId,
+        operation,
+        reason: "not_found",
+        detail: `Secret provider "${providerId}" is not configured.`,
+      });
+    }
+    const entry = driversByKind.get(provider.kind);
+    if (entry === undefined) {
+      return yield* unsupportedError(providerId, operation);
+    }
+    const config = entry.decodeConfig(provider.config);
+    if (Option.isNone(config)) {
+      return yield* new SecretProviderOperationError({
+        providerId,
+        operation,
+        reason: "invalid_config",
+        detail: `Invalid ${entry.driver.definition.label} configuration.`,
+      });
+    }
+    const ctx: DriverInvocationContext = { providerId, appDataDir, scope };
+    return { driver: entry.driver, config: config.value, ctx };
+  });
 
   const isCached = (reference: SecretReference, plan: ReadablePlan) =>
     cache.get(cacheKey(reference))?.config === plan.configKey;
@@ -126,8 +226,12 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
           wanted.set(reference.provider, group);
         });
         const answered = new Map<string, string | undefined>();
-        for (const { plan, byReference } of wanted.values()) {
-          const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
+        for (const [providerId, { plan, byReference }] of wanted.entries()) {
+          const values = yield* plan.driver.read(plan.config, [...byReference.keys()], {
+            providerId,
+            appDataDir,
+            scope,
+          });
           [...byReference.values()].forEach((sameReference, index) => {
             const value = values[index];
             const readable = value !== undefined && value.trim() !== "";
@@ -146,11 +250,25 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     );
   }, Effect.provideContext(context));
 
-  const invalidate: SecretResolver["Service"]["invalidate"] = (references) =>
+  const invalidate: SecretResolver["Service"]["invalidate"] = (target) =>
     semaphore.withPermits(1)(
       Effect.sync(() => {
-        if (references === undefined) cache.clear();
-        else for (const reference of references) cache.delete(cacheKey(reference));
+        if (target === undefined) {
+          cache.clear();
+          return;
+        }
+        if (isReferenceList(target)) {
+          for (const reference of target) cache.delete(cacheKey(reference));
+          return;
+        }
+        if (target.providerId === undefined) {
+          cache.clear();
+          return;
+        }
+        const prefix = `${target.providerId}\u0000`;
+        for (const key of cache.keys()) {
+          if (key.startsWith(prefix)) cache.delete(key);
+        }
       }),
     );
 
@@ -163,7 +281,69 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
       ),
     );
 
-  return SecretResolver.of({ read, invalidate, label });
+  const status = Effect.fn("SecretResolver.status")(function* (
+    providerId: SecretReference["provider"],
+  ) {
+    const { driver, config, ctx } = yield* resolveProvider(providerId, "status");
+    if (driver.status === undefined) return yield* unsupportedError(providerId, "status");
+    return yield* driver.status(config, ctx).pipe(Effect.provideContext(context));
+  });
+
+  const authenticate = Effect.fn("SecretResolver.authenticate")(function* (
+    providerId: SecretReference["provider"],
+    credentials: SecretProviderAuthCredentials,
+  ) {
+    const { driver, config, ctx } = yield* resolveProvider(providerId, "authenticate");
+    if (driver.authenticate === undefined) {
+      return yield* unsupportedError(providerId, "authenticate");
+    }
+    unlockedProviders.delete(providerId);
+    yield* driver.authenticate(config, credentials, ctx).pipe(Effect.provideContext(context));
+    yield* invalidate({ providerId });
+  });
+
+  const unlock = Effect.fn("SecretResolver.unlock")(function* (
+    providerId: SecretReference["provider"],
+    masterPassword: string,
+  ) {
+    const { driver, config, ctx } = yield* resolveProvider(providerId, "unlock");
+    if (driver.unlock === undefined) return yield* unsupportedError(providerId, "unlock");
+    yield* driver.unlock(config, masterPassword, ctx).pipe(Effect.provideContext(context));
+    unlockedProviders.set(providerId, { driver, config, ctx });
+    yield* invalidate({ providerId });
+  });
+
+  const lock = Effect.fn("SecretResolver.lock")(function* (
+    providerId: SecretReference["provider"],
+  ) {
+    const { driver, config, ctx } = yield* resolveProvider(providerId, "lock");
+    if (driver.lock === undefined) return yield* unsupportedError(providerId, "lock");
+    unlockedProviders.delete(providerId);
+    yield* driver.lock(config, ctx).pipe(Effect.provideContext(context));
+    yield* invalidate({ providerId });
+  });
+
+  const searchItems = Effect.fn("SecretResolver.searchItems")(function* (
+    providerId: SecretReference["provider"],
+    query: string,
+  ) {
+    const { driver, config, ctx } = yield* resolveProvider(providerId, "searchItems");
+    if (driver.searchItems === undefined) {
+      return yield* unsupportedError(providerId, "searchItems");
+    }
+    return yield* driver.searchItems(config, query, ctx).pipe(Effect.provideContext(context));
+  });
+
+  return SecretResolver.of({
+    read,
+    invalidate,
+    label,
+    status,
+    authenticate,
+    unlock,
+    lock,
+    searchItems,
+  });
 });
 
 export const layer = (options: Parameters<typeof make>[0]) =>

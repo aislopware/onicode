@@ -18,12 +18,15 @@ import { TestClock } from "effect/testing";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
+import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as InstructionsService from "./InstructionsService.ts";
 
 const layer = it.layer(
   InstructionsService.layer.pipe(
-    Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(AgentInstructions.layer, ProjectStore.layer, RepoBindings.layer),
+    ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   ),
 );
@@ -352,5 +355,82 @@ layer("InstructionsService", (it) => {
       assert.include(edited.type === "send" ? edited.block : "", "These replace");
       yield* service.write({ scope: { type: "environment" }, text: "" });
     }),
+  );
+
+  it.effect(
+    "reads, writes, resolves, and fans out legacy changes for 4-tier shared/repo scopes",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* InstructionsService.InstructionsService;
+        const bindings = yield* RepoBindings.RepoBindingRepository;
+        const projectId = ProjectId.make("project:four-tier");
+        yield* seedProject(projectId, "FourTier");
+        const unbound = yield* service
+          .writeShared({ scope: { type: "repo", projectId }, text: "Repo rule." })
+          .pipe(Effect.flip);
+        assert.strictEqual(unbound.reason, "not_bound");
+
+        yield* bindings.bind({
+          projectId,
+          repoScopeKey: "github.com/aislopware/onicode",
+          boundVia: "clone",
+        });
+
+        const changes = yield* service.subscribeChanges;
+        yield* service.write({ scope: { type: "environment" }, text: "Machine rule." });
+        yield* service.write({ scope: { type: "project", projectId }, text: "Checkout rule." });
+        const sharedRes = yield* service.writeShared({
+          scope: { type: "shared" },
+          text: "All machines rule.",
+        });
+        assert.strictEqual(sharedRes.entry.text, "All machines rule.");
+        const repoRes = yield* service.writeShared({
+          scope: { type: "repo", projectId },
+          text: "Repo rule.",
+        });
+        assert.strictEqual(repoRes.entry.text, "Repo rule.");
+
+        const fullRead = yield* service.read({ projectId });
+        assert.strictEqual(fullRead.shared?.text, "All machines rule.");
+        assert.strictEqual(fullRead.repo?.text, "Repo rule.");
+        assert.strictEqual(fullRead.repoScopeKey, "github.com/aislopware/onicode");
+
+        const resolved = yield* service.resolve({ projectId });
+        assert.strictEqual(
+          resolved?.body,
+          [
+            "## All machines\nAll machines rule.",
+            "## Environment\nMachine rule.",
+            "## Repository: github.com/aislopware/onicode\nRepo rule.",
+            "## Project: FourTier\nCheckout rule.",
+          ].join("\n\n"),
+        );
+
+        const applied = yield* service.applySyncedInstruction({
+          scope: "repo",
+          repoScopeKey: "github.com/aislopware/onicode",
+          text: "Updated repo rule.",
+        });
+        assert.isTrue(applied.changed);
+        assert.strictEqual(applied.previousText, "Repo rule.");
+
+        const emitted = Array.from(yield* changes.pipe(Stream.take(5), Stream.runCollect));
+        assert.deepEqual(emitted, [
+          { scope: { type: "environment" } },
+          { scope: { type: "project", projectId } },
+          { scope: { type: "environment" } },
+          { scope: { type: "project", projectId } },
+          { scope: { type: "project", projectId } },
+        ]);
+
+        yield* service.applySyncedInstruction({ scope: "shared", text: "" });
+        yield* service.applySyncedInstruction({
+          scope: "repo",
+          repoScopeKey: "github.com/aislopware/onicode",
+          text: "",
+        });
+        yield* service.write({ scope: { type: "environment" }, text: "" });
+        yield* service.write({ scope: { type: "project", projectId }, text: "" });
+      }).pipe(Effect.scoped),
   );
 });

@@ -12,13 +12,18 @@ import {
   type PluginSummary,
   type PluginSurfaceName,
   type PluginSurfaces,
+  type PluginSyncedFrom,
   type PluginUpdateChanges,
   type PluginUserConfigInput,
   type PluginUserConfigValue,
+  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
   type ResolvedMcpServer,
+  type SecretReference,
   pluginIdFromName,
 } from "@onicode/contracts";
 import type { SessionPlugin } from "@onicode/provider-core/server/mcpSession";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import { graphemeFloor } from "@onicode/shared/String";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Clock from "effect/Clock";
@@ -63,14 +68,155 @@ import {
   type PluginToolsSnapshot,
   type PluginVariables,
 } from "./PluginMcpServers.ts";
-import { copyPluginTree, diffPluginTrees, type PluginTreeFile } from "./PluginTree.ts";
-import { ANTIGRAVITY_PLUGIN_MARKER } from "./PluginViews.ts";
+import {
+  canonicalPluginManifestHash,
+  copyPluginTree,
+  diffPluginTrees,
+  validatePluginTreePaths,
+  type PluginTreeFile,
+} from "./PluginTree.ts";
+import { ANTIGRAVITY_PLUGIN_MARKER, inspectPluginBinCompatibility } from "./PluginViews.ts";
+import { sha256HexBytes } from "../skills/skillTree.ts";
 
 /** A fetched copy waits this long for the user's approval. */
 export const PLUGIN_STAGING_TTL_MS = 60 * 60 * 1000;
 /** Files listed in an inspection; the count and size cover them all. */
 const MAX_LISTED_FILES = 500;
 const MAX_RULES_CHARS = 64 * 1024;
+const GIT_COMMIT_SHA40 = /^[0-9a-f]{40}$/i;
+
+const isLocalOnlyPluginConfigField = (type: string): boolean =>
+  type === "directory" || type === "file";
+
+/** Redacts `secret` references from plugin `userConfig` for clients without `pluginSecretReferences`. */
+export function redactPluginSummaryForClient(
+  summary: PluginSummary,
+  supportsSecretReferences: boolean,
+): PluginSummary {
+  if (supportsSecretReferences) return summary;
+  let changed = false;
+  const userConfig: Record<string, PluginUserConfigValue> = {};
+  for (const [key, value] of Object.entries(summary.userConfig)) {
+    if (typeof value === "object" && value.secret !== undefined) {
+      userConfig[key] = { stored: value.stored };
+      changed = true;
+    } else {
+      userConfig[key] = value;
+    }
+  }
+  return changed ? { ...summary, userConfig } : summary;
+}
+
+export function redactPluginListForClient(
+  list: PluginList,
+  supportsSecretReferences: boolean,
+): PluginList {
+  if (supportsSecretReferences) return list;
+  return {
+    ...list,
+    plugins: list.plugins.map((summary) => redactPluginSummaryForClient(summary, false)),
+  };
+}
+
+/** Strips secret references pointing to removed secret providers from a persisted plugin record. */
+export function withoutRemovedPluginSecretProviderReferences(
+  record: Plugins.PluginRecord,
+  activeProviderIds: ReadonlySet<string>,
+): Plugins.PluginRecord {
+  if (record.secretReferences === undefined) return record;
+  let changed = false;
+  const kept: Record<string, SecretReference> = {};
+  for (const [key, ref] of Object.entries(record.secretReferences)) {
+    if (activeProviderIds.has(ref.provider)) {
+      kept[key] = ref;
+    } else {
+      changed = true;
+    }
+  }
+  if (!changed) return record;
+  const { secretReferences: _dropped, ...rest } = record;
+  return Object.keys(kept).length === 0 ? rest : { ...rest, secretReferences: kept };
+}
+
+export interface ExportedSyncedPluginFile {
+  readonly path: string;
+  readonly executable: boolean;
+  readonly sha256: string;
+  readonly size: number;
+  readonly bytes: Uint8Array;
+}
+
+export type ExportSyncablePluginResult =
+  | { readonly status: "local_only"; readonly id: PluginId }
+  | { readonly status: "invalid_git_commit"; readonly id: PluginId; readonly detail: string }
+  | {
+      readonly status: "too_large";
+      readonly id: PluginId;
+      readonly bytes: number;
+      readonly cap: number;
+    }
+  | {
+      readonly status: "ok";
+      readonly kind: "git" | "bundle";
+      readonly id: PluginId;
+      readonly name: string;
+      readonly contentHash: string;
+      readonly totalBytes: number;
+      readonly git?: {
+        readonly url: string;
+        readonly commit: string;
+        readonly subdir?: string;
+      };
+      readonly files: ReadonlyArray<ExportedSyncedPluginFile>;
+      /** Non-sensitive portable config (excludes `directory` and `file` Class C local-only fields). */
+      readonly shareableConfig: Readonly<Record<string, string | number | boolean>>;
+      readonly secretReferences: Readonly<Record<string, SecretReference>>;
+      readonly localOnlyConfigKeys: ReadonlyArray<string>;
+    };
+
+export interface ApplyApprovedSyncedPluginInput {
+  readonly id: PluginId;
+  readonly kind: "git" | "bundle";
+  readonly expectedContentHash: string;
+  readonly syncedFrom: PluginSyncedFrom;
+  readonly git?: {
+    readonly url: string;
+    readonly commit: string;
+    readonly subdir?: string;
+  };
+  readonly manifest: ReadonlyArray<{
+    readonly path: string;
+    readonly executable: boolean;
+    readonly sha256: string;
+    readonly size: number;
+  }>;
+  readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array, PluginError>;
+  readonly shareableConfig?: Readonly<Record<string, string | number | boolean>>;
+  readonly secretReferences?: Readonly<Record<string, SecretReference>>;
+  readonly maxBundleBytes?: number;
+  readonly resolveShadowedNative?: "use_shared" | "keep_local";
+}
+
+export type ApplyApprovedSyncedPluginResult =
+  | { readonly status: "installed"; readonly summary: PluginSummary }
+  | { readonly status: "deduped"; readonly summary: PluginSummary }
+  | {
+      readonly status: "too_large";
+      readonly id: PluginId;
+      readonly bytes: number;
+      readonly cap: number;
+    }
+  | {
+      readonly status: "shadowed_native";
+      readonly id: PluginId;
+      readonly nativeKey: string;
+      readonly existingHash: string | null;
+    };
+
+export interface RemoveSyncedPluginResult {
+  readonly removed: boolean;
+  readonly reason?: "not_found" | "not_sync_owned";
+}
 
 interface PluginDirectories {
   readonly root: string;
@@ -78,6 +224,8 @@ interface PluginDirectories {
   readonly views: string;
   readonly data: string;
   readonly staging: string;
+  /** Synced plugin staging outside `installed/` and `views/` until approval completes. */
+  readonly profileStaging: string;
   /** Onicode's Antigravity profiles, which hold copies of plugins. */
   readonly antigravityProfiles: string;
 }
@@ -90,6 +238,7 @@ const pluginDirectories = (stateDir: string, path: Path.Path): PluginDirectories
     views: path.join(root, "views"),
     data: path.join(root, "data"),
     staging: path.join(root, "staging"),
+    profileStaging: path.join(stateDir, "profile-staging", "plugins"),
     antigravityProfiles: path.join(stateDir, "providers", "antigravity"),
   };
 };
@@ -155,6 +304,28 @@ export class PluginService extends Context.Service<
       nativeId: string,
       provider?: PluginNativeProvider,
     ) => Effect.Effect<PluginSummary, PluginError>;
+    /** Toggles whether a native-imported plugin is shared with synced machines. */
+    readonly setShareWithMachines: (input: {
+      readonly id: PluginId;
+      readonly share: boolean;
+    }) => Effect.Effect<PluginSummary, PluginError>;
+    /** Removes `userConfig` secret references targeting deleted secret providers. */
+    readonly clearRemovedSecretProviderReferences: (
+      activeProviderIds: ReadonlySet<string>,
+    ) => Effect.Effect<number, PluginError>;
+    /** Exports one installed plugin for Profile Sync (`git` 40-hex commit or `<= 25 MiB` bundle). */
+    readonly exportSyncablePlugin: (
+      id: PluginId,
+      options?: { readonly maxBundleBytes?: number },
+    ) => Effect.Effect<ExportSyncablePluginResult, PluginError>;
+    /** Materializes an approved synced plugin (never writes to `installed/`/`views/` before approval). */
+    readonly applyApprovedSyncedPlugin: (
+      input: ApplyApprovedSyncedPluginInput,
+    ) => Effect.Effect<ApplyApprovedSyncedPluginResult, PluginError>;
+    /** Removes a plugin on synced tombstone only when `syncOwned === true`. */
+    readonly removeSyncedPlugin: (
+      id: PluginId,
+    ) => Effect.Effect<RemoveSyncedPluginResult, PluginError>;
     readonly sessionTools: Effect.Effect<PluginToolsSnapshot>;
     /** Rule text of enabled plugins, for the instructions block. */
     readonly rules: Effect.Effect<
@@ -281,6 +452,7 @@ const make = Effect.gen(function* () {
   const oauthTarget = yield* Effect.serviceOption(PluginMcpOAuthTarget);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+  const initialSecretResolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   const dirs = pluginDirectories(config.stateDir, path);
   const writes = yield* Semaphore.make(1);
   const withPlatform = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
@@ -407,15 +579,40 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => Option.none<string>()),
     );
 
+  const secretReferenceOf = (
+    refs: Plugins.PluginRecord["secretReferences"],
+    key: string,
+  ): SecretReference | undefined =>
+    refs !== undefined && Object.hasOwn(refs, key) ? refs[key] : undefined;
+
+  const resolveSecretRef = Effect.fnUntraced(function* (reference: SecretReference) {
+    const resolver = Option.isSome(initialSecretResolver)
+      ? initialSecretResolver
+      : yield* Effect.serviceOption(SecretResolver.SecretResolver);
+    if (Option.isNone(resolver)) return Option.none<string>();
+    const [resolved] = yield* resolver.value
+      .read([reference])
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string | undefined> => []));
+    return resolved !== undefined && resolved.length > 0
+      ? Option.some(resolved)
+      : Option.none<string>();
+  });
+
   const materializedConfig = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
     const values: Record<string, string> = {};
     for (const field of record.userConfigFields) {
       const plain = configValue(record.config, field.key);
       if (plain !== undefined) values[field.key] = String(plain);
-      else if (record.storedSecrets.includes(field.key)) {
-        const secret = yield* readSecret(record.id, field.key);
-        if (Option.isSome(secret)) values[field.key] = secret.value;
-      } else if (field.default !== undefined) values[field.key] = String(field.default);
+      else {
+        const ref = secretReferenceOf(record.secretReferences, field.key);
+        if (ref !== undefined) {
+          const resolved = yield* resolveSecretRef(ref);
+          if (Option.isSome(resolved)) values[field.key] = resolved.value;
+        } else if (record.storedSecrets.includes(field.key)) {
+          const secret = yield* readSecret(record.id, field.key);
+          if (Option.isSome(secret)) values[field.key] = secret.value;
+        } else if (field.default !== undefined) values[field.key] = String(field.default);
+      }
     }
     return values;
   });
@@ -459,8 +656,12 @@ const make = Effect.gen(function* () {
     for (const field of record.userConfigFields) {
       const plain = configValue(record.config, field.key);
       if (plain !== undefined) present[field.key] = String(plain);
-      else if (record.storedSecrets.includes(field.key)) present[field.key] = "stored";
-      else if (field.default !== undefined) present[field.key] = String(field.default);
+      else if (
+        secretReferenceOf(record.secretReferences, field.key) !== undefined ||
+        record.storedSecrets.includes(field.key)
+      ) {
+        present[field.key] = "stored";
+      } else if (field.default !== undefined) present[field.key] = String(field.default);
     }
     const mapping = mapPluginMcpServers(
       record.id,
@@ -475,7 +676,10 @@ const make = Effect.gen(function* () {
     const userConfig: Record<string, PluginUserConfigValue> = {};
     for (const field of record.userConfigFields) {
       if (field.sensitive) {
-        userConfig[field.key] = { stored: record.storedSecrets.includes(field.key) };
+        const ref = secretReferenceOf(record.secretReferences, field.key);
+        const storedFlag = ref !== undefined || record.storedSecrets.includes(field.key);
+        userConfig[field.key] =
+          ref !== undefined ? { stored: true, secret: ref } : { stored: storedFlag };
       } else {
         const plain = configValue(record.config, field.key);
         if (plain !== undefined) userConfig[field.key] = plain;
@@ -503,6 +707,10 @@ const make = Effect.gen(function* () {
       installedAt: record.installedAt,
       updatedAt: record.updatedAt,
       ...(nativeChange === undefined ? {} : { nativeChange }),
+      ...(record.syncedFrom === undefined ? {} : { syncedFrom: record.syncedFrom }),
+      ...(record.shareWithMachines === undefined
+        ? {}
+        : { shareWithMachines: record.shareWithMachines }),
     };
   };
 
@@ -833,15 +1041,18 @@ const make = Effect.gen(function* () {
 
   // ── Settings values ───────────────────────────────────────────────
 
-  /** Splits values into plain ones and secrets, checking each against the plugin's fields. */
+  /** Splits values into plain ones, raw secrets, and SecretReferences, checking each field. */
   const prepareConfig = Effect.fnUntraced(function* (
     fields: Plugins.PluginRecord["userConfigFields"],
-    previous: Pick<Plugins.PluginRecord, "config" | "storedSecrets"> | undefined,
+    previous:
+      | Pick<Plugins.PluginRecord, "config" | "storedSecrets" | "secretReferences">
+      | undefined,
     input: Readonly<Record<string, PluginUserConfigInput>>,
   ) {
     const plain: Record<string, ConfigLiteral> = {};
     const secretsToSet: Record<string, string> = {};
     const stored = new Set<string>();
+    const secretRefs: Record<string, SecretReference> = {};
     for (const key of Object.keys(input)) {
       if (!fields.some((field) => field.key === key)) {
         return yield* new PluginError({
@@ -853,9 +1064,15 @@ const make = Effect.gen(function* () {
     for (const field of fields) {
       const value = Object.hasOwn(input, field.key) ? input[field.key] : { stored: true as const };
       if (typeof value === "object") {
-        // Keep what is there.
-        if (field.sensitive && previous?.storedSecrets.includes(field.key)) stored.add(field.key);
-        else if (!field.sensitive && previous !== undefined) {
+        if (field.sensitive) {
+          if (value.secret !== undefined) {
+            secretRefs[field.key] = value.secret;
+          } else {
+            const prevRef = secretReferenceOf(previous?.secretReferences, field.key);
+            if (prevRef !== undefined) secretRefs[field.key] = prevRef;
+            else if (previous?.storedSecrets.includes(field.key)) stored.add(field.key);
+          }
+        } else if (previous !== undefined) {
           const kept = configValue(previous.config, field.key);
           if (kept !== undefined) plain[field.key] = kept;
         }
@@ -883,7 +1100,7 @@ const make = Effect.gen(function* () {
         stored.add(field.key);
       } else plain[field.key] = typed;
     }
-    return { plain, secretsToSet, stored: [...stored].toSorted() };
+    return { plain, secretsToSet, stored: [...stored].toSorted(), secretRefs };
   });
 
   const writeSecrets = Effect.fnUntraced(function* (
@@ -907,15 +1124,28 @@ const make = Effect.gen(function* () {
   const recordFrom = Effect.fnUntraced(function* (
     entry: Staged,
     base:
-      | Pick<Plugins.PluginRecord, "enabled" | "config" | "storedSecrets" | "installedAt">
+      | Pick<
+          Plugins.PluginRecord,
+          | "enabled"
+          | "config"
+          | "storedSecrets"
+          | "secretReferences"
+          | "syncedFrom"
+          | "shareWithMachines"
+          | "syncOwned"
+          | "installedAt"
+        >
       | undefined,
     configured: {
       readonly plain: Plugins.PluginRecord["config"];
       readonly stored: ReadonlyArray<string>;
+      readonly secretRefs?: Readonly<Record<string, SecretReference>>;
     },
   ) {
     const now = toIso(yield* Clock.currentTimeMillis);
     const { analysis } = entry;
+    const refs = configured.secretRefs;
+    const hasRefs = refs !== undefined && Object.keys(refs).length > 0;
     return {
       id: entry.id,
       name: analysis.name,
@@ -932,6 +1162,12 @@ const make = Effect.gen(function* () {
       userConfigFields: analysis.userConfigFields,
       config: configured.plain,
       storedSecrets: configured.stored,
+      ...(hasRefs ? { secretReferences: refs } : {}),
+      ...(base?.syncedFrom === undefined ? {} : { syncedFrom: base.syncedFrom }),
+      ...(base?.shareWithMachines === undefined
+        ? {}
+        : { shareWithMachines: base.shareWithMachines }),
+      ...(base?.syncOwned === undefined ? {} : { syncOwned: base.syncOwned }),
       session: {
         ...(analysis.manifestPath === undefined ? {} : { manifestPath: analysis.manifestPath }),
         manifestHasMcp:
@@ -1074,6 +1310,11 @@ const make = Effect.gen(function* () {
         stored: record.storedSecrets.filter((key) =>
           fields.some((field) => field.key === key && field.sensitive),
         ),
+        secretRefs: Object.fromEntries(
+          Object.entries(record.secretReferences ?? {}).filter(([key]) =>
+            fields.some((field) => field.key === key && field.sensitive),
+          ),
+        ),
       };
       const previousHttpServers = yield* httpMcpServersOf(record);
       const next = yield* recordFrom(entry, record, kept);
@@ -1137,10 +1378,14 @@ const make = Effect.gen(function* () {
       const previousHttpServers = yield* httpMcpServersOf(record);
       const configured = yield* prepareConfig(record.userConfigFields, record, input.userConfig);
       yield* writeSecrets(record.id, configured.secretsToSet);
-      const next = {
-        ...record,
+      const { secretReferences: _oldRefs, ...recordWithoutRefs } = record;
+      const next: Plugins.PluginRecord = {
+        ...recordWithoutRefs,
         config: configured.plain,
         storedSecrets: configured.stored,
+        ...(Object.keys(configured.secretRefs).length > 0
+          ? { secretReferences: configured.secretRefs }
+          : {}),
         updatedAt: toIso(yield* Clock.currentTimeMillis),
       };
       yield* commit(
@@ -1215,6 +1460,416 @@ const make = Effect.gen(function* () {
       ),
     );
   }, measured("uninstall"));
+
+  const setShareWithMachines = Effect.fn("PluginService.setShareWithMachines")(function* (input: {
+    readonly id: PluginId;
+    readonly share: boolean;
+  }) {
+    const record = yield* findRecord(input.id);
+    if (record.shareWithMachines === input.share) {
+      return summarize(record, yield* Ref.get(discovered));
+    }
+    const next: Plugins.PluginRecord = {
+      ...record,
+      shareWithMachines: input.share,
+      updatedAt: toIso(yield* Clock.currentTimeMillis),
+    };
+    yield* commit(next);
+    return summarize(next, yield* Ref.get(discovered));
+  });
+
+  const clearRemovedSecretProviderReferences = Effect.fn(
+    "PluginService.clearRemovedSecretProviderReferences",
+  )(function* (activeProviderIds: ReadonlySet<string>) {
+    const current = yield* SubscriptionRef.get(records);
+    let updatedCount = 0;
+    for (const record of current) {
+      const cleaned = withoutRemovedPluginSecretProviderReferences(record, activeProviderIds);
+      if (cleaned === record) continue;
+      yield* commit({
+        ...cleaned,
+        updatedAt: toIso(yield* Clock.currentTimeMillis),
+      });
+      updatedCount += 1;
+    }
+    return updatedCount;
+  });
+
+  const exportSyncablePlugin = Effect.fn("PluginService.exportSyncablePlugin")(function* (
+    id: PluginId,
+    options?: { readonly maxBundleBytes?: number },
+  ) {
+    const record = yield* findRecord(id);
+    const cap = options?.maxBundleBytes ?? PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES;
+    if (record.source.type === "native" && record.shareWithMachines !== true) {
+      return { status: "local_only", id: record.id } satisfies ExportSyncablePluginResult;
+    }
+    if (record.source.type === "git") {
+      if (record.commit === undefined || !GIT_COMMIT_SHA40.test(record.commit)) {
+        return {
+          status: "invalid_git_commit",
+          id: record.id,
+          detail: "Git plugins require a pinned 40-hex commit SHA to sync.",
+        } satisfies ExportSyncablePluginResult;
+      }
+    }
+
+    const root = installedDir(record);
+    const manifestFiles = yield* readFileManifest(record);
+    const pathError = validatePluginTreePaths(manifestFiles.map((file) => file.path));
+    if (pathError !== null) {
+      return yield* new PluginError({ reason: "invalid_source", detail: pathError });
+    }
+    const files: Array<ExportedSyncedPluginFile> = [];
+    let totalBytes = 0;
+    for (const entry of manifestFiles) {
+      totalBytes += entry.size;
+      if (totalBytes > cap && record.source.type !== "git") {
+        return {
+          status: "too_large",
+          id: record.id,
+          bytes: totalBytes,
+          cap,
+        } satisfies ExportSyncablePluginResult;
+      }
+    }
+    if (totalBytes <= cap) {
+      for (const entry of manifestFiles) {
+        const filePath = path.join(root, ...entry.path.split("/"));
+        const bytes = yield* fs
+          .readFile(filePath)
+          .pipe(Effect.mapError(storage(`read plugin file ${entry.path}`)));
+        files.push({
+          path: entry.path,
+          executable: entry.executable,
+          sha256: entry.sha256,
+          size: bytes.byteLength,
+          bytes,
+        });
+      }
+    }
+
+    const shareableConfig: Record<string, string | number | boolean> = {};
+    const localOnlyConfigKeys: Array<string> = [];
+    for (const field of record.userConfigFields) {
+      if (isLocalOnlyPluginConfigField(field.type)) {
+        localOnlyConfigKeys.push(field.key);
+        continue;
+      }
+      if (field.sensitive) continue;
+      const val = configValue(record.config, field.key);
+      if (val !== undefined) shareableConfig[field.key] = val;
+    }
+    const secretReferences: Record<string, SecretReference> = {
+      ...record.secretReferences,
+    };
+
+    return {
+      status: "ok",
+      kind: record.source.type === "git" ? "git" : "bundle",
+      id: record.id,
+      name: record.name,
+      contentHash: canonicalPluginManifestHash(manifestFiles),
+      totalBytes,
+      ...(record.source.type === "git"
+        ? {
+            git: {
+              url: record.source.url,
+              commit: record.commit!,
+              ...(record.source.subdir === undefined ? {} : { subdir: record.source.subdir }),
+            },
+          }
+        : {}),
+      files,
+      shareableConfig,
+      secretReferences,
+      localOnlyConfigKeys,
+    } satisfies ExportSyncablePluginResult;
+  });
+
+  const applyApprovedSyncedPlugin = Effect.fn("PluginService.applyApprovedSyncedPlugin")(function* (
+    input: ApplyApprovedSyncedPluginInput,
+  ) {
+    const cap = input.maxBundleBytes ?? PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES;
+    if (input.kind === "git") {
+      if (input.git === undefined || !GIT_COMMIT_SHA40.test(input.git.commit)) {
+        return yield* new PluginError({
+          reason: "invalid_source",
+          detail: "Synced git plugin requires a 40-hex commit SHA.",
+        });
+      }
+    }
+    const pathError = validatePluginTreePaths(input.manifest.map((item) => item.path));
+    if (pathError !== null) {
+      return yield* new PluginError({ reason: "invalid_source", detail: pathError });
+    }
+    const declaredBytes = input.manifest.reduce((sum, item) => sum + item.size, 0);
+    if (declaredBytes > cap) {
+      return {
+        status: "too_large",
+        id: input.id,
+        bytes: declaredBytes,
+        cap,
+      } satisfies ApplyApprovedSyncedPluginResult;
+    }
+
+    const allRecords = yield* SubscriptionRef.get(records);
+    const existing = allRecords.find((entry) => entry.id === input.id);
+    if (existing?.source.type === "native") {
+      const existingNativeKey = nativeKey(existing.source);
+      if (existing.contentHash === input.expectedContentHash) {
+        const deduped: Plugins.PluginRecord = {
+          ...existing,
+          syncedFrom: input.syncedFrom,
+          updatedAt: toIso(yield* Clock.currentTimeMillis),
+        };
+        yield* commit(deduped);
+        return {
+          status: "deduped",
+          summary: summarize(deduped, yield* Ref.get(discovered)),
+        } satisfies ApplyApprovedSyncedPluginResult;
+      }
+      if (input.resolveShadowedNative !== "use_shared") {
+        return {
+          status: "shadowed_native",
+          id: input.id,
+          nativeKey: existingNativeKey,
+          existingHash: existing.contentHash,
+        } satisfies ApplyApprovedSyncedPluginResult;
+      }
+      yield* repository
+        .setDismissed(existingNativeKey, toIso(yield* Clock.currentTimeMillis))
+        .pipe(Effect.mapError(storage("dismiss shadowed native plugin")));
+    } else if (existing === undefined) {
+      const found = (yield* Ref.get(discovered)) ?? [];
+      const dismissed = new Set(
+        yield* repository
+          .listDismissed()
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])),
+      );
+      const nativeMatch = found.find(
+        (plugin) => pluginIdFromName(plugin.name) === input.id && !dismissed.has(nativeKey(plugin)),
+      );
+      if (nativeMatch !== undefined) {
+        if (input.resolveShadowedNative !== "use_shared") {
+          return {
+            status: "shadowed_native",
+            id: input.id,
+            nativeKey: nativeKey(nativeMatch),
+            existingHash: null,
+          } satisfies ApplyApprovedSyncedPluginResult;
+        }
+        yield* repository
+          .setDismissed(nativeKey(nativeMatch), toIso(yield* Clock.currentTimeMillis))
+          .pipe(Effect.mapError(storage("dismiss shadowed native plugin")));
+      }
+    }
+
+    // Stage strictly outside `installed/` and `views/` while verifying every blob digest.
+    const stageId = yield* random.uuidV4();
+    const stageDir = path.join(dirs.profileStaging, `${input.id}.${stageId}`);
+    const stageTree = path.join(stageDir, "tree");
+    const built = yield* Effect.gen(function* () {
+      yield* fs
+        .makeDirectory(stageTree, { recursive: true })
+        .pipe(Effect.mapError(storage("synced plugin staging")));
+      let totalBytes = 0;
+      const verifiedFiles: Array<PluginTreeFile> = [];
+      for (const item of input.manifest) {
+        const bytes = yield* input.readBlob(item.sha256);
+        totalBytes += bytes.byteLength;
+        if (totalBytes > cap) {
+          return {
+            tooLarge: { bytes: totalBytes, cap },
+          } as const;
+        }
+        if (sha256HexBytes(bytes) !== item.sha256) {
+          return yield* new PluginError({
+            reason: "invalid_source",
+            detail: `Digest mismatch for ${item.path} in synced plugin ${input.id}.`,
+          });
+        }
+        const target = path.join(stageTree, ...item.path.split("/"));
+        yield* fs
+          .makeDirectory(path.dirname(target), { recursive: true })
+          .pipe(Effect.mapError(storage("synced plugin staging")));
+        yield* fs.writeFile(target, bytes).pipe(Effect.mapError(storage("synced plugin staging")));
+        if ((yield* HostProcess.Platform) !== "win32") {
+          yield* fs
+            .chmod(target, item.executable ? 0o755 : 0o644)
+            .pipe(Effect.mapError(storage("synced plugin chmod")));
+        }
+        verifiedFiles.push({
+          path: item.path,
+          size: bytes.byteLength,
+          executable: item.executable,
+          sha256: item.sha256,
+        });
+      }
+      const computedHash = canonicalPluginManifestHash(verifiedFiles);
+      if (computedHash !== input.expectedContentHash) {
+        return yield* new PluginError({
+          reason: "invalid_source",
+          detail: `Tree manifest hash mismatch for synced plugin ${input.id}.`,
+        });
+      }
+      const analysis = yield* analyzePlugin({
+        root: stageTree,
+        files: verifiedFiles,
+        fallbackName: input.id,
+      }).pipe(withPlatform);
+      const binReport = yield* inspectPluginBinCompatibility(
+        stageTree,
+        verifiedFiles.map((file) => file.path),
+      ).pipe(withPlatform);
+      return {
+        tooLarge: undefined,
+        files: verifiedFiles,
+        totalBytes,
+        contentHash: computedHash,
+        analysis: {
+          ...analysis,
+          warnings: [
+            ...analysis.warnings,
+            ...binReport.warnings.filter((w) => !analysis.warnings.includes(w)),
+          ],
+        },
+      } as const;
+    }).pipe(
+      Effect.onError(() =>
+        fs.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
+    );
+
+    if (built.tooLarge !== undefined) {
+      yield* fs.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore);
+      return {
+        status: "too_large",
+        id: input.id,
+        bytes: built.tooLarge.bytes,
+        cap: built.tooLarge.cap,
+      } satisfies ApplyApprovedSyncedPluginResult;
+    }
+
+    const managedPath = installedDir({ id: input.id, contentHash: built.contentHash });
+    // Keep `PluginSource` closed: bundled synced plugins use `{ type: "local", path: <managedCopy> }` + `syncedFrom`.
+    const source: PluginSource =
+      input.kind === "git" && input.git !== undefined
+        ? {
+            type: "git",
+            url: input.git.url,
+            ref: input.git.commit,
+            ...(input.git.subdir === undefined ? {} : { subdir: input.git.subdir }),
+          }
+        : { type: "local", path: managedPath };
+
+    const plainConfig: Record<string, ConfigLiteral> = {};
+    const secretRefs: Record<string, SecretReference> = {};
+    const storedSecrets: Array<string> = [];
+    for (const field of built.analysis.userConfigFields) {
+      if (isLocalOnlyPluginConfigField(field.type)) {
+        // Class C local-only: preserve this machine's local directory/file path if already set.
+        const existingLocal = existing ? configValue(existing.config, field.key) : undefined;
+        if (existingLocal !== undefined) plainConfig[field.key] = existingLocal;
+        continue;
+      }
+      if (field.sensitive) {
+        const syncedRef =
+          input.secretReferences !== undefined && Object.hasOwn(input.secretReferences, field.key)
+            ? input.secretReferences[field.key]
+            : undefined;
+        if (syncedRef !== undefined) {
+          secretRefs[field.key] = syncedRef;
+        } else if (existing?.storedSecrets.includes(field.key)) {
+          storedSecrets.push(field.key);
+        }
+        continue;
+      }
+      const syncedPlain =
+        input.shareableConfig !== undefined && Object.hasOwn(input.shareableConfig, field.key)
+          ? input.shareableConfig[field.key]
+          : undefined;
+      if (syncedPlain !== undefined) plainConfig[field.key] = syncedPlain;
+      else if (existing !== undefined) {
+        const existingPlain = configValue(existing.config, field.key);
+        if (existingPlain !== undefined) plainConfig[field.key] = existingPlain;
+      }
+    }
+
+    const stagedEntry: Staged = {
+      stagingId: PluginStagingId.make(stageId),
+      dir: stageDir,
+      tree: stageTree,
+      files: built.files,
+      contentHash: built.contentHash,
+      totalBytes: built.totalBytes,
+      analysis: built.analysis,
+      id: input.id,
+      source,
+      commit: input.git?.commit,
+      createdAt: yield* Clock.currentTimeMillis,
+    };
+
+    const next = yield* recordFrom(
+      stagedEntry,
+      {
+        enabled: existing?.enabled ?? true,
+        config: plainConfig,
+        storedSecrets,
+        ...(Object.keys(secretRefs).length > 0 ? { secretReferences: secretRefs } : {}),
+        syncedFrom: input.syncedFrom,
+        syncOwned: true,
+        installedAt: existing?.installedAt ?? toIso(yield* Clock.currentTimeMillis),
+      },
+      { plain: plainConfig, stored: storedSecrets, secretRefs },
+    );
+
+    const placed =
+      existing !== undefined && existing.contentHash === next.contentHash
+        ? undefined
+        : yield* placeCopy(stagedEntry);
+    yield* fs
+      .makeDirectory(dataDir(next.id), { recursive: true })
+      .pipe(Effect.mapError(storage("data folder")));
+    yield* commit(
+      next,
+      Effect.gen(function* () {
+        if (existing !== undefined && placed !== undefined) yield* removeCopy(existing);
+        yield* refreshNativeEntries;
+      }),
+    ).pipe(
+      Effect.tapError(() =>
+        Effect.all([
+          placed === undefined
+            ? Effect.void
+            : Effect.all([
+                fs.remove(placed.target, { recursive: true, force: true }).pipe(Effect.ignore),
+                fs.remove(placed.manifest, { force: true }).pipe(Effect.ignore),
+              ]),
+          fs.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore),
+        ]),
+      ),
+    );
+    yield* fs.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore);
+    return {
+      status: "installed",
+      summary: summarize(next, yield* Ref.get(discovered)),
+    } satisfies ApplyApprovedSyncedPluginResult;
+  });
+
+  const removeSyncedPlugin = Effect.fn("PluginService.removeSyncedPlugin")(function* (
+    id: PluginId,
+  ) {
+    const existing = (yield* SubscriptionRef.get(records)).find((entry) => entry.id === id);
+    if (existing === undefined) {
+      return { removed: false, reason: "not_found" } satisfies RemoveSyncedPluginResult;
+    }
+    if (existing.syncOwned !== true) {
+      return { removed: false, reason: "not_sync_owned" } satisfies RemoveSyncedPluginResult;
+    }
+    yield* uninstall(id);
+    return { removed: true } satisfies RemoveSyncedPluginResult;
+  });
 
   // ── Provider installs ─────────────────────────────────────────────
 
@@ -1513,6 +2168,29 @@ const make = Effect.gen(function* () {
         return yield* serialized(importNative(nativeId, provider));
       },
     ),
+    setShareWithMachines: Effect.fn("PluginService.setShareWithMachines.serialized")(
+      function* (input) {
+        return yield* serialized(setShareWithMachines(input));
+      },
+    ),
+    clearRemovedSecretProviderReferences: Effect.fn(
+      "PluginService.clearRemovedSecretProviderReferences.serialized",
+    )(function* (activeProviderIds) {
+      return yield* serialized(clearRemovedSecretProviderReferences(activeProviderIds));
+    }),
+    exportSyncablePlugin: Effect.fn("PluginService.exportSyncablePlugin.serialized")(
+      function* (id, options) {
+        return yield* serialized(exportSyncablePlugin(id, options));
+      },
+    ),
+    applyApprovedSyncedPlugin: Effect.fn("PluginService.applyApprovedSyncedPlugin.serialized")(
+      function* (input) {
+        return yield* serialized(applyApprovedSyncedPlugin(input));
+      },
+    ),
+    removeSyncedPlugin: Effect.fn("PluginService.removeSyncedPlugin.serialized")(function* (id) {
+      return yield* serialized(removeSyncedPlugin(id));
+    }),
     sessionTools,
     rules,
   });

@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import WorkflowsMigration from "../persistence/Migrations/114_Workflows.ts";
+import { workflowHooks as WorkflowHooksMigration } from "../persistence/Migrations/119_RestoreWebhooks.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
 import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
 import WorkflowMailSenderMigration from "../persistence/Migrations/126_WorkflowMailSender.ts";
@@ -65,7 +66,8 @@ const setup = Effect.fn("setup")(function* (
   yield* fileSystem.writeFileString(at("hold.ts"), hold);
   const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
   yield* Effect.provide(
-    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+    Effect.andThen(WorkflowsMigration, WorkflowHooksMigration).pipe(
+      Effect.andThen(WorkflowSkippedRunsMigration),
       Effect.andThen(WorkflowRunTagsMigration),
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
@@ -765,4 +767,144 @@ it.effect("a start that failed is tried again only once workflows are turned off
     yield* turn(true);
     assert.equal(attempts, 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "collects isolated import closures, rejects bare/escaping imports, stages outside workflows/, gates triggers, and drains on delete",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workflow-sync-" });
+      const srcDir = path.join(root, "src-workflows");
+      const stagingRoot = path.join(root, "profile-staging", "workflows");
+      yield* fs.makeDirectory(path.join(srcDir, "lib"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(srcDir, "lib", "helper.ts"),
+        'export const tag = "v1";\n',
+      );
+      yield* fs.writeFileString(
+        path.join(srcDir, "w1.ts"),
+        [
+          'import { tag } from "./lib/helper.ts";',
+          'Onicode.workflow("w1", { version: 1, payload: Onicode.WebhookRequest, returns: Schema.String, triggers: [Onicode.webhook("in")] }, () =>',
+          '  Effect.map(Onicode.wait("go", { returns: Schema.String }), (v) => `${tag}:${Option.getOrElse(v, () => "none")}`),',
+          ");",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(srcDir, "bare.ts"),
+        'import _ from "lodash";\nexport default [];\n',
+      );
+      yield* fs.writeFileString(
+        path.join(srcDir, "escape.ts"),
+        'import { x } from "../outside.ts";\nexport default [];\n',
+      );
+
+      // Bare npm specifier and escaping import are strictly rejected.
+      const bareErr = yield* Effect.flip(
+        WorkflowRuntime.collectWorkflowImportClosure(srcDir, "bare.ts"),
+      );
+      assert.strictEqual(bareErr.reason, "bare_specifier");
+      const escErr = yield* Effect.flip(
+        WorkflowRuntime.collectWorkflowImportClosure(srcDir, "escape.ts"),
+      );
+      assert.strictEqual(escErr.reason, "outside_root");
+
+      // Valid closure bundles entry + helper.
+      const closure = yield* WorkflowRuntime.collectWorkflowImportClosure(srcDir, "w1.ts");
+      assert.deepStrictEqual(
+        closure.files.map((f) => f.relativePath),
+        ["lib/helper.ts", "w1.ts"],
+      );
+
+      const { fileSystem, at, directory, runtime } = yield* setup();
+      // Refuses staging inside `<home>/workflows`.
+      const badStage = yield* Effect.flip(
+        WorkflowRuntime.stageSyncedWorkflowPackage({
+          workflowsDir: directory,
+          stagingRoot: path.join(directory, ".staging"),
+          workflowKey: "w1",
+          closure,
+        }),
+      );
+      assert.strictEqual(badStage.reason, "unsafe_path");
+
+      // Staging outside `<home>/workflows` never touches `<home>/workflows`.
+      const staged = yield* WorkflowRuntime.stageSyncedWorkflowPackage({
+        workflowsDir: directory,
+        stagingRoot,
+        workflowKey: "w1",
+        closure,
+      });
+      assert.isTrue(yield* fileSystem.exists(path.join(staged.stagedDir, "w1.ts")));
+      assert.isFalse(yield* fileSystem.exists(at("w1.ts")));
+
+      yield* Effect.gen(function* () {
+        const defs = yield* WorkflowRuntime.WorkflowDefinitions;
+        const workflows = yield* Workflows.Workflows;
+
+        // Applying approved synced workflow writes isolated helper under `_synced/w1/` and defaults triggersEnabled=false.
+        const applied = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "w1",
+          stagingRoot,
+          closure,
+        });
+        assert.isTrue(applied.changed);
+        assert.deepStrictEqual(applied.problems, []);
+        assert.isTrue(yield* fileSystem.exists(at("_synced/w1/lib/helper.ts")));
+        const state = yield* defs.getWorkflowControlState("w1");
+        assert.isFalse(state.triggersEnabled);
+        assert.isFalse(state.draining);
+
+        // Webhook trigger is blocked while triggersEnabled === false.
+        const [hook] = yield* workflows.hooks;
+        assert.isDefined(hook);
+        const parts = hook!.path.split("/");
+        const hookId = decodeURIComponent(parts.at(-2)!);
+        const token = parts.at(-1)!;
+        const blocked = yield* workflows.deliver({
+          hookId,
+          token,
+          request: { method: "POST", headers: {}, query: "", body: "{}" },
+        });
+        assert.isTrue(Option.isNone(blocked));
+
+        // Enabling triggers locally lets the webhook fire.
+        yield* defs.setWorkflowTriggersEnabled("w1", true);
+        const fired = yield* workflows.deliver({
+          hookId,
+          token,
+          request: { method: "POST", headers: {}, query: "", body: "{}" },
+        });
+        assert.isTrue(Option.isSome(fired));
+        const runId = Option.getOrThrow(fired).runId;
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+
+        // Deleting while unfinished marks `draining: true` (blocking new webhooks immediately) and keeps the file until done.
+        const draining = yield* defs.drainAndDeleteSyncedWorkflow({ name: "w1.ts" });
+        assert.strictEqual(draining.status, "draining");
+        assert.strictEqual(draining.unfinishedRuns, 1);
+        assert.isTrue((yield* defs.getWorkflowControlState("w1")).draining);
+        const blockedWhileDraining = yield* workflows.deliver({
+          hookId,
+          token,
+          request: { method: "POST", headers: {}, query: "", body: "{}" },
+        });
+        assert.isTrue(Option.isNone(blockedWhileDraining));
+        assert.isTrue(yield* fileSystem.exists(at("w1.ts")));
+
+        // Finishing the in-flight run lets reconcile delete the file and its isolated closure directory.
+        yield* workflows.signal({ runId, wait: "go" }, "done", { id: "sig-drain" });
+        yield* workflows.waitFor(runId, (run) => run.status === "completed");
+        const deletedFiles = yield* defs.reconcileDrainingWorkflows();
+        assert.deepStrictEqual(deletedFiles, ["w1.ts"]);
+        assert.isFalse(yield* fileSystem.exists(at("w1.ts")));
+        assert.isFalse(yield* fileSystem.exists(at("_synced/w1")));
+      }).pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

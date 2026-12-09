@@ -1,6 +1,7 @@
 /**
  * Sensitive MCP server variables live in the secret store, never in settings.json or on
  * the wire, as `{value: "", valueRedacted: true}`; sending that back keeps the secret.
+ * Variables may alternatively point at a secret provider via `secret: SecretReference`.
  * Servers sit in the environment's `mcpServers` and each project's entry; helpers walk both.
  */
 import type {
@@ -9,9 +10,12 @@ import type {
   McpServerProjectOverride,
   McpServerVariable,
   ProjectSettingsOverrides,
+  SecretReference,
   ServerSettings,
 } from "@onicode/contracts";
+import type * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { secretDestination } from "@onicode/shared/secretDestination";
+import * as Effect from "effect/Effect";
 
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };
@@ -50,6 +54,7 @@ const oauthSecretVariable = (secret: OAuthClientSecret): McpServerVariable => ({
   value: secret.value,
   sensitive: secret.sensitive,
   ...(secret.valueRedacted === undefined ? {} : { valueRedacted: secret.valueRedacted }),
+  ...(secret.secret === undefined ? {} : { secret: secret.secret }),
   ...(secret.storedAs === undefined
     ? {}
     : { storedAs: { server: secret.storedAs.server, variable: "clientSecret" } }),
@@ -59,8 +64,12 @@ const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => ({
   value: variable.value,
   sensitive: variable.sensitive,
   ...(variable.valueRedacted === undefined ? {} : { valueRedacted: variable.valueRedacted }),
+  ...(variable.secret === undefined ? {} : { secret: variable.secret }),
   ...(variable.storedAs === undefined ? {} : { storedAs: { server: variable.storedAs.server } }),
 });
+
+const sameSecretReference = (left: SecretReference, right: SecretReference) =>
+  left.provider === right.provider && left.reference === right.reference;
 
 /** A header goes to the server; a client secret to the token endpoint its sign-in finds or pins. */
 const sentTo = (entry: ServerEntry, kind: VariableKind): ReadonlyArray<string | undefined> => {
@@ -88,7 +97,9 @@ function variablesOf(
   ];
 }
 
-function* variableSites(settings: ServerSettings): Generator<VariableSite> {
+function* variableSites(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+): Generator<VariableSite> {
   for (const [server, entry] of Object.entries(settings.mcpServers)) {
     for (const { kind, variable } of variablesOf(entry)) {
       yield {
@@ -122,6 +133,15 @@ const siteSecretName = (site: VariableSite) =>
     variableKind: site.variableKind,
     variable: site.variable.name,
   });
+
+const previousSiteNameFor = (site: VariableSite) =>
+  site.variable.storedAs === undefined
+    ? siteSecretName(site)
+    : siteSecretName({
+        ...site,
+        server: site.variable.storedAs.server,
+        variable: { ...site.variable, name: site.variable.storedAs.variable },
+      });
 
 /**
  * Rebuild every server in `settings` with `map` applied to each variable.
@@ -209,9 +229,24 @@ function mapVariables(
   return { ...settings, mcpServers, projectSettingsOverrides };
 }
 
-/** What a client sees: sensitive values blanked, with a flag that one is stored. */
-export function redactMcpServerSecrets(settings: ServerSettings): ServerSettings {
+export interface RedactMcpServerSecretsOptions {
+  /** Clients lacking `MCP_SECRET_REFERENCES_CAPABILITY` receive `{ value: "", valueRedacted: true }`. */
+  readonly secretReferences?: boolean;
+}
+
+/** What a client sees: sensitive values blanked, and references hidden from older clients. */
+export function redactMcpServerSecrets(
+  settings: ServerSettings,
+  options?: RedactMcpServerSecretsOptions,
+): ServerSettings {
+  const allowReferences = options?.secretReferences === true;
   return mapVariables(settings, ({ variable }) => {
+    if (variable.secret !== undefined) {
+      const { valueRedacted: _omitRedacted, storedAs: _omitStored, secret, ...rest } = variable;
+      return allowReferences
+        ? { ...rest, value: "", sensitive: true, secret }
+        : { ...rest, value: "", sensitive: true, valueRedacted: true };
+    }
     if (!variable.sensitive) {
       const { valueRedacted: _omit, ...rest } = variable;
       return rest;
@@ -221,6 +256,126 @@ export function redactMcpServerSecrets(settings: ServerSettings): ServerSettings
       value: "",
       ...(variable.value.length > 0 || variable.valueRedacted ? { valueRedacted: true } : {}),
     };
+  });
+}
+
+/** Restores MCP `SecretReference`s echoed back as `{ value: "", valueRedacted: true }` by older clients. */
+export function withEchoedMcpSecretReferences(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  const references = new Map<string, SecretReference>();
+  for (const site of variableSites(current)) {
+    if (site.variable.secret !== undefined) {
+      references.set(siteSecretName(site), site.variable.secret);
+    }
+  }
+  if (references.size === 0) return next;
+  return mapVariables(next, (site) => {
+    if (
+      site.variable.secret !== undefined ||
+      !site.variable.sensitive ||
+      site.variable.value.length > 0 ||
+      site.variable.valueRedacted !== true
+    ) {
+      return site.variable;
+    }
+    const saved = references.get(previousSiteNameFor(site));
+    if (saved === undefined) return site.variable;
+    const { valueRedacted: _omit, ...rest } = site.variable;
+    return { ...rest, value: "", sensitive: true, secret: saved };
+  });
+}
+
+/** Clears kept MCP secrets and `SecretReference`s whose destination addresses (`sentTo`) changed. */
+export function withoutRedirectedMcpSecrets(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  const previous = new Map<string, VariableSite>();
+  for (const site of variableSites(current)) {
+    previous.set(siteSecretName(site), site);
+  }
+  if (previous.size === 0) return next;
+  return mapVariables(next, (site) => {
+    const previousSite = previous.get(previousSiteNameFor(site));
+    if (previousSite === undefined || sameAddresses(previousSite.sentTo, site.sentTo)) {
+      return site.variable;
+    }
+    if (
+      site.variable.secret !== undefined &&
+      previousSite.variable.secret !== undefined &&
+      sameSecretReference(site.variable.secret, previousSite.variable.secret)
+    ) {
+      const {
+        secret: _secret,
+        valueRedacted: _redacted,
+        storedAs: _stored,
+        ...plain
+      } = site.variable;
+      return { ...plain, value: "" };
+    }
+    if (
+      site.variable.secret === undefined &&
+      site.variable.sensitive &&
+      site.variable.value.length === 0 &&
+      site.variable.valueRedacted === true
+    ) {
+      const { valueRedacted: _redacted, storedAs: _stored, ...plain } = site.variable;
+      return { ...plain, value: "" };
+    }
+    return site.variable;
+  });
+}
+
+/** Clears MCP `SecretReference`s pointing at secret providers removed from settings. */
+export function withoutRemovedMcpSecretProviderReferences(
+  settings: ServerSettings,
+  removedProviders: ReadonlySet<string>,
+): ServerSettings {
+  if (removedProviders.size === 0) return settings;
+  return mapVariables(settings, ({ variable }) => {
+    if (variable.secret === undefined || !removedProviders.has(variable.secret.provider)) {
+      return variable;
+    }
+    const { secret: _secret, valueRedacted: _redacted, storedAs: _stored, ...plain } = variable;
+    return { ...plain, value: "" };
+  });
+}
+
+/**
+ * Keeps the receiver's local secrets when a synced MCP server arrives with empty
+ * `{ value: "", sensitive: true }` slots and unchanged destination addresses (`sentTo`).
+ */
+export function preserveLocalMcpSecretsOnSync(
+  current: ServerSettings,
+  synced: ServerSettings,
+): ServerSettings {
+  const localSecrets = new Map<string, VariableSite>();
+  for (const site of variableSites(current)) {
+    if (
+      site.variable.sensitive &&
+      site.variable.secret === undefined &&
+      holdsValue(site.variable)
+    ) {
+      localSecrets.set(siteSecretName(site), site);
+    }
+  }
+  if (localSecrets.size === 0) return synced;
+  return mapVariables(synced, (site) => {
+    if (
+      !site.variable.sensitive ||
+      site.variable.secret !== undefined ||
+      site.variable.value.length > 0 ||
+      site.variable.valueRedacted === true
+    ) {
+      return site.variable;
+    }
+    const previousSite = localSecrets.get(siteSecretName(site));
+    if (previousSite === undefined || !sameAddresses(previousSite.sentTo, site.sentTo)) {
+      return site.variable;
+    }
+    return { ...site.variable, value: "", sensitive: true, valueRedacted: true };
   });
 }
 
@@ -240,25 +395,36 @@ export type McpSecretChange =
   | { readonly kind: "copy"; readonly secretName: string; readonly from: string }
   | { readonly kind: "remove"; readonly secretName: string };
 
+export interface PlanMcpServerSecretsOptions {
+  /** Keep local stored secrets when an incoming sync carries `{ value: "", sensitive: true }`. */
+  readonly preserveLocalOnEmptySensitive?: boolean;
+}
+
 /**
  * The secret-store changes from `current` to `next`, and the redacted settings to persist.
  * A redacted variable keeps its secret (moved when `storedAs` names a rename, or taken from
  * a hand-edited inline value) only while the addresses in `sentTo` stay; a typed value replaces
- * it; empty or non-sensitive removes it.
+ * it; a `SecretReference` drops any local copy; empty or non-sensitive removes it.
  */
 export function planMcpServerSecrets(
   current: ServerSettings,
   next: ServerSettings,
+  options?: PlanMcpServerSecretsOptions,
 ): { readonly settings: ServerSettings; readonly changes: ReadonlyArray<McpSecretChange> } {
   const stored = new Map<string, VariableSite>();
   for (const site of variableSites(current)) {
-    if (site.variable.sensitive) stored.set(siteSecretName(site), site);
+    if (site.variable.sensitive && site.variable.secret === undefined) {
+      stored.set(siteSecretName(site), site);
+    }
   }
   const changes: McpSecretChange[] = [];
   const kept = new Set<string>();
   const settings = mapVariables(next, (site) => {
     const secretName = siteSecretName(site);
-    const { valueRedacted: _omit, storedAs, ...plain } = site.variable;
+    const { valueRedacted: _omit, storedAs, secret, ...plain } = site.variable;
+    if (secret !== undefined) {
+      return { ...plain, value: "", sensitive: true, secret };
+    }
     if (!plain.sensitive) return plain;
     const redacted = { ...plain, value: "", valueRedacted: true };
     if (plain.value.length > 0) {
@@ -266,7 +432,9 @@ export function planMcpServerSecrets(
       changes.push({ kind: "write", secretName, value: plain.value });
       return redacted;
     }
-    if (!site.variable.valueRedacted) return plain;
+    const keepEmptySensitive =
+      site.variable.valueRedacted === true || options?.preserveLocalOnEmptySensitive === true;
+    if (!keepEmptySensitive) return plain;
     const from =
       storedAs === undefined
         ? secretName
@@ -309,9 +477,10 @@ export function forgetMissingMcpServerSecrets(
   const missing: string[] = [];
   const next = mapVariables(settings, (site) => {
     const { valueRedacted, ...rest } = site.variable;
-    // A value typed into the file is kept as written.
+    // A value typed into the file, a SecretReference, or an unredacted synced slot stays intact.
     if (
       !rest.sensitive ||
+      rest.secret !== undefined ||
       !valueRedacted ||
       rest.value.length > 0 ||
       stored.has(siteSecretName(site))
@@ -341,6 +510,7 @@ export function mcpServerSecretNames(settings: ServerSettings): ReadonlyArray<st
   for (const site of variableSites(settings)) {
     if (
       site.variable.sensitive &&
+      site.variable.secret === undefined &&
       site.variable.valueRedacted &&
       site.variable.value.length === 0
     ) {
@@ -350,6 +520,17 @@ export function mcpServerSecretNames(settings: ServerSettings): ReadonlyArray<st
   return names;
 }
 
+/** Every secret provider reference held by any environment or project MCP server. */
+export function collectMcpServerSecretReferences(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+): ReadonlyArray<SecretReference> {
+  const references: Array<SecretReference> = [];
+  for (const site of variableSites(settings)) {
+    if (site.variable.secret !== undefined) references.push(site.variable.secret);
+  }
+  return references;
+}
+
 /** Settings with stored secret values filled back in, for server-side consumers. */
 export function materializeMcpServerSecrets(
   settings: ServerSettings,
@@ -357,9 +538,10 @@ export function materializeMcpServerSecrets(
 ): ServerSettings {
   if (secrets.size === 0) return settings;
   return mapVariables(settings, (site) => {
-    // A value typed into the file wins over a stored one.
+    // A value typed into the file wins over a stored one; SecretReferences resolve via SecretResolver.
     if (
       !site.variable.sensitive ||
+      site.variable.secret !== undefined ||
       !site.variable.valueRedacted ||
       site.variable.value.length > 0
     ) {
@@ -368,3 +550,34 @@ export function materializeMcpServerSecrets(
     return { ...site.variable, value: secrets.get(siteSecretName(site)) ?? "" };
   });
 }
+
+/**
+ * Resolves every MCP `SecretReference` (stdio `env`, http `headers`, and OAuth `clientSecret`)
+ * through `resolver` in one batch. Unreadable or empty answers keep `value: ""` and `secret`.
+ */
+export const resolveMcpServerSecrets = Effect.fn("McpServerSecrets.resolve")(function* (
+  resolver: SecretResolver.SecretResolver["Service"],
+  settings: ServerSettings,
+) {
+  const pending: Array<{ readonly key: string; readonly reference: SecretReference }> = [];
+  for (const site of variableSites(settings)) {
+    if (site.variable.secret !== undefined) {
+      pending.push({ key: siteSecretName(site), reference: site.variable.secret });
+    }
+  }
+  if (pending.length === 0) return settings;
+  const values = yield* resolver.read(pending.map(({ reference }) => reference));
+  const resolvedByKey = new Map<string, string>();
+  pending.forEach(({ key }, index) => {
+    const value = values[index];
+    if (value !== undefined && value.trim() !== "") {
+      resolvedByKey.set(key, value);
+    }
+  });
+  if (resolvedByKey.size === 0) return settings;
+  return mapVariables(settings, (site) => {
+    if (site.variable.secret === undefined) return site.variable;
+    const value = resolvedByKey.get(siteSecretName(site));
+    return value === undefined ? site.variable : { ...site.variable, value };
+  });
+});

@@ -49,10 +49,85 @@ const readLedger = (text: string): Map<string, string> =>
         : new Map(Object.entries(ledger)),
   });
 
+export interface ShadowedNativeMcpEntry {
+  readonly nativeName: string;
+  readonly sharedName: string;
+  readonly driver: string;
+  readonly endpointKey: string;
+  readonly status: "shadowed_by_shared";
+}
+
 export interface NativeMcpImportResult {
   /** Saved names, copied or updated, environment-wide and per project. */
   readonly environment: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<{ readonly projectId: ProjectId; readonly name: string }>;
+  /** Native entries skipped because a synced shared MCP server already targets the same endpoint. */
+  readonly shadowed?: ReadonlyArray<ShadowedNativeMcpEntry>;
+}
+
+/** Optional source of synced shared MCP servers (live or pending) used to dedupe native imports. */
+export class SyncedSharedMcpSource extends Context.Service<
+  SyncedSharedMcpSource,
+  {
+    readonly sharedServers: Effect.Effect<Readonly<Record<string, McpServerConfig>>>;
+  }
+>()("onicode/mcp/NativeMcpImport/SyncedSharedMcpSource") {}
+
+function normalizeHttpEndpointUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    const pathname =
+      parsed.pathname.length > 1 && parsed.pathname.endsWith("/")
+        ? parsed.pathname.slice(0, -1)
+        : parsed.pathname;
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
+ * Secret-agnostic endpoint identity for an MCP server transport or config. Ignores env values,
+ * HTTP headers, and OAuth secrets so synced servers dedupe cleanly against native configs.
+ */
+export function transportEndpointKey(
+  configOrTransport: McpServerTransport | Pick<McpServerConfig, "transport">,
+): string {
+  const transport =
+    "transport" in configOrTransport ? configOrTransport.transport : configOrTransport;
+  return canonicalJson(
+    transport.type === "stdio"
+      ? {
+          type: "stdio",
+          command: transport.command.trim(),
+          args: transport.args,
+        }
+      : {
+          type: "http",
+          url: normalizeHttpEndpointUrl(transport.url),
+        },
+  );
+}
+
+/** Checks whether a native MCP transport matches a synced shared MCP server by endpoint. */
+export function classifyNativeMcpAgainstShared(
+  transport: McpServerTransport,
+  sharedServers: Readonly<Record<string, Pick<McpServerConfig, "transport">>>,
+):
+  | {
+      readonly status: "shadowed_by_shared";
+      readonly sharedName: string;
+      readonly endpointKey: string;
+    }
+  | { readonly status: "unique"; readonly endpointKey: string } {
+  const endpointKey = transportEndpointKey(transport);
+  for (const [sharedName, server] of Object.entries(sharedServers)) {
+    if (transportEndpointKey(server.transport) === endpointKey) {
+      return { status: "shadowed_by_shared", sharedName, endpointKey };
+    }
+  }
+  return { status: "unique", endpointKey };
 }
 
 type ImportOutcome = NonNullable<
@@ -107,6 +182,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettingsService.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
+  const initialSharedSource = yield* Effect.serviceOption(SyncedSharedMcpSource);
   // An instance given its own home after startup brings its config file into the next run.
   const currentFiles = settingsService.getSettings.pipe(
     Effect.map((settings) => settings.providerInstances),
@@ -149,6 +225,15 @@ const make = Effect.gen(function* () {
       ? new Map<string, string>()
       : readLedger(ledgerText.value);
     const settings = yield* settingsService.getSettings;
+    const sharedSource = Option.isSome(initialSharedSource)
+      ? initialSharedSource
+      : yield* Effect.serviceOption(SyncedSharedMcpSource);
+    const sharedServers = Option.isSome(sharedSource)
+      ? yield* sharedSource.value.sharedServers.pipe(
+          Effect.orElseSucceed((): Readonly<Record<string, McpServerConfig>> => ({})),
+        )
+      : {};
+    const shadowed: Array<ShadowedNativeMcpEntry> = [];
     const environment: Record<string, McpServerConfig> = {};
     const taken = new Set(Object.keys(settings.mcpServers));
     const saved = new Map(
@@ -228,8 +313,20 @@ const make = Effect.gen(function* () {
         };
         if (server.project === undefined) {
           if (previous === undefined) {
+            const sharedMatch = classifyNativeMcpAgainstShared(server.transport, sharedServers);
             ledger.set(key, hash);
             ledgerChanged = true;
+            if (sharedMatch.status === "shadowed_by_shared") {
+              shadowed.push({
+                nativeName: server.name,
+                sharedName: sharedMatch.sharedName,
+                driver: file.driver,
+                endpointKey: sharedMatch.endpointKey,
+                status: "shadowed_by_shared",
+              });
+              counted(file.driver, "already_saved");
+              continue;
+            }
             if (saved.has(transport)) {
               counted(file.driver, "already_saved");
             } else {
@@ -400,6 +497,7 @@ const make = Effect.gen(function* () {
       projects: [...projectServers].flatMap(([projectId, servers]) =>
         [...servers.keys()].map((name) => ({ projectId, name })),
       ),
+      ...(shadowed.length > 0 ? { shadowed } : {}),
     };
     if (result.environment.length + result.projects.length > 0) {
       yield* Effect.logInfo("Copied the agents' own MCP servers into Onicode.", {

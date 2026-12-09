@@ -31,6 +31,7 @@ import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
@@ -81,11 +82,15 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
   ),
 );
 
+function normalizedRuleShortcut(rule: KeybindingRule): string {
+  const shortcut = parseKeybindingShortcut(rule.key);
+  return (shortcut && encodeShortcut(shortcut)) ?? rule.key;
+}
+
 // Settings sends replace/remove targets in its own normalized spelling, which can differ from a
 // hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
 function keybindingRuleIdentity(rule: KeybindingRule): string {
-  const shortcut = parseKeybindingShortcut(rule.key);
-  const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
+  const key = normalizedRuleShortcut(rule);
   if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
   const whenAst = parseKeybindingWhenExpression(rule.when);
   return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
@@ -117,6 +122,62 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
 ];
+
+const DEFAULT_KEYBINDING_IDENTITIES: ReadonlySet<string> = new Set([
+  ...DEFAULT_KEYBINDINGS.map(keybindingRuleIdentity),
+  ...LATE_DEFAULT_KEYBINDINGS.map((entry) => keybindingRuleIdentity(entry.rule)),
+]);
+
+export type KeybindingSyncPlatform = "mac" | "other";
+
+export interface SyncedKeybindingDelta {
+  readonly platform: KeybindingSyncPlatform;
+  readonly ruleKey: string;
+  readonly rule: KeybindingRule;
+}
+
+export interface SyncedKeybindingDeltaPatch {
+  readonly ruleKey: string;
+  readonly rule: KeybindingRule | null;
+}
+
+export function keybindingPlatformBucket(platform: NodeJS.Platform): KeybindingSyncPlatform {
+  return platform === "darwin" ? "mac" : "other";
+}
+
+export function isDefaultKeybindingRule(rule: KeybindingRule): boolean {
+  return DEFAULT_KEYBINDING_IDENTITIES.has(keybindingRuleIdentity(rule));
+}
+
+function fnv1a64Hex(input: string): string {
+  let h1 = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < input.length; i += 1) {
+    h1 ^= BigInt(input.charCodeAt(i));
+    h1 = (h1 * prime) & mask;
+  }
+  return h1.toString(16).padStart(16, "0");
+}
+
+export function keybindingSyncRuleKey(rule: KeybindingRule): string {
+  return `${rule.command}:${fnv1a64Hex(keybindingRuleIdentity(rule))}`;
+}
+
+/** Extracts only user delta rules, excluding unmodified defaults and late defaults. */
+export function extractUserKeybindingDeltas(
+  customRules: ReadonlyArray<KeybindingRule>,
+  platform: NodeJS.Platform,
+): ReadonlyArray<SyncedKeybindingDelta> {
+  const bucket = keybindingPlatformBucket(platform);
+  const byKey = new Map<string, SyncedKeybindingDelta>();
+  for (const rule of customRules) {
+    if (isDefaultKeybindingRule(rule)) continue;
+    const ruleKey = keybindingSyncRuleKey(rule);
+    byKey.set(ruleKey, { platform: bucket, ruleKey, rule });
+  }
+  return [...byKey.values()];
+}
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
@@ -254,6 +315,18 @@ export class Keybindings extends Context.Service<
     readonly removeKeybindingRule: (
       input: ServerRemoveKeybindingInput,
     ) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
+
+    /** Exports only user delta rules (`keybinding/<mac|other>/<ruleKey>`), never merged defaults. */
+    readonly exportUserKeybindingDeltas: (
+      platform?: NodeJS.Platform,
+    ) => Effect.Effect<ReadonlyArray<SyncedKeybindingDelta>, KeybindingsConfigError>;
+
+    /** Applies synced user delta rules for the matching platform bucket. */
+    readonly applySyncedKeybindingDeltas: (input: {
+      readonly platform: KeybindingSyncPlatform;
+      readonly entries: ReadonlyArray<SyncedKeybindingDeltaPatch>;
+      readonly localPlatform?: NodeJS.Platform;
+    }) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
   }
 >()("onicode/keybindings") {}
 
@@ -776,6 +849,89 @@ const make = Effect.gen(function* () {
           return yield* reloadAndEmit;
         }),
       ),
+    exportUserKeybindingDeltas: Effect.fn("Keybindings.exportUserKeybindingDeltas")(function* (
+      platform?: NodeJS.Platform,
+    ) {
+      const runtime = yield* loadRuntimeCustomKeybindingsConfig();
+      const effectivePlatform = platform ?? (yield* HostProcess.Platform);
+      return extractUserKeybindingDeltas(runtime.keybindings, effectivePlatform);
+    }),
+    applySyncedKeybindingDeltas: Effect.fn("Keybindings.applySyncedKeybindingDeltas")(
+      function* (input) {
+        const localPlatform = input.localPlatform ?? (yield* HostProcess.Platform);
+        const localBucket = keybindingPlatformBucket(localPlatform);
+        if (input.platform !== localBucket || input.entries.length === 0) {
+          return yield* loadConfigStateFromCacheOrDisk;
+        }
+        return yield* upsertSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const customConfig = yield* loadWritableCustomKeybindingsConfig();
+            let working = [...customConfig];
+
+            for (const { ruleKey, rule } of input.entries) {
+              if (rule === null) {
+                working = working.filter(
+                  ({ rule: entry }) =>
+                    entry === null ||
+                    isDefaultKeybindingRule(entry) ||
+                    keybindingSyncRuleKey(entry) !== ruleKey,
+                );
+                continue;
+              }
+              const decodedRule = decodeKeybindingRuleExit(rule);
+              if (
+                decodedRule._tag === "Failure" ||
+                decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Failure"
+              ) {
+                yield* Effect.logWarning("ignoring invalid synced keybinding delta", {
+                  path: keybindingsConfigPath,
+                  ruleKey,
+                });
+                continue;
+              }
+              const validRule = decodedRule.value;
+              if (isDefaultKeybindingRule(validRule)) {
+                continue;
+              }
+              const normalizedKey = normalizedRuleShortcut(validRule);
+              const isUnbindRule = validRule.when?.trim() === "false";
+              working = working.filter(({ rule: entry }) => {
+                if (entry === null) return true;
+                if (
+                  keybindingSyncRuleKey(entry) === ruleKey ||
+                  isSameKeybindingRule(entry, validRule)
+                ) {
+                  return false;
+                }
+                if (
+                  isUnbindRule &&
+                  isDefaultKeybindingRule(entry) &&
+                  entry.command === validRule.command &&
+                  normalizedRuleShortcut(entry) === normalizedKey
+                ) {
+                  return false;
+                }
+                return true;
+              });
+              working.push({ value: validRule, rule: validRule });
+            }
+
+            const truncated =
+              working.length > MAX_KEYBINDINGS_COUNT
+                ? working.slice(-MAX_KEYBINDINGS_COUNT)
+                : working;
+            if (working.length > MAX_KEYBINDINGS_COUNT) {
+              yield* Effect.logWarning("truncating keybindings config to max entries", {
+                path: keybindingsConfigPath,
+                maxEntries: MAX_KEYBINDINGS_COUNT,
+              });
+            }
+            yield* writeConfigAtomically(truncated.map(({ value }) => value));
+            return yield* reloadAndEmit;
+          }),
+        );
+      },
+    ),
   } satisfies Keybindings["Service"];
 });
 

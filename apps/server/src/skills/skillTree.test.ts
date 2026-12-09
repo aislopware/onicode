@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { classifySkillSource } from "./SkillFetcher.ts";
-import { diffSkillTrees, nameSkillTree, skillSlugFor } from "./skillTree.ts";
+import {
+  buildSkillManifest,
+  canonicalTreeManifestHash,
+  diffSkillTrees,
+  nameSkillTree,
+  skillSlugFor,
+  skillTreeHash,
+  validatePortableTreePaths,
+} from "./skillTree.ts";
 
 const file = (path: string, text: string) => ({ path, bytes: new TextEncoder().encode(text) });
 const text = (files: ReturnType<typeof nameSkillTree>, path: string) =>
@@ -93,5 +101,33 @@ describe("classifySkillSource", () => {
         url: "/home/user/skills",
       } as Parameters<typeof classifySkillSource>[1]),
     ).toEqual({ _tag: "local", path: "/home/user/skills" });
+  });
+});
+
+describe("canonicalTreeManifestHash & validatePortableTreePaths", () => {
+  it("hashes canonically independent of input order and reflects exec bit", () => {
+    const a = file("a.txt", "hello");
+    const b = { ...file("bin/run.sh", "#!/bin/sh\necho hi\n"), executable: true };
+    const hash1 = skillTreeHash([a, b]);
+    const hash2 = skillTreeHash([b, a]);
+    expect(hash1).toBe(hash2);
+    expect(hash1).toBe(canonicalTreeManifestHash(buildSkillManifest([a, b])));
+    const nonExecHash = skillTreeHash([a, file("bin/run.sh", "#!/bin/sh\necho hi\n")]);
+    expect(nonExecHash).not.toBe(hash1);
+  });
+
+  it("rejects traversal, absolute paths, Windows reserved names, trailing dots/spaces, and case collisions", () => {
+    expect(validatePortableTreePaths(["SKILL.md", "scripts/run.sh"])).toBeNull();
+    expect(validatePortableTreePaths(["../escape.md"])).not.toBeNull();
+    expect(validatePortableTreePaths(["/etc/passwd"])).not.toBeNull();
+    expect(validatePortableTreePaths(["sub/CON.txt"])).not.toBeNull();
+    expect(validatePortableTreePaths(["NUL"])).not.toBeNull();
+    expect(validatePortableTreePaths(["COM1"])).not.toBeNull();
+    expect(validatePortableTreePaths(["LPT9.md"])).not.toBeNull();
+    expect(validatePortableTreePaths(["foo:bar"])).not.toBeNull();
+    expect(validatePortableTreePaths(["trailing."])).not.toBeNull();
+    expect(validatePortableTreePaths(["trailing "])).not.toBeNull();
+    expect(validatePortableTreePaths(["SKILL.md", "skill.md"])).not.toBeNull();
+    expect(validatePortableTreePaths(["dir", "dir/child.md"])).not.toBeNull();
   });
 });

@@ -32,9 +32,20 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  canonicalTreeManifestHash,
+  sha256HexBytes,
+  validatePortableTreePaths,
+} from "../skills/skillTree.ts";
 import { pollUnreportedChanges, watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text } from "./labels.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
+import {
+  DEFAULT_WORKFLOW_CONTROL_STATE,
+  makeInMemoryWorkflowTriggerControl,
+  type WorkflowLocalControlState,
+  WorkflowTriggerControl,
+} from "./workflowTriggerControl.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
@@ -65,6 +76,333 @@ export class WorkflowDefinitionsLoadError extends Schema.TaggedError<WorkflowDef
   }
 }
 
+export class WorkflowImportClosureError extends Schema.TaggedError<WorkflowImportClosureError>()(
+  "WorkflowImportClosureError",
+  {
+    reason: Schema.Literals([
+      "invalid_entry",
+      "bare_specifier",
+      "outside_root",
+      "unsafe_path",
+      "missing_import",
+      "io",
+    ]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export interface WorkflowImportClosureFile {
+  /** Path relative to `<home>/workflows`, `/`-separated. */
+  readonly relativePath: string;
+  readonly content: string;
+  readonly sha256: string;
+}
+
+export interface WorkflowImportClosure {
+  /** Top-level entry filename (e.g. `release.ts`). */
+  readonly entryFile: string;
+  /** Entry file plus every resolved relative helper file inside `<home>/workflows`. */
+  readonly files: ReadonlyArray<WorkflowImportClosureFile>;
+  readonly closureHash: string;
+}
+
+/** Strict staging path outside `<home>/workflows` (never dot-prefixed inside `<home>/workflows`). */
+export const workflowProfileStagingDir = (stateDir: string, path: Path.Path): string =>
+  path.join(stateDir, "profile-staging", "workflows");
+
+const SYNCED_CLOSURE_ROOT = "_synced";
+
+const IMPORT_SPECIFIER_PATTERNS = [
+  /\b(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["']([^"'\n]+)["']/g,
+  /\bimport\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
+  /\brequire\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
+] as const;
+
+function stripJsComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1 ");
+}
+
+/** Extracts static/dynamic import and require string specifiers from a TS/JS file. */
+export function extractImportSpecifiers(source: string): ReadonlyArray<string> {
+  const cleaned = stripJsComments(source);
+  const specifiers: Array<string> = [];
+  for (const pattern of IMPORT_SPECIFIER_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match = pattern.exec(cleaned);
+    while (match !== null) {
+      if (match[1] !== undefined) specifiers.push(match[1]);
+      match = pattern.exec(cleaned);
+    }
+  }
+  return specifiers;
+}
+
+function hashWorkflowClosure(files: ReadonlyArray<WorkflowImportClosureFile>): string {
+  return canonicalTreeManifestHash(
+    files.map((file) => ({ path: file.relativePath, exec: false, sha256: file.sha256 })),
+  );
+}
+
+/**
+ * Collects a workflow's complete local import closure inside `workflowsDir`. Rejects bare npm
+ * specifiers and any relative/symlinked import escaping `workflowsDir`.
+ */
+export const collectWorkflowImportClosure = Effect.fn("WorkflowRuntime.collectImportClosure")(
+  function* (workflowsDir: string, entryFile: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    if (!DEFINITION_FILE.test(entryFile)) {
+      return yield* new WorkflowImportClosureError({
+        reason: "invalid_entry",
+        detail: `Invalid workflow entry filename: ${entryFile}`,
+      });
+    }
+    const realRoot = yield* fs.realPath(workflowsDir).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkflowImportClosureError({
+            reason: "io",
+            detail: `Could not resolve workflows directory: ${String(cause)}`,
+          }),
+      ),
+    );
+    const isInsideRoot = (candidate: string) => candidate.startsWith(`${realRoot}${path.sep}`);
+
+    const resolveHelperFile = Effect.fnUntraced(function* (
+      fromAbsolute: string,
+      specifier: string,
+    ) {
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+        return yield* new WorkflowImportClosureError({
+          reason: "bare_specifier",
+          detail: `Synced workflow cannot import non-relative specifier "${specifier}".`,
+        });
+      }
+      const base = path.resolve(path.dirname(fromAbsolute), specifier);
+      const candidates = [
+        base,
+        `${base}.ts`,
+        `${base}.mts`,
+        `${base}.js`,
+        `${base}.mjs`,
+        path.join(base, "index.ts"),
+        path.join(base, "index.mts"),
+        path.join(base, "index.js"),
+        path.join(base, "index.mjs"),
+      ];
+      for (const candidate of candidates) {
+        const stat = yield* fs.stat(candidate).pipe(Effect.option);
+        if (Option.isNone(stat) || stat.value.type !== "File") continue;
+        const resolved = yield* fs.realPath(candidate).pipe(
+          Effect.mapError(
+            () =>
+              new WorkflowImportClosureError({
+                reason: "outside_root",
+                detail: `Import "${specifier}" could not be resolved safely.`,
+              }),
+          ),
+        );
+        if (!isInsideRoot(resolved)) {
+          return yield* new WorkflowImportClosureError({
+            reason: "outside_root",
+            detail: `Import "${specifier}" escapes ${workflowsDir}.`,
+          });
+        }
+        return resolved;
+      }
+      // Also check if the raw unresolved target already escapes the root.
+      if (!isInsideRoot(base)) {
+        return yield* new WorkflowImportClosureError({
+          reason: "outside_root",
+          detail: `Import "${specifier}" escapes ${workflowsDir}.`,
+        });
+      }
+      return yield* new WorkflowImportClosureError({
+        reason: "missing_import",
+        detail: `Could not resolve relative import "${specifier}" from ${path.basename(fromAbsolute)}.`,
+      });
+    });
+
+    const entryPath = path.join(realRoot, entryFile);
+    const entryReal = yield* fs.realPath(entryPath).pipe(
+      Effect.mapError(
+        () =>
+          new WorkflowImportClosureError({
+            reason: "invalid_entry",
+            detail: `Workflow entry ${entryFile} does not exist in ${workflowsDir}.`,
+          }),
+      ),
+    );
+    if (!isInsideRoot(entryReal)) {
+      return yield* new WorkflowImportClosureError({
+        reason: "outside_root",
+        detail: `Workflow entry ${entryFile} resolves outside ${workflowsDir}.`,
+      });
+    }
+
+    const visited = new Map<string, WorkflowImportClosureFile>();
+    const queue: Array<string> = [entryReal];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const relativePath = path.relative(realRoot, current).split(path.sep).join("/");
+      if (visited.has(relativePath)) continue;
+      const content = yield* fs.readFileString(current).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkflowImportClosureError({
+              reason: "io",
+              detail: `Could not read ${relativePath}: ${String(cause)}`,
+            }),
+        ),
+      );
+      const sha256 = sha256HexBytes(new TextEncoder().encode(content));
+      visited.set(relativePath, { relativePath, content, sha256 });
+      for (const specifier of extractImportSpecifiers(content)) {
+        const resolved = yield* resolveHelperFile(current, specifier);
+        queue.push(resolved);
+      }
+    }
+
+    const files = [...visited.values()].toSorted((a, b) =>
+      a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0,
+    );
+    const pathError = validatePortableTreePaths(files.map((file) => file.relativePath));
+    if (pathError !== null) {
+      return yield* new WorkflowImportClosureError({ reason: "unsafe_path", detail: pathError });
+    }
+    return {
+      entryFile,
+      files,
+      closureHash: hashWorkflowClosure(files),
+    } satisfies WorkflowImportClosure;
+  },
+);
+
+function rewriteRelativeImportsForIsolatedClosure(source: string, isolatedSubdir: string): string {
+  const prefix = `./${isolatedSubdir}/`;
+  const rewrite = (specifier: string) =>
+    specifier.startsWith("./") ? `${prefix}${specifier.slice(2)}` : specifier;
+  return source
+    .replace(
+      /(\b(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?)(["'])(\.\/[^"'\n]+)\2/g,
+      (_match, head: string, quote: string, spec: string) =>
+        `${head}${quote}${rewrite(spec)}${quote}`,
+    )
+    .replace(
+      /(\b(?:import|require)\s*\(\s*)(["'])(\.\/[^"'\n]+)\2(\s*\))/g,
+      (_match, head: string, quote: string, spec: string, tail: string) =>
+        `${head}${quote}${rewrite(spec)}${quote}${tail}`,
+    );
+}
+
+/**
+ * Stages an incoming synced workflow closure strictly inside `stagingRoot` (outside `<home>/workflows`),
+ * validating hashes and paths before any user approval occurs.
+ */
+export const stageSyncedWorkflowPackage = Effect.fn("WorkflowRuntime.stageSyncedPackage")(
+  function* (input: {
+    readonly workflowsDir: string;
+    readonly stagingRoot: string;
+    readonly workflowKey: string;
+    readonly closure: WorkflowImportClosure;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const resolvedWorkflows = path.resolve(input.workflowsDir);
+    const resolvedStaging = path.resolve(input.stagingRoot);
+    if (
+      resolvedStaging === resolvedWorkflows ||
+      resolvedStaging.startsWith(`${resolvedWorkflows}${path.sep}`)
+    ) {
+      return yield* new WorkflowImportClosureError({
+        reason: "unsafe_path",
+        detail: "Workflow staging directory must be strictly outside <home>/workflows.",
+      });
+    }
+    if (!DEFINITION_FILE.test(input.closure.entryFile)) {
+      return yield* new WorkflowImportClosureError({
+        reason: "invalid_entry",
+        detail: `Invalid synced workflow entry file: ${input.closure.entryFile}`,
+      });
+    }
+    const pathError = validatePortableTreePaths(
+      input.closure.files.map((file) => file.relativePath),
+    );
+    if (pathError !== null) {
+      return yield* new WorkflowImportClosureError({ reason: "unsafe_path", detail: pathError });
+    }
+    for (const file of input.closure.files) {
+      const actual = sha256HexBytes(new TextEncoder().encode(file.content));
+      if (actual !== file.sha256) {
+        return yield* new WorkflowImportClosureError({
+          reason: "unsafe_path",
+          detail: `Digest mismatch for ${file.relativePath} in workflow closure.`,
+        });
+      }
+      for (const spec of extractImportSpecifiers(file.content)) {
+        if (!spec.startsWith("./") && !spec.startsWith("../")) {
+          return yield* new WorkflowImportClosureError({
+            reason: "bare_specifier",
+            detail: `Synced workflow cannot import bare specifier "${spec}".`,
+          });
+        }
+      }
+    }
+    if (hashWorkflowClosure(input.closure.files) !== input.closure.closureHash) {
+      return yield* new WorkflowImportClosureError({
+        reason: "unsafe_path",
+        detail: "Workflow import closure hash mismatch.",
+      });
+    }
+    const safeKey = input.workflowKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const stagedDir = path.join(
+      resolvedStaging,
+      `${safeKey}-${input.closure.closureHash.slice(0, 12)}`,
+    );
+    yield* fs.remove(stagedDir, { recursive: true, force: true }).pipe(Effect.ignore);
+    yield* fs.makeDirectory(stagedDir, { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkflowImportClosureError({
+            reason: "io",
+            detail: `Could not create workflow staging directory: ${String(cause)}`,
+          }),
+      ),
+    );
+    for (const file of input.closure.files) {
+      const target = path.join(stagedDir, ...file.relativePath.split("/"));
+      yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkflowImportClosureError({
+              reason: "io",
+              detail: `Could not stage ${file.relativePath}: ${String(cause)}`,
+            }),
+        ),
+      );
+      yield* fs.writeFileString(target, file.content).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkflowImportClosureError({
+              reason: "io",
+              detail: `Could not write staged ${file.relativePath}: ${String(cause)}`,
+            }),
+        ),
+      );
+    }
+    return { stagedDir, closureHash: input.closure.closureHash };
+  },
+);
+
+export interface DrainSyncedWorkflowResult {
+  readonly status: "deleted" | "draining";
+  readonly unfinishedRuns: number;
+}
+
 /** The definition files of this server, for a person to read and change. */
 export class WorkflowDefinitions extends Context.Service<
   WorkflowDefinitions,
@@ -78,6 +416,28 @@ export class WorkflowDefinitions extends Context.Service<
     readonly save: (name: string, source: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
     /** Take a file away, unless runs still need what it defines. */
     readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
+    /** Local per-workflow trigger gate (default true for local workflows, false for approved synced). */
+    readonly setWorkflowTriggersEnabled: (
+      workflowName: string,
+      enabled: boolean,
+    ) => Effect.Effect<void>;
+    readonly getWorkflowControlState: (
+      workflowName: string,
+    ) => Effect.Effect<WorkflowLocalControlState>;
+    /** Stages strictly outside `<home>/workflows` and activates an approved synced import closure. */
+    readonly applyApprovedSyncedWorkflow: (input: {
+      readonly workflowKey: string;
+      readonly stagingRoot: string;
+      readonly closure: WorkflowImportClosure;
+      readonly triggersEnabled?: boolean;
+    }) => Effect.Effect<WorkflowDefinitionChangeResult>;
+    /** Stops all 5 trigger kinds immediately and deletes the synced workflow once `unfinishedRuns === 0`. */
+    readonly drainAndDeleteSyncedWorkflow: (input: {
+      readonly name: string;
+      readonly closureDir?: string;
+    }) => Effect.Effect<DrainSyncedWorkflowResult>;
+    /** Deletes any draining synced workflow files whose unfinished runs have reached 0. */
+    readonly reconcileDrainingWorkflows: () => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("onicode/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
@@ -349,7 +709,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const directory = single ? path.dirname(target) : target;
   yield* Effect.ignore(fileSystem.makeDirectory(directory, { recursive: true }));
   const outer = yield* Scope.Scope;
-  const services = yield* Effect.context<R | Path.Path>();
+  const existingControl = yield* Effect.serviceOption(WorkflowTriggerControl);
+  const triggerControl = Option.isSome(existingControl)
+    ? existingControl.value
+    : yield* makeInMemoryWorkflowTriggerControl();
+  const baseServices = yield* Effect.context<R | Path.Path>();
+  const services = Context.add(baseServices, WorkflowTriggerControl, triggerControl);
+  const drainingFiles = new Map<
+    string,
+    { readonly workflowNames: ReadonlyArray<string>; readonly closureDir?: string }
+  >();
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
@@ -711,10 +1080,41 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.forkIn(outer),
   );
 
+  const reconcileDrainingUnlocked = Effect.fn("WorkflowRuntime.reconcileDraining")(function* () {
+    if (drainingFiles.size === 0) return [] as ReadonlyArray<string>;
+    const runs = yield* unfinished;
+    const deleted: Array<string> = [];
+    for (const [name, entry] of Array.from(drainingFiles.entries())) {
+      const activeCount = runs.filter((run) => entry.workflowNames.includes(run.workflow)).length;
+      if (activeCount > 0) continue;
+      yield* fileSystem.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
+      if (entry.closureDir !== undefined) {
+        yield* fileSystem
+          .remove(path.join(directory, entry.closureDir), { recursive: true, force: true })
+          .pipe(Effect.ignore);
+      }
+      for (const wfName of entry.workflowNames) {
+        yield* triggerControl.deleteState(wfName);
+      }
+      drainingFiles.delete(name);
+      deleted.push(name);
+    }
+    if (deleted.length > 0) {
+      yield* reload();
+    }
+    return deleted as ReadonlyArray<string>;
+  });
+
   yield* Effect.sleep(HELD_RETRY).pipe(
     Effect.andThen(
       Effect.suspend(() =>
-        held.size > 0 || unstarted ? lock.withPermits(1)(reload()) : Effect.void,
+        held.size > 0 || unstarted || drainingFiles.size > 0
+          ? lock.withPermits(1)(
+              reconcileDrainingUnlocked().pipe(
+                Effect.andThen(held.size > 0 || unstarted ? reload() : Effect.void),
+              ),
+            )
+          : Effect.void,
       ),
     ),
     Effect.catchCause((cause) =>
@@ -873,6 +1273,139 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const applyApprovedSyncedWorkflow = Effect.fn("WorkflowRuntime.applyApprovedSyncedWorkflow")(
+    function* (input: {
+      readonly workflowKey: string;
+      readonly stagingRoot: string;
+      readonly closure: WorkflowImportClosure;
+      readonly triggersEnabled?: boolean;
+    }) {
+      const no = refused(input.closure.entryFile);
+      if (no !== undefined) return refusal([no]);
+      const staged = yield* stageSyncedWorkflowPackage({
+        workflowsDir: directory,
+        stagingRoot: input.stagingRoot,
+        workflowKey: input.workflowKey,
+        closure: input.closure,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.result,
+      );
+      if (staged._tag === "Failure") {
+        return refusal([{ message: staged.failure.detail, file: input.closure.entryFile }]);
+      }
+      const entry = input.closure.files.find((f) => f.relativePath === input.closure.entryFile);
+      if (entry === undefined) {
+        return refusal([
+          {
+            message: `Workflow closure is missing entry file ${input.closure.entryFile}.`,
+            file: input.closure.entryFile,
+          },
+        ]);
+      }
+      const helperFiles = input.closure.files.filter(
+        (f) => f.relativePath !== input.closure.entryFile,
+      );
+      const safeKey = input.workflowKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const closureSubdir =
+        helperFiles.length > 0 ? `${SYNCED_CLOSURE_ROOT}/${safeKey}` : undefined;
+      const entrySource =
+        closureSubdir !== undefined
+          ? rewriteRelativeImportsForIsolatedClosure(entry.content, closureSubdir)
+          : entry.content;
+
+      // Write isolated helpers into `<home>/workflows/_synced/<workflowKey>/` so approving W1
+      // never alters helper files running under W2's approval.
+      if (closureSubdir !== undefined) {
+        const helperRoot = path.join(directory, ...closureSubdir.split("/"));
+        yield* fileSystem.remove(helperRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+        for (const helper of helperFiles) {
+          const targetFile = path.join(helperRoot, ...helper.relativePath.split("/"));
+          yield* fileSystem
+            .makeDirectory(path.dirname(targetFile), { recursive: true })
+            .pipe(Effect.ignore);
+          yield* fileSystem.writeFileString(targetFile, helper.content).pipe(Effect.ignore);
+        }
+      }
+
+      const checked = yield* load(
+        path.join(staged.success.stagedDir, input.closure.entryFile),
+        input.closure.entryFile,
+      );
+      yield* fileSystem
+        .remove(staged.success.stagedDir, { recursive: true, force: true })
+        .pipe(Effect.ignore);
+      if (!("definitions" in checked)) return refusal([checked.problem]);
+      const definitions = checked.definitions;
+      const problems = yield* wouldBreak((files) =>
+        files.set(input.closure.entryFile, definitions),
+      );
+      if (problems.length > 0) return refusal(problems);
+
+      // Default `triggersEnabled: false` for newly approved synced workflows across all 5 trigger kinds.
+      const triggersEnabled = input.triggersEnabled ?? false;
+      for (const definition of definitions) {
+        yield* triggerControl.setState(definition.name, {
+          triggersEnabled,
+          draining: false,
+          syncOwned: true,
+          ...(closureSubdir === undefined ? {} : { closureDir: closureSubdir }),
+        });
+      }
+      const targetFile = path.join(directory, input.closure.entryFile);
+      const written = yield* fileSystem
+        .writeFileString(targetFile, entrySource)
+        .pipe(Effect.result);
+      if (written._tag === "Failure") {
+        return refusal([{ message: `Could not write ${targetFile}: ${text(written.failure)}` }]);
+      }
+      return yield* taken(input.closure.entryFile);
+    },
+  );
+
+  const drainAndDeleteSyncedWorkflow = Effect.fn("WorkflowRuntime.drainAndDeleteSyncedWorkflow")(
+    function* (input: { readonly name: string; readonly closureDir?: string }) {
+      const definitions = good.get(input.name) ?? pending.get(input.name) ?? [];
+      const workflowNames = [...new Set(definitions.map((def) => def.name))];
+      let closureDir = input.closureDir;
+      for (const wfName of workflowNames) {
+        const prev = yield* triggerControl.getState(wfName);
+        if (closureDir === undefined && prev.closureDir !== undefined) closureDir = prev.closureDir;
+        yield* triggerControl.setState(wfName, {
+          ...prev,
+          draining: true,
+        });
+      }
+      const runs = yield* unfinished;
+      const unfinishedRuns = runs.filter((run) => workflowNames.includes(run.workflow)).length;
+      if (unfinishedRuns === 0) {
+        yield* fileSystem
+          .remove(path.join(directory, input.name), { force: true })
+          .pipe(Effect.ignore);
+        if (closureDir !== undefined) {
+          yield* fileSystem
+            .remove(path.join(directory, ...closureDir.split("/")), {
+              recursive: true,
+              force: true,
+            })
+            .pipe(Effect.ignore);
+        }
+        for (const wfName of workflowNames) {
+          yield* triggerControl.deleteState(wfName);
+        }
+        drainingFiles.delete(input.name);
+        yield* reload();
+        return { status: "deleted", unfinishedRuns: 0 } satisfies DrainSyncedWorkflowResult;
+      }
+      drainingFiles.set(input.name, {
+        workflowNames,
+        ...(closureDir === undefined ? {} : { closureDir }),
+      });
+      return { status: "draining", unfinishedRuns } satisfies DrainSyncedWorkflowResult;
+    },
+  );
+
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
       WorkflowDefinitions,
@@ -915,6 +1448,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
           return yield* lock.withPermits(1)(remove(name));
         }),
+        setWorkflowTriggersEnabled: Effect.fn("WorkflowDefinitions.setWorkflowTriggersEnabled")(
+          function* (workflowName, enabled) {
+            const currentState = yield* triggerControl.getState(workflowName);
+            yield* triggerControl.setState(workflowName, {
+              ...currentState,
+              triggersEnabled: enabled,
+            });
+          },
+        ),
+        getWorkflowControlState: Effect.fn("WorkflowDefinitions.getWorkflowControlState")(
+          function* (workflowName) {
+            return yield* triggerControl.getState(workflowName);
+          },
+        ),
+        applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(
+          function* (input) {
+            return yield* lock.withPermits(1)(applyApprovedSyncedWorkflow(input));
+          },
+        ),
+        drainAndDeleteSyncedWorkflow: Effect.fn("WorkflowDefinitions.drainAndDeleteSyncedWorkflow")(
+          function* (input) {
+            return yield* lock.withPermits(1)(drainAndDeleteSyncedWorkflow(input));
+          },
+        ),
+        reconcileDrainingWorkflows: Effect.fn("WorkflowDefinitions.reconcileDrainingWorkflows")(
+          function* () {
+            return yield* lock.withPermits(1)(reconcileDrainingUnlocked());
+          },
+        ),
       }),
     ),
   );
@@ -954,6 +1516,25 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
       return yield* Effect.succeed({ changed: false, problems: [off] });
     }),
+    setWorkflowTriggersEnabled: Effect.fn("WorkflowDefinitions.setWorkflowTriggersEnabled")(
+      () => Effect.void,
+    ),
+    getWorkflowControlState: Effect.fn("WorkflowDefinitions.getWorkflowControlState")(() =>
+      Effect.succeed(DEFAULT_WORKFLOW_CONTROL_STATE),
+    ),
+    applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(() =>
+      Effect.succeed({ changed: false, problems: [off] }),
+    ),
+    drainAndDeleteSyncedWorkflow: Effect.fn("WorkflowDefinitions.drainAndDeleteSyncedWorkflow")(
+      () =>
+        Effect.succeed({
+          status: "deleted",
+          unfinishedRuns: 0,
+        } satisfies DrainSyncedWorkflowResult),
+    ),
+    reconcileDrainingWorkflows: Effect.fn("WorkflowDefinitions.reconcileDrainingWorkflows")(() =>
+      Effect.succeed([]),
+    ),
   });
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
@@ -1084,6 +1665,31 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
           remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
             return yield* (yield* definitions).remove(name);
           }),
+          setWorkflowTriggersEnabled: Effect.fn("WorkflowDefinitions.setWorkflowTriggersEnabled")(
+            function* (workflowName, enabled) {
+              return yield* (yield* definitions).setWorkflowTriggersEnabled(workflowName, enabled);
+            },
+          ),
+          getWorkflowControlState: Effect.fn("WorkflowDefinitions.getWorkflowControlState")(
+            function* (workflowName) {
+              return yield* (yield* definitions).getWorkflowControlState(workflowName);
+            },
+          ),
+          applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(
+            function* (input) {
+              return yield* (yield* definitions).applyApprovedSyncedWorkflow(input);
+            },
+          ),
+          drainAndDeleteSyncedWorkflow: Effect.fn(
+            "WorkflowDefinitions.drainAndDeleteSyncedWorkflow",
+          )(function* (input) {
+            return yield* (yield* definitions).drainAndDeleteSyncedWorkflow(input);
+          }),
+          reconcileDrainingWorkflows: Effect.fn("WorkflowDefinitions.reconcileDrainingWorkflows")(
+            function* () {
+              return yield* (yield* definitions).reconcileDrainingWorkflows();
+            },
+          ),
         }),
       ),
     ),

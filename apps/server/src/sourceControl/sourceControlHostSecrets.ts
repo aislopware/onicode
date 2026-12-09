@@ -1,13 +1,25 @@
 import {
+  AntigravitySettings,
+  ClaudeSettings,
+  CodexSettings,
   isSecretReference,
   secretReferencesInSettings,
   secretSettingsFields,
   type SecretReference,
   type ServerSettings,
 } from "@onicode/contracts";
+import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
+import { commandCodeClient } from "@onicode/provider-command-code/client";
+import { cursorClient } from "@onicode/provider-cursor/client";
+import { kiroClient } from "@onicode/provider-kiro/client";
+import { museClient } from "@onicode/provider-muse/client";
+import { openCodeClient } from "@onicode/provider-opencode/client";
+import { piClient } from "@onicode/provider-pi/client";
 import type * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
+import { collectMcpServerSecretReferences } from "../mcpServerSecrets.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -21,6 +33,21 @@ export const SOURCE_CONTROL_HOST_SECRET_FIELDS: ReadonlyMap<
     return fields.length > 0 ? [[definition.kind, fields] as const] : [];
   }),
 );
+
+const providerSettingsSchemas = new Map<string, Schema.Top>([
+  ["codex", CodexSettings],
+  ["claudeAgent", ClaudeSettings],
+  ["antigravity", AntigravitySettings],
+  ...[
+    cursorClient,
+    kiroClient,
+    commandCodeClient,
+    museClient,
+    openCodeClient,
+    piClient,
+    acpRegistryClient,
+  ].map((definition) => [definition.driverKind as string, definition.settingsSchema] as const),
+]);
 
 export interface SourceControlHostSecretSlot {
   readonly kind: string;
@@ -112,6 +139,28 @@ const collectDeviceHostSecretReferences = (
     ...settings.farmDeviceHosts.map(({ token }) => token),
   ].filter(isSecretReference);
 
+function collectProviderInstanceSecretReferences(
+  instances: ServerSettings["providerInstances"],
+): ReadonlyArray<SecretReference> {
+  return Object.values(instances).flatMap((instance) => {
+    const schema = providerSettingsSchemas.get(instance.driver);
+    const configRefs =
+      schema !== undefined &&
+      instance.config !== null &&
+      typeof instance.config === "object" &&
+      !Array.isArray(instance.config)
+        ? secretReferencesInSettings(
+            schema,
+            instance.config as Readonly<Record<string, unknown>>,
+          ).map(({ reference }) => reference)
+        : [];
+    const envRefs = (instance.environment ?? []).flatMap((variable) =>
+      isSecretReference(variable.value) ? [variable.value] : [],
+    );
+    return [...configRefs, ...envRefs];
+  });
+}
+
 /** Settings that cannot be read clear every cached secret, so a refresh never keeps a stale one. */
 export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")(function* <E>(
   resolver: SecretResolver.SecretResolver["Service"],
@@ -124,7 +173,10 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       | "easDeviceHosts"
       | "farmDeviceHosts"
       | "cloudSpeechCredentials"
-    >,
+    > &
+      Partial<
+        Pick<ServerSettings, "providerInstances" | "mcpServers" | "projectSettingsOverrides">
+      >,
     E
   >,
 ) {
@@ -137,6 +189,15 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
       ),
       ...collectDeviceHostSecretReferences(current),
       ...Object.values(current.cloudSpeechCredentials).filter(isSecretReference),
+      ...(current.providerInstances === undefined
+        ? []
+        : collectProviderInstanceSecretReferences(current.providerInstances)),
+      ...(current.mcpServers === undefined && current.projectSettingsOverrides === undefined
+        ? []
+        : collectMcpServerSecretReferences({
+            mcpServers: current.mcpServers ?? {},
+            projectSettingsOverrides: current.projectSettingsOverrides ?? {},
+          })),
     ]),
     Effect.orElseSucceed(() => undefined),
   );

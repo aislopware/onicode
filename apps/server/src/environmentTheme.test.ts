@@ -1,8 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off - test fixture computes SHA-256 directly.
+import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentTheme as EnvironmentThemeSchema,
   EnvironmentThemeFile,
+  type ServerSettings,
   ServerSettingsError,
+  type ServerSettingsPatch,
   THEME_CSS_MAX_LENGTH,
 } from "@onicode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -93,6 +97,8 @@ const withEnvironmentThemes = <A, E>(
   options: {
     /** Receives each theme and appearance the service makes the environment default. */
     selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
+    patches?: Array<ServerSettingsPatch>;
+    settings?: ServerSettings;
     wrapFileSystem?: (fs: FileSystem.FileSystem, themesDir: string) => FileSystem.FileSystem;
     prepareDir?: (
       themesDir: string,
@@ -120,6 +126,7 @@ const withEnvironmentThemes = <A, E>(
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
           Layer.provideMerge(
             Layer.mock(ServerSettingsService)({
+              getSettings: Effect.succeed(options.settings ?? DEFAULT_SERVER_SETTINGS),
               updateSettings: (patch) =>
                 patch.defaultTheme === REFUSED_THEME_ID
                   ? Effect.fail(
@@ -129,6 +136,7 @@ const withEnvironmentThemes = <A, E>(
                       }),
                     )
                   : Effect.sync(() => {
+                      options.patches?.push(patch);
                       options.selected?.push({
                         ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
                         ...(patch.defaultAppearance === undefined
@@ -559,4 +567,139 @@ it("sends long theme CSS only to clients that decode it", () => {
   const current = EnvironmentTheme.themesForClient(themes, true);
   assert.isTrue(Exit.isSuccess(decodeOnClient(current)));
   assert.equal(current[0]?.css, longCss);
+});
+
+describe("environment theme sync hooks", () => {
+  it.effect("refuses themes with remote-loading CSS on the disk-read path", () =>
+    withEnvironmentThemes(
+      {
+        "safe.json": encodeThemeFile({
+          ...NIGHTFALL_THEME,
+          css: ".dark { color: #fff; }",
+        }),
+        "remote-url.json": encodeThemeFile({
+          ...NIGHTFALL_THEME,
+          css: "body { background: url(https://evil.example/leak.png); }",
+        }),
+        "remote-import.json": encodeThemeFile({
+          ...NIGHTFALL_THEME,
+          css: '@import "https://evil.example/a.css";',
+        }),
+      },
+      Effect.gen(function* () {
+        const themes = yield* currentThemes;
+        assert.deepEqual(
+          themes.map((theme) => theme.id),
+          ["safe"],
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "splits Class A palette+background from Class B CSS and preserves approved CSS on palette updates",
+    () =>
+      withEnvironmentThemes(
+        {},
+        Effect.gen(function* () {
+          const service = yield* EnvironmentTheme.EnvironmentThemeService;
+          const bgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+          const bgSha = NodeCrypto.createHash("sha256").update(bgBytes).digest("hex");
+
+          const tooLarge = yield* service.applySyncedTheme({
+            themeId: "oversized",
+            theme: NIGHTFALL_THEME,
+            background: {
+              extension: "png",
+              bytes: new Uint8Array(EnvironmentTheme.MAX_THEME_BACKGROUND_BYTES + 1),
+              sha256: "0".repeat(64),
+            },
+          });
+          assert.deepEqual(tooLarge, {
+            status: "too_large",
+            bytes: EnvironmentTheme.MAX_THEME_BACKGROUND_BYTES + 1,
+            cap: EnvironmentTheme.MAX_THEME_BACKGROUND_BYTES,
+          });
+
+          const applied = yield* service.applySyncedTheme({
+            themeId: "nordic",
+            theme: NIGHTFALL_THEME,
+            background: { extension: "png", bytes: bgBytes, sha256: bgSha },
+          });
+          assert.deepEqual(applied, { status: "applied" });
+
+          // Reject remote-loading CSS even via approved CSS apply.
+          const unsafeCss = yield* service
+            .applyApprovedSyncedThemeCss({
+              themeId: "nordic",
+              css: "body { background-image: url(https://evil.example/x.png); }",
+            })
+            .pipe(Effect.flip);
+          assert.match(unsafeCss.message, /loads files/);
+
+          const safeCss = "[data-chat-header] { border-bottom: 1px solid #7aa2f7; }";
+          yield* service.applyApprovedSyncedThemeCss({ themeId: "nordic", css: safeCss });
+
+          // Updating Class A palette must preserve already-approved Class B CSS.
+          yield* service.applySyncedTheme({
+            themeId: "nordic",
+            theme: { ...NIGHTFALL_THEME, accent: "#bb9af7" },
+          });
+
+          const exported = yield* service.exportSyncableThemes();
+          assert.equal(exported.length, 1);
+          assert.equal(exported[0]?.themeId, "nordic");
+          assert.equal(exported[0]?.theme.accent, "#bb9af7");
+          assert.isFalse("css" in (exported[0]?.theme ?? {}));
+          assert.equal(exported[0]?.css, safeCss);
+          assert.equal(exported[0]?.background?.extension, "png");
+          assert.equal(exported[0]?.background?.sha256, bgSha);
+
+          yield* service.removeSyncedTheme("nordic");
+          assert.deepEqual(yield* service.current, []);
+        }),
+      ),
+  );
+
+  it.effect("exports and applies atomic theme-default/{theme,appearance} pairs", () => {
+    const patches: Array<ServerSettingsPatch> = [];
+    return withEnvironmentThemes(
+      {},
+      Effect.gen(function* () {
+        const service = yield* EnvironmentTheme.EnvironmentThemeService;
+        const exported = yield* service.exportAtomicThemeDefaults();
+        assert.deepEqual(exported, {
+          theme: { defaultTheme: "nordic", defaultThemeSetAt: "2026-12-09T01:00:00.000Z" },
+          appearance: {
+            defaultAppearance: "dark",
+            defaultAppearanceSetAt: "2026-12-09T02:00:00.000Z",
+          },
+        });
+
+        yield* service.applyAtomicThemeDefault({
+          kind: "theme",
+          value: { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
+        });
+        yield* service.applyAtomicThemeDefault({
+          kind: "appearance",
+          value: { defaultAppearance: "light", defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z" },
+        });
+
+        assert.deepEqual(patches, [
+          { defaultTheme: "nightfall", defaultThemeSetAt: "2026-12-09T03:00:00.000Z" },
+          { defaultAppearance: "light", defaultAppearanceSetAt: "2026-12-09T04:00:00.000Z" },
+        ]);
+      }),
+      {
+        patches,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultTheme: "nordic",
+          defaultThemeSetAt: "2026-12-09T01:00:00.000Z",
+          defaultAppearance: "dark",
+          defaultAppearanceSetAt: "2026-12-09T02:00:00.000Z",
+        },
+      },
+    );
+  });
 });

@@ -1,10 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest.
+// @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest or bounded 4 KiB header read.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 
 import { PluginError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+
+import { canonicalTreeManifestHash, validatePortableTreePaths } from "../skills/skillTree.ts";
 
 const PLUGIN_TREE_LIMITS = {
   maxEntries: 5_000,
@@ -34,12 +37,182 @@ const SKIPPED_NAMES = new Set([".git", ".DS_Store"]);
 const sha256 = (bytes: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+export type BinaryPlatform = "linux" | "darwin" | "win32";
+export type BinaryArch = "x64" | "arm64" | "ia32" | "arm" | "other";
+export type BinaryClassification =
+  | {
+      readonly kind: "native";
+      readonly platform: BinaryPlatform;
+      readonly arches: ReadonlyArray<BinaryArch>;
+    }
+  | { readonly kind: "script_or_other" };
+
+const MAX_BINARY_HEADER_BYTES = 4096;
+
+function machOCpuToArch(cpuType: number): BinaryArch {
+  switch (cpuType >>> 0) {
+    case 0x0100000c:
+      return "arm64";
+    case 0x01000007:
+      return "x64";
+    case 0x00000007:
+      return "ia32";
+    case 0x0000000c:
+      return "arm";
+    default:
+      return "other";
+  }
+}
+
+/**
+ * Classifies an executable header (at most 4 KiB) as ELF, Mach-O thin/fat, or PE.
+ * Disambiguates Mach-O Fat (`0xCAFEBABE`) from Java `.class` via `nfat in 1..20 && major < 45`.
+ */
+export function classifyBinaryHeader(bytes: Uint8Array): BinaryClassification {
+  const len = Math.min(bytes.byteLength, MAX_BINARY_HEADER_BYTES);
+  if (len < 4) return { kind: "script_or_other" };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+
+  // ELF: 0x7f 'E' 'L' 'F'
+  if (bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) {
+    if (len < 20) return { kind: "script_or_other" };
+    const eiData = bytes[5];
+    if (eiData !== 1 && eiData !== 2) return { kind: "script_or_other" };
+    const machine = view.getUint16(18, eiData === 1) >>> 0;
+    const arch: BinaryArch =
+      machine === 0x3e
+        ? "x64"
+        : machine === 0xb7
+          ? "arm64"
+          : machine === 0x03
+            ? "ia32"
+            : machine === 0x28
+              ? "arm"
+              : "other";
+    return { kind: "native", platform: "linux", arches: [arch] };
+  }
+
+  const magicBe = view.getUint32(0, false) >>> 0;
+  // Mach-O thin (32/64, big/little endian)
+  if (
+    magicBe === 0xfeedfacf ||
+    magicBe === 0xcffaedfe ||
+    magicBe === 0xfeedface ||
+    magicBe === 0xcefaedfe
+  ) {
+    if (len < 8) return { kind: "script_or_other" };
+    const le = magicBe === 0xcffaedfe || magicBe === 0xcefaedfe;
+    return { kind: "native", platform: "darwin", arches: [machOCpuToArch(view.getUint32(4, le))] };
+  }
+
+  // Mach-O fat / universal (disambiguated from Java .class files sharing 0xCAFEBABE)
+  if (
+    magicBe === 0xcafebabe ||
+    magicBe === 0xbebafeca ||
+    magicBe === 0xcafebabf ||
+    magicBe === 0xbfbafeca
+  ) {
+    if (len < 8) return { kind: "script_or_other" };
+    const le = magicBe === 0xbebafeca || magicBe === 0xbfbafeca;
+    const stride = magicBe === 0xcafebabf || magicBe === 0xbfbafeca ? 32 : 20;
+    const majorVersion = view.getUint16(6, false) >>> 0;
+    const nfat = view.getUint32(4, le) >>> 0;
+    if (magicBe === 0xcafebabe && majorVersion >= 45) return { kind: "script_or_other" };
+    if (nfat < 1 || nfat > 20 || len < 8 + nfat * stride) return { kind: "script_or_other" };
+    const arches: Array<BinaryArch> = [];
+    for (let index = 0; index < nfat; index += 1) {
+      const arch = machOCpuToArch(view.getUint32(8 + index * stride, le));
+      if (!arches.includes(arch)) arches.push(arch);
+    }
+    return { kind: "native", platform: "darwin", arches };
+  }
+
+  // PE (Windows): "MZ" + e_lfanew @ 60 -> "PE\0\0" + machine @ +4
+  if (bytes[0] === 0x4d && bytes[1] === 0x5a && len >= 64) {
+    const peOffset = view.getUint32(60, true) >>> 0;
+    if (
+      peOffset + 6 <= len &&
+      bytes[peOffset] === 0x50 &&
+      bytes[peOffset + 1] === 0x45 &&
+      bytes[peOffset + 2] === 0x00 &&
+      bytes[peOffset + 3] === 0x00
+    ) {
+      const machine = view.getUint16(peOffset + 4, true) >>> 0;
+      const arch: BinaryArch =
+        machine === 0x8664
+          ? "x64"
+          : machine === 0xaa64
+            ? "arm64"
+            : machine === 0x014c
+              ? "ia32"
+              : machine === 0x01c0 || machine === 0x01c4
+                ? "arm"
+                : "other";
+      return { kind: "native", platform: "win32", arches: [arch] };
+    }
+  }
+
+  return { kind: "script_or_other" };
+}
+
+/** Reads at most 4 KiB from `filePath` and classifies the binary header. */
+export const classifyBinaryFile = Effect.fn("PluginTree.classifyBinaryFile")(function* (
+  filePath: string,
+) {
+  return yield* Effect.try({
+    try: () => {
+      const fd = NodeFS.openSync(filePath, "r");
+      try {
+        const buffer = Buffer.allocUnsafe(MAX_BINARY_HEADER_BYTES);
+        const bytesRead = NodeFS.readSync(fd, buffer, 0, MAX_BINARY_HEADER_BYTES, 0);
+        return classifyBinaryHeader(buffer.subarray(0, bytesRead));
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+    },
+    catch: () => ({ kind: "script_or_other" as const }),
+  }).pipe(Effect.orElseSucceed((): BinaryClassification => ({ kind: "script_or_other" })));
+});
+
+export interface BinaryCompatibilityResult {
+  readonly compatible: boolean;
+  readonly rosetta?: boolean;
+}
+
+export function isBinaryCompatibleWithHost(
+  classification: BinaryClassification,
+  hostPlatform: NodeJS.Platform,
+  hostArch: string,
+): BinaryCompatibilityResult {
+  if (classification.kind === "script_or_other") return { compatible: true };
+  if (classification.platform !== hostPlatform) return { compatible: false };
+  if (classification.arches.includes(hostArch as BinaryArch)) return { compatible: true };
+  if (
+    hostPlatform === "darwin" &&
+    hostArch === "arm64" &&
+    classification.platform === "darwin" &&
+    classification.arches.includes("x64")
+  ) {
+    return { compatible: true, rosetta: true };
+  }
+  return { compatible: false };
+}
+
+/** Reuses the shared cross-platform path validation (traversal, Windows reserved names, case collisions). */
+export const validatePluginTreePaths = validatePortableTreePaths;
+
+/** Canonical signed manifest digest over `(path, exec, sha256)`. */
+export function canonicalPluginManifestHash(
+  files: ReadonlyArray<Pick<PluginTreeFile, "path" | "executable" | "sha256">>,
+): string {
+  return canonicalTreeManifestHash(
+    files.map((file) => ({ path: file.path, exec: file.executable, sha256: file.sha256 })),
+  );
+}
+
 /** One digest for the whole tree: paths, the executable bit and contents. */
 function pluginContentHash(files: ReadonlyArray<PluginTreeFile>): string {
-  const lines = files
-    .toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
-    .map((file) => `${file.path}\0${file.executable ? 1 : 0}\0${file.sha256}\n`);
-  return sha256(lines.join(""));
+  return canonicalPluginManifestHash(files);
 }
 
 const tooLarge = (detail: string) => new PluginError({ reason: "too_large", detail });

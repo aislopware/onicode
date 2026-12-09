@@ -1984,6 +1984,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           provider: SecretProviderId.make("personal"),
           reference: "op://Private/OpenCode/password",
         };
+        const antigravityEnvReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Gemini/env-token",
+        };
+        const mcpHeaderReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Linear/api-key",
+        };
+        const mcpOAuthReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Linear/oauth-secret",
+        };
         const antigravity = ProviderInstanceId.make("antigravity");
         const openCode = ProviderInstanceId.make("opencode");
         const hub = UsageLimitSourceId.make("hub");
@@ -2046,10 +2058,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             [antigravity]: {
               driver: ProviderDriverKind.make("antigravity"),
               config: { authMethod: "gemini-api-key", apiKey: antigravityReference },
+              environment: [
+                { name: "EXTRA_TOKEN", value: antigravityEnvReference, sensitive: true },
+              ],
             },
             [openCode]: {
               driver: ProviderDriverKind.make("opencode"),
               config: { serverUrl: "http://127.0.0.1:4096", serverPassword: openCodeReference },
+            },
+          },
+          mcpServers: {
+            linear: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [
+                  { name: "X-Api-Key", value: "", sensitive: true, secret: mcpHeaderReference },
+                ],
+                oauth: {
+                  clientId: "cid",
+                  clientSecret: { value: "", sensitive: true, secret: mcpOAuthReference },
+                },
+              },
             },
           },
         });
@@ -2084,7 +2115,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
           settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
         assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
+        assert.deepEqual(legacy.providerInstances[antigravity]?.environment, [
+          { name: "EXTRA_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
         assert.equal(configOf(legacy, openCode)?.serverPassword, SECRET_REDACTED);
+        assert.deepEqual(legacy.mcpServers.linear?.transport, {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          headers: [{ name: "X-Api-Key", value: "", sensitive: true, valueRedacted: true }],
+          oauth: {
+            clientId: "cid",
+            clientSecret: { value: "", sensitive: true, valueRedacted: true },
+          },
+        });
+        const modernMcp = ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+          secretReferences: true,
+          mcpSecretReferences: true,
+        });
+        assert.deepEqual(modernMcp.mcpServers.linear?.transport, {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          headers: [{ name: "X-Api-Key", value: "", sensitive: true, secret: mcpHeaderReference }],
+          oauth: {
+            clientId: "cid",
+            clientSecret: { value: "", sensitive: true, secret: mcpOAuthReference },
+          },
+        });
         const echoed = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: legacy.cloudSpeechCredentials,
           sourceControlHosts: legacy.sourceControlHosts,
@@ -2093,6 +2149,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           easDeviceHosts: legacy.easDeviceHosts,
           farmDeviceHosts: legacy.farmDeviceHosts,
           providerInstances: legacy.providerInstances,
+          mcpServers: legacy.mcpServers,
         });
         assert.deepEqual(echoed.sourceControlHosts.bitbucket?.accessToken, reference);
         assert.deepEqual(echoed.sourceControlHosts.github?.tokens, {
@@ -2111,7 +2168,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.farmDeviceHosts[0]?.token, farmReference);
         assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
+        assert.deepEqual(echoed.providerInstances[antigravity]?.environment, [
+          { name: "EXTRA_TOKEN", value: antigravityEnvReference, sensitive: true },
+        ]);
         assert.deepEqual(configOf(echoed, openCode)?.serverPassword, openCodeReference);
+        assert.deepEqual(echoed.mcpServers.linear?.transport, {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          headers: [{ name: "X-Api-Key", value: "", sensitive: true, secret: mcpHeaderReference }],
+          oauth: {
+            clientId: "cid",
+            clientSecret: { value: "", sensitive: true, secret: mcpOAuthReference },
+          },
+        });
         assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
         // A saved token goes only to the hub it was saved for, however it is echoed.
         const moved = (token: FarmDeviceHostConfig["token"]) =>
@@ -2403,9 +2472,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             maxConcurrentSessions: 2,
           },
         ],
+        mcpServers: {
+          linear: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              headers: [
+                { name: "X-Api-Key", value: "", sensitive: true, secret: personal("Linear/key") },
+                { name: "X-Work", value: "", sensitive: true, secret: work },
+              ],
+              oauth: {
+                clientId: "cid",
+                clientSecret: { value: "", sensitive: true, secret: personal("Linear/oauth") },
+              },
+            },
+          },
+        },
+        projectSettingsOverrides: {
+          [ProjectId.make("project-refs")]: {
+            mcpServers: {
+              db: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "npx",
+                  args: [],
+                  env: [
+                    { name: "TOKEN", value: "", sensitive: true, secret: personal("Db/token") },
+                  ],
+                },
+              },
+            },
+          },
+        },
       });
 
-      // An older client's save echoes a reference it cannot decode as the redacted marker.
+      // An older client's save echoes references it cannot decode as redacted markers.
       const removed = yield* service.updateSettings({
         secretProviders: { [SecretProviderId.make("personal")]: null },
         usageLimitSources: {
@@ -2435,6 +2538,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         elevenlabs: "",
       });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
+      assert.deepEqual(removed.mcpServers.linear?.transport, {
+        type: "http",
+        url: "https://mcp.linear.app/mcp",
+        headers: [
+          { name: "X-Api-Key", value: "", sensitive: true },
+          { name: "X-Work", value: "", sensitive: true, secret: work },
+        ],
+        oauth: {
+          clientId: "cid",
+          clientSecret: { value: "", sensitive: true },
+        },
+      });
+      assert.deepEqual(
+        removed.projectSettingsOverrides[ProjectId.make("project-refs")]?.mcpServers?.db?.transport,
+        {
+          type: "stdio",
+          command: "npx",
+          args: [],
+          env: [{ name: "TOKEN", value: "", sensitive: true }],
+        },
+      );
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );

@@ -1,0 +1,722 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Tests send a raw HTTP upgrade probe to verify /profile-sync rejects RPC tokens.
+import * as NodeHttp from "node:http";
+
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { assert, describe, expect, it } from "@effect/vitest";
+import type {
+  EnvironmentId,
+  IsoDateTime,
+  ProfileId,
+  ProfileMemberId,
+  ProfileReplicaId,
+} from "@onicode/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import { HttpRouter, HttpServer } from "effect/http";
+
+import { createClockStateTracker } from "./ProfileClock.ts";
+import { type MemberKeyPair, generateMemberKeys } from "./ProfileCrypto.ts";
+import { type ProfileLedger, openProfileLedger } from "./ProfileLedger.ts";
+import {
+  MEMBER_NAMESPACE,
+  buildReplicaSuccessionPayload,
+  encodeMemberAdmitValue,
+  encodeMemberRemovedValue,
+  encodeMemberReplicaValue,
+  encodeMemberSelfValue,
+  memberAdmitKey,
+  memberRemovedKey,
+  memberReplicaKey,
+  memberSelfKey,
+} from "./ProfileMembership.ts";
+import {
+  PROFILE_SYNC_PATH,
+  createBlindBinaryPipe,
+  createMemoryByteStreamPair,
+  createOfferRouteRegistry,
+  createProfileDialer,
+  createProfilePipeHub,
+  createSessionRegistry,
+  dialProfileSyncWebSocket,
+  makeProfileSyncRouteLayer,
+  pipeRoleFor,
+  runSigmaHandshakeInitiator,
+  runSigmaHandshakeResponder,
+  startPersistentSyncSession,
+  syncSession,
+  validateOfferedLoopbackUrl,
+} from "./ProfileTransport.ts";
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const T0 = 1_760_000_000_000;
+const ISO_T0 = "2026-10-15T12:00:00.000Z" as IsoDateTime;
+
+const pid = (value: string) => value as ProfileId;
+const mid = (value: string) => value as ProfileMemberId;
+const rid = (value: string) => value as ProfileReplicaId;
+const eid = (value: string) => value as EnvironmentId;
+
+interface TestPeer {
+  readonly memberId: ProfileMemberId;
+  readonly replicaId: ProfileReplicaId;
+  readonly environmentId: EnvironmentId;
+  readonly keys: MemberKeyPair;
+  readonly ledger: ProfileLedger["Service"];
+}
+
+// Test fixture helper shares the enclosing test span.
+const createPairedPeers = Effect.fnUntraced(function* (input: {
+  readonly profileId: ProfileId;
+  readonly peerIds?: readonly [ProfileMemberId, ProfileMemberId];
+  readonly wallNowMs?: number;
+}) {
+  const [memberA, memberB] = input.peerIds ?? [mid("member-a"), mid("member-b")];
+  const nowMs = input.wallNowMs ?? T0;
+  const keysA = generateMemberKeys();
+  const keysB = generateMemberKeys();
+  const ledgerA = yield* openProfileLedger(":memory:");
+  const ledgerB = yield* openProfileLedger(":memory:");
+
+  yield* ledgerA.initializeProfile({
+    profileId: input.profileId,
+    founderMemberId: memberA,
+    memberId: memberA,
+    replicaId: rid(`rep-${memberA}-1`),
+    wallNowMs: nowMs,
+  });
+  yield* ledgerB.initializeProfile({
+    profileId: input.profileId,
+    founderMemberId: memberA,
+    memberId: memberB,
+    replicaId: rid(`rep-${memberB}-1`),
+    wallNowMs: nowMs,
+  });
+
+  const admitEntries = yield* ledgerA.authorBatch({
+    items: [
+      {
+        ns: MEMBER_NAMESPACE,
+        key: memberAdmitKey(memberA, memberA),
+        value: encodeMemberAdmitValue({
+          memberId: memberA,
+          environmentId: eid(`env-${memberA}`),
+          signPubKeyB64: keysA.signPubB64,
+          encPubKeyB64: keysA.encPubB64,
+          admittedBy: memberA,
+          admittedAt: ISO_T0,
+        }),
+      },
+      {
+        ns: MEMBER_NAMESPACE,
+        key: memberAdmitKey(memberB, memberA),
+        value: encodeMemberAdmitValue({
+          memberId: memberB,
+          environmentId: eid(`env-${memberB}`),
+          signPubKeyB64: keysB.signPubB64,
+          encPubKeyB64: keysB.encPubB64,
+          admittedBy: memberA,
+          admittedAt: ISO_T0,
+        }),
+      },
+      {
+        ns: MEMBER_NAMESPACE,
+        key: memberReplicaKey(memberA),
+        value: encodeMemberReplicaValue(
+          buildReplicaSuccessionPayload({
+            newReplicaId: rid(`rep-${memberA}-1`),
+            succeedsReplicaId: null,
+            createdAt: ISO_T0,
+          }),
+        ),
+      },
+    ],
+    wallNowMs: nowMs,
+    signPrivDer: keysA.signPrivDer,
+  });
+
+  for (const entry of admitEntries) {
+    yield* ledgerB.mergeEntry(entry, { wallNowMs: nowMs });
+  }
+
+  const replicaB = yield* ledgerB.authorEntry({
+    ns: MEMBER_NAMESPACE,
+    key: memberReplicaKey(memberB),
+    value: encodeMemberReplicaValue(
+      buildReplicaSuccessionPayload({
+        newReplicaId: rid(`rep-${memberB}-1`),
+        succeedsReplicaId: null,
+        createdAt: ISO_T0,
+      }),
+    ),
+    wallNowMs: nowMs + 1,
+    signPrivDer: keysB.signPrivDer,
+  });
+  yield* ledgerA.mergeEntry(replicaB, { wallNowMs: nowMs + 1 });
+
+  const peerA: TestPeer = {
+    memberId: memberA,
+    replicaId: rid(`rep-${memberA}-1`),
+    environmentId: eid(`env-${memberA}`),
+    keys: keysA,
+    ledger: ledgerA,
+  };
+  const peerB: TestPeer = {
+    memberId: memberB,
+    replicaId: rid(`rep-${memberB}-1`),
+    environmentId: eid(`env-${memberB}`),
+    keys: keysB,
+    ledger: ledgerB,
+  };
+  return [peerA, peerB] as const;
+});
+
+function rawHttpStatus(url: string, headers: Readonly<Record<string, string>>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = NodeHttp.request(url, { method: "GET", headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+describe("ProfileTransport", () => {
+  it.effect(
+    "runs live 2-server SIGMA-I WebSocket handshake, bidirectional sync, unknown-namespace opaque blob relay, clock offset, and boot high-water check",
+    () =>
+      Effect.gen(function* () {
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-ws-live") });
+
+        const skillBytes = ENCODER.encode("#!/bin/sh\necho hello-from-A\n");
+        const { hash: skillHash } = yield* peerA.ledger.putBlob(skillBytes, T0 + 10);
+        yield* peerA.ledger.authorEntry({
+          ns: "skill",
+          key: "deploy-helper",
+          value: ENCODER.encode('{"slug":"deploy-helper"}'),
+          blobHashes: [skillHash],
+          wallNowMs: T0 + 10,
+          signPrivDer: peerA.keys.signPrivDer,
+        });
+
+        // Unknown future namespace with blob tests Forward-Compat Floor opaque sync over the wire.
+        const futureBlob = ENCODER.encode("opaque-future-v2-artifact");
+        const { hash: futureHash } = yield* peerB.ledger.putBlob(futureBlob, T0 + 20);
+        yield* peerB.ledger.authorBatch({
+          items: [
+            {
+              ns: "settings",
+              key: "defaultTheme",
+              value: ENCODER.encode('"gruvbox"'),
+            },
+            {
+              ns: "future-v2-widgets",
+              key: "dashboard",
+              value: ENCODER.encode('{"layout":"grid"}'),
+              blobHashes: [futureHash],
+            },
+          ],
+          wallNowMs: T0 + 20,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+
+        const clockA = createClockStateTracker();
+        const clockB = createClockStateTracker();
+
+        const routeLayer = makeProfileSyncRouteLayer(() =>
+          Effect.succeed({
+            ledger: peerB.ledger,
+            keys: peerB.keys,
+            sessionOptions: {
+              clockTracker: clockB,
+              wallNowMs: () => T0 + 200_000,
+            },
+          }),
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const baseUrl = HttpServer.formatAddress(server.address);
+
+        // Dial peer B over a real loopback WebSocket at /profile-sync.
+        const clientStream = yield* dialProfileSyncWebSocket(baseUrl);
+        const resultA = yield* syncSession(clientStream, "initiator", peerA.ledger, peerA.keys, {
+          clockTracker: clockA,
+          wallNowMs: () => T0 + 500_000,
+        });
+
+        assert.equal(resultA.peerMemberId, peerB.memberId);
+        assert.equal(resultA.peerReplicaId, peerB.replicaId);
+        assert.equal(resultA.clockReport.sourceKind, "sigma_peer");
+        assert.equal(resultA.clockReport.reportedRemoteWallMs, T0 + 200_000);
+        assert.equal(resultA.clockReport.observedLocalWallMs, T0 + 500_000);
+        assert.equal(clockA.listReports().length, 1);
+
+        // Verify full bidirectional convergence of entries and blobs including unknown namespace.
+        const themeOnA = yield* peerA.ledger.getEntry("settings", "defaultTheme");
+        assert.isNotNull(themeOnA);
+        assert.equal(DECODER.decode(themeOnA!.value!), '"gruvbox"');
+
+        const futureOnA = yield* peerA.ledger.getEntry("future-v2-widgets", "dashboard");
+        assert.isNotNull(futureOnA);
+        assert.deepEqual(futureOnA!.blobHashes, [futureHash]);
+        const syncedFutureBlob = yield* peerA.ledger.getBlob(futureHash);
+        assert.isNotNull(syncedFutureBlob);
+        assert.equal(DECODER.decode(syncedFutureBlob!), "opaque-future-v2-artifact");
+
+        const skillOnB = yield* peerB.ledger.getEntry("skill", "deploy-helper");
+        assert.isNotNull(skillOnB);
+        const syncedSkillBlob = yield* peerB.ledger.getBlob(skillHash);
+        assert.isNotNull(syncedSkillBlob);
+        assert.equal(DECODER.decode(syncedSkillBlob!), "#!/bin/sh\necho hello-from-A\n");
+
+        // Second session verifies boot high-water check reports peer's observed origin_seq for peer A.
+        const profileA = (yield* peerA.ledger.getProfile())!;
+        const secondStream = yield* dialProfileSyncWebSocket(baseUrl);
+        const secondResult = yield* syncSession(
+          secondStream,
+          "initiator",
+          peerA.ledger,
+          peerA.keys,
+          { wallNowMs: () => T0 + 501_000 },
+        );
+        assert.equal(secondResult.peerObservedOurMaxSeq, profileA.nextOriginSeq - 1);
+
+        // Reject RPC bearer token / wsTicket on /profile-sync even on loopback.
+        const forbiddenStatus = yield* Effect.promise(() =>
+          rawHttpStatus(`${baseUrl}${PROFILE_SYNC_PATH}?wsTicket=fake-rpc-ticket`, {
+            upgrade: "websocket",
+            connection: "Upgrade",
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "sec-websocket-version": "13",
+          }),
+        );
+        assert.equal(forbiddenStatus, 403);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects mismatched profileId, unknown or removed members, and oversized blobs without dropping connection",
+    () =>
+      Effect.gen(function* () {
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-auth-check") });
+
+        // Oversized blob rejected gracefully without dropping the session.
+        const oversizedBytes = new Uint8Array(2048).fill(0x61);
+        const smallBytes = ENCODER.encode("small-ok-blob");
+        const { hash: bigHash } = yield* peerA.ledger.putBlob(oversizedBytes, T0 + 1);
+        const { hash: smallHash } = yield* peerA.ledger.putBlob(smallBytes, T0 + 1);
+        yield* peerA.ledger.authorBatch({
+          items: [
+            {
+              ns: "skill",
+              key: "oversized-skill",
+              value: ENCODER.encode('{"slug":"oversized-skill"}'),
+              blobHashes: [bigHash],
+            },
+            {
+              ns: "skill",
+              key: "small-skill",
+              value: ENCODER.encode('{"slug":"small-skill"}'),
+              blobHashes: [smallHash],
+            },
+          ],
+          wallNowMs: T0 + 2,
+          signPrivDer: peerA.keys.signPrivDer,
+        });
+
+        const [streamA, streamB] = createMemoryByteStreamPair();
+        const [resA, resB] = yield* Effect.all(
+          [
+            syncSession(streamA, "initiator", peerA.ledger, peerA.keys, {
+              wallNowMs: () => T0 + 10,
+              maxBlobBytes: 1024,
+            }),
+            syncSession(streamB, "responder", peerB.ledger, peerB.keys, {
+              wallNowMs: () => T0 + 10,
+              maxBlobBytes: 1024,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(resA.peerMemberId, peerB.memberId);
+        assert.equal(resB.rejectedBlobs.length, 1);
+        assert.equal(resB.rejectedBlobs[0]?.hash, bigHash);
+        assert.equal(resB.rejectedBlobs[0]?.reason, "too_large");
+        assert.isNull(yield* peerB.ledger.getBlob(bigHash));
+        assert.isNotNull(yield* peerB.ledger.getBlob(smallHash));
+        const tooLargeAttention = yield* peerB.ledger.listAttention("too_large");
+        assert.equal(tooLargeAttention.length, 1);
+
+        // Remove peerB from peerA's roster; SIGMA-I must reject removed peer immediately.
+        yield* peerA.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(peerB.memberId),
+          value: encodeMemberRemovedValue({
+            removedBy: peerA.memberId,
+            keepAdmitted: [],
+            reason: "revoked",
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 20,
+          signPrivDer: peerA.keys.signPrivDer,
+        });
+
+        const [revStreamA, revStreamB] = createMemoryByteStreamPair();
+        const [revA, revB] = yield* Effect.all(
+          [
+            Effect.result(
+              syncSession(revStreamA, "responder", peerA.ledger, peerA.keys, {
+                wallNowMs: () => T0 + 25,
+              }),
+            ),
+            Effect.result(
+              syncSession(revStreamB, "initiator", peerB.ledger, peerB.keys, {
+                wallNowMs: () => T0 + 25,
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(revA._tag, "Failure");
+        assert.equal(revB._tag, "Failure");
+        if (revA._tag === "Failure") {
+          assert.equal(revA.failure.reason, "unauthorized_member");
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "validates RAM-only SSH offerRoute, dials via ProfileDialer, and stops dialing once expired",
+    () =>
+      Effect.gen(function* () {
+        // Strict loopback validation: reject public hosts, HTTPS, paths, credentials, and missing ports.
+        assert.isTrue(Result.isSuccess(validateOfferedLoopbackUrl("http://127.0.0.1:41234")));
+        assert.isTrue(Result.isSuccess(validateOfferedLoopbackUrl("http://[::1]:41234")));
+        assert.isTrue(Result.isFailure(validateOfferedLoopbackUrl("https://127.0.0.1:41234")));
+        assert.isTrue(Result.isFailure(validateOfferedLoopbackUrl("http://192.168.1.5:41234")));
+        assert.isTrue(Result.isFailure(validateOfferedLoopbackUrl("http://127.0.0.1:41234/extra")));
+        assert.isTrue(
+          Result.isFailure(validateOfferedLoopbackUrl("http://user:pass@127.0.0.1:41234")),
+        );
+        assert.isTrue(Result.isFailure(validateOfferedLoopbackUrl("http://127.0.0.1")));
+
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-ssh-route") });
+        // Peer B is NOT always_on and has empty origins_json (reachable only via RAM offerRoute).
+        const selfB = yield* peerB.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberSelfKey(peerB.memberId),
+          value: encodeMemberSelfValue({
+            label: "SSH Workstation",
+            platform: { os: "linux", arch: "x64" },
+            alwaysOn: false,
+            origins: [],
+          }),
+          wallNowMs: T0 + 5,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+        yield* peerA.ledger.mergeEntry(selfB, { wallNowMs: T0 + 5 });
+        yield* peerB.ledger.authorEntry({
+          ns: "settings",
+          key: "branchNamePrefix",
+          value: ENCODER.encode('"ssh/"'),
+          wallNowMs: T0 + 6,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+
+        const routeLayer = makeProfileSyncRouteLayer(() =>
+          Effect.succeed({
+            ledger: peerB.ledger,
+            keys: peerB.keys,
+            sessionOptions: { wallNowMs: () => T0 + 50 },
+          }),
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const sshLoopbackUrl = HttpServer.formatAddress(server.address).replace(
+          "localhost",
+          "127.0.0.1",
+        );
+
+        const offerRoutes = createOfferRouteRegistry();
+        const dialer = createProfileDialer({
+          ledger: peerA.ledger,
+          keys: peerA.keys,
+          offerRoutes,
+          sessionOptions: { wallNowMs: () => T0 + 50 },
+        });
+
+        // Without an offered route, peer B is not dialed.
+        const beforeOffer = yield* dialer.reconcileNow({ nowMs: T0 + 10 });
+        assert.equal(beforeOffer.length, 0);
+
+        // Offer RAM-only loopback route with 30s TTL.
+        yield* offerRoutes.offerRoute({
+          memberId: peerB.memberId,
+          url: sshLoopbackUrl,
+          ttlMs: 30_000,
+          nowMs: T0 + 10,
+        });
+
+        const outcomes = yield* dialer.reconcileNow({ nowMs: T0 + 20 });
+        assert.equal(outcomes.length, 1);
+        assert.equal(outcomes[0]?.ok, true);
+        assert.equal(outcomes[0]?.url, sshLoopbackUrl);
+
+        const syncedEntry = yield* peerA.ledger.getEntry("settings", "branchNamePrefix");
+        assert.isNotNull(syncedEntry);
+        assert.equal(DECODER.decode(syncedEntry!.value!), '"ssh/"');
+
+        // Confirm offered route was NEVER written into member/<B>/self in SQLite.
+        const storedSelfB = yield* peerA.ledger.getEntry(
+          MEMBER_NAMESPACE,
+          memberSelfKey(peerB.memberId),
+        );
+        assert.isNotNull(storedSelfB);
+        assert.equal(DECODER.decode(storedSelfB!.value!).includes(sshLoopbackUrl), false);
+
+        // After TTL expiry, the RAM-only route is pruned and no longer dialed.
+        assert.isNull(yield* offerRoutes.getRoute(peerB.memberId, T0 + 40_001));
+        const afterExpiry = yield* dialer.reconcileNow({ nowMs: T0 + 40_001 });
+        assert.equal(afterExpiry.length, 0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "syncs end-to-end through Blind SIGMA-I Pipe, enforces limits, and rejects cross-profile bridging on frame 1",
+    () =>
+      Effect.gen(function* () {
+        // Lexicographic role tie-break: smaller memberId is always initiator.
+        assert.equal(Result.getOrThrow(pipeRoleFor(mid("member-a"), mid("member-b"))), "initiator");
+        assert.equal(Result.getOrThrow(pipeRoleFor(mid("member-b"), mid("member-a"))), "responder");
+        assert.isTrue(Result.isFailure(pipeRoleFor(mid("member-a"), mid("member-a"))));
+
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-pipe-ok") });
+        // Include a blob larger than chunk size to verify chunked transfer under 1 MiB pipe frame cap.
+        const largeBlob = new Uint8Array(96 * 1024).fill(0x5a);
+        const { hash: largeHash } = yield* peerA.ledger.putBlob(largeBlob, T0 + 5);
+        yield* peerA.ledger.authorEntry({
+          ns: "theme",
+          key: "night-owl",
+          value: ENCODER.encode('{"name":"Night Owl"}'),
+          blobHashes: [largeHash],
+          wallNowMs: T0 + 5,
+          signPrivDer: peerA.keys.signPrivDer,
+        });
+        yield* peerB.ledger.authorEntry({
+          ns: "settings",
+          key: "wordWrap",
+          value: ENCODER.encode("true"),
+          wallNowMs: T0 + 6,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+
+        const hubA = createProfilePipeHub({ maxFrameBytes: 64 * 1024 });
+        const hubB = createProfilePipeHub({ maxFrameBytes: 64 * 1024 });
+        const [serverEndA, desktopEndA] = createMemoryByteStreamPair();
+        const [serverEndB, desktopEndB] = createMemoryByteStreamPair();
+
+        const [pipeStats, resA, resB] = yield* Effect.all(
+          [
+            createBlindBinaryPipe(desktopEndA, desktopEndB, { maxFrameBytes: 64 * 1024 }),
+            hubA.runServerPipe(serverEndA, peerB.memberId, peerA.ledger, peerA.keys, {
+              wallNowMs: () => T0 + 100,
+              maxChunkBytes: 24 * 1024,
+            }),
+            hubB.runServerPipe(serverEndB, peerA.memberId, peerB.ledger, peerB.keys, {
+              wallNowMs: () => T0 + 100,
+              maxChunkBytes: 24 * 1024,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.equal(resA.role, "initiator");
+        assert.equal(resB.role, "responder");
+        assert.isAbove(pipeStats.framesAtoB, 0);
+        assert.isAbove(pipeStats.framesBtoA, 0);
+        assert.equal(hubA.activePipeCount(), 0);
+        assert.equal(hubB.activePipeCount(), 0);
+
+        const syncedBlobOnB = yield* peerB.ledger.getBlob(largeHash);
+        assert.isNotNull(syncedBlobOnB);
+        assert.equal(syncedBlobOnB!.byteLength, largeBlob.byteLength);
+        const wordWrapOnA = yield* peerA.ledger.getEntry("settings", "wordWrap");
+        assert.isNotNull(wordWrapOnA);
+        assert.equal(DECODER.decode(wordWrapOnA!.value!), "true");
+
+        // Cross-profile Blind Pipe MUST fail SIGMA-I on frame 1 (profile_mismatch).
+        const [crossA] = yield* createPairedPeers({
+          profileId: pid("prof-alpha"),
+          peerIds: [mid("member-a"), mid("member-b")],
+        });
+        const [, crossB] = yield* createPairedPeers({
+          profileId: pid("prof-beta"),
+          peerIds: [mid("member-a"), mid("member-b")],
+        });
+
+        const [xServerA, xDesktopA] = createMemoryByteStreamPair();
+        const [xServerB, xDesktopB] = createMemoryByteStreamPair();
+        const [xPipeStats, xResA, xResB] = yield* Effect.all(
+          [
+            createBlindBinaryPipe(xDesktopA, xDesktopB),
+            Effect.result(
+              hubA.runServerPipe(xServerA, crossB.memberId, crossA.ledger, crossA.keys, {
+                wallNowMs: () => T0 + 200,
+              }),
+            ),
+            Effect.result(
+              hubB.runServerPipe(xServerB, crossA.memberId, crossB.ledger, crossB.keys, {
+                wallNowMs: () => T0 + 200,
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.equal(xResA._tag, "Failure");
+        assert.equal(xResB._tag, "Failure");
+        if (xResA._tag === "Failure") {
+          assert.equal(xResA.failure.reason, "profile_mismatch");
+        }
+        if (xResB._tag === "Failure") {
+          assert.equal(xResB.failure.reason, "profile_mismatch");
+        }
+        // Only the 1 initial hello frame + 1 reject frame ever crossed the blind bridge.
+        assert.equal(xPipeStats.framesAtoB, 1);
+
+        // Enforce blind pipe maxFrameBytes limit.
+        const [limEndA, limBridgeA] = createMemoryByteStreamPair();
+        const [limEndB, limBridgeB] = createMemoryByteStreamPair();
+        const oversizedFrameRes = yield* Effect.all(
+          [
+            Effect.result(createBlindBinaryPipe(limBridgeA, limBridgeB, { maxFrameBytes: 128 })),
+            Effect.sync(() => {
+              limEndA.send(new Uint8Array(256).fill(1));
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const pipeErr = oversizedFrameRes[0];
+        assert.equal(pipeErr._tag, "Failure");
+        if (pipeErr._tag === "Failure") {
+          assert.equal(pipeErr.failure.reason, "pipe_frame_too_large");
+        }
+        limEndB.close();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "flags duplicate_replica attention when two concurrent sessions connect with the same replicaId",
+    () =>
+      Effect.gen(function* () {
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-dup-session") });
+        const listenerRegistry = createSessionRegistry();
+        const duplicateEvents: Array<{
+          readonly memberId: ProfileMemberId;
+          readonly replicaId: ProfileReplicaId;
+        }> = [];
+
+        const [client1, server1] = createMemoryByteStreamPair();
+        const [client2, server2] = createMemoryByteStreamPair();
+
+        const [handleS1, handleC1] = yield* Effect.all(
+          [
+            startPersistentSyncSession(server1, "responder", peerA.ledger, peerA.keys, {
+              sessionRegistry: listenerRegistry,
+              wallNowMs: () => T0 + 100,
+              onDuplicateReplica: (ev) => duplicateEvents.push(ev),
+            }),
+            startPersistentSyncSession(client1, "initiator", peerB.ledger, peerB.keys, {
+              wallNowMs: () => T0 + 100,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(handleS1.initialSync.duplicateReplicaDetected, false);
+        assert.equal(listenerRegistry.isMemberConnected(peerB.memberId), true);
+
+        // A cloned machine sharing peerB's replicaId connects concurrently to the same listener.
+        const [handleS2, handleC2] = yield* Effect.all(
+          [
+            startPersistentSyncSession(server2, "responder", peerA.ledger, peerA.keys, {
+              sessionRegistry: listenerRegistry,
+              wallNowMs: () => T0 + 110,
+              onDuplicateReplica: (ev) => duplicateEvents.push(ev),
+            }),
+            startPersistentSyncSession(client2, "initiator", peerB.ledger, peerB.keys, {
+              wallNowMs: () => T0 + 110,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.equal(handleS2.initialSync.duplicateReplicaDetected, true);
+        assert.equal(duplicateEvents.length, 1);
+        assert.equal(duplicateEvents[0]?.replicaId, peerB.replicaId);
+
+        const attention = yield* peerA.ledger.listAttention("duplicate_replica");
+        assert.equal(attention.length, 1);
+        expect(attention[0]?.detailJson).toContain("concurrent_replica_session");
+
+        yield* handleC1.close();
+        yield* handleS1.close();
+        yield* handleC2.close();
+        yield* handleS2.close();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("verifies responder proves identity before initiator discloses sigI", () =>
+    Effect.gen(function* () {
+      const keysI = generateMemberKeys();
+      const realR = generateMemberKeys();
+      const impostorR = generateMemberKeys();
+      const [streamI, streamR] = createMemoryByteStreamPair();
+
+      const [resI, resR] = yield* Effect.all(
+        [
+          Effect.result(
+            runSigmaHandshakeInitiator(streamI, {
+              profileId: pid("prof-order"),
+              localMemberId: mid("member-i"),
+              keys: keysI,
+              wallNowMs: T0,
+              resolveActiveMember: (id) =>
+                id === mid("member-r") ? { memberId: id, signPubKeyB64: realR.signPubB64 } : null,
+            }),
+          ),
+          Effect.result(
+            runSigmaHandshakeResponder(streamR, {
+              profileId: pid("prof-order"),
+              localMemberId: mid("member-r"),
+              keys: impostorR,
+              wallNowMs: T0,
+              resolveActiveMember: (id) =>
+                id === mid("member-i") ? { memberId: id, signPubKeyB64: keysI.signPubB64 } : null,
+            }),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      assert.equal(resI._tag, "Failure");
+      assert.equal(resR._tag, "Failure");
+      if (resI._tag === "Failure") {
+        assert.equal(resI.failure.reason, "invalid_signature");
+      }
+      if (resR._tag === "Failure") {
+        assert.equal(resR.failure.reason, "invalid_signature");
+      }
+    }),
+  );
+});

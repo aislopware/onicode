@@ -1,0 +1,1242 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  type EnvironmentId,
+  type IsoDateTime,
+  PROFILE_SYNC_ENVELOPE_VERSION,
+  type ProfileId,
+  type ProfileMemberId,
+  type ProfileReplicaId,
+} from "@onicode/contracts";
+import { type FuzzRng, readFuzzConfig, runFuzzSync } from "@onicode/shared/testing/fuzz";
+import * as Effect from "effect/Effect";
+
+import { createClockStateTracker, evaluateClockState } from "./ProfileClock.ts";
+import {
+  computeContentHash,
+  generateMemberKeys,
+  type MemberKeyPair,
+  signEntry,
+} from "./ProfileCrypto.ts";
+import {
+  KNOWN_MAX_SCHEMA_VER,
+  type ProfileLedger,
+  type SignedLedgerEntry,
+  type SignedWithdrawal,
+  openProfileLedger,
+} from "./ProfileLedger.ts";
+import {
+  MEMBER_NAMESPACE,
+  PROFILE_MIN_PROTOCOL_KEY,
+  PROFILE_NAMESPACE,
+  encodeMemberAdmitValue,
+  encodeMemberRemovedValue,
+  memberAdmitKey,
+  memberRemovedKey,
+  resolveRoster,
+} from "./ProfileMembership.ts";
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const T0 = 1_760_000_000_000;
+const MIN = 60 * 1000;
+const ISO_T0 = "2026-10-15T12:00:00.000Z" as IsoDateTime;
+
+const pid = (value: string) => value as ProfileId;
+const mid = (value: string) => value as ProfileMemberId;
+const rid = (value: string) => value as ProfileReplicaId;
+const eid = (value: string) => value as EnvironmentId;
+
+interface SimNode {
+  readonly id: ProfileMemberId;
+  readonly replicaId: ProfileReplicaId;
+  readonly keys: MemberKeyPair;
+  readonly ledger: ProfileLedger["Service"];
+  readonly clockOffsetMs: number;
+}
+
+type SimPacket =
+  | {
+      readonly kind: "entry";
+      readonly from: ProfileMemberId;
+      readonly to: ProfileMemberId;
+      readonly entry: SignedLedgerEntry;
+    }
+  | {
+      readonly kind: "withdrawal";
+      readonly from: ProfileMemberId;
+      readonly to: ProfileMemberId;
+      readonly withdrawal: SignedWithdrawal;
+    };
+
+const makeSimNode = (input: {
+  readonly profileId: ProfileId;
+  readonly founderMemberId: ProfileMemberId;
+  readonly memberId: ProfileMemberId;
+  readonly replicaId: ProfileReplicaId;
+  readonly wallNowMs: number;
+  readonly clockOffsetMs?: number;
+  readonly protocol?: number;
+}) =>
+  Effect.gen(function* () {
+    const ledger = yield* openProfileLedger(":memory:");
+    const keys = generateMemberKeys();
+    yield* ledger.initializeProfile({
+      profileId: input.profileId,
+      founderMemberId: input.founderMemberId,
+      memberId: input.memberId,
+      replicaId: input.replicaId,
+      wallNowMs: input.wallNowMs + (input.clockOffsetMs ?? 0),
+      ...(input.protocol !== undefined ? { protocol: input.protocol } : {}),
+    });
+    return {
+      id: input.memberId,
+      replicaId: input.replicaId,
+      keys,
+      ledger,
+      clockOffsetMs: input.clockOffsetMs ?? 0,
+    } satisfies SimNode;
+  });
+
+const currentRemovedSet = (node: SimNode, founderMemberId: ProfileMemberId) =>
+  Effect.gen(function* () {
+    const memberEntries = yield* node.ledger.listEntries(MEMBER_NAMESPACE);
+    const decisions = yield* node.ledger.listLocalDecisions();
+    const roster = resolveRoster(memberEntries, founderMemberId, decisions);
+    // Treat both explicitly removed members and unkept children as excluded origins for non-member entries.
+    const excluded = new Set<ProfileMemberId>(roster.removedMembers);
+    for (const unkept of roster.unkeptChildren) {
+      excluded.add(unkept);
+    }
+    return { roster, excluded };
+  });
+
+const applyPacket = (
+  target: SimNode,
+  packet: SimPacket,
+  founderMemberId: ProfileMemberId,
+  wallNowMs: number,
+  keyMap: ReadonlyMap<ProfileMemberId, MemberKeyPair>,
+) =>
+  Effect.gen(function* () {
+    const resolveSignPubKey = (memberId: ProfileMemberId) =>
+      keyMap.get(memberId)?.signPubB64 ?? null;
+    const { excluded } = yield* currentRemovedSet(target, founderMemberId);
+    const localWall = wallNowMs + target.clockOffsetMs;
+
+    if (packet.kind === "entry") {
+      yield* target.ledger.mergeEntry(packet.entry, {
+        wallNowMs: localWall,
+        resolveSignPubKey,
+        removedMembers: excluded,
+      });
+    } else {
+      yield* target.ledger.applyWithdrawWithReplacements(packet.withdrawal, {
+        wallNowMs: localWall,
+        resolveSignPubKey,
+        removedMembers: excluded,
+      });
+    }
+
+    // Re-evaluate roster after member changes and purge non-member entries of newly excluded origins.
+    const { excluded: afterExcluded } = yield* currentRemovedSet(target, founderMemberId);
+    for (const removedId of afterExcluded) {
+      yield* target.ledger.purgeRemovedOriginEntries(removedId);
+    }
+  });
+
+const reconcilePair = (
+  left: SimNode,
+  right: SimNode,
+  founderMemberId: ProfileMemberId,
+  wallNowMs: number,
+  keyMap: ReadonlyMap<ProfileMemberId, MemberKeyPair>,
+) =>
+  Effect.gen(function* () {
+    const syncOneWay = (src: SimNode, dst: SimNode) =>
+      Effect.gen(function* () {
+        // First sync any withdrawals from src's feed.
+        const feed = yield* src.ledger.pullFeed(0, 10_000);
+        for (const item of feed.items) {
+          if (item.kind === "withdrawal") {
+            yield* applyPacket(
+              dst,
+              { kind: "withdrawal", from: src.id, to: dst.id, withdrawal: item.withdrawal },
+              founderMemberId,
+              wallNowMs,
+              keyMap,
+            );
+          }
+        }
+      });
+
+    const collectDiffPackets = (src: SimNode, dst: SimNode) =>
+      Effect.gen(function* () {
+        const packets: Array<{
+          readonly entry: SignedLedgerEntry;
+          readonly blobs: ReadonlyArray<Uint8Array>;
+        }> = [];
+        const srcDigests = yield* src.ledger.computeNamespaceDigests();
+        const dstDigests = yield* dst.ledger.computeNamespaceDigests();
+        const diffNamespaces = Object.keys(srcDigests)
+          .filter((ns) => srcDigests[ns] !== dstDigests[ns])
+          .sort((a, b) =>
+            a === MEMBER_NAMESPACE ? -1 : b === MEMBER_NAMESPACE ? 1 : a < b ? -1 : 1,
+          );
+
+        for (const ns of diffNamespaces) {
+          const srcManifest = yield* src.ledger.listManifest(ns);
+          const dstManifest = yield* dst.ledger.listManifest(ns);
+          const dstByKey = new Map(dstManifest.map((item) => [item.key, item.entryId]));
+          for (const item of srcManifest) {
+            if (dstByKey.get(item.key) === item.entryId) continue;
+            const entry = yield* src.ledger.getEntry(ns, item.key);
+            if (entry === null) continue;
+            const blobs: Array<Uint8Array> = [];
+            for (const blobHash of entry.blobHashes) {
+              if (!(yield* dst.ledger.hasBlob(blobHash))) {
+                const bytes = yield* src.ledger.getBlob(blobHash);
+                if (bytes !== null) blobs.push(bytes);
+              }
+            }
+            packets.push({ entry, blobs });
+          }
+        }
+        return packets;
+      });
+
+    const applyCollected = (
+      src: SimNode,
+      dst: SimNode,
+      packets: ReadonlyArray<{
+        readonly entry: SignedLedgerEntry;
+        readonly blobs: ReadonlyArray<Uint8Array>;
+      }>,
+    ) =>
+      Effect.gen(function* () {
+        for (const { entry, blobs } of packets) {
+          yield* applyPacket(
+            dst,
+            { kind: "entry", from: src.id, to: dst.id, entry },
+            founderMemberId,
+            wallNowMs,
+            keyMap,
+          );
+          for (const bytes of blobs) {
+            yield* dst.ledger.putBlob(bytes, wallNowMs + dst.clockOffsetMs);
+          }
+        }
+      });
+
+    // Exchange both feeds + manifests symmetrically before applying, matching real bidirectional sync.
+    const leftToRight = yield* collectDiffPackets(left, right);
+    const rightToLeft = yield* collectDiffPackets(right, left);
+    yield* syncOneWay(left, right);
+    yield* syncOneWay(right, left);
+    yield* applyCollected(left, right, leftToRight);
+    yield* applyCollected(right, left, rightToLeft);
+  });
+
+const reconcileEdges = (
+  edges: ReadonlyArray<readonly [SimNode, SimNode]>,
+  founderMemberId: ProfileMemberId,
+  wallNowMs: number,
+  keyMap: ReadonlyMap<ProfileMemberId, MemberKeyPair>,
+  rounds = 3,
+) =>
+  Effect.gen(function* () {
+    for (let round = 0; round < rounds; round += 1) {
+      for (const [left, right] of edges) {
+        yield* reconcilePair(left, right, founderMemberId, wallNowMs, keyMap);
+      }
+    }
+  });
+
+function bootstrapAdmits(founder: SimNode, members: ReadonlyArray<SimNode>, wallNowMs: number) {
+  return founder.ledger.authorBatch({
+    items: members.map((member) => ({
+      ns: MEMBER_NAMESPACE,
+      key: memberAdmitKey(member.id, founder.id),
+      value: encodeMemberAdmitValue({
+        memberId: member.id,
+        environmentId: eid(`env-${member.id}`),
+        signPubKeyB64: member.keys.signPubB64,
+        encPubKeyB64: member.keys.encPubB64,
+        admittedBy: founder.id,
+        admittedAt: ISO_T0,
+      }),
+    })),
+    wallNowMs,
+    signPrivDer: founder.keys.signPrivDer,
+  });
+}
+
+function makeSeededRng(seedOffset: number): FuzzRng {
+  const base = readFuzzConfig(1);
+  let captured!: FuzzRng;
+  runFuzzSync(
+    "ProfileSim.rngSeed",
+    { seed: (base.seed + seedOffset) >>> 0, iterations: 1 },
+    (rng) => {
+      captured = rng;
+    },
+  );
+  return captured;
+}
+
+describe("ProfileSim DST & Property Oracles", () => {
+  it.effect(
+    "converges a 4-node diamond topology under packet drops, reordering, duplicates, and partitions",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-diamond");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+        const nodeC = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("C"),
+          replicaId: rid("rep-C"),
+          wallNowMs: T0,
+        });
+        const nodeD = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("D"),
+          replicaId: rid("rep-D"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeA, nodeB, nodeC, nodeD];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+        const diamondEdges: ReadonlyArray<readonly [SimNode, SimNode]> = [
+          [nodeA, nodeB],
+          [nodeA, nodeC],
+          [nodeB, nodeD],
+          [nodeC, nodeD],
+        ];
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(diamondEdges, founderId, T0 + 100, keyMap);
+
+        // Partition into {A, B} and {C, D}; queue noisy writes with drops, duplicates, and reordering.
+        const rng = makeSeededRng(1);
+        const inFlight: Array<SimPacket> = [];
+        let clockMs = T0 + 1000;
+
+        for (let step = 0; step < 30; step += 1) {
+          clockMs += rng.range(10, 500);
+          const author = rng.pick(allNodes);
+          const ns = rng.pick(["settings", "memory", "instructions", "client"]);
+          const key = `${ns}-k${rng.int(5)}`;
+          const isDelete = rng.bool(0.2);
+          const isMemoryPurge = ns === "memory" && isDelete && rng.bool(0.5);
+          const entry = yield* author.ledger.authorEntry({
+            ns,
+            key,
+            value: isDelete ? null : ENCODER.encode(JSON.stringify({ step, by: author.id })),
+            deleted: isMemoryPurge ? 2 : isDelete ? 1 : 0,
+            wallNowMs: clockMs,
+            signPrivDer: author.keys.signPrivDer,
+          });
+
+          // Gossip only within the active partition half during partition window.
+          const peer =
+            author === nodeA ? nodeB : author === nodeB ? nodeA : author === nodeC ? nodeD : nodeC;
+          if (!rng.bool(0.35)) {
+            inFlight.push({ kind: "entry", from: author.id, to: peer.id, entry });
+            if (rng.bool(0.25)) {
+              inFlight.push({ kind: "entry", from: author.id, to: peer.id, entry });
+            }
+          }
+        }
+
+        // Deliver surviving in-flight packets in scrambled order.
+        while (inFlight.length > 0) {
+          const idx = rng.int(inFlight.length);
+          const packet = inFlight.splice(idx, 1)[0]!;
+          const dst = allNodes.find((n) => n.id === packet.to)!;
+          yield* applyPacket(dst, packet, founderId, clockMs + 100, keyMap);
+        }
+
+        // Heal the diamond partition and run anti-entropy across the 4-node diamond.
+        yield* reconcileEdges(diamondEdges, founderId, clockMs + 500, keyMap, 4);
+
+        const expectedDigests = yield* nodeA.ledger.computeNamespaceDigests();
+        for (const peer of [nodeB, nodeC, nodeD]) {
+          assert.deepEqual(yield* peer.ledger.computeNamespaceDigests(), expectedDigests);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "B1: prevents a behind-clock peer from freezing healthy origins and flags behind_suspected on >=2 origins",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b1");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+          clockOffsetMs: -20 * MIN,
+        });
+        const nodeC = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("C"),
+          replicaId: rid("rep-C"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeA, nodeB, nodeC];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeA, nodeC],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // Healthy A and C write normal entries; B's clock is 20 minutes behind.
+        yield* nodeA.ledger.authorEntry({
+          ns: "settings",
+          key: "fromA",
+          value: ENCODER.encode('"ok"'),
+          wallNowMs: T0 + 1000,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* nodeC.ledger.authorEntry({
+          ns: "settings",
+          key: "fromC",
+          value: ENCODER.encode('"ok"'),
+          wallNowMs: T0 + 1100,
+          signPrivDer: nodeC.keys.signPrivDer,
+        });
+
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeB, nodeC],
+          ],
+          founderId,
+          T0 + 2000,
+          keyMap,
+        );
+
+        // B reports A as ahead, but A only hears from 1 peer -> stays "ok" with clocks_disagree warning.
+        const trackerA = createClockStateTracker();
+        trackerA.recordReport({
+          sourceId: "B",
+          sourceKind: "sigma_peer",
+          reportedRemoteWallMs: T0 + 2000 + nodeB.clockOffsetMs,
+          observedLocalWallMs: T0 + 2000,
+          observedAtMs: T0 + 2000,
+        });
+        const evalA = trackerA.evaluate({
+          localWallNowMs: T0 + 2000,
+          localHlcWallMs: (yield* nodeA.ledger.getProfile())!.hlcWall,
+          futureClockOriginMemberIds: [],
+        });
+        assert.equal(evalA.clockState, "ok");
+        assert.equal(evalA.warning, "clocks_disagree");
+
+        // B holds future_clock entries from 2 distinct active origins (A and C) -> behind_suspected!
+        const futureOnB = yield* nodeB.ledger.listFutureClockEntries(
+          T0 + 2000 + nodeB.clockOffsetMs,
+        );
+        const distinctOrigins = [...new Set(futureOnB.map((e) => e.originMemberId))];
+        const evalB = evaluateClockState({
+          localWallNowMs: T0 + 2000 + nodeB.clockOffsetMs,
+          localHlcWallMs: (yield* nodeB.ledger.getProfile())!.hlcWall,
+          authenticatedReports: [],
+          futureClockOriginMemberIds: distinctOrigins,
+        });
+        assert.equal(evalB.clockState, "behind_suspected");
+        assert.equal(evalB.warning, "clock_behind");
+        // Despite future_clock view-filtering on B, ledger digests stay 100% identical across A, B, C.
+        assert.deepEqual(
+          yield* nodeB.ledger.computeNamespaceDigests(),
+          yield* nodeA.ledger.computeNamespaceDigests(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "B2: converges cleanly after clock-ahead origin emits atomic withdraw(replacements[]) without clobbering peer edits",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b2");
+        const founderId = mid("A");
+        const SKEW = 60 * MIN;
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+        const nodeC = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("C"),
+          replicaId: rid("rep-C"),
+          wallNowMs: T0,
+          clockOffsetMs: SKEW,
+        });
+        const allNodes = [nodeA, nodeB, nodeC];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+        const edges: ReadonlyArray<readonly [SimNode, SimNode]> = [
+          [nodeA, nodeB],
+          [nodeB, nodeC],
+          [nodeA, nodeC],
+        ];
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(edges, founderId, T0 + 100, keyMap);
+
+        // Clock-ahead C writes k1, k2, k3 at T0 + 1h.
+        const c1 = yield* nodeC.ledger.authorEntry({
+          ns: "settings",
+          key: "k1",
+          value: ENCODER.encode('"c-k1"'),
+          wallNowMs: T0 + 1000 + SKEW,
+          signPrivDer: nodeC.keys.signPrivDer,
+        });
+        yield* nodeC.ledger.authorEntry({
+          ns: "settings",
+          key: "k2",
+          value: ENCODER.encode('"c-k2-stale"'),
+          wallNowMs: T0 + 2000 + SKEW,
+          signPrivDer: nodeC.keys.signPrivDer,
+        });
+        const c3 = yield* nodeC.ledger.authorEntry({
+          ns: "settings",
+          key: "k3",
+          value: ENCODER.encode('"c-k3"'),
+          wallNowMs: T0 + 3000 + SKEW,
+          signPrivDer: nodeC.keys.signPrivDer,
+        });
+
+        yield* reconcileEdges(edges, founderId, T0 + 5000, keyMap);
+        // Digests match even while A and B view-filter C's 3 entries as future_clock.
+        assert.equal((yield* nodeA.ledger.listFutureClockEntries(T0 + 5000)).length, 3);
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeC.ledger.computeNamespaceDigests(),
+        );
+
+        // Healthy A edits k2 at real time T0 + 10_000 (after C's true write time T0 + 2000).
+        yield* nodeA.ledger.authorEntry({
+          ns: "settings",
+          key: "k2",
+          value: ENCODER.encode('"a-k2-newer"'),
+          wallNowMs: T0 + 10_000,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+
+        // C receives 2 independent authenticated clock reports (A and B) -> enters ahead and withdraws atomically.
+        const evalC = evaluateClockState({
+          localWallNowMs: T0 + 15_000 + SKEW,
+          localHlcWallMs: (yield* nodeC.ledger.getProfile())!.hlcWall,
+          authenticatedReports: [
+            {
+              sourceId: "A",
+              sourceKind: "sigma_peer",
+              reportedRemoteWallMs: T0 + 15_000,
+              observedLocalWallMs: T0 + 15_000 + SKEW,
+              observedAtMs: T0 + 15_000 + SKEW,
+            },
+            {
+              sourceId: "B",
+              sourceKind: "sigma_peer",
+              reportedRemoteWallMs: T0 + 15_000,
+              observedLocalWallMs: T0 + 15_000 + SKEW,
+              observedAtMs: T0 + 15_000 + SKEW,
+            },
+          ],
+          futureClockOriginMemberIds: [],
+        });
+        assert.equal(evalC.clockState, "ahead");
+        assert.equal(evalC.measuredSkewMs, SKEW);
+
+        yield* nodeC.ledger.authorWithdrawWithReplacements({
+          seqFrom: c1.originSeq,
+          seqTo: c3.originSeq,
+          wallNowMs: T0 + 15_000,
+          measuredSkewMs: evalC.measuredSkewMs!,
+          signPrivDer: nodeC.keys.signPrivDer,
+        });
+
+        // Reconcile fleet after C's clock is repaired (real wall time T0 + 16_000).
+        const repairedC: SimNode = { ...nodeC, clockOffsetMs: 0 };
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeB, repairedC],
+            [nodeA, repairedC],
+          ],
+          founderId,
+          T0 + 16_000,
+          keyMap,
+          3,
+        );
+
+        // k1 and k3 have C's repaired values; k2 preserves A's newer edit; all digests identical!
+        for (const node of [nodeA, nodeB, repairedC]) {
+          assert.equal(
+            DECODER.decode((yield* node.ledger.getEntry("settings", "k1"))!.value!),
+            '"c-k1"',
+          );
+          assert.equal(
+            DECODER.decode((yield* node.ledger.getEntry("settings", "k2"))!.value!),
+            '"a-k2-newer"',
+          );
+          assert.equal(
+            DECODER.decode((yield* node.ledger.getEntry("settings", "k3"))!.value!),
+            '"c-k3"',
+          );
+          assert.equal((yield* node.ledger.listFutureClockEntries(T0 + 16_000)).length, 0);
+        }
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeB.ledger.computeNamespaceDigests(),
+        );
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* repairedC.ledger.computeNamespaceDigests(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "B3: guarantees withdraw-vs-remove order independence and preserves re-authored HLC + tombstones",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b3");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+        const nodeX = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("X"),
+          replicaId: rid("rep-X"),
+          wallNowMs: T0,
+        });
+        const peerP1 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("P1"),
+          replicaId: rid("rep-P1"),
+          wallNowMs: T0,
+        });
+        const peerP2 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("P2"),
+          replicaId: rid("rep-P2"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeA, nodeB, nodeX, peerP1, peerP2];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeA, nodeX],
+            [nodeA, peerP1],
+            [nodeA, peerP2],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // X writes live key, normal tombstone, and memory hard-purge, then also creates a withdrawal on an extra skewed key.
+        const xLive = yield* nodeX.ledger.authorEntry({
+          ns: "settings",
+          key: "kLive",
+          value: ENCODER.encode('"from-X"'),
+          wallNowMs: T0 + 1000,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+        const xDel = yield* nodeX.ledger.authorEntry({
+          ns: "settings",
+          key: "kDel",
+          value: null,
+          deleted: 1,
+          wallNowMs: T0 + 1100,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+        const xPurge = yield* nodeX.ledger.authorEntry({
+          ns: "memory",
+          key: "global/secret",
+          value: null,
+          deleted: 2,
+          wallNowMs: T0 + 1200,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+        const xSkewed = yield* nodeX.ledger.authorEntry({
+          ns: "settings",
+          key: "kSkew",
+          value: ENCODER.encode('"skew-X"'),
+          wallNowMs: T0 + 60 * MIN,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+
+        // Deliver X's entries to A, P1, P2 before X is removed.
+        for (const dst of [nodeA, peerP1, peerP2]) {
+          for (const entry of [xLive, xDel, xPurge, xSkewed]) {
+            yield* applyPacket(
+              dst,
+              { kind: "entry", from: nodeX.id, to: dst.id, entry },
+              founderId,
+              T0 + 1300,
+              keyMap,
+            );
+          }
+        }
+
+        // Meanwhile partitioned B writes a newer edit on kLive (T0 + 2000 > X's T0 + 1000).
+        const bNewerLive = yield* nodeB.ledger.authorEntry({
+          ns: "settings",
+          key: "kLive",
+          value: ENCODER.encode('"newer-from-B"'),
+          wallNowMs: T0 + 2000,
+          signPrivDer: nodeB.keys.signPrivDer,
+        });
+
+        // X emits a withdrawal W_X.
+        const wX = yield* nodeX.ledger.authorWithdrawWithReplacements({
+          seqFrom: xSkewed.originSeq,
+          seqTo: xSkewed.originSeq,
+          wallNowMs: T0 + 2100,
+          measuredSkewMs: 60 * MIN,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+
+        // A re-authors X's entries (preserving original HLC + tombstones) and removes X at T0 + 5000.
+        yield* nodeA.ledger.reauthorEntriesOf({
+          targetMemberId: nodeX.id,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        const removalEntry = yield* nodeA.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(nodeX.id),
+          value: encodeMemberRemovedValue({
+            removedBy: nodeA.id,
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 5000,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* nodeA.ledger.purgeRemovedOriginEntries(nodeX.id);
+
+        // Order 1 on P1: receives W_X BEFORE removal(X).
+        yield* applyPacket(
+          peerP1,
+          { kind: "withdrawal", from: nodeX.id, to: peerP1.id, withdrawal: wX },
+          founderId,
+          T0 + 5100,
+          keyMap,
+        );
+        yield* applyPacket(
+          peerP1,
+          { kind: "entry", from: nodeA.id, to: peerP1.id, entry: removalEntry },
+          founderId,
+          T0 + 5200,
+          keyMap,
+        );
+
+        // Order 2 on P2: receives removal(X) BEFORE W_X.
+        yield* applyPacket(
+          peerP2,
+          { kind: "entry", from: nodeA.id, to: peerP2.id, entry: removalEntry },
+          founderId,
+          T0 + 5100,
+          keyMap,
+        );
+        yield* applyPacket(
+          peerP2,
+          { kind: "withdrawal", from: nodeX.id, to: peerP2.id, withdrawal: wX },
+          founderId,
+          T0 + 5200,
+          keyMap,
+        );
+
+        // Reconcile all remaining active nodes {A, B, P1, P2}.
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeA, peerP1],
+            [nodeA, peerP2],
+            [nodeB, peerP1],
+            [peerP1, peerP2],
+          ],
+          founderId,
+          T0 + 6000,
+          keyMap,
+          4,
+        );
+
+        const digestA = yield* nodeA.ledger.computeNamespaceDigests();
+        for (const peer of [nodeB, peerP1, peerP2]) {
+          assert.deepEqual(yield* peer.ledger.computeNamespaceDigests(), digestA);
+          // B's newer kLive (T0+2000) beats A's re-authored kLive (preserved T0+1000).
+          const live = yield* peer.ledger.getEntry("settings", "kLive");
+          assert.equal(live?.entryId, bNewerLive.entryId);
+          // Both normal tombstone and memory purge tombstone survive under A.
+          const del = yield* peer.ledger.getEntry("settings", "kDel");
+          assert.equal(del?.deleted, 1);
+          assert.equal(del?.originMemberId, nodeA.id);
+          const purge = yield* peer.ledger.getEntry("memory", "global/secret");
+          assert.equal(purge?.deleted, 2);
+          assert.equal(purge?.purgeGen, 1);
+          assert.equal(purge?.originMemberId, nodeA.id);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("B4: silently excludes unkept Sybil child of removed member across the fleet", () =>
+    Effect.gen(function* () {
+      const profileId = pid("prof-b4");
+      const founderId = mid("F");
+      const nodeF = yield* makeSimNode({
+        profileId,
+        founderMemberId: founderId,
+        memberId: mid("F"),
+        replicaId: rid("rep-F"),
+        wallNowMs: T0,
+      });
+      const nodeX = yield* makeSimNode({
+        profileId,
+        founderMemberId: founderId,
+        memberId: mid("X"),
+        replicaId: rid("rep-X"),
+        wallNowMs: T0,
+      });
+      const nodeS = yield* makeSimNode({
+        profileId,
+        founderMemberId: founderId,
+        memberId: mid("S"),
+        replicaId: rid("rep-S"),
+        wallNowMs: T0,
+      });
+      const keyMap = new Map([nodeF, nodeX, nodeS].map((n) => [n.id, n.keys]));
+
+      yield* bootstrapAdmits(nodeF, [nodeF, nodeX], T0);
+      yield* reconcileEdges([[nodeF, nodeX]], founderId, T0 + 100, keyMap);
+
+      // X admits Sybil S.
+      yield* nodeX.ledger.authorEntry({
+        ns: MEMBER_NAMESPACE,
+        key: memberAdmitKey(nodeS.id, nodeX.id),
+        value: encodeMemberAdmitValue({
+          memberId: nodeS.id,
+          environmentId: eid("env-S"),
+          signPubKeyB64: nodeS.keys.signPubB64,
+          encPubKeyB64: nodeS.keys.encPubB64,
+          admittedBy: nodeX.id,
+          admittedAt: ISO_T0,
+        }),
+        wallNowMs: T0 + 200,
+        signPrivDer: nodeX.keys.signPrivDer,
+      });
+      yield* reconcileEdges(
+        [
+          [nodeF, nodeX],
+          [nodeX, nodeS],
+        ],
+        founderId,
+        T0 + 300,
+        keyMap,
+      );
+
+      // S writes a malicious entry while F removes X without S in keepAdmitted.
+      const sybilEntry = yield* nodeS.ledger.authorEntry({
+        ns: "settings",
+        key: "defaultTheme",
+        value: ENCODER.encode('"pwned"'),
+        wallNowMs: T0 + 400,
+        signPrivDer: nodeS.keys.signPrivDer,
+      });
+      yield* nodeF.ledger.authorEntry({
+        ns: MEMBER_NAMESPACE,
+        key: memberRemovedKey(nodeX.id),
+        value: encodeMemberRemovedValue({
+          removedBy: nodeF.id,
+          keepAdmitted: [],
+          removedAt: ISO_T0,
+        }),
+        wallNowMs: T0 + 500,
+        signPrivDer: nodeF.keys.signPrivDer,
+      });
+
+      yield* applyPacket(
+        nodeF,
+        { kind: "entry", from: nodeS.id, to: nodeF.id, entry: sybilEntry },
+        founderId,
+        T0 + 600,
+        keyMap,
+      );
+      const { roster } = yield* currentRemovedSet(nodeF, founderId);
+      assert.isTrue(roster.unkeptChildren.has(nodeS.id));
+      assert.isFalse(roster.activeMembers.has(nodeS.id));
+      assert.isFalse(roster.disputedMembers.has(nodeS.id));
+      assert.isNull(yield* nodeF.ledger.getEntry("settings", "defaultTheme"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "B5: relays unknown namespace + blob opaquely through older servers, holds higher schema_ver, and enforces min_protocol",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b5");
+        const founderId = mid("N");
+        const newer = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("N"),
+          replicaId: rid("rep-N"),
+          wallNowMs: T0,
+          protocol: 2,
+        });
+        const older1 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("O1"),
+          replicaId: rid("rep-O1"),
+          wallNowMs: T0,
+          protocol: 1,
+        });
+        const older2 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("O2"),
+          replicaId: rid("rep-O2"),
+          wallNowMs: T0,
+          protocol: 1,
+        });
+        const allNodes = [newer, older1, older2];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(newer, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [newer, older1],
+            [older1, older2],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // Newer writes an unknown namespace + blob and a schemaVer=2 entry on settings.
+        const futureBlob = yield* newer.ledger.putBlob(ENCODER.encode("opaque-v2-blob"), T0 + 200);
+        yield* newer.ledger.authorEntry({
+          ns: "future-v2-widgets",
+          key: "layout",
+          value: ENCODER.encode('{"grid":4}'),
+          blobHashes: [futureBlob.hash],
+          wallNowMs: T0 + 200,
+          signPrivDer: newer.keys.signPrivDer,
+        });
+        yield* newer.ledger.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('{"v2":true}'),
+          schemaVer: KNOWN_MAX_SCHEMA_VER.settings + 1,
+          wallNowMs: T0 + 250,
+          signPrivDer: newer.keys.signPrivDer,
+        });
+
+        // Chain relay N -> O1 -> O2 (N never connects directly to O2!).
+        yield* reconcilePair(newer, older1, founderId, T0 + 300, keyMap);
+        yield* reconcilePair(older1, older2, founderId, T0 + 400, keyMap);
+
+        assert.deepEqual(
+          yield* older2.ledger.computeNamespaceDigests(),
+          yield* newer.ledger.computeNamespaceDigests(),
+        );
+        assert.isTrue(yield* older2.ledger.hasBlob(futureBlob.hash));
+
+        const editSchema2 = yield* Effect.result(
+          older2.ledger.authorEntry({
+            ns: "settings",
+            key: "defaultTheme",
+            value: ENCODER.encode('"nord"'),
+            wallNowMs: T0 + 500,
+            signPrivDer: older2.keys.signPrivDer,
+          }),
+        );
+        assert.equal(editSchema2._tag, "Failure");
+        if (editSchema2._tag === "Failure") {
+          assert.equal(editSchema2.failure._tag, "SchemaVersionReadOnlyError");
+        }
+
+        // Newer raises signed profile/min_protocol to 2; older servers stop authoring.
+        yield* newer.ledger.authorEntry({
+          ns: PROFILE_NAMESPACE,
+          key: PROFILE_MIN_PROTOCOL_KEY,
+          value: ENCODER.encode('{"minProtocol":2}'),
+          wallNowMs: T0 + 600,
+          signPrivDer: newer.keys.signPrivDer,
+        });
+        yield* reconcilePair(newer, older1, founderId, T0 + 700, keyMap);
+        yield* reconcilePair(older1, older2, founderId, T0 + 800, keyMap);
+
+        assert.isTrue(yield* older2.ledger.isBelowMinProtocol());
+        const writeAfterMin = yield* Effect.result(
+          older2.ledger.authorEntry({
+            ns: "settings",
+            key: "freshKey",
+            value: ENCODER.encode("true"),
+            wallNowMs: T0 + 900,
+            signPrivDer: older2.keys.signPrivDer,
+          }),
+        );
+        assert.equal(writeAfterMin._tag, "Failure");
+        if (writeAfterMin._tag === "Failure") {
+          assert.equal(writeAfterMin.failure._tag, "ProfileProtocolTooOldError");
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "converges cleanly under replica clone equivocation while raising duplicate_replica attention",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-clone");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+        const nodeC = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("C"),
+          replicaId: rid("rep-C"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeA, nodeB, nodeC];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeB],
+            [nodeA, nodeC],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // Two clones of B both mint originSeq=1 with identical HLC but different values/entryIds.
+        const makeCloneEntry = (val: string): SignedLedgerEntry => {
+          const value = ENCODER.encode(val);
+          const signInput = {
+            envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
+            profileId,
+            ns: "settings",
+            key: "sharedKey",
+            purgeGen: 0,
+            hlcWall: T0 + 500,
+            hlcCnt: 0,
+            originMemberId: nodeB.id,
+            originReplicaId: nodeB.replicaId,
+            originSeq: 1,
+            schemaVer: 1,
+            deleted: 0,
+            contentHash: computeContentHash(value, 0),
+            blobHashes: [],
+          };
+          const { entryId, sig } = signEntry(signInput, nodeB.keys.signPrivDer);
+          return { ...signInput, value, entryId, sig };
+        };
+        const clone1 = makeCloneEntry('"clone-one"');
+        const clone2 = makeCloneEntry('"clone-two"');
+
+        yield* applyPacket(
+          nodeA,
+          { kind: "entry", from: nodeB.id, to: nodeA.id, entry: clone1 },
+          founderId,
+          T0 + 600,
+          keyMap,
+        );
+        yield* applyPacket(
+          nodeC,
+          { kind: "entry", from: nodeB.id, to: nodeC.id, entry: clone2 },
+          founderId,
+          T0 + 600,
+          keyMap,
+        );
+
+        yield* reconcilePair(nodeA, nodeC, founderId, T0 + 700, keyMap);
+
+        // Both A and C must detect the clone AND still converge on identical digests!
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeC.ledger.computeNamespaceDigests(),
+        );
+        assert.isTrue((yield* nodeA.ledger.listAttention("duplicate_replica")).length >= 1);
+        assert.isTrue((yield* nodeC.ledger.listAttention("duplicate_replica")).length >= 1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "satisfies join-semilattice commutativity, associativity, and idempotence oracles",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-oracle");
+        const founderId = mid("M0");
+        const rng = makeSeededRng(77);
+
+        const origins = [
+          { id: mid("M0"), rep: rid("R0"), keys: generateMemberKeys() },
+          { id: mid("M1"), rep: rid("R1"), keys: generateMemberKeys() },
+          { id: mid("M2"), rep: rid("R2"), keys: generateMemberKeys() },
+        ];
+        const keyMap = new Map(origins.map((o) => [o.id, o.keys]));
+        const resolveSignPubKey = (id: ProfileMemberId) => keyMap.get(id)?.signPubB64 ?? null;
+
+        // Generate 3 disjoint batches A, B, C of valid signed entries across shared keys & namespaces.
+        const seqByReplica = new Map<string, number>();
+        const makeBatch = (count: number): ReadonlyArray<SignedLedgerEntry> => {
+          const out: Array<SignedLedgerEntry> = [];
+          for (let i = 0; i < count; i += 1) {
+            const origin = rng.pick(origins);
+            const seq = (seqByReplica.get(origin.rep) ?? 0) + 1;
+            seqByReplica.set(origin.rep, seq);
+            const ns = rng.pick(["settings", "memory", "client"]);
+            const key = `k-${rng.int(4)}`;
+            const isDel = rng.bool(0.25);
+            const purgeGen = ns === "memory" && isDel && rng.bool(0.5) ? rng.range(1, 2) : 0;
+            const deleted = purgeGen > 0 ? 2 : isDel ? 1 : 0;
+            const value = deleted > 0 ? null : ENCODER.encode(JSON.stringify({ v: rng.nextU32() }));
+            const signInput = {
+              envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
+              profileId,
+              ns,
+              key,
+              purgeGen,
+              hlcWall: T0 + rng.int(10_000),
+              hlcCnt: rng.int(5),
+              originMemberId: origin.id,
+              originReplicaId: origin.rep,
+              originSeq: seq,
+              schemaVer: 1,
+              deleted,
+              contentHash: computeContentHash(value, deleted),
+              blobHashes: [],
+            };
+            const { entryId, sig } = signEntry(signInput, origin.keys.signPrivDer);
+            out.push({ ...signInput, value, entryId, sig });
+          }
+          return out;
+        };
+
+        const batchA = makeBatch(15);
+        const batchB = makeBatch(15);
+        const batchC = makeBatch(15);
+
+        const applyBatches = (batches: ReadonlyArray<ReadonlyArray<SignedLedgerEntry>>) =>
+          Effect.gen(function* () {
+            const ledger = yield* openProfileLedger(":memory:");
+            yield* ledger.initializeProfile({
+              profileId,
+              founderMemberId: founderId,
+              memberId: founderId,
+              replicaId: rid("oracle-observer"),
+              wallNowMs: T0,
+            });
+            for (const batch of batches) {
+              yield* ledger.mergeBatch(batch, { wallNowMs: T0 + 20_000, resolveSignPubKey });
+            }
+            return {
+              digests: yield* ledger.computeNamespaceDigests(),
+              feedSeq: (yield* ledger.getProfile())!.nextFeedSeq,
+              ledger,
+            };
+          });
+
+        // Commutativity: A + B === B + A
+        const ab = yield* applyBatches([batchA, batchB]);
+        const ba = yield* applyBatches([batchB, batchA]);
+        assert.deepEqual(ab.digests, ba.digests);
+
+        // Associativity: (A + B) + C === A + (B + C) === C + B + A
+        const abc = yield* applyBatches([[...batchA, ...batchB], batchC]);
+        const bca = yield* applyBatches([batchA, [...batchB, ...batchC]]);
+        const cba = yield* applyBatches([batchC, batchB, batchA]);
+        assert.deepEqual(abc.digests, bca.digests);
+        assert.deepEqual(abc.digests, cba.digests);
+
+        // Idempotence: re-delivering every entry again leaves digests and feed_seq unchanged.
+        const beforeFeedSeq = abc.feedSeq;
+        yield* abc.ledger.mergeBatch([...batchC, ...batchA, ...batchB], {
+          wallNowMs: T0 + 25_000,
+          resolveSignPubKey,
+        });
+        assert.deepEqual(yield* abc.ledger.computeNamespaceDigests(), abc.digests);
+        assert.equal((yield* abc.ledger.getProfile())!.nextFeedSeq, beforeFeedSeq);
+      }).pipe(Effect.scoped),
+  );
+});

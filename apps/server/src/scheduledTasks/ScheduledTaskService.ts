@@ -272,6 +272,116 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+export const SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS = 15_000;
+
+export interface ScheduleMovedFrom {
+  readonly memberId: string;
+  readonly taskId: string;
+}
+
+/**
+ * C-3 single-writer read-only schedule replica published by the owning machine.
+ * Never carries `webhook_token`, `webhook_secret`, or webhook endpoint URLs.
+ */
+export interface ScheduleReplica {
+  readonly ownerMemberId: string;
+  readonly ownerLabel?: string;
+  readonly taskId: ScheduledTaskId;
+  readonly title: string;
+  readonly prompt: string;
+  readonly enabled: boolean;
+  readonly schedule: ScheduledTask["schedule"];
+  readonly timeZone: string;
+  readonly threadMode: ScheduledTaskThreadMode;
+  readonly hasBoundThread: boolean;
+  readonly nextRunAt: string | null;
+  readonly lastRunAt: string | null;
+  readonly lastRunStatus: ScheduledTask["lastRunStatus"];
+  readonly updatedAt: string;
+  readonly repoScopeKey?: string;
+  readonly movedFrom?: ScheduleMovedFrom;
+  readonly isMemoryConsolidation?: boolean;
+}
+
+export interface MemoryConsolidationDuplicateWarning {
+  readonly ownerMemberId: string;
+  readonly ownerLabel?: string;
+  readonly taskId: ScheduledTaskId;
+  readonly title: string;
+  readonly repoScopeKey: string;
+  readonly warning: string;
+}
+
+/**
+ * Optional 15-second bounded reconcile gate attached ONLY to the scheduled-tasks source.
+ * When absent (standalone server), scheduled tasks start immediately with zero delay.
+ */
+export class ScheduledTaskReconcileGate extends Context.Service<
+  ScheduledTaskReconcileGate,
+  {
+    readonly awaitFirstReconcile: Effect.Effect<void>;
+    readonly isReconciled: Effect.Effect<boolean>;
+  }
+>()("onicode/scheduledTasks/ScheduledTaskService/ScheduledTaskReconcileGate") {}
+
+/** Builds a C-3 single-writer read-only replica for an owned task, stripping all webhook secrets/tokens. */
+export function exportOwnedScheduleReplica(input: {
+  readonly task: ScheduledTask;
+  readonly ownerMemberId: string;
+  readonly ownerLabel?: string;
+  readonly timeZone?: string;
+  readonly repoScopeKey?: string;
+  readonly movedFrom?: ScheduleMovedFrom;
+  readonly isMemoryConsolidation?: boolean;
+}): ScheduleReplica {
+  const { task } = input;
+  const timeZone = input.timeZone ?? DateTime.zoneToString(DateTime.zoneMakeLocal());
+  return {
+    ownerMemberId: input.ownerMemberId,
+    ...(input.ownerLabel === undefined ? {} : { ownerLabel: input.ownerLabel }),
+    taskId: task.id,
+    title: task.title,
+    prompt: task.prompt,
+    enabled: task.enabled,
+    schedule: task.schedule,
+    timeZone,
+    threadMode: scheduledTaskThreadMode(task),
+    hasBoundThread: task.threadId !== null,
+    nextRunAt: task.nextRunAt,
+    lastRunAt: task.lastRunAt,
+    lastRunStatus: task.lastRunStatus,
+    updatedAt: task.updatedAt,
+    ...(input.repoScopeKey === undefined ? {} : { repoScopeKey: input.repoScopeKey }),
+    ...(input.movedFrom === undefined ? {} : { movedFrom: input.movedFrom }),
+    ...(input.isMemoryConsolidation === true ? { isMemoryConsolidation: true } : {}),
+  };
+}
+
+/** Warns when another synced machine already runs an enabled memory-consolidation schedule for `repoScopeKey`. */
+export function findMemoryConsolidationDuplicateWarnings(input: {
+  readonly repoScopeKey: string;
+  readonly localMemberId?: string;
+  readonly remoteSchedules: ReadonlyArray<ScheduleReplica>;
+}): ReadonlyArray<MemoryConsolidationDuplicateWarning> {
+  const warnings: Array<MemoryConsolidationDuplicateWarning> = [];
+  for (const replica of input.remoteSchedules) {
+    if (!replica.enabled || replica.isMemoryConsolidation !== true) continue;
+    if (replica.repoScopeKey !== input.repoScopeKey) continue;
+    if (input.localMemberId !== undefined && replica.ownerMemberId === input.localMemberId)
+      continue;
+    const owner = replica.ownerLabel ?? replica.ownerMemberId;
+    warnings.push({
+      ownerMemberId: replica.ownerMemberId,
+      ...(replica.ownerLabel === undefined ? {} : { ownerLabel: replica.ownerLabel }),
+      taskId: replica.taskId,
+      title: replica.title,
+      repoScopeKey: input.repoScopeKey,
+      warning: `Memory consolidation for ${input.repoScopeKey} is already enabled on ${owner} ("${replica.title}").`,
+    });
+  }
+  return warnings;
+}
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
@@ -291,6 +401,8 @@ export class ScheduledTaskService extends Context.Service<
          * and the given fields it left alone.
          */
         readonly expected?: ScheduledTaskExpectation;
+        /** Provenance when creating a successor task moved from another synced machine. */
+        readonly movedFrom?: ScheduleMovedFrom;
       },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
@@ -326,6 +438,33 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
+    /** C-3 read-only schedule replicas reported by other machines in the Sync Profile. */
+    readonly listRemoteSchedules?: () => Effect.Effect<ReadonlyArray<ScheduleReplica>>;
+    /** Records remote replicas and auto-disables local tasks superseded by a remote `movedFrom`. */
+    readonly applyRemoteScheduleReplicas?: (
+      replicas: ReadonlyArray<ScheduleReplica>,
+      localMemberId: string,
+    ) => Effect.Effect<
+      { readonly autoDisabledTaskIds: ReadonlyArray<ScheduledTaskId> },
+      ScheduledTaskError
+    >;
+    /** Removes a tombstoned remote replica from the in-memory tracking map. */
+    readonly removeRemoteScheduleReplica?: (
+      ownerMemberId: string,
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<void>;
+    /** Exports C-3 read-only replicas of all locally owned scheduled tasks (no webhook secrets/tokens). */
+    readonly exportOwnedScheduleReplicas?: (input: {
+      readonly ownerMemberId: string;
+      readonly ownerLabel?: string;
+      readonly repoScopeKeyForProject?: (projectId: ProjectId) => string | undefined;
+      readonly memoryConsolidationTaskIds?: ReadonlySet<string>;
+    }) => Effect.Effect<ReadonlyArray<ScheduleReplica>, ScheduledTaskError>;
+    /** Checks remote schedules for duplicate enabled memory consolidation on `repoScopeKey`. */
+    readonly checkMemoryConsolidationDuplicates?: (
+      repoScopeKey: string,
+      localMemberId?: string,
+    ) => Effect.Effect<ReadonlyArray<MemoryConsolidationDuplicateWarning>>;
   }
 >()("onicode/scheduledTasks/ScheduledTaskService") {}
 
@@ -572,6 +711,12 @@ export const layer = Layer.effect(
     const webhookOrigins = yield* ScheduledTaskWebhookOrigins;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const reconcileGate = yield* Effect.serviceOption(ScheduledTaskReconcileGate);
+    const gateOpenedAtRef = yield* Ref.make<number | null>(null);
+    const remoteSchedulesRef = yield* Ref.make<ReadonlyMap<string, ScheduleReplica>>(new Map());
+    const movedFromByTaskIdRef = yield* Ref.make<ReadonlyMap<ScheduledTaskId, ScheduleMovedFrom>>(
+      new Map(),
+    );
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -1604,10 +1749,28 @@ export const layer = Layer.effect(
         const due = tasks.flatMap((task) =>
           task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
         );
+        const reconciled = Option.isNone(reconcileGate)
+          ? true
+          : yield* reconcileGate.value.isReconciled;
+        const gateOpenedAtMs = yield* Ref.get(gateOpenedAtRef);
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
             Effect.suspend(() => {
+              // If the 15s reconcile gate timed out before syncing, skip missed catch-up fires
+              // while letting strictly future occurrences proceed normally.
+              if (
+                !reconciled &&
+                gateOpenedAtMs !== null &&
+                DateTime.toEpochMillis(dueAt) < gateOpenedAtMs
+              ) {
+                return rescheduleMissedRun(
+                  task,
+                  now,
+                  "missed",
+                  "Skipped missed catch-up while waiting for initial profile sync reconcile.",
+                );
+              }
               // A missed slot does not skip a later one the server is back in time for.
               const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
                 ? currentFixedTimeSlot(task.schedule, now)
@@ -1631,94 +1794,97 @@ export const layer = Layer.effect(
     );
 
     // Recover crash-left running rows that the due-task filter would otherwise skip forever.
-    yield* Effect.gen(function* () {
-      const rows = yield* selectAllRows();
-      const stuck = rows.filter((row) => row.last_run_status === "running");
-      if (stuck.length === 0) return;
-      const now = yield* localNow;
-      yield* Effect.forEach(
-        stuck,
-        (row) =>
-          Effect.gen(function* () {
-            const decoded = yield* Effect.result(decodeRow(row));
-            if (Result.isSuccess(decoded)) {
-              const task = decoded.success;
-              const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
-              const startedAt =
-                task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-              const scheduledNext =
-                task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
-              // A slot still on time that came after the interrupted run started was never sent.
-              const next =
-                slot !== null &&
-                Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
-                  ? iso(slot)
-                  : nextRunAfterRun(task, now);
-              // A one-time run, or a still-due fixed-time slot inside its grace period, commits
-              // its dispatch with an accepted receipt; without one, run it again.
-              const retryAt =
-                next === null && task.enabled && task.schedule.type === "once"
-                  ? DateTime.make(task.schedule.runAt)
-                  : slot !== null &&
-                      Option.isSome(startedAt) &&
-                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
-                      Option.isSome(scheduledNext) &&
-                      DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
-                    ? Option.some(slot)
-                    : Option.none();
-              const retry =
-                Option.isSome(retryAt) &&
-                Option.isSome(startedAt) &&
-                (yield* sql`
-                  SELECT 1 FROM orchestration_command_receipts
-                  WHERE status = 'accepted' AND command_id IN ${sql.in(
-                    ["scheduled", "manual"].map(
-                      (trigger) =>
-                        `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
-                    ),
-                  )}
-                `.pipe(
-                  NodeSqliteClient.readOnly,
-                  Effect.map((rows) => rows.length === 0),
-                  Effect.orElseSucceed(() => false),
-                ));
+    const recoverCrashLeftRuns = Effect.fn("recoverCrashLeftRuns")(
+      function* (skipMissedCatchUp: boolean) {
+        const rows = yield* selectAllRows();
+        const stuck = rows.filter((row) => row.last_run_status === "running");
+        if (stuck.length === 0) return;
+        const now = yield* localNow;
+        yield* Effect.forEach(
+          stuck,
+          (row) =>
+            Effect.gen(function* () {
+              const decoded = yield* Effect.result(decodeRow(row));
+              if (Result.isSuccess(decoded)) {
+                const task = decoded.success;
+                const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
+                const startedAt =
+                  task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+                const scheduledNext =
+                  task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+                // A slot still on time that came after the interrupted run started was never sent.
+                const next =
+                  !skipMissedCatchUp &&
+                  slot !== null &&
+                  Option.isSome(startedAt) &&
+                  DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
+                    ? iso(slot)
+                    : nextRunAfterRun(task, now);
+                // A one-time run, or a still-due fixed-time slot inside its grace period, commits
+                // its dispatch with an accepted receipt; without one, run it again (unless skipping catch-up).
+                const retryAt = skipMissedCatchUp
+                  ? Option.none()
+                  : next === null && task.enabled && task.schedule.type === "once"
+                    ? DateTime.make(task.schedule.runAt)
+                    : slot !== null &&
+                        Option.isSome(startedAt) &&
+                        DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
+                        Option.isSome(scheduledNext) &&
+                        DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+                      ? Option.some(slot)
+                      : Option.none();
+                const retry =
+                  Option.isSome(retryAt) &&
+                  Option.isSome(startedAt) &&
+                  (yield* sql`
+                    SELECT 1 FROM orchestration_command_receipts
+                    WHERE status = 'accepted' AND command_id IN ${sql.in(
+                      ["scheduled", "manual"].map(
+                        (trigger) =>
+                          `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
+                      ),
+                    )}
+                  `.pipe(
+                    NodeSqliteClient.readOnly,
+                    Effect.map((rows) => rows.length === 0),
+                    Effect.orElseSucceed(() => false),
+                  ));
+                yield* sql`
+                  UPDATE scheduled_tasks
+                  SET last_run_status = 'failed',
+                      last_run_error = 'Run was interrupted by a server restart.',
+                      next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : next},
+                      updated_at = ${iso(now)},
+                      run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
+                        SELECT 1 FROM scheduled_task_webhook_pending
+                        WHERE task_id IS ${row.task_id} AND state = 'running'
+                          AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+                      ) THEN 0 ELSE 1 END
+                  WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
+                `;
+                return;
+              }
+              yield* Effect.logWarning(
+                "Recovering undecodable schedule task row without rescheduling",
+                { taskId: row.task_id, cause: decoded.failure },
+              );
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : next},
                     updated_at = ${iso(now)},
-                    run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
+                    run_count = run_count + CASE WHEN EXISTS (
                       SELECT 1 FROM scheduled_task_webhook_pending
                       WHERE task_id IS ${row.task_id} AND state = 'running'
-                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+                          AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
                     ) THEN 0 ELSE 1 END
                 WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
               `;
-              return;
-            }
-            yield* Effect.logWarning(
-              "Recovering undecodable schedule task row without rescheduling",
-              { taskId: row.task_id, cause: decoded.failure },
-            );
-            yield* sql`
-              UPDATE scheduled_tasks
-              SET last_run_status = 'failed',
-                  last_run_error = 'Run was interrupted by a server restart.',
-                  updated_at = ${iso(now)},
-                  run_count = run_count + CASE WHEN EXISTS (
-                    SELECT 1 FROM scheduled_task_webhook_pending
-                    WHERE task_id IS ${row.task_id} AND state = 'running'
-                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
-                  ) THEN 0 ELSE 1 END
-              WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
-            `;
-          }),
-        { concurrency: 1, discard: true },
-      );
-      yield* notifyChanged;
-    }).pipe(
+            }),
+          { concurrency: 1, discard: true },
+        );
+        yield* notifyChanged;
+      },
       Effect.catch((cause) =>
         Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
       ),
@@ -1753,7 +1919,22 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    if (Option.isNone(reconcileGate)) {
+      yield* recoverCrashLeftRuns(false);
+      yield* scheduler.register("scheduled-tasks", runDueTasks());
+    } else {
+      const gate = reconcileGate.value;
+      const waitBeforeFirstRun = Effect.gen(function* () {
+        yield* gate.awaitFirstReconcile.pipe(
+          Effect.timeoutOption(SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS),
+          Effect.asVoid,
+        );
+        const reconciled = yield* gate.isReconciled;
+        yield* Ref.set(gateOpenedAtRef, DateTime.toEpochMillis(yield* localNow));
+        yield* recoverCrashLeftRuns(!reconciled);
+      });
+      yield* scheduler.register("scheduled-tasks", runDueTasks(), { waitBeforeFirstRun });
+    }
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -1823,6 +2004,9 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const stored = yield* findStored(id);
+      if (options?.movedFrom !== undefined) {
+        yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, options.movedFrom!));
+      }
       const existingTask = stored?.task ?? null;
       const sameProject = existingTask?.projectId === input.projectId ? existingTask : null;
       const keepsModelSelection = options?.keepModelSelection === true && sameProject !== null;
@@ -2997,6 +3181,90 @@ export const layer = Layer.effect(
     });
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
+    const listRemoteSchedules: ScheduledTaskService["Service"]["listRemoteSchedules"] = () =>
+      Ref.get(remoteSchedulesRef).pipe(
+        Effect.map((map) =>
+          [...map.values()].toSorted(
+            (a, b) =>
+              a.ownerMemberId.localeCompare(b.ownerMemberId) || a.taskId.localeCompare(b.taskId),
+          ),
+        ),
+      );
+
+    const applyRemoteScheduleReplicas: ScheduledTaskService["Service"]["applyRemoteScheduleReplicas"] =
+      Effect.fn("ScheduledTaskService.applyRemoteScheduleReplicas")(
+        function* (replicas, localMemberId) {
+          const autoDisabledTaskIds: Array<ScheduledTaskId> = [];
+          yield* Ref.update(remoteSchedulesRef, (map) => {
+            const next = new Map(map);
+            for (const replica of replicas) {
+              if (replica.ownerMemberId === localMemberId) continue;
+              next.set(`${replica.ownerMemberId}/${replica.taskId}`, replica);
+            }
+            return next;
+          });
+          for (const replica of replicas) {
+            if (replica.ownerMemberId === localMemberId) continue;
+            if (replica.movedFrom === undefined || replica.movedFrom.memberId !== localMemberId) {
+              continue;
+            }
+            const targetId = ScheduledTaskId.make(replica.movedFrom.taskId);
+            const local = yield* findStored(targetId);
+            if (local !== null && local.task.enabled) {
+              yield* setEnabled({ id: targetId, enabled: false });
+              autoDisabledTaskIds.push(targetId);
+            }
+          }
+          return { autoDisabledTaskIds };
+        },
+      );
+
+    const removeRemoteScheduleReplica: ScheduledTaskService["Service"]["removeRemoteScheduleReplica"] =
+      Effect.fn("ScheduledTaskService.removeRemoteScheduleReplica")(
+        function* (ownerMemberId, taskId) {
+          yield* Ref.update(remoteSchedulesRef, (map) => {
+            const next = new Map(map);
+            next.delete(`${ownerMemberId}/${taskId}`);
+            return next;
+          });
+        },
+      );
+
+    const exportOwnedScheduleReplicas: ScheduledTaskService["Service"]["exportOwnedScheduleReplicas"] =
+      Effect.fn("ScheduledTaskService.exportOwnedScheduleReplicas")(function* (input) {
+        const tasks = yield* listRows().pipe(
+          Effect.mapError((cause) => taskError("Could not export schedule replicas.", { cause })),
+        );
+        const timeZone = DateTime.zoneToString(DateTime.zoneMakeLocal());
+        const movedMap = yield* Ref.get(movedFromByTaskIdRef);
+        return tasks.map((task) => {
+          const repoScopeKey = input.repoScopeKeyForProject?.(task.projectId);
+          const movedFrom = movedMap.get(task.id);
+          const isMemoryConsolidation = input.memoryConsolidationTaskIds?.has(task.id);
+          return exportOwnedScheduleReplica({
+            task,
+            ownerMemberId: input.ownerMemberId,
+            ...(input.ownerLabel === undefined ? {} : { ownerLabel: input.ownerLabel }),
+            timeZone,
+            ...(repoScopeKey === undefined ? {} : { repoScopeKey }),
+            ...(movedFrom === undefined ? {} : { movedFrom }),
+            ...(isMemoryConsolidation === true ? { isMemoryConsolidation: true } : {}),
+          });
+        });
+      });
+
+    const checkMemoryConsolidationDuplicates: ScheduledTaskService["Service"]["checkMemoryConsolidationDuplicates"] =
+      Effect.fn("ScheduledTaskService.checkMemoryConsolidationDuplicates")(
+        function* (repoScopeKey, localMemberId) {
+          const remoteSchedules = yield* listRemoteSchedules();
+          return findMemoryConsolidationDuplicateWarnings({
+            repoScopeKey,
+            ...(localMemberId === undefined ? {} : { localMemberId }),
+            remoteSchedules,
+          });
+        },
+      );
+
     return ScheduledTaskService.of({
       list,
       subscribeList,
@@ -3010,6 +3278,11 @@ export const layer = Layer.effect(
       listWebhookDeliveries,
       getWebhookDelivery,
       triggerWebhook,
+      listRemoteSchedules,
+      applyRemoteScheduleReplicas,
+      removeRemoteScheduleReplica,
+      exportOwnedScheduleReplicas,
+      checkMemoryConsolidationDuplicates,
     });
   }),
 );

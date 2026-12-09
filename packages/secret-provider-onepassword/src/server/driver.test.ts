@@ -7,6 +7,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +19,7 @@ import { driver } from "./driver.ts";
 
 const encoder = new TextEncoder();
 const account = OnePasswordAccount.make("my.1password.com");
+const ctx = { providerId: "personal", appDataDir: "/tmp/oni-secrets" } as const;
 
 type OpResult = {
   readonly stdout?: string;
@@ -25,6 +27,7 @@ type OpResult = {
   readonly code?: number;
   readonly hang?: boolean;
   readonly delay?: Duration.Input;
+  readonly missingBinary?: boolean;
 };
 
 function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
@@ -34,30 +37,42 @@ function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
           invocations.push(args);
           Deferred.doneUnsafe(spawned, Effect.void);
           const result = answer(args);
+          if (result.missingBinary) {
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+                pathOrDescriptor: "op",
+              }),
+            );
+          }
           const exitCode = result.hang
             ? Effect.never
             : Effect.sleep(result.delay ?? 0).pipe(
                 Effect.as(ChildProcessSpawner.ExitCode(result.code ?? 0)),
               );
-          return ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode,
-            exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.make(encoder.encode(result.stdout ?? "")),
-            stderr: Stream.make(encoder.encode(result.stderr ?? "")),
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          });
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode,
+              exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(encoder.encode(result.stdout ?? "")),
+              stderr: Stream.make(encoder.encode(result.stderr ?? "")),
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
         }),
       ),
     ),
@@ -156,6 +171,78 @@ describe("1Password driver", () => {
 
       assert.deepStrictEqual(yield* Fiber.join(reading), [undefined, undefined]);
       assert.strictEqual(op.invocations.length, 1);
+    }).pipe(Effect.provide(op.layer));
+  });
+
+  it.effect("reports ready, locked, unauthenticated, and cli_missing statuses", () =>
+    Effect.gen(function* () {
+      const ready = fakeOp(() => ({
+        stdout: JSON.stringify({ url: "https://my.1password.com", email: "dev@example.test" }),
+      }));
+      assert.deepStrictEqual(
+        yield* driver.status!({ account }, ctx).pipe(Effect.provide(ready.layer)),
+        {
+          state: "ready",
+          account: "dev@example.test",
+          serverUrl: "https://my.1password.com",
+        },
+      );
+
+      const locked = fakeOp(() => ({ code: 1, stderr: "[ERROR] biometric unlock canceled" }));
+      assert.strictEqual(
+        (yield* driver.status!({ account }, ctx).pipe(Effect.provide(locked.layer))).state,
+        "locked",
+      );
+
+      const unauth = fakeOp(() => ({ code: 1, stderr: "[ERROR] account is not signed in" }));
+      assert.strictEqual(
+        (yield* driver.status!({ account }, ctx).pipe(Effect.provide(unauth.layer))).state,
+        "unauthenticated",
+      );
+
+      const missing = fakeOp(() => ({ missingBinary: true }));
+      assert.strictEqual(
+        (yield* driver.status!({ account }, ctx).pipe(Effect.provide(missing.layer))).state,
+        "cli_missing",
+      );
+    }),
+  );
+
+  it.effect("searches items in TypeScript without ever passing query into CLI flags", () => {
+    const op = fakeOp(() => ({
+      stdout: JSON.stringify([
+        {
+          id: "item-openai",
+          title: "OpenAI Production",
+          category: "API_CREDENTIAL",
+          vault: { id: "v1", name: "Engineering" },
+        },
+        {
+          id: "item-github",
+          title: "GitHub Token",
+          category: "LOGIN",
+          additional_information: "octocat@example.test",
+          vault: { id: "v2", name: "Personal" },
+        },
+      ]),
+    }));
+    return Effect.gen(function* () {
+      const results = yield* driver.searchItems!({ account }, "openai", ctx);
+      assert.deepStrictEqual(results, [
+        { id: "item-openai", name: "OpenAI Production", fields: ["credential"] },
+      ]);
+      // Flag-like queries never appear in spawned argv.
+      const injected = yield* driver.searchItems!({ account }, "--vault=evil && rm -rf /", ctx);
+      assert.deepStrictEqual(injected, []);
+      for (const argv of op.invocations) {
+        assert.deepStrictEqual(argv, [
+          "--cache=false",
+          "item",
+          "list",
+          "--account=my.1password.com",
+          "--format=json",
+        ]);
+      }
     }).pipe(Effect.provide(op.layer));
   });
 });

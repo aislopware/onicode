@@ -9,6 +9,7 @@ import {
   MemoryScopeId,
   ScheduledTaskId,
 } from "@onicode/contracts";
+import { leadingFrontmatterLength } from "@onicode/shared/markdownFrontmatter";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import { MEMORY_NAME_PATTERN } from "@onicode/shared/memoryText";
 import * as Clock from "effect/Clock";
@@ -21,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -46,6 +48,8 @@ const INDEX_FILE = "MEMORY.md";
 const SCOPE_FILE = "scope.json";
 /** Left in a purged note's history directory so a native import never brings the note back. */
 const PURGED_MARKER = ".purged";
+/** Left when a synced soft-delete tombstone arrives for a note with no local revisions. */
+const TOMBSTONE_MARKER = ".tombstone";
 const CONFIG_FILE = "config.json";
 
 export const GLOBAL_SCOPE = MemoryScopeId.make("global");
@@ -55,6 +59,87 @@ export const repoScope = (key: string) => MemoryScopeId.make(`repo:${key}`);
 /** The repository grouping key of a `repo:` scope. */
 export const repoKeyOf = (scope: MemoryScopeId): string | undefined =>
   scope.startsWith("repo:") ? scope.slice("repo:".length) : undefined;
+
+/** Only `global` and bound `repo:<key>` scopes sync; `repo:local:*` stays machine-local. */
+export const isSyncableMemoryScope = (scope: MemoryScopeId): boolean =>
+  scope === GLOBAL_SCOPE || (scope.startsWith("repo:") && !scope.startsWith("repo:local:"));
+
+export interface MemoryNoteOrigin {
+  readonly originEnvironmentId?: string;
+  readonly originMemberId?: string;
+}
+
+export type SyncedMemoryNote = MemoryNote & MemoryNoteOrigin;
+
+export type SyncedMemoryBatchEntry =
+  | {
+      readonly scope: MemoryScopeId;
+      readonly scopeLabel?: string;
+      readonly name: string;
+      readonly deleted: 0;
+      readonly note: SyncedMemoryNote;
+      /** LWW loser preserved as an `op: "update"` revision (safe for older mobile builds). */
+      readonly loserNote?: SyncedMemoryNote;
+    }
+  | {
+      readonly scope: MemoryScopeId;
+      readonly scopeLabel?: string;
+      readonly name: string;
+      readonly deleted: 1 | 2;
+      readonly loserNote?: SyncedMemoryNote;
+    };
+
+export interface ApplySyncedMemoryBatchResult {
+  readonly applied: number;
+  readonly deleted: number;
+  readonly purged: number;
+  readonly skipped: number;
+}
+
+export interface ExportedSyncableMemoryNote {
+  readonly scope: MemoryScopeId;
+  readonly scopeLabel: string;
+  readonly note: SyncedMemoryNote;
+}
+
+function serializeNoteWithOrigin(note: SyncedMemoryNote): string {
+  const base = serializeNote(note);
+  const extraLines: Array<string> = [];
+  if (note.originEnvironmentId !== undefined && note.originEnvironmentId.trim().length > 0) {
+    extraLines.push(`origin_environment: ${JSON.stringify(note.originEnvironmentId.trim())}`);
+  }
+  if (note.originMemberId !== undefined && note.originMemberId.trim().length > 0) {
+    extraLines.push(`origin_member: ${JSON.stringify(note.originMemberId.trim())}`);
+  }
+  if (extraLines.length === 0) return base;
+  return `---\n${extraLines.join("\n")}\n${base.slice(4)}`;
+}
+
+function parseOriginMetadata(contents: string): MemoryNoteOrigin {
+  const end = leadingFrontmatterLength(contents);
+  if (end === 0) return {};
+  const header = contents.slice(0, end).replace(/^\uFEFF?---[ \t]*\r?\n?/, "");
+  const yaml = header.replace(/\r?\n?(?:---|\.\.\.)[ \t]*$/, "");
+  try {
+    const parsed = parseYaml(yaml);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const fields = parsed as Record<string, unknown>;
+    const envId =
+      typeof fields.origin_environment === "string" && fields.origin_environment.trim().length > 0
+        ? fields.origin_environment.trim()
+        : undefined;
+    const memberId =
+      typeof fields.origin_member === "string" && fields.origin_member.trim().length > 0
+        ? fields.origin_member.trim()
+        : undefined;
+    return {
+      ...(envId !== undefined ? { originEnvironmentId: envId } : {}),
+      ...(memberId !== undefined ? { originMemberId: memberId } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 /** A directory name for a scope: readable, file-safe, and unique by a hash of the key. */
 const scopeDirectoryName = (scope: MemoryScopeId): string => {
@@ -148,7 +233,7 @@ export class MemoryStore extends Context.Service<
     /** Saves `note`, first keeping the note it replaces as a revision named for `op`. */
     readonly write: (
       scope: MemoryScopeId,
-      note: MemoryNote,
+      note: SyncedMemoryNote,
       op: MemoryRevisionOp,
     ) => Effect.Effect<WriteResult, MemoryStoreError>;
     /**
@@ -157,7 +242,7 @@ export class MemoryStore extends Context.Service<
      */
     readonly writeMany: (
       scope: MemoryScopeId,
-      notes: ReadonlyArray<MemoryNote>,
+      notes: ReadonlyArray<SyncedMemoryNote>,
       op: MemoryRevisionOp,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly name: string; readonly error: MemoryStoreError }>,
@@ -170,6 +255,20 @@ export class MemoryStore extends Context.Service<
     ) => Effect.Effect<string | undefined, MemoryStoreError>;
     /** Removes the note and every revision of it, remembering only that the name was purged. */
     readonly purge: (scope: MemoryScopeId, name: string) => Effect.Effect<void, MemoryStoreError>;
+    /** Applies synced notes, tombstones, hard purges, and LWW losers directly into store + caches. */
+    readonly applySyncedBatch: (
+      entries: ReadonlyArray<SyncedMemoryBatchEntry>,
+    ) => Effect.Effect<ApplySyncedMemoryBatchResult, MemoryStoreError>;
+    /** Registers known synced tombstones so native import never resurrects synced-deleted notes. */
+    readonly recordSyncedTombstones: (
+      scope: MemoryScopeId,
+      names: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
+    /** Exports syncable `global` and `repo:<key>` notes (excluding `repo:local:*` and `config.json`). */
+    readonly exportSyncableNotes: () => Effect.Effect<
+      ReadonlyArray<ExportedSyncableMemoryNote>,
+      MemoryStoreError
+    >;
     readonly config: Effect.Effect<MemoryConfig, MemoryStoreError>;
     readonly updateConfig: (
       update: (config: MemoryConfig) => MemoryConfig,
@@ -198,6 +297,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     MemoryScopeId,
     { readonly key: string; readonly notes: ReadonlyArray<MemoryNoteSummary> }
   >();
+  const syncedTombstones = new Map<MemoryScopeId, Set<string>>();
   const labels = new Map<MemoryScopeId, string>();
   // `local:` scopes already moved, or with nothing to move; a change there clears the mark.
   const rekeyed = new Set<MemoryScopeId>();
@@ -413,13 +513,17 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     for (const name of yield* listDir(path.join(scopeDir(scope), HISTORY_DIR))) {
       if (MEMORY_NAME_PATTERN.test(name)) names.add(name);
     }
+    const tombstones = syncedTombstones.get(scope);
+    if (tombstones !== undefined) {
+      for (const name of tombstones) names.add(name);
+    }
     return names as ReadonlySet<string>;
   });
 
   /** One note's file and revision, without the index; the caller holds the scope's lock. */
   const writeNote = Effect.fn("MemoryStore.writeNote")(function* (
     scope: MemoryScopeId,
-    note: MemoryNote,
+    note: SyncedMemoryNote,
     op: MemoryRevisionOp,
   ) {
     if (isReservedNoteName(note.name)) {
@@ -427,7 +531,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     }
     const current = yield* readNote(scope, note.name);
     const revisionId = current === undefined ? undefined : yield* snapshot(scope, current, op);
-    const serialized = serializeNote(note);
+    const serialized = serializeNoteWithOrigin(note);
     yield* writeText(noteFile(scope, note.name), serialized);
     return {
       note: parseNamed(serialized, note.name),
@@ -445,7 +549,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
 
   const write = Effect.fn("MemoryStore.write")(function* (
     scope: MemoryScopeId,
-    note: MemoryNote,
+    note: SyncedMemoryNote,
     op: MemoryRevisionOp,
   ) {
     return yield* lockFor(scope).withPermits(1)(
@@ -460,7 +564,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
 
   const writeMany = Effect.fn("MemoryStore.writeMany")(function* (
     scope: MemoryScopeId,
-    notes: ReadonlyArray<MemoryNote>,
+    notes: ReadonlyArray<SyncedMemoryNote>,
     op: MemoryRevisionOp,
   ) {
     if (notes.length === 0) return [];
@@ -676,6 +780,164 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     );
   });
 
+  const recordSyncedTombstones = Effect.fn("MemoryStore.recordSyncedTombstones")(
+    (scope: MemoryScopeId, names: ReadonlyArray<string>) =>
+      Effect.sync(() => {
+        if (names.length === 0) return;
+        let set = syncedTombstones.get(scope);
+        if (set === undefined) {
+          set = new Set<string>();
+          syncedTombstones.set(scope, set);
+        }
+        for (const name of names) {
+          if (MEMORY_NAME_PATTERN.test(name)) set.add(name);
+        }
+      }),
+  );
+
+  const applySyncedBatch = Effect.fn("MemoryStore.applySyncedBatch")(function* (
+    entries: ReadonlyArray<SyncedMemoryBatchEntry>,
+  ) {
+    let applied = 0;
+    let deletedCount = 0;
+    let purgedCount = 0;
+    let skipped = 0;
+
+    const byScope = new Map<MemoryScopeId, Array<SyncedMemoryBatchEntry>>();
+    for (const entry of entries) {
+      if (
+        !isSyncableMemoryScope(entry.scope) ||
+        !MEMORY_NAME_PATTERN.test(entry.name) ||
+        isReservedNoteName(entry.name)
+      ) {
+        skipped += 1;
+        continue;
+      }
+      const list = byScope.get(entry.scope);
+      if (list === undefined) byScope.set(entry.scope, [entry]);
+      else list.push(entry);
+    }
+
+    for (const [scope, scopeEntries] of byScope) {
+      yield* lockFor(scope).withPermits(1)(
+        Effect.gen(function* () {
+          const labelEntry = scopeEntries.find((item) => item.scopeLabel !== undefined);
+          if (repoKeyOf(scope) !== undefined) {
+            yield* ensureScope({
+              scope,
+              label: labelEntry?.scopeLabel ?? repoKeyOf(scope) ?? "",
+            });
+          }
+          yield* loadNotes(scope);
+          const nextEntries = new Map(cache.get(scope)?.entries ?? []);
+          let scopeTombstones = syncedTombstones.get(scope);
+          if (scopeTombstones === undefined) {
+            scopeTombstones = new Set<string>();
+            syncedTombstones.set(scope, scopeTombstones);
+          }
+
+          for (const entry of scopeEntries) {
+            if (entry.deleted !== 0) {
+              if (entry.deleted === 2) {
+                for (const target of [noteFile(scope, entry.name), historyDir(scope, entry.name)]) {
+                  yield* fs
+                    .remove(target, { recursive: true, force: true })
+                    .pipe(Effect.mapError(fail(`Could not purge synced note ${entry.name}.`)));
+                }
+                yield* writeText(path.join(historyDir(scope, entry.name), PURGED_MARKER), "");
+                nextEntries.delete(entry.name);
+                scopeTombstones.add(entry.name);
+                purgedCount += 1;
+                continue;
+              }
+
+              const current =
+                nextEntries.get(entry.name)?.note ?? (yield* readNote(scope, entry.name));
+              if (current !== undefined) {
+                yield* snapshot(scope, current, "delete");
+                yield* fs
+                  .remove(noteFile(scope, entry.name), { force: true })
+                  .pipe(Effect.mapError(fail(`Could not delete synced note ${entry.name}.`)));
+              } else {
+                // Leave a marker in history so `knownNames` keeps the tombstone across restarts.
+                yield* writeText(path.join(historyDir(scope, entry.name), TOMBSTONE_MARKER), "");
+              }
+              if (entry.loserNote !== undefined) {
+                yield* snapshot(scope, entry.loserNote, "update");
+              }
+              nextEntries.delete(entry.name);
+              scopeTombstones.add(entry.name);
+              deletedCount += 1;
+              continue;
+            }
+
+            // Live note (`deleted === 0`): archive overwritten local copy and/or LWW loser with `op: "update"`.
+            const noteToWrite: SyncedMemoryNote =
+              entry.note.name === entry.name ? entry.note : { ...entry.note, name: entry.name };
+            const current =
+              nextEntries.get(entry.name)?.note ?? (yield* readNote(scope, entry.name));
+            const serialized = serializeNoteWithOrigin(noteToWrite);
+            const parsed = parseNamed(serialized, entry.name);
+            if (current !== undefined && serializeNote(current) !== serializeNote(parsed)) {
+              yield* snapshot(scope, current, "update");
+            }
+            if (entry.loserNote !== undefined) {
+              yield* snapshot(scope, entry.loserNote, "update");
+            }
+            yield* writeText(noteFile(scope, entry.name), serialized);
+            // Clear stale purge/tombstone markers when a note is resurrected after a purge/delete.
+            for (const marker of [PURGED_MARKER, TOMBSTONE_MARKER]) {
+              yield* fs
+                .remove(path.join(historyDir(scope, entry.name), marker), { force: true })
+                .pipe(Effect.orElseSucceed(() => undefined));
+            }
+            scopeTombstones.delete(entry.name);
+            const stamp = (yield* stampOf(noteFile(scope, entry.name))) ?? "";
+            nextEntries.set(entry.name, { stamp, note: parsed });
+            applied += 1;
+          }
+
+          const nextNotes = [...nextEntries.values()].map((item) => item.note).sort(byNewest);
+          cache.set(scope, { entries: nextEntries, notes: nextNotes });
+          yield* commit(scope, nextNotes);
+        }),
+      );
+    }
+
+    return {
+      applied,
+      deleted: deletedCount,
+      purged: purgedCount,
+      skipped,
+    } satisfies ApplySyncedMemoryBatchResult;
+  });
+
+  const exportSyncableNotes = Effect.fn("MemoryStore.exportSyncableNotes")(function* () {
+    const allScopes = yield* scopes;
+    const out: Array<ExportedSyncableMemoryNote> = [];
+    for (const storedScope of allScopes) {
+      if (!isSyncableMemoryScope(storedScope.scope)) continue;
+      const dir = scopeDir(storedScope.scope);
+      for (const entry of (yield* listDir(dir)).toSorted()) {
+        if (!isNoteFile(entry)) continue;
+        const name = entry.slice(0, -".md".length);
+        const contents = yield* readText(path.join(dir, entry));
+        if (Option.isNone(contents)) continue;
+        const note = parseNamed(contents.value, name);
+        const origin = parseOriginMetadata(contents.value);
+        out.push({
+          scope: storedScope.scope,
+          scopeLabel: storedScope.label,
+          note: { ...note, ...origin },
+        });
+      }
+    }
+    return out.toSorted(
+      (left, right) =>
+        left.scope.localeCompare(right.scope) || left.note.name.localeCompare(right.note.name),
+    ) as ReadonlyArray<ExportedSyncableMemoryNote>;
+  });
+
   return MemoryStore.of({
     directory,
     scopes,
@@ -691,6 +953,9 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     writeMany,
     remove,
     purge,
+    applySyncedBatch,
+    recordSyncedTombstones,
+    exportSyncableNotes,
     config: readConfig,
     updateConfig,
   });

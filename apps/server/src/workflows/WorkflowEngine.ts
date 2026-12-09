@@ -81,7 +81,15 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { WorkflowTriggerControl } from "./workflowTriggerControl.ts";
 import { routineSpan, withoutRoutineSpans } from "@onicode/shared/observability";
+
+export {
+  DEFAULT_WORKFLOW_CONTROL_STATE,
+  makeInMemoryWorkflowTriggerControl,
+  type WorkflowLocalControlState,
+  WorkflowTriggerControl,
+} from "./workflowTriggerControl.ts";
 
 const SWEEP_EVERY = Duration.seconds(15);
 const STOP_RETRY_EVERY = Duration.seconds(30);
@@ -129,6 +137,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
+  const triggerControl = yield* Effect.serviceOption(WorkflowTriggerControl);
+  const triggersAllowed = (workflowName: string) =>
+    Option.isNone(triggerControl)
+      ? Effect.succeed(true)
+      : triggerControl.value.isTriggersAllowed(workflowName);
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
@@ -455,6 +468,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
     for (const definition of latestDefinitions) {
+      if (!(yield* triggersAllowed(definition.name))) continue;
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
         const id = stateId(definition, trigger);
@@ -552,6 +566,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const fireOpened = Effect.gen(function* () {
     const now = yield* DateTime.now;
     for (const definition of latestDefinitions) {
+      if (!(yield* triggersAllowed(definition.name))) continue;
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
         const id = stateId(definition, trigger);
@@ -722,6 +737,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.orElseSucceed(() => false),
         ));
       if (!known) return Option.none();
+      if (!(yield* triggersAllowed(hook.workflow))) return Option.none();
       const authored = yield* Effect.try({
         try: () => hook.trigger.key?.(delivery.request),
         catch: (error) =>
