@@ -24,6 +24,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
@@ -2627,6 +2628,74 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       yield* outbox.claimNext({ workerId: "steer-worker" });
       yield* outbox.succeed({ effectId: `${effectId}:other`, workerId: "steer-worker" });
     }),
+  );
+
+  it.effect(
+    "lets runtime-request.respond and provider-turn.interrupt overtake running steers",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("thread:foundation-steer-overtake");
+        const providerSessionId = ProviderSessionId.make("provider-session:foundation-overtake");
+        const providerThreadId = ProviderThreadId.make("provider-thread:foundation-overtake");
+        const providerTurnId = ProviderTurnId.make("provider-turn:foundation-overtake");
+        const steerId = "effect:foundation-steer-overtake:steer";
+        const respondId = "effect:foundation-steer-overtake:respond";
+        const interruptId = "effect:foundation-steer-overtake:interrupt";
+
+        yield* outbox.enqueue([
+          {
+            id: steerId,
+            commandId: CommandId.make("command:foundation-overtake:steer"),
+            threadId,
+            request: {
+              type: "provider-turn.steer" as const,
+              providerSessionId,
+              providerThreadId,
+              providerTurnId,
+              messageId: MessageId.make("message:foundation-overtake"),
+            },
+          },
+        ]);
+
+        const claimedSteer = yield* outbox.claimNext({ workerId: "overtake-worker-1" });
+        assert.equal(Option.getOrThrow(claimedSteer).id, steerId);
+
+        yield* outbox.enqueue([
+          {
+            id: respondId,
+            commandId: CommandId.make("command:foundation-overtake:respond"),
+            threadId,
+            request: {
+              type: "runtime-request.respond" as const,
+              providerSessionId,
+              requestId: RuntimeRequestId.make("request:foundation-overtake"),
+              decision: "accept" as const,
+            },
+          },
+          {
+            id: interruptId,
+            commandId: CommandId.make("command:foundation-overtake:interrupt"),
+            threadId,
+            request: {
+              type: "provider-turn.interrupt" as const,
+              providerSessionId,
+              providerThreadId,
+              providerTurnId,
+            },
+          },
+        ]);
+
+        // Both user answer and Stop must be claimable while steer is running.
+        const claimedRespond = yield* outbox.claimNext({ workerId: "overtake-worker-2" });
+        assert.equal(Option.getOrThrow(claimedRespond).id, respondId);
+        yield* outbox.succeed({ effectId: respondId, workerId: "overtake-worker-2" });
+
+        const claimedInterrupt = yield* outbox.claimNext({ workerId: "overtake-worker-3" });
+        assert.equal(Option.getOrThrow(claimedInterrupt).id, interruptId);
+        yield* outbox.succeed({ effectId: interruptId, workerId: "overtake-worker-3" });
+        yield* outbox.succeed({ effectId: steerId, workerId: "overtake-worker-1" });
+      }),
   );
 
   it.effect("runs title generation beside critical work while serializing each lane", () =>

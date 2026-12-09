@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
+import { parseAntigravityLocalHttpPort } from "./AntigravityAcpSupport.ts";
+import { selectAntigravitySteerNowAction } from "./AntigravitySteerControl.ts";
 import {
+  extractAntigravityCommand,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   boundAntigravityToolText,
   comparableAntigravityToolText,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
+  isAntigravitySteerWaitingForInteractionError,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
@@ -21,7 +27,9 @@ import {
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
+  parsePermissionRequest,
   parseSessionUpdateEvent,
+  withTrackedPermissionToolCall,
 } from "@onicode/provider-acp/server/runtimeModel";
 import { acpToolCallDiffPatch } from "@onicode/provider-acp/server/adapter";
 import { acpChangedPathsOfToolCall } from "@onicode/provider-acp/server/clientPolicy";
@@ -209,6 +217,252 @@ describe("Antigravity permissions and questions", () => {
       label: "Allow for this thread",
       warning: `${"a".repeat(508)}...`,
     });
+  });
+
+  it("extracts Antigravity native command and file-path approval prompts verbatim", () => {
+    const longCommand = `echo start\n${"# padding\n".repeat(1_000)}echo end`;
+    const present = (toolCall: EffectAcpSchema.ToolCallUpdate) => {
+      const request = {
+        ...permissionRequest,
+        toolCall,
+      } satisfies EffectAcpSchema.RequestPermissionRequest;
+      return antigravityApprovalPresentation(request, parsePermissionRequest(request));
+    };
+
+    expect(
+      present({
+        toolCallId: "cmd-1",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: " ", command_line: "git status --short\r", cwd: null },
+      }),
+    ).toEqual({ prompt: "git status --short\r" });
+
+    expect(
+      present({
+        toolCallId: "cmd-long",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: longCommand },
+      }),
+    ).toEqual({ prompt: longCommand });
+
+    expect(
+      present({
+        toolCallId: "edit-native",
+        kind: "edit",
+        title: "Run write_to_file?",
+        rawInput: { TargetFile: "/repo/src/app.ts", CodeContent: "x".repeat(20_000) },
+      }),
+    ).toEqual({ prompt: "/repo/src/app.ts" });
+
+    expect(
+      present({
+        toolCallId: "edit-standard",
+        kind: "edit",
+        title: "Run edit_file?",
+        locations: [{ path: "/repo/src/a.ts" }],
+        rawInput: { TargetFile: "/repo/src/a.ts" },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      present({
+        toolCallId: "read-native",
+        kind: "read",
+        title: "Run view_file?",
+        rawInput: { AbsolutePath: "/repo/README.md" },
+      }),
+    ).toEqual({ prompt: "Read /repo/README.md" });
+
+    expect(
+      present({
+        toolCallId: "read-native-edges",
+        kind: "read",
+        title: "Run view_file?",
+        rawInput: { AbsolutePath: "/repo/README.md \r" },
+      }),
+    ).toEqual({ prompt: "Read /repo/README.md \r" });
+
+    const trackedLong = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-long-id-only",
+            kind: "execute",
+            status: "pending",
+            title: "Run command",
+            rawInput: { CommandLine: longCommand },
+          },
+        }),
+      ).toolCall,
+    );
+    expect((trackedLong.data.rawInput as { CommandLine: string }).CommandLine).toContain(
+      "[Command truncated]",
+    );
+    const idOnlyLongRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-long-id-only" },
+      },
+      trackedLong,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyLongRequest,
+        parsePermissionRequest(idOnlyLongRequest),
+        trackedLong,
+      ),
+    ).toEqual({ prompt: longCommand });
+
+    const trackedLongUpdated = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedLong,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-long-id-only",
+            status: "in_progress",
+          },
+        }).toolCall,
+      ),
+    );
+    const idOnlyLongUpdatedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-long-id-only" },
+      },
+      trackedLongUpdated,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyLongUpdatedRequest,
+        parsePermissionRequest(idOnlyLongUpdatedRequest),
+        trackedLongUpdated,
+      ),
+    ).toEqual({ prompt: longCommand });
+
+    const trackedClearedInitial = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-cleared-id-only",
+          kind: "execute",
+          status: "pending",
+          title: "Run command",
+          rawInput: { CommandLine: "git status" },
+        },
+      }).toolCall,
+    );
+    const trackedCleared = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedClearedInitial,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-cleared-id-only",
+            rawInput: null,
+          },
+        }).toolCall,
+      ),
+    );
+    expect(trackedCleared.command).toBe("git status");
+    expect(trackedCleared.approvalCommand).toBeUndefined();
+    const idOnlyClearedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-cleared-id-only", title: "Approve operation" },
+      },
+      trackedCleared,
+    );
+    const parsedClearedRequest = parsePermissionRequest(idOnlyClearedRequest);
+    expect(
+      antigravityApprovalPresentation(idOnlyClearedRequest, parsedClearedRequest, trackedCleared),
+    ).toBeUndefined();
+    expect(parsedClearedRequest.detail).toBe("Approve operation");
+
+    // An intervening tool_call_update that replaces rawInput without a command must clear approvalCommand.
+    const trackedReplacedInput = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedClearedInitial,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-cleared-id-only",
+            kind: "edit",
+            rawInput: { TargetFile: "/repo/src/replaced.ts" },
+          },
+        }).toolCall,
+      ),
+    );
+    expect(trackedReplacedInput.approvalCommand).toBeUndefined();
+    const idOnlyReplacedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-cleared-id-only" },
+      },
+      trackedReplacedInput,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyReplacedRequest,
+        parsePermissionRequest(idOnlyReplacedRequest),
+        trackedReplacedInput,
+      ),
+    ).toEqual({ prompt: "/repo/src/replaced.ts" });
+
+    // Explicit non-null rawInput on the permission request must not fall back to stale tracked.approvalCommand.
+    const explicitNonCommandRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: {
+          toolCallId: "cmd-cleared-id-only",
+          kind: "edit",
+          title: "Run write_to_file?",
+          rawInput: { TargetFile: "/repo/src/explicit.ts" },
+        },
+      },
+      trackedClearedInitial,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        explicitNonCommandRequest,
+        parsePermissionRequest(explicitNonCommandRequest),
+        trackedClearedInitial,
+      ),
+    ).toEqual({ prompt: "/repo/src/explicit.ts" });
+
+    // Non-blank ACP v2 subject.command takes precedence over tracked.approvalCommand and native rawInput.
+    const subjectCommandRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      subject: { type: "command", command: "git diff --stat", cwd: "/repo" },
+      toolCall: {
+        toolCallId: "cmd-cleared-id-only",
+        kind: "execute",
+        rawInput: { CommandLine: "git status" },
+      },
+    };
+    const parsedSubjectCommand = parsePermissionRequest(subjectCommandRequest);
+    expect(
+      antigravityApprovalPresentation(
+        subjectCommandRequest,
+        parsedSubjectCommand,
+        trackedClearedInitial,
+      ),
+    ).toBeUndefined();
+    expect(parsedSubjectCommand.detail).toBe("git diff --stat");
+
+    expect(
+      extractAntigravityCommand({
+        data: { rawInput: { CommandLine: "  ", commandLine: "ls -la" } },
+      }),
+    ).toBe("ls -la");
   });
 
   it("routes the captured native question to single-choice input, not approval", () => {
@@ -908,5 +1162,195 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+});
+
+describe("Antigravity steer-now classification and error matching", () => {
+  it("parses the local HTTP port line and rejects out-of-range ports", () => {
+    expect(
+      parseAntigravityLocalHttpPort(
+        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 54321 for HTTP\n",
+      ),
+    ).toBe(54_321);
+    expect(
+      parseAntigravityLocalHttpPort(
+        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 70000 for HTTP\n",
+      ),
+    ).toBeUndefined();
+    expect(parseAntigravityLocalHttpPort("unrelated log")).toBeUndefined();
+  });
+
+  it("matches only the mid-interaction permission/question steer rejection error", () => {
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32603,
+          errorMessage:
+            "the running prompt is waiting for a permission or question answer; answer it or send session/cancel",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32603,
+          errorMessage: "internal error",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32600,
+          errorMessage: "waiting for a permission or question answer",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("cancels only foreground blocking steps and preserves daemons, subagents, and background work", () => {
+    const empty = new Set<string>();
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_daemon",
+                name: "run_command",
+                argumentsJson: '{"IsDaemon":true}',
+              },
+            },
+          },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: { id: "call_sub", name: "invoke_subagent", argumentsJson: "{}" },
+            },
+          },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        hasBackgroundWork: true,
+        backgroundToolCallIds: new Set(["call_daemon"]),
+        subagentToolCallIds: new Set(["call_sub"]),
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [5] });
+
+    // Daemon after the last planner step with no ACP backgroundToolCallId yet: exercises isDaemonRunCommand directly.
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_daemon_unreported",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 30","IsDaemon":true}',
+              },
+            },
+          },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg_beside_daemon",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [3] });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg_offset",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        stepOffset: 200,
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [202] });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_WAITING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "waiting_for_user" });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "interrupt_planner" });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_RUNNING" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "deferred_background" });
   });
 });

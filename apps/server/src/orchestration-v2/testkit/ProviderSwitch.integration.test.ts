@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -1915,6 +1916,171 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
+  it.live.each(["antigravity-broken", "antigravity-legacy-raw", "claude-image-error"] as const)(
+    "recovers a session poisoned by corrupted media on the next prompt: %s",
+    (scenario) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* checkpointWorkspace(`corrupted-media-${scenario}`);
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const generation = yield* Ref.make(0);
+          const isClaude = scenario === "claude-image-error";
+          const driver = isClaude ? CLAUDE_DRIVER : ProviderDriverKind.make("antigravity");
+          const modelSelection = isClaude
+            ? CLAUDE_MODEL_SELECTION
+            : {
+                instanceId: ProviderInstanceId.make("antigravity-default"),
+                model: "gemini-4-neon",
+              };
+          const capabilities = isClaude ? ClaudeProviderCapabilitiesV2 : AcpProviderCapabilitiesV2;
+          const failure =
+            scenario === "antigravity-legacy-raw"
+              ? makeProviderFailure({
+                  class: "provider_error",
+                  code: "INVALID_ARGUMENT",
+                  message:
+                    "Unable to process input: the file or media data is empty, corrupted, or malformed.",
+                })
+              : isClaude
+                ? makeProviderFailure({
+                    class: "provider_error",
+                    code: "image_error",
+                    message:
+                      "Claude rejected an image in this session. Send another message to continue in a fresh session with this thread's context.",
+                    retryable: true,
+                  })
+                : makeProviderFailure({
+                    class: "provider_error",
+                    code: "CORRUPTED_MEDIA",
+                    message:
+                      "Antigravity rejected corrupted or malformed media in this session. Send another message to continue in a fresh session with this thread's context.",
+                    retryable: true,
+                  });
+          const registry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: modelSelection.instanceId,
+              driver,
+              capabilities,
+              modelSelection,
+              capturedTurns,
+              nativeThreadGeneration: generation,
+              failedRunOrdinals: new Set([2]),
+              ...(scenario === "antigravity-legacy-raw" ? {} : { brokenRunOrdinals: new Set([2]) }),
+              failure,
+              responseByRunOrdinal: { 1: "BASELINE_OK", 3: "RECOVERED_OK", 4: "FOLLOWUP_OK" },
+            }),
+          ]);
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const dispatch = Effect.fn("corruptedMediaRecovery.dispatch")(function* (
+              ordinal: number,
+              text: string,
+              attachments: ReadonlyArray<ChatAttachment> = [],
+            ) {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`corrupted-media:${scenario}:${ordinal}`),
+                threadId,
+                messageId: MessageId.make(`corrupted-media:${scenario}:${ordinal}`),
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments,
+                modelSelection,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.updated" &&
+                    event.payload.ordinal === ordinal &&
+                    (event.payload.status === "completed" || event.payload.status === "failed"),
+                ),
+                Stream.runHead,
+              );
+              yield* worker.drain();
+              return yield* orchestrator.getThreadProjection(threadId);
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`corrupted-media:${scenario}:create`),
+              threadId,
+              projectId,
+              createdBy: "user",
+              creationSource: "web",
+              title: "Corrupted media recovery",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            assert.equal(
+              (yield* dispatch(1, "Reply BASELINE_OK; keep constraint alpha")).runs.at(-1)?.status,
+              "completed",
+            );
+            // Attach an image on the failing run so enrichment rewrites the error message
+            // and verifies canonical code preservation keeps legacy recovery working.
+            const failed = yield* dispatch(2, "Inspect bad image", [
+              {
+                type: "image",
+                id: "corrupted-test-img-1" as ChatAttachment["id"],
+                name: "bad.png",
+                mimeType: "image/png",
+                sizeBytes: 42,
+              },
+            ]);
+            assert.equal(failed.runs.at(-1)?.status, "failed");
+            assert.equal(
+              failed.providerThreads[0]?.status,
+              scenario === "antigravity-legacy-raw" ? "idle" : "error",
+            );
+            const errorItem = failed.turnItems.find((item) => item.type === "error");
+            assert.equal(errorItem?.type, "error");
+            if (errorItem?.type === "error") {
+              assert.equal(errorItem.failure.code, isClaude ? "image_error" : "CORRUPTED_MEDIA");
+            }
+
+            const recovered = yield* dispatch(3, "Continue without the broken image");
+            assert.equal(recovered.runs.at(-1)?.status, "completed");
+            assert.equal(yield* Ref.get(generation), 2);
+            const turns = yield* Ref.get(capturedTurns);
+            assert.lengthOf(turns, 3);
+            assert.notEqual(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
+            assert.include(turns[2]!.text, "keep constraint alpha");
+            assert.include(turns[2]!.text, "BASELINE_OK");
+            assert.isTrue(
+              recovered.turnItems.some(
+                (item) => item.type === "assistant_message" && item.text === "RECOVERED_OK",
+              ),
+            );
+            const followup = yield* dispatch(4, "One more question");
+            assert.equal(followup.runs.at(-1)?.status, "completed");
+            assert.equal(yield* Ref.get(generation), 2);
+            assert.equal(
+              (yield* Ref.get(capturedTurns))[3]!.nativeThreadId,
+              turns[2]!.nativeThreadId,
+            );
+          }).pipe(
+            Effect.provide(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: `corrupted-media-${scenario}`,
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "readOnly" },
+                  },
+                },
+                registry,
+              ),
+            ),
+          );
+        }),
+      ),
+  );
+
   it.live.each(["native", "legacy", "buffered wake"] as const)(
     "starts a replacement native thread as new after the resume fallback with %s attempts",
     (attempts) =>
@@ -2549,6 +2715,7 @@ describe("orchestration v2 provider switching", () => {
           const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
           const failResumeOnce = yield* Ref.make(false);
           const nativeThreadGeneration = yield* Ref.make(0);
+          const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
           const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
             makeTestAdapter({
               instanceId: scenario.instanceId,
@@ -2561,6 +2728,7 @@ describe("orchestration v2 provider switching", () => {
               failResumeOnce,
               nativeThreadGeneration,
               rollback: scenario.rollback,
+              runtimeStarts,
             }),
           ]);
           yield* Effect.gen(function* () {
@@ -2732,6 +2900,11 @@ describe("orchestration v2 provider switching", () => {
               assert.notInclude(delivered, withheld, "the session holds it or it was rewound");
             }
             if (scenario.name === "an ACP rollback that starts a fresh agent session") {
+              assert.notInclude(
+                yield* Ref.get(runtimeStarts),
+                "replacement",
+                "the rollback already opened an empty session, so the next turn reuses it",
+              );
               const recoveries = (projection: OrchestrationV2ThreadProjection) =>
                 projection.contextHandoffs.filter(
                   (handoff) => handoff.strategy === "full_thread_summary",

@@ -14,6 +14,8 @@ import {
   type MemoryScopeId,
   type MemorySetConsolidationInput,
   type MemorySetConsolidationResult,
+  type MemoryTidyInput,
+  type MemoryTidyResult,
   type MemoryUndoInput,
   type MemoryWriteInput,
   type ProjectId,
@@ -149,5 +151,6 @@ export class MemoryService extends Context.Service<
     readonly setConsolidation: (
       input: MemorySetConsolidationInput,
     ) => Effect.Effect<MemorySetConsolidationResult, MemoryError>;
+    readonly tidy: (input: MemoryTidyInput) => Effect.Effect<MemoryTidyResult, MemoryError>;
   }
 >()("onicode/memory/MemoryService") {}

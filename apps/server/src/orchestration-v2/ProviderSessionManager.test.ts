@@ -1,4 +1,5 @@
 import * as NetAddress from "effect/net/NetAddress";
+import * as ServerConfig from "../config.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -880,6 +881,9 @@ function layerTest(input: {
         Layer.mock(GitVcsDriver.GitVcsDriver)({
           resolveBranchName: () => Effect.succeed(null),
         }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "psm-ingestor-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
       ),
     ),
   );

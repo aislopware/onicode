@@ -1,4 +1,5 @@
 import {
+  CommandId,
   type ExecId,
   MEMORY_BODY_MAX_BYTES,
   MEMORY_DESCRIPTION_MAX_LENGTH,
@@ -19,11 +20,17 @@ import {
   type MemoryScopeSummary,
   type MemorySetConsolidationInput,
   type MemorySetConsolidationResult,
+  type MemoryTidyInput,
+  type MemoryTidyResult,
   type MemoryUndoInput,
   type MemoryWriteInput,
   type ProjectId,
+  type RunId,
   type ScheduledTaskId,
+  ThreadId,
 } from "@onicode/contracts";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import {
   findSecret,
   MEMORY_NAME_PATTERN,
@@ -43,9 +50,19 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { byNewest, isReservedNoteName, memoryIndexBody, parseNote } from "./MemoryFiles.ts";
+import {
+  byNewest,
+  isReservedNoteName,
+  memoryIndexBody,
+  memoryIndexLines,
+  memoryIndexStats,
+  noteContentBytes,
+  parseNote,
+} from "./MemoryFiles.ts";
 import { MemoryProjects, type ProjectMemoryScope } from "./MemoryProjects.ts";
 import {
   MEMORY_CONSOLIDATION_PROMPT,
@@ -152,7 +169,7 @@ export const screenNoteText = (input: {
 
 const summaryOf = (note: MemoryNote): MemoryNoteSummary => {
   const { body: _body, ...summary } = note;
-  return summary;
+  return { ...summary, sizeBytes: noteContentBytes(note) };
 };
 
 /** An agent's edit is not what the user confirmed. */
@@ -335,8 +352,34 @@ export const make = Effect.gen(function* () {
   // Built above this layer (the orchestration runtime and settings); they reach it through the caller.
   const scheduledTaskService = Effect.serviceOption(ScheduledTasks.ScheduledTaskService);
   const serverSettings = Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const threadLaunchService = Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
+  const projectionStore = Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const idAllocator = Effect.serviceOption(IdAllocator.IdAllocatorV2);
 
   const turnWrites = new Map<string, number>();
+  const tidyRuns = new Map<
+    ThreadId,
+    {
+      readonly scope: MemoryScopeId;
+      readonly turnKey: string | undefined;
+      readonly runId: RunId | undefined;
+    }
+  >();
+  type ActiveTidyEntry = { readonly threadId: ThreadId; readonly runId: RunId | undefined };
+  const activeTidyByScope = new Map<MemoryScopeId, Array<ActiveTidyEntry>>();
+  const recordActiveTidy = (scope: MemoryScopeId, entry: ActiveTidyEntry) => {
+    const existing = activeTidyByScope.get(scope) ?? [];
+    const next = existing.filter((item) => item.threadId !== entry.threadId);
+    next.push(entry);
+    activeTidyByScope.set(scope, next);
+  };
+  const removeActiveTidy = (scope: MemoryScopeId, threadId: ThreadId) => {
+    const existing = activeTidyByScope.get(scope);
+    if (existing === undefined) return;
+    const next = existing.filter((item) => item.threadId !== threadId);
+    if (next.length === 0) activeTidyByScope.delete(scope);
+    else activeTidyByScope.set(scope, next);
+  };
   const execWrites = new Map<string, Array<MemoryWriteRef>>();
   const claudeDirs = new Map<string, string | undefined>();
   // Native memory directories by the modification time they were last imported at.
@@ -588,6 +631,18 @@ export const make = Effect.gen(function* () {
       const displaced = yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
         .pipe(Effect.mapError(storeFailure));
+      for (const [tid, entry] of tidyRuns.entries()) {
+        if (entry.scope === resolved.localScope) {
+          tidyRuns.set(tid, { ...entry, scope: resolved.scope });
+        }
+      }
+      const activeLocal = activeTidyByScope.get(resolved.localScope);
+      if (activeLocal !== undefined) {
+        activeTidyByScope.delete(resolved.localScope);
+        for (const entry of activeLocal) {
+          recordActiveTidy(resolved.scope, entry);
+        }
+      }
       const tasks = yield* scheduledTaskService;
       if (displaced !== undefined && Option.isSome(tasks)) {
         yield* tasks.value
@@ -744,12 +799,25 @@ export const make = Effect.gen(function* () {
         const consolidation = tasks.own;
         const refusal = memoryWriteRefusal(agent, consolidation, tasks.all, scope);
         if (refusal !== undefined) return yield* refused(refusal);
+        const tidyRun = agent.threadId === undefined ? undefined : tidyRuns.get(agent.threadId);
+        const isActiveTidyTurn =
+          tidyRun !== undefined &&
+          (tidyRun.turnKey === undefined ||
+            agent.turnKey === undefined ||
+            agent.turnKey === tidyRun.turnKey);
+        if (isActiveTidyTurn && tidyRun.scope !== scope) {
+          return yield* refused(
+            scope === GLOBAL_SCOPE
+              ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
+              : "This memory consolidation run is not this repository's task, so it cannot change these notes.",
+          );
+        }
         const turnKey = agent.turnKey;
         if (turnKey === undefined) return yield* change;
-        const cap =
-          consolidation !== undefined && agent.scheduledTaskId === consolidation
-            ? CONSOLIDATION_WRITES_PER_TURN
-            : WRITES_PER_TURN;
+        const isConsolidationRun =
+          (consolidation !== undefined && agent.scheduledTaskId === consolidation) ||
+          (isActiveTidyTurn && tidyRun.scope === scope);
+        const cap = isConsolidationRun ? CONSOLIDATION_WRITES_PER_TURN : WRITES_PER_TURN;
         if ((turnWrites.get(turnKey) ?? 0) >= cap) {
           return yield* new MemoryError({
             code: "limit",
@@ -1041,10 +1109,12 @@ export const make = Effect.gen(function* () {
 
   const list = Effect.gen(function* () {
     yield* importCodex;
-    const projectScopes: Array<ProjectMemoryScope> = [];
-    for (const project of yield* projects.all) {
-      projectScopes.push(yield* prepareScope(project).pipe(Effect.orElseSucceed(() => project)));
-    }
+    const allProjects = yield* projects.all;
+    const projectScopes = yield* Effect.forEach(
+      allProjects,
+      (project) => prepareScope(project).pipe(Effect.orElseSucceed(() => project)),
+      { concurrency: 4 },
+    );
     const stored = yield* store.scopes.pipe(Effect.mapError(storeFailure));
     const byScope = new Map<
       MemoryScopeId,
@@ -1064,26 +1134,42 @@ export const make = Effect.gen(function* () {
     }
     const config = yield* store.config.pipe(Effect.mapError(storeFailure));
     const runningTasks = yield* enabledTaskIds;
-    const scopes: Array<MemoryScopeSummary> = [];
-    for (const [scope, entry] of byScope) {
-      const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
-      const deleted = yield* store.deleted(scope).pipe(Effect.mapError(storeFailure));
-      const key = repoKeyOf(scope);
-      const configured = key === undefined ? undefined : config.consolidation?.[key];
-      // Turned off or deleted in Scheduled tasks: the switch here says off too.
-      const consolidationTaskId =
-        configured !== undefined && (runningTasks === undefined || runningTasks.has(configured))
-          ? configured
-          : undefined;
-      scopes.push({
-        scope,
-        label: entry.label,
-        notes: notes.map(summaryOf),
-        deleted,
-        ...(key === undefined ? {} : { projectIds: entry.projects.map((p) => p.projectId) }),
-        ...(consolidationTaskId === undefined ? {} : { consolidationTaskId }),
-      });
-    }
+    const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.mapError(storeFailure));
+    const globalIndexLines = memoryIndexLines(globalNotes);
+    const scopes = yield* Effect.forEach(
+      [...byScope.entries()],
+      ([scope, entry]) =>
+        Effect.gen(function* () {
+          const notes = scope === GLOBAL_SCOPE ? globalNotes : yield* store.notes(scope);
+          const deleted = yield* store.deleted(scope, notes);
+          const key = repoKeyOf(scope);
+          const configured = key === undefined ? undefined : config.consolidation?.[key];
+          // Turned off or deleted in Scheduled tasks: the switch here says off too.
+          const consolidationTaskId =
+            configured !== undefined && (runningTasks === undefined || runningTasks.has(configured))
+              ? configured
+              : undefined;
+          const index =
+            scope === GLOBAL_SCOPE
+              ? memoryIndexStats(null, [], globalIndexLines)
+              : memoryIndexStats(
+                  `This repository (${singleLine(entry.label)})`,
+                  notes,
+                  globalIndexLines,
+                );
+          return {
+            scope,
+            label: entry.label,
+            notes: notes.map(summaryOf),
+            deleted,
+            indexBytes: index.bytes,
+            indexOmitted: index.omitted,
+            ...(key === undefined ? {} : { projectIds: entry.projects.map((p) => p.projectId) }),
+            ...(consolidationTaskId === undefined ? {} : { consolidationTaskId }),
+          } satisfies MemoryScopeSummary;
+        }).pipe(Effect.mapError(storeFailure)),
+      { concurrency: 4 },
+    );
     return {
       directory: store.directory,
       scopes,
@@ -1171,6 +1257,17 @@ export const make = Effect.gen(function* () {
   );
 
   const restoreRevision = Effect.fnUntraced(function* (input: MemoryRestoreInput) {
+    if (input.onlyIfDeleted === true) {
+      const current = yield* store
+        .read(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      if (current !== undefined) {
+        return yield* new MemoryError({
+          code: "conflict",
+          message: "This note was already restored or recreated.",
+        });
+      }
+    }
     const revision = yield* store
       .readRevision(input.scope, input.name, input.revisionId)
       .pipe(Effect.mapError(storeFailure));
@@ -1202,7 +1299,7 @@ export const make = Effect.gen(function* () {
               return yield* new MemoryError({
                 code: "conflict",
                 message:
-                  "This note changed after the save, or the save was already undone. Its history in Settings → Memory keeps every version.",
+                  "This note changed after the save, or the save was already undone. Ask Onicode in a thread to update or remove it.",
               });
             }
           }
@@ -1391,6 +1488,175 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const tidy = Effect.fn("MemoryService.tidy")(
+    function* (input: MemoryTidyInput) {
+      const resolved = yield* projectScope(input.projectId);
+      const key = repoKeyOf(resolved.scope);
+      if (key === undefined) return yield* invalid("Tidying runs per repository.");
+      yield* writableScope(resolved);
+      return yield* serialized(resolved.scope)(
+        Effect.gen(function* () {
+          const projections = yield* projectionStore;
+          const activeList = activeTidyByScope.get(resolved.scope);
+          if (activeList !== undefined && activeList.length > 0) {
+            const stillActive: Array<ActiveTidyEntry> = [];
+            if (Option.isSome(projections)) {
+              for (const entry of activeList) {
+                const shell = yield* projections.value
+                  .getThreadShell(entry.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (
+                  shell !== null &&
+                  shell.activeRunId !== null &&
+                  (entry.runId === undefined || shell.activeRunId === entry.runId)
+                ) {
+                  stillActive.push(entry);
+                }
+              }
+            }
+            if (stillActive.length > 0) {
+              activeTidyByScope.set(resolved.scope, stillActive);
+              return yield* new MemoryError({
+                code: "conflict",
+                message: "Memory tidying is already running for this repository.",
+              });
+            }
+            activeTidyByScope.delete(resolved.scope);
+          }
+          const config = yield* store.config.pipe(Effect.mapError(storeFailure));
+          const configured = config.consolidation?.[key];
+          const scheduledTasks = yield* scheduledTaskService;
+          if (
+            configured !== undefined &&
+            input.modelSelection === undefined &&
+            Option.isSome(scheduledTasks)
+          ) {
+            const listed = yield* scheduledTasks.value.list().pipe(Effect.option);
+            const matchedTask = Option.isSome(listed)
+              ? listed.value.tasks.find(
+                  (task) =>
+                    task.id === configured && task.enabled && task.projectId === input.projectId,
+                )
+              : undefined;
+            if (matchedTask !== undefined) {
+              const run = yield* scheduledTasks.value.runNow({ id: configured }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new MemoryError({
+                      code: error.message.toLowerCase().includes("already running")
+                        ? "conflict"
+                        : "unavailable",
+                      message: error.message,
+                    }),
+                ),
+              );
+              if (run.threadId !== null) {
+                const shell = Option.isSome(projections)
+                  ? yield* projections.value
+                      .getThreadShell(run.threadId)
+                      .pipe(Effect.orElseSucceed(() => null))
+                  : null;
+                recordActiveTidy(resolved.scope, {
+                  threadId: run.threadId,
+                  runId: shell?.activeRunId ?? undefined,
+                });
+              }
+              return { scope: resolved.scope, threadId: run.threadId } satisfies MemoryTidyResult;
+            }
+          }
+          const launcher = yield* threadLaunchService;
+          if (Option.isNone(launcher)) {
+            return yield* unavailable("Thread launching is not available on this server.");
+          }
+          const modelSelection =
+            input.modelSelection ?? (yield* defaultModelSelection(input.projectId));
+          if (modelSelection === null) {
+            return yield* invalid("Pick a default model in Settings first; tidying runs on it.");
+          }
+          const ids = yield* idAllocator;
+          const allocatedThreadId = Option.isSome(ids)
+            ? yield* ids.value.allocate
+                .thread({ projectId: input.projectId })
+                .pipe(
+                  Effect.catch(() =>
+                    Effect.map(randomUuidV4, (uuid) => ThreadId.make(`thread:${uuid}`)),
+                  ),
+                )
+            : ThreadId.make(`thread:${yield* randomUuidV4}`);
+          // Install the scope fence before launch dispatches the first turn so early writes cannot escape.
+          tidyRuns.delete(allocatedThreadId);
+          tidyRuns.set(allocatedThreadId, {
+            scope: resolved.scope,
+            turnKey: undefined,
+            runId: undefined,
+          });
+          if (tidyRuns.size > 64) {
+            const oldest = tidyRuns.keys().next().value;
+            if (oldest !== undefined) tidyRuns.delete(oldest);
+          }
+          recordActiveTidy(resolved.scope, {
+            threadId: allocatedThreadId,
+            runId: undefined,
+          });
+          const launched = yield* launcher.value
+            .launch({
+              commandId: CommandId.make(`memory-tidy:${yield* randomUuidV4}`),
+              threadId: allocatedThreadId,
+              projectId: input.projectId,
+              title: MEMORY_CONSOLIDATION_TITLE,
+              titleRenamed: true,
+              modelSelection,
+              runtimeMode: "auto",
+              interactionMode: "default",
+              workspaceStrategy: { type: "root" },
+              initialMessage: {
+                text: MEMORY_CONSOLIDATION_PROMPT,
+                attachments: [],
+              },
+              createdBy: "user",
+              creationSource: "server",
+            })
+            .pipe(
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  tidyRuns.delete(allocatedThreadId);
+                  removeActiveTidy(resolved.scope, allocatedThreadId);
+                }),
+              ),
+              Effect.mapError((error) =>
+                error._tag === "ThreadManagementProviderInstanceDisabledError"
+                  ? invalid(error.message)
+                  : unavailable(error.message),
+              ),
+            );
+          if (launched.threadId !== allocatedThreadId) {
+            tidyRuns.delete(allocatedThreadId);
+            removeActiveTidy(resolved.scope, allocatedThreadId);
+          }
+          const launchedRunId = launched.projection?.runs?.[0]?.id;
+          const turnKey =
+            launchedRunId === undefined ? undefined : `${launched.threadId}:${launchedRunId}`;
+          tidyRuns.delete(launched.threadId);
+          tidyRuns.set(launched.threadId, {
+            scope: resolved.scope,
+            turnKey,
+            runId: launchedRunId,
+          });
+          if (tidyRuns.size > 64) {
+            const oldest = tidyRuns.keys().next().value;
+            if (oldest !== undefined) tidyRuns.delete(oldest);
+          }
+          recordActiveTidy(resolved.scope, {
+            threadId: launched.threadId,
+            runId: launchedRunId,
+          });
+          return { scope: resolved.scope, threadId: launched.threadId } satisfies MemoryTidyResult;
+        }),
+      );
+    },
+    measured("tidy", "user"),
+  );
+
   return MemoryService.of({
     indexFor,
     agentSave,
@@ -1409,6 +1675,7 @@ export const make = Effect.gen(function* () {
     confirm,
     promote,
     setConsolidation,
+    tidy,
   });
 });
 

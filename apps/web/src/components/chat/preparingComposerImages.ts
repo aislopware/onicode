@@ -51,6 +51,7 @@ export function movePreparingComposerImagesToThread(
   const threadKey = scopedThreadKey(thread);
   for (const image of images) movedImageThreads.set(image, thread);
   invalidatePendingSubmit(sourceKey);
+  heldSends.get(threadKey)?.({ status: "cancelled" });
   usePreparingComposerImageStore.setState(({ byTargetKey }) => {
     const next = { ...byTargetKey };
     delete next[sourceKey];

@@ -3475,7 +3475,15 @@
   "061db4286660c980": "Este dispositivo no tiene conexión",
   "39815d187e40e09b": [["host"], " ejecuta una versión antigua de Onicode"],
   "bd4cc54e0b51e479": ["Otro Onicode responde en la dirección de ", ["host"]],
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "b997cb14745821fe": [
+    "Onicode en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
   "0e7c41f9168ff3d4": "Este dispositivo no pudo preparar la conexión",
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "a3cef4dfb271a459": ["Onicode en ", ["host"], " no aceptó este dispositivo"],
   "775c496e0a449680": ["No se pudo conectar con Onicode en ", ["host"]],
   "a631a1a00876b7ac": ["Onicode en ", ["host"], " no respondió"],
@@ -3490,10 +3498,38 @@
     ["host"],
     " y vuelve a vincularlo."
   ],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si sigue fallando, quita ",
     ["host"],
     " de este dispositivo y vuelve a añadirlo."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
   ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
@@ -3518,6 +3554,9 @@
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
   "bf4c2c7d2c36677e": "Otra instalación de Onicode responde en esta dirección.",
   "49e6b7ec1a79408a": "Esa máquina no inicia sesión de este dispositivo desde la tailnet. Vincúlalo con un código de esa máquina.",
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "6a7eefcdebd51956": "La credencial del entorno no es válida.",
   "0a923bdf389555ac": "La credencial del entorno no concede el acceso necesario.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -3982,6 +4021,7 @@
   "c999fb26bb4191ae": "Importada de Claude Code",
   "c293190e82375800": "Importada de Codex",
   "b80b9f86f2172c46": "Todos los proyectos",
+  "850be5871b726e45": "En todos lados",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -4029,6 +4069,8 @@
   "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "4c754cb7b77914db": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir Onicode.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -7717,6 +7759,7 @@
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
+  "1157f537c401b4c1": "Mostrar subagentes",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
   "d9bbb9ad8b910a4f": "Tu próximo mensaje reinicia el agente. Esta conversación se conserva.",
@@ -8772,12 +8815,14 @@
   "8bd90cda18ebade3": "La rama de este hilo aún no tiene ninguna pull request.",
   "a6eca6c52b605d23": "Este hilo no tiene elementos vinculados.",
   "7c0ef22b4d86d3b2": "Los dispositivos solo están disponibles desde un hilo.",
+  "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
   "55c60f20f43cc38d": "Solo disponible en la app de escritorio.",
   "867cd06c54968cc5": "Disponible cuando hay un proyecto abierto.",
   "087a6522627d7159": "Disponible para repositorios Git.",
   "73b40c54f292b3df": "Aún no hay ninguna pull request en esta rama.",
   "e5fd2e5bc474f6f6": "No hay elementos vinculados disponibles.",
   "386a6a7a91f8971f": "Disponible desde un hilo.",
+  "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
   "a431afada3e32d25": "Disponible después del primer mensaje.",
   "e16e8202786b7d0a": "Activar sonido de la pestaña",
   "b9a80f392159f169": "Silenciar pestaña",
@@ -8788,6 +8833,8 @@
   "3b14d39c5094189f": "Elementos vinculados",
   "1764defd1d3b1deb": "Dispositivo",
   "c3117cc485d775d5": "Mira un simulador de iOS o un emulador de Android.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
   "e00d3a5841d2ccdc": "Haz una pregunta aparte mientras este hilo sigue trabajando.",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
   "f95dc5670367329e": "necesita aprobación",
@@ -10903,6 +10950,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Se muestra lo que se leyó antes.",
+  "df5fdc7a4d8c2be3": [
+    "en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Lenguaje: ", ["language"]],
   "851e344cd1d660bb": "Desactivar ajuste de línea",
   "7680872380257a67": "Ajustar líneas",
@@ -10971,8 +11025,10 @@
       "v": "v"
     }
   ],
+  "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "83be7aade7ff6360": "Sesión iniciada",
   "ec21b232e0eacd4a": "Iniciar sesión",
+  "7833bb766b06f6d4": "No volver a preguntar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "1433798d6416fb4a": [["server"], " necesita un inicio de sesión en Onicode"],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -10984,6 +11040,7 @@
   "880d3e6e7ff86899": "Dirección de la página que abrió tu navegador",
   "e52585cdfcf317cf": "Terminar de iniciar sesión",
   "03f491b712fb39ed": "No se pudo deshacer el guardado en memoria",
+  "68ffae44a05d622b": "Abrir memoria guardada en Ajustes",
   "92f054f38fa2f11d": "Deshacer el guardado en memoria",
   "eb2762ced90b31fa": "Deshecho",
   "f510356291976f4f": "Deshacer",
@@ -11359,13 +11416,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Volver a subagentes",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
+  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
+  "4366cec76d6e7174": "No se pudo detener el subagente",
   "1c6364f171ad0ff0": "Añade este chat lateral al próximo mensaje del hilo principal.",
   "45c215da3febd92d": "Eliminar chat lateral",
   "62f78eb2a68beddf": "Cerrar chat lateral",
+  "8d085c9ed0273724": "Detener todo el flujo de trabajo",
+  "e7f34f4a3a1ad8ad": "Detener subagente",
   "a5e57fdfde50aade": "Añadir al chat",
+  "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
+  "3237699bd13dd4bb": "Detener subagente",
   "492a438bf9dbd45d": "Este chat lateral se eliminó.",
   "255a537ab23ddd2d": "Este hilo ya no está disponible.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -11789,7 +11853,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
   "46a1f59b084a6fbe": "Iniciando",
@@ -11823,8 +11886,6 @@
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "No se pudo fusionar de vuelta",
   "23d9cb78e50a71b5": "No se pudo desconectar la sesión del agente",
-  "4366cec76d6e7174": "No se pudo detener el subagente",
-  "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "7816664d19416de2": ["Fusionar de vuelta en ", ["parentTitle"]],
   "4573882893fc6858": "Fusionar de vuelta en la conversación original",
   "7de8abc5df9004cc": "Completa una ejecución en esta bifurcación antes de fusionarla de vuelta",
@@ -11838,6 +11899,7 @@
   "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
   "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
   "205aebd39280171b": "Linaje",
+  "06dea1c0b1c820eb": "Abrir subagentes en el panel",
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
@@ -11847,14 +11909,6 @@
       "v": "v"
     },
     " falló"
-  ],
-  "3237699bd13dd4bb": "Detener subagente",
-  "df5fdc7a4d8c2be3": [
-    "en ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "075398ac562d74b0": "Desconectar la sesión del agente",
   "dc702d4d869058ac": ["No se pudo añadir ", ["name"]],
@@ -11897,6 +11951,9 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "ab3eb29c2afd79f9": "Necesita respuesta",
+  "bb587c71ad619254": "No se pudieron cargar los subagentes",
+  "56a3cb02e961194c": "Aún no hay subagentes",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
   "16a8dea865f34121": "Proyecto de destino",
@@ -18638,52 +18695,267 @@
   "25a4a012dd886310": "Este nombre ya se usa arriba.",
   "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
   "5528dc2da8d80128": "Secreto",
-  "d9c879efbd5f1fa0": "Antes de que un agente la sobrescribiera",
-  "8acac05ee01f8915": "Antes de una edición",
-  "08785b4c59814337": "Antes de eliminarse",
-  "8c58981aef178b97": "Antes de una restauración",
-  "935d7f5eefbe0952": "Antes de una importación",
-  "4d833dde8892fc5e": "Antes de confirmarse",
+  "109e1e57a230ca20": "No se pudo abrir un hilo para actualizar esta nota",
+  "e08dcda12bac961b": "Abre primero un proyecto en este entorno para que Onicode pueda actualizar esta nota.",
+  "9c963087a14a2aad": "No se pudo abrir un nuevo hilo.",
+  "f00d7aef855de9f8": [["title"], " (archivado)"],
+  "d6c8fad26b565faa": "Eliminadas",
+  "839a96d38050dcd8": "Esta nota no tiene detalles adicionales más allá de su resumen.",
+  "165b1e80e7911320": "Abriendo…",
+  "60bf6caa4302c829": "Pedir a Onicode",
+  "b9d7e57d4ab212e4": "Añade este repositorio como proyecto para actualizarla con Onicode.",
   "3a3ae2f4f40d974f": "No se pudo cargar la memoria",
-  "d3b85641a996d7ab": ["Abrir la nota eliminada ", ["title"]],
-  "02af1840fb9dcf29": ["Abrir la nota ", ["title"]],
-  "62f2db47f10293ca": "Ordenar la memoria cada noche",
-  "8aee23987f89a680": "Nueva nota",
-  "4885dce2603b73f5": [
-    "Se une a las instrucciones de ",
-    ["project"],
-    ", que siguen todos sus hilos, y sale de la memoria."
+  "cfda9bd75efbf07a": "Toda la memoria",
+  "79e8f76fda024093": "No se pudo copiar la ruta de la carpeta",
+  "1d5257cdb4a5c923": "Ruta de carpeta copiada",
+  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
+      }
+    ]
   ],
-  "75de69a1c43caf92": ["¿Eliminar ", ["title"], " para siempre?"],
+  "c4119dc5135ee61b": "Buscar ámbitos o notas",
+  "30ace1d1f40a393f": "Buscar repositorios o notas…",
+  "7396d44bd1e6a2d7": "Limpiar búsqueda",
+  "db54cc84af3c4999": "Repositorios activos",
+  "7ad760331c9ae2b1": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " carpeta"],
+        "other": [["folders"], " carpetas"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " nota"],
+        "other": [["notes"], " notas"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "931e64593c7370c4": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " carpeta"],
+        "other": [["folders"], " carpetas"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " nota"],
+        "other": [["notes"], " notas"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Compartida entre todos los proyectos",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferencia"],
+        "other": [["preferences"], " preferencias"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " hecho"],
+        "other": [["facts"], " hechos"]
+      }
+    ]
+  ],
+  "574efde545dc2b93": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferencia"],
+        "other": [["preferences"], " preferencias"]
+      }
+    ]
+  ],
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " dato"],
+        "other": [["facts"], " datos"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Aún no hay notas",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota no cabe en el índice del turno (sigue disponible en búsqueda)"],
+        "other": [
+          ["count"],
+          " notas no caben en el índice del turno (siguen disponibles en búsqueda)"
+        ]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Ordenamiento nocturno activo",
+  "63ef8658a24c37c4": "Repositorios coincidentes",
+  "2468f5bc4c19fe12": "Notas coincidentes",
+  "5ec2b576c38f7e47": ["Mostrar las ", ["count"], " notas coincidentes"],
+  "f51150868613c9c1": "Compartida entre todos los proyectos.",
+  "e83528b339ed6d35": "Carpeta local sin proyecto activo.",
+  "b1c98476f1f6b1d4": "No hay ningún proyecto activo asociado.",
+  "f013408af7f516d5": "No se pudo actualizar el ordenamiento nocturno.",
+  "e6c9590ac9bcc8ac": "No se pudo iniciar el ordenamiento.",
+  "b377294f316c50e5": "No se pudo iniciar un hilo de limpieza en este momento.",
+  "6b3c7f2a60e9a7c9": ["Ordenando memoria de ", ["scope"]],
+  "71002213f8e6514a": "Un agente está revisando notas duplicadas y datos obsoletos.",
+  "02323d982e107760": [["schedule"], " · Última ejecución fallida (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Última ejecución fallida (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Última limpieza ", ["when"]],
+  "876d547fdffef3f8": ["Última limpieza ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " con el modelo predeterminado del proyecto."],
+  "ed974b84d9d782ee": "Programado automáticamente con el modelo predeterminado del proyecto.",
+  "c006e221e02b6479": "Fusiona notas duplicadas y corrige o elimina datos obsoletos con el modelo predeterminado del proyecto.",
+  "62f2db47f10293ca": "Ordenar la memoria cada noche",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota no cabe en el índice del turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", aún accesible mediante búsqueda). Ejecuta Ordenar ahora para fusionar duplicados."
+        ],
+        "other": [
+          ["omitted"],
+          " notas no caben en el índice del turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", aún accesibles mediante búsqueda). Ejecuta Ordenar ahora para fusionar duplicados."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota no cabe en el índice del turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", aún accesible mediante búsqueda)."
+        ],
+        "other": [
+          ["omitted"],
+          " notas no caben en el índice del turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", aún accesibles mediante búsqueda)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota no cabe en el índice del turno (aún accesible mediante búsqueda). Ejecuta Ordenar ahora para fusionar duplicados."
+        ],
+        "other": [
+          ["omitted"],
+          " notas no caben en el índice del turno (aún accesibles mediante búsqueda). Ejecuta Ordenar ahora para fusionar duplicados."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota no cabe en el índice del turno (aún accesible mediante búsqueda)."
+        ],
+        "other": [
+          ["omitted"],
+          " notas no caben en el índice del turno (aún accesibles mediante búsqueda)."
+        ]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filtrar notas en este repositorio",
+  "53e8ddc846f5b8d0": "Filtrar notas…",
+  "66f913e97eedb754": "Limpiar filtro",
   "a9a2220a7676e90e": "Ningún entorno conectado",
   "2e22fea5e4c74f16": "Conecta un entorno para ver las notas que guardaron sus agentes.",
   "511b55e2fad87d1d": "La memoria necesita un servidor más reciente",
   "258eef79490398d5": "El servidor de este entorno no guarda memoria. Actualiza Onicode en él para usarla.",
-  "a363437c94a97dae": "Los agentes guardan aquí notas que ven los hilos posteriores, con cualquier proveedor. Las notas de la memoria de Claude Code y Codex se copian aquí, y su propia memoria queda desactivada en los hilos de Onicode.",
-  "90567527ce7fbc9e": "Guardado en",
-  "e807fee27e5cd426": "Nueva nota",
-  "9c8054771608b879": "Aún no hay notas",
-  "efa663ebbd38bdfd": "Los agentes añaden notas a medida que aprenden tus preferencias y este código.",
-  "d6c8fad26b565faa": "Eliminadas",
-  "115c69de3202f664": "Abrir",
-  "9b0060a7582bddfe": "Confirmada",
-  "15b1f19d9811729d": "Ordenar la memoria cada noche",
-  "f5a8f0b8f2297b72": "Una tarea programada a las 4:00 combina las notas duplicadas y corrige o descarta las obsoletas, con el modelo predeterminado del proyecto.",
-  "3ac8ed47fe50bd34": "Título",
-  "35dfd187a3f73c68": "Tipo",
-  "6c95f544aeab1b7c": "La línea que cada hilo ve en su índice de memoria.",
-  "16062ac4bcd9ab9e": "Nota",
-  "1634284963571239": "Historial",
-  "4fc630d6b2bf647f": "Restaurar",
-  "aba29e77e52bca46": "Eliminar",
-  "9f339ffdddca80ac": "Quitar confirmación",
-  "4e3fc0fd5484575f": "Añadir nota",
-  "672e5e7b00d63e8d": "Mover a instrucciones",
-  "17f2f29bd6264a1d": "¿Mover a instrucciones?",
-  "1f3e43c9417b9fff": "Se une a las instrucciones de este entorno, que siguen todos los hilos de todos los proyectos, y sale de la memoria.",
-  "80d58a3fd4e4212a": "Proyecto",
-  "e6c1109fa39e2f8d": "Eliminar para siempre",
-  "1914cc84f43d91eb": "Se eliminarán la nota y todas sus versiones anteriores. Esta acción no se puede deshacer.",
+  "972c996d8cad1f5a": "Nota no disponible en este ámbito",
+  "3d576f2a52b7bf40": "La nota de memoria solicitada pertenece a otro repositorio fuera del filtro actual.",
+  "8d36ca86a3d24753": [
+    "Guardado en",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "d9b6346615783cb7": "Vista de solo lectura de lo que Onicode recuerda. Pide a Onicode en un hilo de ese repositorio (o en cualquier hilo para En todas partes) que actualice u olvide una nota.",
+  "33b1f00f6d37788e": "Aún no hay notas de repositorios",
+  "a51d305f40b45f01": "Los agentes guardan notas aquí a medida que aprenden tus preferencias y repositorios.",
+  "c5083991a9051fa7": "En todos lados",
+  "8204875f905524ef": "Sin memoria coincidente",
+  "838f58d9d0334a60": "Prueba con otra palabra clave, nombre de proyecto o preferencia.",
+  "9c006fd1364b8929": "Ordenamiento automático",
+  "bba1e3a22505b87f": "Iniciando…",
+  "5dc9a57b98e848bc": "Ordenar ahora",
+  "f1d3e7f7f7ee0abd": "El índice está lleno",
+  "1594e99201ab43a1": "Preferencias",
+  "df599d5d28354057": "Hechos",
+  "b898d2a7a7b71856": "Ninguna nota coincide con el filtro",
+  "fb79b3edec0422cc": "Aún no hay preferencias guardadas aquí",
+  "387a53e67477bb46": "Aún no hay hechos guardados aquí",
+  "10cb28cd1c3312d2": "Borra el filtro o cambia de pestaña.",
+  "360052ddc40fbe71": "Las preferencias registran cómo quieres que trabajen los agentes y tus correcciones.",
+  "f8b7ba317f93870c": "Los hechos guardan particularidades y referencias del repositorio que los agentes vuelven a comprobar.",
   "cf6dd5eb5d624b4b": "Micrófonos, el preferido primero",
   "77ed3a8ee4c895f3": ["Subir ", ["name"]],
   "efea9381e4240de0": ["Bajar ", ["name"]],
@@ -20454,7 +20726,7 @@
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "7ab7e47220db2448": "Estado predeterminado de los archivos del diff",
   "705185649eb930eb": "Cambios de espacios en blanco en el diff",
-  "462923364881e9ec": "Abrir los paneles de pull requests y cambios de forma proactiva",
+  "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
@@ -20566,7 +20838,7 @@
   "ff16061e72d7207b": "Restablecer el estado predeterminado de archivos del diff al valor predeterminado",
   "2af9803f8d97f2e2": "Contraídos",
   "0f2f621b14cb9594": "Expandidos",
-  "ac6e0ccffc526b89": "Abre primero las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
+  "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
   "04f0afcb696860e0": "Restablecer los paneles proactivos al valor predeterminado",
   "d0f59e3bd18a620a": "Cuándo compactar un hilo inactivo de Claude con más de 200 000 tokens: al volver, justo antes de que caduque su caché de prompts o nunca. Cada proveedor de Claude puede anularlo.",
   "c4187917b1a58a7f": "Restablecer la compactación de hilos inactivos al valor predeterminado",
@@ -20908,6 +21180,7 @@
   "16404f8cc944920b": "Ver SKILL.md",
   "101db0f3cd98abd8": "Buscar actualización",
   "59208fb471d35a57": "Copiar a Onicode",
+  "aba29e77e52bca46": "Eliminar",
   "2c0ec330ab40ba9f": "Revisa qué cambia. Nada cambia hasta que lo apliques.",
   "19d4b890532a5103": "Añadido",
   "234071c48c049844": "Eliminado",
@@ -21565,6 +21838,7 @@
   "bd4222786f070821": "Elimina las capturas del navegador guardadas tras este número de días. Los enlaces a capturas antiguas dejarán de abrirse.",
   "2c7c50c2fa083703": "Eliminar registros rotados antiguos",
   "9b4cb2120752a649": "Elimina los archivos de registro rotados inactivos tras este número de días. Se conservan los registros actuales.",
+  "80d58a3fd4e4212a": "Proyecto",
   "de770505be25f1ff": "Carpeta",
   "ada7b9a4d96959d2": "Hilo",
   "3c0300c97b7abfeb": [
@@ -22711,7 +22985,7 @@
   "70b8c36ffa9244b8": "diff ignorar espacios ediciones predeterminado",
   "3d6868c98d7d9bc1": "contraído expandido contraer expandir archivos pull request pr código pestaña",
   "569646fa8c570d95": "apilado dividido en paralelo unificado en línea vista",
-  "3e887183b5762f70": "proactivo abrir automáticamente diff pull request pr panel derecho agente finalización",
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
@@ -22839,8 +23113,6 @@
   "1530004d22f67c92": "Añadir proveedor de secretos",
   "497f762abd2a7481": "nuevo 1password bitwarden bóveda bw op cli cuenta servidor url",
   "32649709cb8bbe90": "notas recordar agentes guardadas preferencias comentarios claude code codex memoria importar",
-  "5a17fb9548c7e5bf": "Notas de memoria eliminadas",
-  "915fb035d2bbc10b": "restaurar revisión historial deshacer eliminar para siempre purgar",
   "9a4d81660c8f61be": "consolidar combinar duplicadas obsoletas notas tarea programada",
   "3ef2f40a87c9dfca": "Hilos archivados",
   "bdf0ae3b21ae39bf": "restaurar reabrir historial eliminado proyectos",
@@ -24016,6 +24288,7 @@
   "e5f0a740f34abf81": "abrir ejecución",
   "b64bad46b0393fcc": "leer la ejecución",
   "8779da9f65deb1b4": "filtrar",
+  "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -24341,16 +24614,6 @@
     " no están en el diff cargado."
   ],
   "400e883fd0e1a9b6": "Abrir en Código",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nota"],
-        "other": [["count"], " notas"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notas de esta parada",
   "21f01eabc7b5096e": "Recorrido de revisión",
   "16d94435a8c5fa70": [

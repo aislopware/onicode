@@ -31,6 +31,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
+  ACP_RAW_INPUT_PATH_KEYS,
   acpCanonicalPathForContainment,
   acpPathIsWithinRoot,
   acpPermissionDisposition,
@@ -41,13 +42,18 @@ import {
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
 import { ONICODE_PLUGIN_SERVER_NAME } from "@onicode/provider-core/server/mcpSession";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
   ONICODE_MCP_TOOL_NAMES,
   ONICODE_READ_ONLY_MCP_TOOL_NAMES,
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  ANTIGRAVITY_READ_PATH_KEYS,
+  normalizeAntigravitySessionUpdate,
+} from "./AntigravityProtocol.ts";
 import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -264,18 +270,26 @@ export interface AntigravityReadScope {
   readonly stateDir: string;
 }
 
+const ANTIGRAVITY_ALL_READ_PATH_KEYS = [
+  ...ANTIGRAVITY_READ_PATH_KEYS,
+  ...ACP_RAW_INPUT_PATH_KEYS,
+] as const;
+
 /**
- * Every path a read request names: its locations and agy's `rawInput.Path`, canonical, a relative
- * one from `cwd`. Undefined for one that can't be resolved.
+ * Every path a read request names: its locations and agy/ACP `rawInput` path keys, canonical, a
+ * relative one from `cwd`. Undefined for one that can't be resolved.
  */
 export function antigravityReadPaths(
   request: EffectAcpSchema.RequestPermissionRequest,
   cwd?: string | null,
 ) {
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const rawPaths =
+    rawInput === undefined ? [] : ANTIGRAVITY_ALL_READ_PATH_KEYS.map((key) => rawInput[key]);
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
-    unknownRecord(request.toolCall.rawInput)?.Path,
-  ].filter((path): path is string => typeof path === "string" && path.length > 0);
+    ...rawPaths,
+  ].filter((path): path is string => typeof path === "string" && path.trim().length > 0);
   return named.map((path) => acpCanonicalPathForContainment(path, cwd ?? undefined));
 }
 
@@ -312,7 +326,9 @@ export function antigravityPermissionDisposition(
 ): AcpPermissionDisposition {
   // In Auto agy reads without asking, so the client file system's roots are the real boundary.
   const read =
-    readScope !== undefined && request.toolCall.kind === "read"
+    readScope !== undefined &&
+    request.subject?.type !== "command" &&
+    request.toolCall.kind === "read"
       ? antigravityReadDisposition(request, readScope)
       : undefined;
   if (read !== undefined) return read;
@@ -571,16 +587,17 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     if (info.type !== "File") return yield* unreadable();
     const declaredMimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
     // The bytes decide inline or path-only: a mislabelled image stays in the session.
-    const mimeType =
+    const imageHeader =
       attachment.type === "image" && input.promptCapabilities?.image === true
-        ? antigravityImageMimeType(
-            yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
-              Stream.runCollect,
-              Effect.map((chunks) => Buffer.concat(chunks)),
-              Effect.mapError(unreadable),
-            ),
-            declaredMimeType,
+        ? yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
+            Stream.runCollect,
+            Effect.map((chunks) => Buffer.concat(chunks)),
+            Effect.mapError(unreadable),
           )
+        : undefined;
+    const mimeType =
+      imageHeader !== undefined
+        ? antigravityImageMimeType(imageHeader, declaredMimeType)
         : declaredMimeType;
     const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
     const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
@@ -590,6 +607,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       (mimeType.startsWith("text/") ||
         TEXT_MIME_TYPES.has(mimeType) ||
         TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
+    const appendCorruptedImageNote = (byteLength: number, detail: string) => {
+      blocks.push({
+        type: "text",
+        text: formatCorruptedImageNote(attachment.name, byteLength, detail, "read_file"),
+      });
+    };
     // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
     const isPathOnly =
       (attachment.type === "image" && (!image || input.promptCapabilities?.image !== true)) ||
@@ -598,7 +621,20 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
           (audio
             ? input.promptCapabilities?.audio !== true
             : !(pdf || textFile) || input.promptCapabilities?.embeddedContext !== true)));
-    if (isPathOnly) continue;
+    if (isPathOnly) {
+      // Warn on empty or truncated PNG/WebP signatures while keeping valid unsupported formats (GIF/HEIC) quiet.
+      if (imageHeader !== undefined) {
+        const headerCheck = validateImageBytes(imageHeader, { declaredMimeType });
+        if (
+          !headerCheck.ok &&
+          (Number(info.size) === 0 ||
+            (headerCheck.mimeType !== null && IMAGE_MIME_TYPES.has(headerCheck.mimeType)))
+        ) {
+          appendCorruptedImageNote(Number(info.size), headerCheck.detail);
+        }
+      }
+      continue;
+    }
     const size = Number(info.size);
     const limit = image
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
@@ -641,7 +677,30 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+      const validated = validateImageBytes(bytes, { declaredMimeType });
+      if (!validated.ok || !IMAGE_MIME_TYPES.has(validated.mimeType)) {
+        totalBytes -= bytes.length;
+        yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+          stage: "provider_prompt",
+          format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? mimeType),
+        });
+        yield* Effect.logWarning(
+          "Skipping corrupted inline image attachment for Antigravity prompt",
+          {
+            bytes: bytes.length,
+            detail: validated.ok ? `unsupported ${validated.mimeType}` : validated.detail,
+          },
+        );
+        if (!validated.ok && validated.mimeType !== null) {
+          appendCorruptedImageNote(bytes.length, validated.detail);
+        }
+        continue;
+      }
+      blocks.push({
+        type: "image",
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: validated.mimeType,
+      });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {
@@ -702,38 +761,38 @@ const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFi
     .map(([name]) => name);
 });
 
-export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
-  function* (profileDirectory: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const configDirectory = path.join(profileDirectory, "config");
-    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDirectory = path.join(profileDirectory, "config");
+  const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
-    const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    if (plugins.length === 0) return names;
-    const preferences = yield* fs
-      .readFileString(path.join(configDirectory, "config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
-    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
-    for (const plugin of plugins.toSorted()) {
-      if (pluginPreferences?.[plugin]?.enabled === false) continue;
-      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
-      // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
-      const pluginNames = yield* readEnabledMcpNames(
-        path.join(pluginsDirectory, plugin, "mcp_config.json"),
-      );
-      names.push(
-        ...pluginNames
-          .map((name) => `${plugin}_${name}`)
-          .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
-      );
-    }
-    return names;
-  },
-);
+  const pluginsDirectory = path.join(configDirectory, "plugins");
+  const plugins = yield* fs
+    .readDirectory(pluginsDirectory)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  if (plugins.length === 0) return names;
+  const preferences = yield* fs
+    .readFileString(path.join(configDirectory, "config.json"))
+    .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+  const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+  for (const plugin of plugins.toSorted()) {
+    if (pluginPreferences?.[plugin]?.enabled === false) continue;
+    // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+    // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
+    const pluginNames = yield* readEnabledMcpNames(
+      path.join(pluginsDirectory, plugin, "mcp_config.json"),
+    );
+    names.push(
+      ...pluginNames
+        .map((name) => `${plugin}_${name}`)
+        .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
+    );
+  }
+  return names;
+});
 
 const AntigravityMcpStates = Schema.Struct({
   states: Schema.optionalKey(
@@ -752,6 +811,14 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+const ANTIGRAVITY_HTTP_PORT_LINE =
+  /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m;
+
+export function parseAntigravityLocalHttpPort(logText: string): number | undefined {
+  const port = Number(ANTIGRAVITY_HTTP_PORT_LINE.exec(logText)?.[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+}
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
@@ -762,12 +829,8 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
     if (Option.isNone(log)) return;
-    const port = Number(
-      /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
-        log.value,
-      )?.[1],
-    );
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+    const port = parseAntigravityLocalHttpPort(log.value);
+    if (port === undefined) return;
 
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,

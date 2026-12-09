@@ -136,7 +136,22 @@ const make = Effect.gen(function* () {
     Option.isNone(pool) ? Effect.undefined : pool.value.signInTarget(threadId, server);
   const codeModeServerChanged = (server: string) =>
     Option.isNone(pool) ? Effect.void : pool.value.serverChanged(server);
-
+  /** A sign-in turns the server's notice back on, so a later lapse in it is announced again. */
+  const restoreNotice = (server: string) =>
+    Option.isNone(settings)
+      ? Effect.void
+      : settings.value.getSettings.pipe(
+          Effect.flatMap((current) =>
+            current.dismissedMcpSignIns.includes(server)
+              ? settings.value.updateSettings({
+                  dismissedMcpSignIns: current.dismissedMcpSignIns.filter(
+                    (name) => name !== server,
+                  ),
+                })
+              : Effect.void,
+          ),
+          Effect.ignoreCause({ log: true }),
+        );
   /**
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
@@ -210,6 +225,7 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
+      if (authorizationUrl === null) yield* restoreNotice(input.server);
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -239,6 +255,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
+        yield* restoreNotice(input.server);
         // Code mode reads a fresh token for every request, so its agent session stays as it is.
         yield* codeModeServerChanged(input.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
@@ -249,6 +266,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
+      yield* restoreNotice(input.server);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -437,6 +455,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    yield* restoreNotice(input.server);
     yield* codeModeServerChanged(input.server);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });

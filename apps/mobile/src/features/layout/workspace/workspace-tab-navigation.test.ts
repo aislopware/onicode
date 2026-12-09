@@ -73,14 +73,21 @@ describe("opening a workspace tab", () => {
       "Home",
       "Issue",
     ]);
-    expect(
-      names(
-        workspaceTabNavigationState(state, "pullRequests", selections, {
-          columns: false,
-          check: available,
-        }),
-      ),
-    ).toEqual(["Home"]);
+    for (const tab of ["threads", "pullRequests", "issues"] as const) {
+      expect(
+        names(
+          workspaceTabNavigationState(
+            { routes: [home] },
+            tab,
+            workspaceSelectionsIn([home, thread], selections),
+            {
+              columns: false,
+              check: available,
+            },
+          ),
+        ),
+      ).toEqual(["Home"]);
+    }
     expect(names(workspaceTabNavigationState(state, "settings", {}, columns))).toEqual([
       "Home",
       "Settings",
@@ -114,30 +121,6 @@ describe("opening a workspace tab", () => {
     selections = workspaceSelectionsIn(away.routes, selections);
     const back = workspaceTabNavigationState(away, "threads", selections, columnsAvailable);
     expect(back.routes.at(-1)).toMatchObject({ key: "thread", params: thread.params });
-  });
-
-  it("returns Chats to the chat this launch showed when a phone opens it from another tab", () => {
-    const phone = { columns: false, fromAnotherTab: true, check: available };
-    const list = { routes: [home] };
-    const shown = workspaceSelectionsIn([home, thread], {});
-    const back = workspaceTabNavigationState(list, "threads", shown, phone);
-    expect(back.routes.at(-1)).toMatchObject({ key: "thread", params: thread.params });
-    // Chats pressed while it is selected, and a chat no longer there, open the list.
-    const reselected = { ...phone, fromAnotherTab: false };
-    expect(names(workspaceTabNavigationState(list, "threads", shown, reselected))).toEqual([
-      "Home",
-    ]);
-    const gone = { ...phone, check: { ...available, thread: () => false } };
-    expect(names(workspaceTabNavigationState(list, "threads", shown, gone))).toEqual(["Home"]);
-    // A chat an earlier launch saved has no route key, and backing out of a draft discards it.
-    expect(
-      names(workspaceTabNavigationState(list, "threads", { threads: thread.params }, phone)),
-    ).toEqual(["Home"]);
-    const draft = { key: "draft", name: "Thread", params: { draft: { requestId: "r" } } };
-    const afterDraft = workspaceSelectionsIn([home, draft], shown);
-    expect(names(workspaceTabNavigationState(list, "threads", afterDraft, phone))).toEqual([
-      "Home",
-    ]);
   });
 
   it("reopens a draft the tab showed after its last chat, until another chat opens", () => {

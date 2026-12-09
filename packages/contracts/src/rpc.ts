@@ -634,6 +634,8 @@ import {
   MemoryRestoreInput,
   MemorySetConsolidationInput,
   MemorySetConsolidationResult,
+  MemoryTidyInput,
+  MemoryTidyResult,
   MemoryUndoInput,
   MemoryWriteInput,
 } from "./memory.ts";
@@ -960,6 +962,7 @@ export const WS_METHODS = {
   memoryConfirm: "memory.confirm",
   memoryPromote: "memory.promote",
   memorySetConsolidation: "memory.setConsolidation",
+  memoryTidy: "memory.tidy",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -1438,8 +1441,16 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
 });
 
 const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
-  /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
-  payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
+  /**
+   * With `turnItemId` it declines that request; without, it cancels a move waiting on its turn
+   * or clears a failed one. `handoffId` limits it to that move, so a stale dismiss can't end a
+   * newer one.
+   */
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    turnItemId: Schema.optional(TurnItemId),
+    handoffId: Schema.optional(TrimmedNonEmptyString),
+  }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -3456,6 +3467,7 @@ const WsMemorySetConsolidationRpc = memoryRpc(
   MemorySetConsolidationInput,
   MemorySetConsolidationResult,
 );
+const WsMemoryTidyRpc = memoryRpc(WS_METHODS.memoryTidy, MemoryTidyInput, MemoryTidyResult);
 
 const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
   payload: Schema.Struct({}),
@@ -3708,6 +3720,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMemoryConfirmRpc,
   WsMemoryPromoteRpc,
   WsMemorySetConsolidationRpc,
+  WsMemoryTidyRpc,
   WsServerReportClientActivityRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,

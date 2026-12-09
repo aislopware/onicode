@@ -183,19 +183,33 @@ const byIndexValue = <T extends Pick<MemoryNote, "type" | "updatedAt" | "created
   right: T,
 ) => Number(isPreference(right.type)) - Number(isPreference(left.type)) || byNewest(left, right);
 
+const textEncoder = new TextEncoder();
+
+/** UTF-8 byte size of a note's readable text (title, description, body). */
+export const noteContentBytes = (
+  note: Pick<MemoryNote, "title" | "description" | "body">,
+): number =>
+  textEncoder.encode(note.title).byteLength +
+  textEncoder.encode(note.description).byteLength +
+  textEncoder.encode(note.body).byteLength;
+
 /**
  * Sections cut to fit Claude's index limits together: whole lines only, each section's `floor`
  * kept first, then earlier sections first, and a closing line naming what was left out.
  */
-export const fitIndex = (
+const fitIndexStats = (
   sections: ReadonlyArray<IndexSection>,
   limits: { readonly maxBytes: number; readonly maxLines: number } = {
     maxBytes: MEMORY_INDEX_MAX_BYTES,
     maxLines: MEMORY_INDEX_MAX_LINES,
   },
-): string => {
-  const encoder = new TextEncoder();
-  const size = (text: string) => encoder.encode(text).byteLength + 1;
+): {
+  readonly body: string;
+  readonly bytes: number;
+  readonly omitted: number;
+  readonly sectionOmitted: ReadonlyArray<number>;
+} => {
+  const size = (text: string) => textEncoder.encode(text).byteLength + 1;
   const reserve = 160;
   let bytes = 0;
   let lines = 0;
@@ -235,6 +249,7 @@ export const fitIndex = (
   }
   const out: Array<string> = [];
   const cut: Array<string> = [];
+  const sectionOmitted: Array<number> = [];
   let omitted = 0;
   for (const [index, section] of sections.entries()) {
     const chosen = kept[index]!;
@@ -245,6 +260,7 @@ export const fitIndex = (
       }
     }
     const left = section.lines.length - chosen.size;
+    sectionOmitted.push(left);
     if (left > 0) {
       omitted += left;
       cut.push(`${left} ${section.label ?? `in ${section.heading}`}`);
@@ -256,8 +272,38 @@ export const fitIndex = (
       `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here${where} them with \`oni.memory.search\`.)`,
     );
   }
-  return out.join("\n").trim();
+  const body = out.join("\n").trim();
+  return { body, bytes: textEncoder.encode(body).byteLength, omitted, sectionOmitted };
 };
+
+export const fitIndex = (
+  sections: ReadonlyArray<IndexSection>,
+  limits: { readonly maxBytes: number; readonly maxLines: number } = {
+    maxBytes: MEMORY_INDEX_MAX_BYTES,
+    maxLines: MEMORY_INDEX_MAX_LINES,
+  },
+): string => fitIndexStats(sections, limits).body;
+
+const memoryIndexSections = <
+  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
+>(
+  repoHeading: string,
+  repoNotes: ReadonlyArray<T>,
+  globalNotes: ReadonlyArray<T>,
+  changed: (note: T) => boolean = () => false,
+): ReadonlyArray<IndexSection> => [
+  {
+    heading: repoHeading,
+    lines: repoNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
+    label: "in this repository",
+  },
+  {
+    heading: "Every repository",
+    lines: globalNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
+    floor: 0.25,
+    label: "global",
+  },
+];
 
 /**
  * The index body a turn in a repository carries. Global notes keep a quarter of the budget, so a
@@ -271,20 +317,47 @@ export const memoryIndexBody = <
   globalNotes: ReadonlyArray<T>,
   limits?: { readonly maxBytes: number; readonly maxLines: number },
   changed: (note: T) => boolean = () => false,
-): string =>
-  fitIndex(
-    [
-      {
-        heading: repoHeading,
-        lines: repoNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
-        label: "in this repository",
-      },
-      {
-        heading: "Every repository",
-        lines: globalNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
-        floor: 0.25,
-        label: "global",
-      },
-    ],
-    limits,
-  );
+): string => fitIndex(memoryIndexSections(repoHeading, repoNotes, globalNotes, changed), limits);
+
+export const memoryIndexLines = <
+  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
+>(
+  notes: ReadonlyArray<T>,
+  changed: (note: T) => boolean = () => false,
+): ReadonlyArray<string> =>
+  notes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note)));
+
+export const memoryIndexStats = <
+  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
+>(
+  repoHeading: string | null,
+  repoNotes: ReadonlyArray<T>,
+  globalLines: ReadonlyArray<string>,
+  limits?: { readonly maxBytes: number; readonly maxLines: number },
+): { readonly bytes: number; readonly omitted: number } => {
+  const sections: ReadonlyArray<IndexSection> =
+    repoHeading === null
+      ? [
+          {
+            heading: "Every repository",
+            lines: globalLines,
+            label: "global",
+          },
+        ]
+      : [
+          {
+            heading: repoHeading,
+            lines: memoryIndexLines(repoNotes),
+            label: "in this repository",
+          },
+          {
+            heading: "Every repository",
+            lines: globalLines,
+            floor: 0.25,
+            label: "global",
+          },
+        ];
+  const { bytes, sectionOmitted } = fitIndexStats(sections, limits);
+  // Report only how many notes from this scope's own section were cut from the turn index.
+  return { bytes, omitted: sectionOmitted[0] ?? 0 };
+};

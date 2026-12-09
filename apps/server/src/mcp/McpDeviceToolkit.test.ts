@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceHostUnavailableError,
@@ -82,12 +83,27 @@ const state = {
   hubBasePath: "/api/device-hub",
   revision: 1,
 };
-const png = new Uint8Array(24);
-new DataView(png.buffer).setUint32(0, 0x89504e47);
-new DataView(png.buffer).setUint32(4, 0x0d0a1a0a);
-new DataView(png.buffer).setUint32(12, 0x49484452);
-new DataView(png.buffer).setUint32(16, 1206);
-new DataView(png.buffer).setUint32(20, 2622);
+const pngChunk = (type: string, data: Uint8Array) => {
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
+  chunk.write(type, 4, "ascii");
+  chunk.set(data, 8);
+  chunk.writeUInt32BE(NodeZlib.crc32(chunk.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
+  return chunk;
+};
+const ihdr = Buffer.alloc(13);
+ihdr.writeUInt32BE(1206, 0);
+ihdr.writeUInt32BE(2622, 4);
+ihdr[8] = 1;
+ihdr[9] = 0;
+const png = new Uint8Array(
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", NodeZlib.deflateSync(Buffer.alloc((Math.ceil(1206 / 8) + 1) * 2622))),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]),
+);
 
 const unused = Effect.die("not used");
 const readiness = {

@@ -5,7 +5,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 
 /** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
 export type ThreadInspectorPresentation =
-  | { readonly onMaximize: () => void }
+  | { readonly onMaximize: () => void; readonly onBack?: () => void }
   | { readonly onClose: () => void };
 
 export function ThreadInspectorHeader(
@@ -22,6 +22,7 @@ export function ThreadInspectorHeader(
       <AppBar
         title={props.title}
         subtitle={props.subtitle}
+        onBack={props.onBack}
         actions={
           props.deleted
             ? undefined

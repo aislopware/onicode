@@ -276,6 +276,7 @@ export const memoryActions = counter(
       "purge",
       "confirm",
       "promote",
+      "tidy",
       "import",
     ],
     outcome: ["ok", "hit", "empty", "failed"],
@@ -584,6 +585,60 @@ export const vaultProviderLockedReads = counter(
   },
 );
 
+export const antigravitySteerNow = counter(
+  "antigravity.steer_now",
+  "Outcomes of Send now actions on waiting Antigravity steers.",
+  {
+    outcome: [
+      "stopped_run_code",
+      "cancelled_steps",
+      "interrupted_planner",
+      "deferred_waiting",
+      "deferred_background",
+      "already_delivered",
+      "unavailable",
+    ],
+  },
+);
+
+const IMAGE_FORMATS = ["png", "jpeg", "webp", "gif", "bmp", "unknown"] as const;
+type ImageFormatLabel = (typeof IMAGE_FORMATS)[number];
+
+export const imageFormatLabel = (mimeType: string | null | undefined): ImageFormatLabel => {
+  switch (mimeType) {
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+      return "jpeg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/bmp":
+      return "bmp";
+    default:
+      return "unknown";
+  }
+};
+
+export const mediaImageRejections = counter(
+  "media.image_validation.rejected",
+  "Corrupted or unsupported images rejected before reaching a provider session.",
+  {
+    stage: ["code_mode", "attachment_stage", "provider_prompt"],
+    format: IMAGE_FORMATS,
+  },
+);
+
+export const providerCorruptedMedia = counter(
+  "provider.corrupted_media",
+  "Provider corrupted-media failures detected and recovered into a fresh session.",
+  {
+    provider: PROVIDER_KINDS,
+    stage: ["detected", "recovered"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -623,6 +678,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncRelayOps,
   profileSyncMassDeleteBlocked,
   vaultProviderLockedReads,
+  antigravitySteerNow,
+  mediaImageRejections,
+  providerCorruptedMedia,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

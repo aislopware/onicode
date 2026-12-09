@@ -3472,7 +3472,11 @@
   "061db4286660c980": "Este dispositivo está offline",
   "39815d187e40e09b": [["host"], " usa uma versão antiga do Onicode"],
   "bd4cc54e0b51e479": ["Outro Onicode responde no endereço de ", ["host"]],
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "b997cb14745821fe": ["O Onicode em ", ["host"], " não recebeu o login deste dispositivo"],
   "0e7c41f9168ff3d4": "Este dispositivo não conseguiu preparar a conexão",
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "a3cef4dfb271a459": ["O Onicode em ", ["host"], " não aceitou este dispositivo"],
   "775c496e0a449680": ["Não foi possível conectar ao Onicode em ", ["host"]],
   "a631a1a00876b7ac": ["O Onicode em ", ["host"], " não respondeu"],
@@ -3487,10 +3491,38 @@
     ["host"],
     " e pareie de novo."
   ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Se continuar falhando, remova ",
     ["host"],
     " deste dispositivo e adicione-o novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
   ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
@@ -3515,6 +3547,9 @@
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
   "bf4c2c7d2c36677e": "Outra instalação do Onicode responde neste endereço.",
   "49e6b7ec1a79408a": "Essa máquina não autentica este dispositivo pela tailnet. Pareie-o com um código dessa máquina.",
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -3975,6 +4010,7 @@
   "c999fb26bb4191ae": "Importada do Claude Code",
   "c293190e82375800": "Importada do Codex",
   "b80b9f86f2172c46": "Todos os projetos",
+  "850be5871b726e45": "Em todo lugar",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -4034,6 +4070,8 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "4c754cb7b77914db": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o Onicode.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -7093,6 +7131,7 @@
   "16da8b4d8924a6a2": "Chat",
   "c1d65ff684515b18": "Tarefas agendadas",
   "9a7160012020a576": "Memória",
+  "97768279bb2c7c63": "Outras pastas",
   "7993f585e987a780": "Nota de memória",
   "323911d52a848a99": "Nova tarefa agendada",
   "e16a5f04ad34bea6": "Editar tarefa agendada",
@@ -9209,6 +9248,7 @@
   "c994fd04f92ed6ed": "Nesta máquina",
   "abd95723403df0ca": ["Nova thread em ", ["project"]],
   "8253bf01dd74b3f5": "Ir para arquivo",
+  "ee4d104c54e60bd3": "Agentes",
   "b0fa7077d63b1b71": "Abrir terminal",
   "e5303c69b96c06dc": "Revisar alterações",
   "d06b4f34bb41ab30": "Copiar link do PR ou thread",
@@ -11236,7 +11276,6 @@
   "764828e4b7507466": "Área de trabalho remota",
   "880078d5909f2abe": "Ver tela",
   "9ab5c295738af58a": "Veja e controle esta máquina enquanto o app desktop dela a compartilha.",
-  "ee4d104c54e60bd3": "Agentes",
   "320deaf240a0a6d1": "Adicione, edite e entre nos servidores MCP disponíveis para cada agente aqui.",
   "f3bf872514930a0b": "Adicione, atualize e alterne as skills que cada agente aqui recebe.",
   "034a77be6f19e5b8": "Atualizar provedores",
@@ -11635,6 +11674,8 @@
   "06cd6b2977eca575": "Vale para o editor de mensagens quando um teclado físico está conectado.",
   "2d305326dda2e5da": "Padrão do sistema",
   "4a2528bddfc4b083": "A solicitação falhou.",
+  "30ace1d1f40a393f": "Pesquisar repositórios ou notas…",
+  "c1bbf74f588cbed6": "Conecte-se a este ambiente para ver sua memória.",
   "0487a7e8af9d650d": "Conecte um ambiente para ver a memória dele.",
   "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
   "59ded5a598eeb696": [
@@ -11642,62 +11683,165 @@
     ": este servidor não guarda memória. Atualize o Onicode nele para usá-la."
   ],
   "86036a2e9dbe9119": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
-  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
-  "5d7f88cff012483f": "Nenhuma memória ainda",
-  "7af52b7d61296d03": "Os agentes salvam notas conforme aprendem suas preferências e este código. Você também pode escrever uma.",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
+      }
+    ]
+  ],
+  "2fd8f7b2b667030c": "Sem resultados",
+  "7b2f5135ddd1655e": "Nenhuma memória correspondente",
+  "f3803b909da64f8c": "Tente outra palavra-chave, nome de projeto ou preferência.",
+  "63ef8658a24c37c4": "Repositórios correspondentes",
+  "2468f5bc4c19fe12": "Notas correspondentes",
+  "5ec2b576c38f7e47": ["Mostrar todas as ", ["count"], " notas correspondentes"],
+  "db54cc84af3c4999": "Repositórios ativos",
+  "9d83a31eea8780ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pasta"],
+        "other": [["count"], " pastas"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preferência"],
+        "other": [["count"], " preferências"]
+      }
+    ]
+  ],
+  "c46e38ae0c542b13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fato"],
+        "other": [["count"], " fatos"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Nenhuma nota ainda",
+  "33cce66e80e65723": "Organização noturna",
+  "1732c4811bf5821b": "Compartilhada em todos os projetos",
+  "3b57d69490ac0b76": "Sem outras pastas",
+  "aff00f62902889c1": "Toda a memória salva pertence aos seus projetos ativos.",
+  "b674c6dc6061cba4": "Pasta de memória não encontrada",
+  "f7a861fba504613d": "Este repositório pode ter sido removido ou movido para outro remoto.",
+  "f8124f2bd94a7665": "Não foi possível iniciar a organização",
+  "b377294f316c50e5": "Não foi possível iniciar um tópico de organização agora.",
+  "ae95ba69141733e1": "Organizando a memória",
+  "71002213f8e6514a": "Um agente está verificando duplicatas e fatos desatualizados.",
+  "02323d982e107760": [["schedule"], " · Última execução falhou (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Última execução falhou (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Última organização ", ["when"]],
+  "876d547fdffef3f8": ["Última organização ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " no modelo padrão do projeto."],
+  "c006e221e02b6479": "Mescla notas duplicadas e corrige ou remove fatos desatualizados no modelo padrão do projeto.",
+  "53e8ddc846f5b8d0": "Filtrar notas…",
+  "d3bac0e5f028524a": "Sem projeto ativo",
+  "e9a6ee1559823ad1": "Organização automática",
+  "62f2db47f10293ca": "Organizar a memória toda noite",
+  "a223179a7330b897": "Não foi possível alterar a organização noturna",
+  "b464f798aeda63f7": "Organizar agora",
+  "bf1ccd7b3d4765b0": "Inicie agora um tópico para mesclar duplicatas e verificar fatos.",
+  "5f8824df5279086b": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota não cabe no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda pesquisável)."
+        ],
+        "other": [
+          ["omitted"],
+          " notas não cabem no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda pesquisáveis)."
+        ]
+      }
+    ]
+  ],
+  "31de5c0ca3f6f116": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [["omitted"], " nota não cabe no índice do turno (ainda pesquisável)."],
+        "other": [["omitted"], " notas não cabem no índice do turno (ainda pesquisáveis)."]
+      }
+    ]
+  ],
+  "9895823c62766cb6": ["Preferências (", ["count"], ")"],
+  "26ccd4641e002375": ["Fatos (", ["count"], ")"],
+  "aba29d437ae25c42": "Preferências",
+  "d6cf1b164302ad4b": "Fatos",
   "17c0cdc7f675a57f": "Local apenas para este checkout. Vincule este repositório para sincronizar notas entre máquinas.",
   "b498714f1a51bdb1": "Sincronizado entre as máquinas do seu perfil.",
-  "8aee23987f89a680": "Nova nota",
-  "62f2db47f10293ca": "Organizar a memória toda noite",
-  "733dc90a22ce8d01": "Toda noite um agente mescla notas duplicadas e corrige ou remove as que não valem mais.",
-  "a223179a7330b897": "Não foi possível alterar a organização noturna",
-  "5d235619409bedd6": ["Excluídas · ", ["scope"]],
-  "15164e861c8feaa6": "Abra uma nota excluída para restaurá-la ou excluí-la para sempre.",
-  "a204db1afdee729c": "Confirmada",
-  "836ea91e7a814dae": "Não foi possível salvar a nota",
-  "2502094cd1639ed2": "Não foi possível restaurar a nota",
+  "875cb323f6d33141": "Nenhuma nota corresponde ao filtro",
+  "7c190a9cacbe1d70": "Nenhuma preferência salva ainda",
+  "1cb101dbe3833449": "Nenhum fato salvo ainda",
+  "7fa92316c8559803": "Limpe o filtro ou troque de aba.",
+  "daddb725943be1dc": "Preferências registram como você quer que os agentes trabalhem e correções feitas.",
+  "a4b3948317ecc18a": "Fatos registram detalhes e referências do repositório que os agentes conferem quando necessário.",
+  "f00d7aef855de9f8": [["title"], " (arquivado)"],
+  "a5d6d67660dba773": "Tópico de origem",
+  "170a65c89426fe11": "Não foi possível iniciar o tópico",
+  "563b7873be3bc844": "Nenhum projeto disponível",
+  "e08dcda12bac961b": "Abra primeiro um projeto neste ambiente para que o Onicode possa atualizar esta nota.",
+  "ec4ec70cdccf87ed": "Não foi possível abrir o tópico",
+  "bd3eb121e41826a9": "Não foi possível carregar os rascunhos.",
+  "fbc93ccd5af5f6cd": "Atualizar memória",
   "24a80b5b89852823": "Excluída",
-  "bfc2ae6dff306097": "Nota",
-  "b8280dcc9dac7ca8": "Título",
-  "d6a09e7ed0fbbb2d": "Uma linha que diz a um agente quando esta nota importa",
-  "e73eb069acce4b24": "Conteúdo",
-  "6345fa1e1439b60a": "Tipo",
-  "8de89493e87a4ccf": "Salvar",
-  "c2d37b90e23fefb5": "Remover confirmação",
-  "423bf0fb5c489b8d": "Confirmar",
-  "6cafcd9986235640": "Marque que você verificou esta nota.",
-  "e49303776b6dd93a": "Não foi possível alterar a nota",
-  "aefa7d0bde5653ce": "Mover para instruções",
-  "7005fbeac81412bf": "Todas as threads deste ambiente passam a segui-la, e a nota sai da memória.",
-  "02f91377ac932f7f": [
-    "Todas as threads de ",
-    ["project"],
-    " passam a segui-la, e a nota sai da memória."
+  "05997971fe3d210f": "Pedir ao Onicode",
+  "51dc73d682be0192": "Abrir um rascunho de conversa para atualizar ou esquecer esta nota.",
+  "34eb59d0956c8bd9": "Por webhook",
+  "da84d6f85d459480": ["Uma vez às ", ["time"]],
+  "6b3d4217064fa954": ["Diariamente às ", ["time"]],
+  "d9b6346615783cb7": "Visualização somente leitura do que o Onicode lembra. Peça ao Onicode em uma conversa desse repositório (ou em qualquer conversa para Em todo lugar) para atualizar ou esquecer uma nota.",
+  "33b1f00f6d37788e": "Ainda não há notas de repositórios",
+  "a51d305f40b45f01": "Os agentes salvam notas aqui conforme aprendem suas preferências e repositórios.",
+  "24d11b741566b790": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Armazenado em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
   ],
-  "775c5b060cbd7631": "Mover para instruções?",
-  "3351e445fcd08158": "A nota vira uma instrução e sai da memória. Você pode restaurá-la em Excluídas.",
-  "aa8f176288a20ba1": [
-    "A nota vira uma instrução de ",
-    ["project"],
-    " e sai da memória. Você pode restaurá-la em Excluídas."
+  "9c4b6636071e3d40": [
+    "Armazenado em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "c9403ff5411abf38": "Não foi possível mover a nota",
-  "bc4488f7d4ceab77": "Você pode restaurá-la depois.",
-  "f5f5efe1b07459b8": "Não foi possível excluir a nota",
-  "38cff4f1fa314e4a": "Restaurar",
-  "1d9d3be050cc4702": "Excluir para sempre",
-  "65ee336724282cd6": "Excluir esta nota para sempre?",
-  "b08be70619de48a5": "A nota e todo o histórico dela serão removidos. Isso não pode ser desfeito.",
-  "297f415036fbc412": "Histórico",
-  "e9b744743c641bd0": "Restaurar uma versão mantém a atual no histórico.",
-  "01924a7ad03745c7": "Restaurar esta versão?",
-  "9885179d7635238b": "Antes de salvar",
-  "8acac05ee01f8915": "Antes de uma edição",
-  "08785b4c59814337": "Antes de ser excluída",
-  "8c58981aef178b97": "Antes de uma restauração",
-  "935d7f5eefbe0952": "Antes de uma importação",
-  "33c571062ac792b6": "Antes da confirmação",
-  "bc522c452692b25b": "Os agentes salvam aqui notas que as threads seguintes leem, em qualquer provedor. As memórias do Claude Code e do Codex são importadas.",
+  "95eacff42ca7943a": "Pastas de memória armazenadas sem projeto ativo neste ambiente.",
+  "157894a45511421d": "Carregando pastas de memória…",
+  "b2b7060944e3a789": "Carregando memória…",
+  "f1d3e7f7f7ee0abd": "Índice cheio",
+  "25ac75280bca45a6": "Carregando nota…",
+  "839a96d38050dcd8": "Esta nota não tem detalhes adicionais além do resumo.",
+  "b9d7e57d4ab212e4": "Adicione este repositório como projeto para atualizá-la com o Onicode.",
   "594e7e2af13a8e52": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
   "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
   "55e1dbf06069a49a": "Ordem das abas",
@@ -11879,7 +12023,6 @@
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "2c4a1f91841daf05": "Uma thread, mesma conversa",
   "f6073c3a3b8a7b7a": "Uma thread, sessão nova",
-  "34eb59d0956c8bd9": "Por webhook",
   "4ca0309557e3e88e": ["Uma vez, ", ["date"], " às ", ["time"]],
   "dacb40d170b2af7d": "Todos os dias",
   "d233ff3336e524e0": [["days"], " às ", ["time"]],
@@ -13049,6 +13192,7 @@
   "06f2a471c549be90": "Esta rota de terminal precisa de uma thread e um workspace ativos.",
   "1a7617a039b685ae": ["Fechar o terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "Isso encerra o processo em execução e apaga o histórico dele.",
+  "423bf0fb5c489b8d": "Confirmar",
   "52b7ac343f4aa5c7": "Não foi possível fechar o terminal",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
   "b3fa1369256921f6": "Terminal indisponível",
@@ -13354,8 +13498,10 @@
   "73d44d409110de05": "Não foi possível continuar o login. Tente novamente.",
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
   "08ace06c89b1257e": "Concluir login",
+  "702686f194689cec": "Não perguntar novamente",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "03f491b712fb39ed": "Não foi possível desfazer o salvamento na memória",
+  "68ffae44a05d622b": "Abrir memória salva em Ajustes",
   "92f054f38fa2f11d": "Desfazer salvamento na memória",
   "eb2762ced90b31fa": "Desfeito",
   "f510356291976f4f": "Desfazer",
@@ -13720,7 +13866,7 @@
     "Abre uma visualização somente leitura da thread deste agente em ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Nenhum agente neste turno.",
+  "2a61b633ec5035a5": "Nenhum agente ainda",
   "f633934087f0e639": "Fixadas",
   "ea787f86d6102a07": "Ativas",
   "0cf13c0cce4c25bc": "Adiadas",
@@ -14210,7 +14356,6 @@
     ]
   ],
   "ad759f5617a56aad": "A thread dele ainda não está disponível",
-  "2a61b633ec5035a5": "Nenhum agente ainda",
   "16b4c53c12aac779": "Escolher pasta",
   "73ec94623d406aa9": "Continuar sem projeto",
   "498701a5b08b60f0": "Mover conversa para projeto",
@@ -14641,7 +14786,6 @@
   "96e3b0357ff09b65": ["Digite ", ["command"], "."],
   "6e01e12de3f3f856": "Esta máquina não pode iniciar threads sem projeto.",
   "94a98eaedcb11fe4": "O servidor não conseguiu prepará-la.",
-  "bd3eb121e41826a9": "Não foi possível carregar os rascunhos.",
   "2fb50136186574af": "Triagem",
   "6a39ed6983dfb505": "Nada se perde: seus threads continuam rodando nas suas máquinas enquanto o app é atualizado.",
   "ca910cc23088a216": "Não foi possível baixar a atualização.",

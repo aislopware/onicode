@@ -50,7 +50,9 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
 import { ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "~/icons";
+import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
+import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { useThreadShellTitle } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
@@ -826,16 +828,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             />
           ) : null}
           {notifiedSubagentThreadId ? (
-            <InlineButton
-              aria-label={gt`Open subagent thread`}
-              onClick={(event) => {
-                event.stopPropagation();
-                ctx.onOpenThread(notifiedSubagentThreadId);
-              }}
+            <NotifiedSubagentOpenButton
+              threadId={notifiedSubagentThreadId}
+              onOpenThread={ctx.onOpenThread}
               onKeyDown={stopRowToggle}
-            >
-              <T>Open subagent</T>
-            </InlineButton>
+            />
           ) : null}
           {showFailedIndicator &&
           !showDestructiveRowStyle &&
@@ -997,5 +994,35 @@ function QuestionAnswerHistory({
         );
       })}
     </div>
+  );
+}
+
+function NotifiedSubagentOpenButton(props: {
+  readonly threadId: ThreadId;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+  readonly onKeyDown: (event: KeyboardEvent) => void;
+}) {
+  const gt = useGT();
+  const trigger = useSideThreadTrigger();
+  const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent));
+  return (
+    <InlineButton
+      aria-label={gt`Open subagent thread`}
+      {...handlers}
+      onClick={(event) => {
+        event.stopPropagation();
+        handlers.onClick?.(event);
+      }}
+      onKeyDown={(event) => {
+        props.onKeyDown(event);
+        handlers.onKeyDown?.(event);
+      }}
+    >
+      <T>Open subagent</T>
+    </InlineButton>
   );
 }

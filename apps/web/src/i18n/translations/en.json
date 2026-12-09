@@ -3436,7 +3436,11 @@
   "061db4286660c980": "This device is offline",
   "39815d187e40e09b": [["host"], " runs an older Onicode"],
   "bd4cc54e0b51e479": ["Another Onicode answers at the address of ", ["host"]],
+  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
+  "b997cb14745821fe": ["Onicode on ", ["host"], " did not receive this device's sign-in"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
+  "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "a3cef4dfb271a459": ["Onicode on ", ["host"], " did not accept this device"],
   "775c496e0a449680": ["Could not connect to Onicode on ", ["host"]],
   "a631a1a00876b7ac": ["Onicode on ", ["host"], " did not answer"],
@@ -3451,10 +3455,38 @@
     ["host"],
     " and pair it again."
   ],
+  "296de0abdaad2844": [
+    "This device's session on ",
+    ["host"],
+    " expired. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Check whether a reverse proxy in front of ",
+    ["host"],
+    " is stripping the Authorization header, or pair this device again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
     " from this device and add it again."
+  ],
+  "be9c037310085460": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Pair it again with a pairing link from ",
+    ["host"],
+    " that grants the needed permissions."
   ],
   "a13e24621d73dee1": [
     "This device's sign-in to ",
@@ -3479,6 +3511,9 @@
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
   "bf4c2c7d2c36677e": "A different Onicode install answers at this address.",
   "49e6b7ec1a79408a": "That machine does not sign in this device from the tailnet. Pair it with a code from that machine instead.",
+  "57b997ea239b01eb": "The environment did not receive credentials for this request.",
+  "4e35f20768655e8d": "The environment session has expired.",
+  "3db2fe8775c0c11c": "The environment session was revoked.",
   "6a7eefcdebd51956": "The environment credential is invalid.",
   "0a923bdf389555ac": "The environment credential does not grant the required access.",
   "b554ce38015db36b": "The environment rejected the authentication request.",
@@ -3908,6 +3943,7 @@
   "c999fb26bb4191ae": "Imported from Claude Code",
   "c293190e82375800": "Imported from Codex",
   "b80b9f86f2172c46": "All projects",
+  "850be5871b726e45": "Everywhere",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -3955,6 +3991,8 @@
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
+  "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
+  "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "4c754cb7b77914db": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Onicode.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
@@ -7600,6 +7638,7 @@
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
+  "1157f537c401b4c1": "Show subagents",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
@@ -8650,12 +8689,14 @@
   "8bd90cda18ebade3": "This thread's branch has no pull request yet.",
   "a6eca6c52b605d23": "This thread has no linked items.",
   "7c0ef22b4d86d3b2": "Devices are only available from a thread.",
+  "812a2837be6f89a7": "This thread has no subagents yet.",
   "55c60f20f43cc38d": "Only available in the desktop app.",
   "867cd06c54968cc5": "Available when a project is open.",
   "087a6522627d7159": "Available for Git repositories.",
   "73b40c54f292b3df": "No pull request on this branch yet.",
   "e5fd2e5bc474f6f6": "No linked items available.",
   "386a6a7a91f8971f": "Available from a thread.",
+  "af78759c2937cec5": "No subagents in this thread yet.",
   "a431afada3e32d25": "Available after the first message.",
   "e16e8202786b7d0a": "Unmute tab",
   "b9a80f392159f169": "Mute tab",
@@ -8666,6 +8707,8 @@
   "3b14d39c5094189f": "Linked items",
   "1764defd1d3b1deb": "Device",
   "c3117cc485d775d5": "Watch an iOS Simulator or Android Emulator.",
+  "9a471246c0b75e69": "Subagents",
+  "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
   "e00d3a5841d2ccdc": "Ask a side question while this thread keeps working.",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
   "f95dc5670367329e": "needs approval",
@@ -10765,6 +10808,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Showing what was read before.",
+  "df5fdc7a4d8c2be3": [
+    "on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Language: ", ["language"]],
   "851e344cd1d660bb": "Disable line wrap",
   "7680872380257a67": "Wrap lines",
@@ -10835,8 +10885,10 @@
     },
     " app"
   ],
+  "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "83be7aade7ff6360": "Signed in",
   "ec21b232e0eacd4a": "Sign in",
+  "7833bb766b06f6d4": "Don't ask again",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "1433798d6416fb4a": [["server"], " needs a sign-in in Onicode"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -10848,6 +10900,7 @@
   "880d3e6e7ff86899": "Address of the page your browser opened",
   "e52585cdfcf317cf": "Finish sign-in",
   "03f491b712fb39ed": "Could not undo the memory save",
+  "68ffae44a05d622b": "Open saved memory in Settings",
   "92f054f38fa2f11d": "Undo memory save",
   "eb2762ced90b31fa": "Undone",
   "f510356291976f4f": "Undo",
@@ -11210,13 +11263,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Back to subagents",
   "c4e024a0269050de": ["Delete side chat \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "This permanently clears its conversation history.",
   "a35ead4a249eb413": "Could not delete the side chat",
+  "82da957e7e4f0b27": "Could not stop workflow",
+  "4366cec76d6e7174": "Could not stop subagent",
   "1c6364f171ad0ff0": "Adds this side chat to the main thread's next message.",
   "45c215da3febd92d": "Delete side chat",
   "62f78eb2a68beddf": "Close side chat",
+  "8d085c9ed0273724": "Stop entire workflow",
+  "e7f34f4a3a1ad8ad": "Stop subagent",
   "a5e57fdfde50aade": "Add to chat",
+  "70821a606b7a7b4f": "Stop entire workflow",
+  "3237699bd13dd4bb": "Stop subagent",
   "492a438bf9dbd45d": "This side chat was deleted.",
   "255a537ab23ddd2d": "This thread is no longer available.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -11640,7 +11700,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
   "46a1f59b084a6fbe": "Starting",
@@ -11674,8 +11733,6 @@
   "2f1833ad03b2c8e2": "Previous agents",
   "a5e8accd9ab1ecdd": "Could not merge back",
   "23d9cb78e50a71b5": "Could not disconnect agent session",
-  "4366cec76d6e7174": "Could not stop subagent",
-  "82da957e7e4f0b27": "Could not stop workflow",
   "7816664d19416de2": ["Merge back to ", ["parentTitle"]],
   "4573882893fc6858": "Merge back to source conversation",
   "7de8abc5df9004cc": "Complete a run in this fork before merging it back",
@@ -11685,6 +11742,7 @@
   "74a75caba8d196d3": "Merge this conversation back into its source",
   "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
   "205aebd39280171b": "Lineage",
+  "06dea1c0b1c820eb": "Open subagents in panel",
   "e9cc11706d0f04d4": "More thread actions",
   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
   "f3867dc4375508d8": "Side chats",
@@ -11694,14 +11752,6 @@
       "v": "v"
     },
     " failed"
-  ],
-  "3237699bd13dd4bb": "Stop subagent",
-  "df5fdc7a4d8c2be3": [
-    "on ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "075398ac562d74b0": "Disconnect agent session",
   "dc702d4d869058ac": ["Could not add ", ["name"]],
@@ -11744,6 +11794,9 @@
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
   "3c7763243445b28d": "Stop server",
+  "ab3eb29c2afd79f9": "Needs input",
+  "bb587c71ad619254": "Could not load subagents",
+  "56a3cb02e961194c": "No subagents yet",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
   "16a8dea865f34121": "Destination project",
@@ -18412,52 +18465,258 @@
   "25a4a012dd886310": "This name is already used above.",
   "00d8e3b4b0df9b81": "Enter a value, or remove it.",
   "5528dc2da8d80128": "Secret",
-  "d9c879efbd5f1fa0": "Before an agent saved over it",
-  "8acac05ee01f8915": "Before an edit",
-  "08785b4c59814337": "Before it was deleted",
-  "8c58981aef178b97": "Before a restore",
-  "935d7f5eefbe0952": "Before an import",
-  "4d833dde8892fc5e": "Before it was confirmed",
+  "109e1e57a230ca20": "Could not open a thread to update this note",
+  "e08dcda12bac961b": "Open a project on this environment first so Onicode can update this note.",
+  "9c963087a14a2aad": "Could not open a new thread.",
+  "f00d7aef855de9f8": [["title"], " (archived)"],
+  "d6c8fad26b565faa": "Deleted",
+  "839a96d38050dcd8": "This note has no additional details beyond its summary.",
+  "165b1e80e7911320": "Opening…",
+  "60bf6caa4302c829": "Ask Onicode",
+  "b9d7e57d4ab212e4": "Add this repository as a project to update it with Onicode.",
   "3a3ae2f4f40d974f": "Could not load memory",
-  "d3b85641a996d7ab": ["Open deleted note ", ["title"]],
-  "02af1840fb9dcf29": ["Open note ", ["title"]],
-  "62f2db47f10293ca": "Tidy memory nightly",
-  "8aee23987f89a680": "New note",
-  "4885dce2603b73f5": [
-    "It joins the instructions of ",
-    ["project"],
-    ", which every thread there follows, and leaves memory."
+  "cfda9bd75efbf07a": "All memory",
+  "79e8f76fda024093": "Could not copy folder path",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ]
   ],
-  "75de69a1c43caf92": ["Delete ", ["title"], " forever?"],
+  "c4119dc5135ee61b": "Search scopes or notes",
+  "30ace1d1f40a393f": "Search repositories or notes…",
+  "7396d44bd1e6a2d7": "Clear search",
+  "db54cc84af3c4999": "Active repositories",
+  "7ad760331c9ae2b1": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "other": [["folders"], " folders"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " note"],
+        "other": [["notes"], " notes"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "931e64593c7370c4": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "other": [["folders"], " folders"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " note"],
+        "other": [["notes"], " notes"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Shared across every project",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preference"],
+        "other": [["preferences"], " preferences"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fact"],
+        "other": [["facts"], " facts"]
+      }
+    ]
+  ],
+  "574efde545dc2b93": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preference"],
+        "other": [["preferences"], " preferences"]
+      }
+    ]
+  ],
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fact"],
+        "other": [["facts"], " facts"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "No notes yet",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note does not fit in the turn index (still searchable)"],
+        "other": [["count"], " notes do not fit in the turn index (still searchable)"]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Tidy memory nightly is on",
+  "63ef8658a24c37c4": "Matching repositories",
+  "2468f5bc4c19fe12": "Matching notes",
+  "5ec2b576c38f7e47": ["Show all ", ["count"], " matching notes"],
+  "f51150868613c9c1": "Shared across every project.",
+  "e83528b339ed6d35": "Local folder with no active project.",
+  "b1c98476f1f6b1d4": "No active project attached.",
+  "f013408af7f516d5": "Could not update nightly tidying.",
+  "e6c9590ac9bcc8ac": "Could not start memory tidying.",
+  "b377294f316c50e5": "Could not start a tidying thread right now.",
+  "6b3c7f2a60e9a7c9": ["Tidying memory for ", ["scope"]],
+  "71002213f8e6514a": "An agent is checking notes for duplicates and stale facts.",
+  "02323d982e107760": [["schedule"], " · Last run failed (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Last run failed (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Last tidied ", ["when"]],
+  "876d547fdffef3f8": ["Last tidied ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " on the project's default model."],
+  "ed974b84d9d782ee": "Scheduled automatically on the project's default model.",
+  "c006e221e02b6479": "Merges duplicate notes and fixes or drops stale facts on the project's default model.",
+  "62f2db47f10293ca": "Tidy memory nightly",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " note does not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still reachable via search). Run Tidy now to merge duplicates."
+        ],
+        "other": [
+          ["omitted"],
+          " notes do not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still reachable via search). Run Tidy now to merge duplicates."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " note does not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still reachable via search)."
+        ],
+        "other": [
+          ["omitted"],
+          " notes do not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still reachable via search)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " note does not fit in the turn index (still reachable via search). Run Tidy now to merge duplicates."
+        ],
+        "other": [
+          ["omitted"],
+          " notes do not fit in the turn index (still reachable via search). Run Tidy now to merge duplicates."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [["omitted"], " note does not fit in the turn index (still reachable via search)."],
+        "other": [["omitted"], " notes do not fit in the turn index (still reachable via search)."]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filter notes in this repository",
+  "53e8ddc846f5b8d0": "Filter notes…",
+  "66f913e97eedb754": "Clear filter",
   "a9a2220a7676e90e": "No environment connected",
   "2e22fea5e4c74f16": "Connect an environment to see the notes its agents saved.",
   "511b55e2fad87d1d": "Memory needs a newer server",
   "258eef79490398d5": "This environment's server does not keep memory. Update Onicode on it to use it.",
-  "a363437c94a97dae": "Agents save notes here that later threads see, in every provider. Notes from Claude Code and Codex memory are copied in, and their own memory stays off in Onicode threads.",
-  "90567527ce7fbc9e": "Stored in",
-  "e807fee27e5cd426": "New note",
-  "9c8054771608b879": "No notes yet",
-  "efa663ebbd38bdfd": "Agents add notes as they learn your preferences and this code.",
-  "d6c8fad26b565faa": "Deleted",
-  "115c69de3202f664": "Open",
-  "9b0060a7582bddfe": "Confirmed",
-  "15b1f19d9811729d": "Tidy memory nightly",
-  "f5a8f0b8f2297b72": "A scheduled task at 4:00 merges duplicate notes and fixes or drops stale ones, on the project's default model.",
-  "3ac8ed47fe50bd34": "Title",
-  "35dfd187a3f73c68": "Kind",
-  "6c95f544aeab1b7c": "The one line every thread sees in its memory index.",
-  "16062ac4bcd9ab9e": "Note",
-  "1634284963571239": "History",
-  "4fc630d6b2bf647f": "Restore",
-  "aba29e77e52bca46": "Delete",
-  "9f339ffdddca80ac": "Unconfirm",
-  "4e3fc0fd5484575f": "Add note",
-  "672e5e7b00d63e8d": "Move to instructions",
-  "17f2f29bd6264a1d": "Move to instructions?",
-  "1f3e43c9417b9fff": "It joins this environment's instructions, which every thread in every project follows, and leaves memory.",
-  "80d58a3fd4e4212a": "Project",
-  "e6c1109fa39e2f8d": "Delete forever",
-  "1914cc84f43d91eb": "The note and every earlier version of it are removed. This cannot be undone.",
+  "972c996d8cad1f5a": "Note unavailable in this scope",
+  "3d576f2a52b7bf40": "The requested memory note belongs to another repository outside the current filter.",
+  "8d36ca86a3d24753": [
+    "Stored in",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "d9b6346615783cb7": "Read-only view of what Onicode remembers. Ask Onicode in a thread for that repository (or any thread for Everywhere) to update or forget a note.",
+  "33b1f00f6d37788e": "No repository notes yet",
+  "a51d305f40b45f01": "Agents save notes here as they learn your preferences and repositories.",
+  "c5083991a9051fa7": "Everywhere",
+  "8204875f905524ef": "No matching memory",
+  "838f58d9d0334a60": "Try another keyword, project name, or preference phrase.",
+  "9c006fd1364b8929": "Automatic tidying",
+  "bba1e3a22505b87f": "Starting…",
+  "5dc9a57b98e848bc": "Tidy now",
+  "f1d3e7f7f7ee0abd": "Turn index is full",
+  "1594e99201ab43a1": "Preferences",
+  "df599d5d28354057": "Facts",
+  "b898d2a7a7b71856": "No notes match this filter",
+  "fb79b3edec0422cc": "No preferences saved here yet",
+  "387a53e67477bb46": "No facts saved here yet",
+  "10cb28cd1c3312d2": "Try clearing the filter or switching tabs.",
+  "360052ddc40fbe71": "Preferences record how you want agents to work and corrections you gave them.",
+  "f8b7ba317f93870c": "Facts capture repository quirks and references that agents re-check when needed.",
   "cf6dd5eb5d624b4b": "Microphones, preferred first",
   "77ed3a8ee4c895f3": ["Move ", ["name"], " up"],
   "efea9381e4240de0": ["Move ", ["name"], " down"],
@@ -20216,7 +20475,7 @@
   "5b0e2687bc15a535": "Sidebar thread rows",
   "7ab7e47220db2448": "Default diff file state",
   "705185649eb930eb": "Diff whitespace changes",
-  "462923364881e9ec": "Open pull requests and changes panels proactively",
+  "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "086390aaf8ac8864": "Show skills in slash menu",
   "a8b9148b7c375981": "Rich text composer",
   "707775b217e0ff0b": "Send shortcut",
@@ -20328,7 +20587,7 @@
   "ff16061e72d7207b": "Reset default diff file state to default",
   "2af9803f8d97f2e2": "Collapsed",
   "0f2f621b14cb9594": "Expanded",
-  "ac6e0ccffc526b89": "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
+  "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "d0f59e3bd18a620a": "When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.",
   "c4187917b1a58a7f": "Reset compact idle threads to default",
@@ -20670,6 +20929,7 @@
   "16404f8cc944920b": "View SKILL.md",
   "101db0f3cd98abd8": "Check for update",
   "59208fb471d35a57": "Copy to Onicode",
+  "aba29e77e52bca46": "Delete",
   "2c0ec330ab40ba9f": "Review what changes. Nothing changes until you apply it.",
   "19d4b890532a5103": "Added",
   "234071c48c049844": "Removed",
@@ -21323,6 +21583,7 @@
   "bd4222786f070821": "Delete saved browser captures after this many days. Older capture links will no longer open.",
   "2c7c50c2fa083703": "Delete old rotated logs",
   "9b4cb2120752a649": "Delete inactive rotated log files after this many days. Current logs are kept.",
+  "80d58a3fd4e4212a": "Project",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Thread",
   "3c0300c97b7abfeb": [
@@ -22448,7 +22709,7 @@
   "70b8c36ffa9244b8": "diff ignore spaces edits default",
   "3d6868c98d7d9bc1": "collapsed expanded collapse expand files pull request pr code tab",
   "569646fa8c570d95": "stacked split side by side unified inline view",
-  "3e887183b5762f70": "proactive automatically open diff pull request pr right panel agent completion",
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
   "4a474a930795b92a": "command menu dollar $ slash /",
   "6f260bda07e34519": "composer rich text tiptap bold italic markdown styled wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl multiline prompt new line composer",
@@ -22576,8 +22837,6 @@
   "1530004d22f67c92": "Add secret provider",
   "497f762abd2a7481": "new 1password bitwarden vault bw op cli account server url",
   "32649709cb8bbe90": "notes remember agents saved preferences feedback claude code codex memory import",
-  "5a17fb9548c7e5bf": "Deleted memory notes",
-  "915fb035d2bbc10b": "restore revision history undo delete forever purge",
   "9a4d81660c8f61be": "consolidate merge duplicate stale notes scheduled task",
   "3ef2f40a87c9dfca": "Archived threads",
   "bdf0ae3b21ae39bf": "restore reopen deleted history projects",
@@ -23735,6 +23994,7 @@
   "e5f0a740f34abf81": "open run",
   "b64bad46b0393fcc": "read the run",
   "8779da9f65deb1b4": "filter",
+  "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -24049,16 +24309,6 @@
     " are not in the loaded diff."
   ],
   "400e883fd0e1a9b6": "Open in Code",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " note"],
-        "other": [["count"], " notes"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notes on this stop",
   "21f01eabc7b5096e": "Review tour",
   "16d94435a8c5fa70": [

@@ -139,6 +139,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   instructions: Schema.optionalKey(Schema.Boolean),
   /** Serves the `memory.*` methods; show an update notice in place of Memory where it is absent. */
   memory: Schema.optionalKey(Schema.Boolean),
+  /** Serves `memory.tidy` to start an on-demand consolidation thread. */
+  memoryTidy: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),

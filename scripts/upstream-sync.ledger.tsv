@@ -7536,7 +7536,7 @@ e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch o
 0708252364	take	fix(pi): idle Pi threads stay open long enough to refresh the prompt cache (#50837)
 6f037a7d91	skip	infra/relay/ only (removed in Onicode)
 7fe2ee3edd	take	fix(server): moving a thread keeps unstaged edits to force-added files (#50859)
-a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check another tab (#50863)
+a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check another tab (#50863) — reverted on phone (iPhone Back leaves the chat; compact Chats opens on its list)
 851ebf019b	take	kept oni_queue + promote_to_steer slash-command clause + Onicode agentContextBudget.json base (4169/3866/81446, -1 byte exact delta)
 d320a59c0d	take	fix(server): linked thread writes blame the link's access, not the caller's mode (#50907)
 46f54961db	take	fix(server): Claude CronCreate and /loop jobs keep an idle thread's process alive (#50903)
@@ -7861,3 +7861,32 @@ a420643d40	take	rebranded all T3 Code/T3 to Onicode (incl. 3 eval cases), used x
 f69601c98b	take	kept Onicode's threadShowsConnection / threadShell.ts base-object reuse + IDLE_SIDEBAR_SORTING_STRATEGY + memo(SortableThreadRow): avoids allocating { ...shell, remoteWorking: false } per idle thread and avoids rebuilding sorting strategy on route/item changes outside a drag; took only the Sidebar.browser.test.tsx rowRenders jump-hint assertion and threadShell.test.ts quietThreadShellsAtom identity check
 90c97bd529	take	resolved @onicode/contracts import conflict in ProjectService.deletion.test.ts
 9b99be4ce5	take	rebranded oni-preview-page* in DesktopBrowserHost.test.ts, kept @onicode/desktop/electron/ElectronDialog, resolved Manager.{ts,test.ts} conflicts (keeping Onicode auth-challenge and download tests with ElectronDialog mock), and added 4 desktop i18n keys across all 11 locales preserving 4afdfa3989d77100
+af6f625d28	take	adopted upstream adapter-boundary approvalPresentation, extractPermissionFilePaths, and tracked inheritance over Onicode #701 runtimeModel CommandLine/TargetFile/formatPermissionLocations; preserved #968 claim/OnicodeApprovalCard priority in provider-acp adapter; dropped mobile-nitro RequestCards
+919deb0185	take	Ported structured environment auth credential failure reasons and diagnosis copy; omitted removed DPoP/Relay/direct-header surfaces and rebranded T3 Code to Onicode in 11 locales
+33b80b322f	take	Rebranded @onicode/shared/semver, Onicode app/home, and adapted docs/user/remote-access.md
+f121120812	take	Preserved windowsSystem32Path in externalLauncher.ts and rebranded windowsShellOpen service/prefix to Onicode
+241f26d015	take	Clean port
+8ff6beb984	take	Rebranded @onicode/shared/path import
+a312e4af5a	skip	mobile-nitro only; classic RN settings-environment-filter.tsx already passes environments
+ffeb31409d	take	Rebranded @onicode/shared/composerInlineTokens and comment in devinAcp.ts
+763633210e	take	Clean port
+db982ed7f4	take	Ported web/mobile subagents panel, inspector parity, and lineage side-panel routing; omitted 11 mobile-nitro files and adapted desktop icons to Hugeicons ~/icons
+196d6d57ce	take	Rebranded Onicode and onicode/pr-7/... in storageCleanup.{ts,test.ts}
+db6a4c8f88	take	Dropped mobile-nitro; rebranded @onicode/shared/path in classic RN IssueFilterSearchScreen.tsx
+f304b78764	take	Guarded altMenuTap against remoteKeyboard capture in DesktopWindow.ts and rebranded Onicode in docs/user/custom-frontends.md
+cb5a818c45	take	Ported web fix and adapted listedCloneStarts/earlierStarts into classic RN projectClones.{ts,test.ts} and AddProjectScreen.{tsx,test.ts} (dropped mobile-nitro)
+236eb22d08	take	Rebranded t3_worktree_status to oni_worktree_status
+da1696bc83	take	Clean port
+a39ddcb5df	take	Ported cross-device dismissal of move failures and MCP sign-in notices; dropped mobile-nitro, kept mcpGatewayEnabled default true, adapted McpSignIn restoreNotice to Code Mode, scoped mobile dismiss to McpSignInSheet only
+378973a2e0	take	Clean port
+be3879c8fc	take	Preserved #324 /80 and no-failed-dim while switching sidebar titles and groups to text-sidebar-foreground
+7704d2534a	take	Rebranded @onicode/shared/path import
+cab1b91f40	skip	mobile-nitro only; classic RN AppearancePreferencesProvider.tsx already memoizes on raw nullable preferences
+3c996cd180	take	Preserved nativeSessionLostImport alongside nativeSessionUnprompted in ProviderTurnStartService.ts
+879e38ce3a	take	Added useNativeLayoutMetrics and Pane mocks to AppBar.test.tsx
+1b1564225e	take	Clean port
+ec255944ab	take	Clean port preserving onicode:permission-update:v1: key
+c094e3bff9	take	Dropped mobile-nitro; rebranded @onicode/shared/path and adapted loaded shape in issueSelection.test.ts
+073a2230ed	take	Preserved onicode/device/DeviceService and guarded byAvdName fallback; ported template-lease regression test into DeviceService.test.ts (Simlock removed in #1015)
+f7f5468d31	take	Rebranded @onicode/contracts imports
+1dec48e1f2	take	Preserved FOLD_PANEL_SELECTOR in assistantTextSelection.ts

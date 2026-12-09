@@ -55,6 +55,8 @@ export interface AcpToolCallState {
    * It only grows: `data.locations` is what the tool card shows and a later update replaces it.
    */
   readonly changedPaths?: AcpChangedPaths;
+  /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
+  readonly approvalCommand?: string;
 }
 
 export interface AcpAgentTerminalState {
@@ -583,11 +585,7 @@ function extractToolCallCommand(
   verbatim = false,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand =
-      normalizeCommandValue(rawInput.command, verbatim) ??
-      normalizeCommandValue(rawInput.CommandLine, verbatim) ??
-      normalizeCommandValue(rawInput.command_line, verbatim) ??
-      normalizeCommandValue(rawInput.commandLine, verbatim);
+    const directCommand = normalizeCommandValue(rawInput.command, verbatim);
     if (directCommand) {
       return directCommand;
     }
@@ -620,7 +618,7 @@ function locationsFromToolCallInput(input: {
   readonly rawInput?: unknown;
   readonly rawOutput?: unknown;
 }): ReadonlyArray<EffectAcpSchema.ToolCallLocation> | undefined {
-  if (input.locations === null) {
+  if (input.locations === null || input.locations?.length === 0) {
     return [];
   }
   const locations: EffectAcpSchema.ToolCallLocation[] = [];
@@ -640,21 +638,6 @@ function locationsFromToolCallInput(input: {
     }
     seen.add(path);
     locations.push({ path });
-  };
-  const pushRecordPaths = (record: unknown) => {
-    if (!isRecord(record)) {
-      return;
-    }
-    pushPath(record.path);
-    pushPath(record.Path);
-    pushPath(record.filePath);
-    pushPath(record.file_path);
-    pushPath(record.TargetFile);
-    pushPath(record.target_file);
-    pushPath(record.targetFile);
-    pushPath(record.AbsolutePath);
-    pushPath(record.absolute_path);
-    pushPath(record.absolutePath);
   };
 
   if (input.locations) {
@@ -677,8 +660,16 @@ function locationsFromToolCallInput(input: {
       }
     }
   }
-  pushRecordPaths(input.rawInput);
-  pushRecordPaths(input.rawOutput);
+  if (isRecord(input.rawInput)) {
+    pushPath(input.rawInput.path);
+    pushPath(input.rawInput.filePath);
+    pushPath(input.rawInput.file_path);
+  }
+  if (isRecord(input.rawOutput)) {
+    pushPath(input.rawOutput.path);
+    pushPath(input.rawOutput.filePath);
+    pushPath(input.rawOutput.file_path);
+  }
 
   if (locations.length > 0) {
     return locations;
@@ -1010,6 +1001,11 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
+  const approvalCommand =
+    next.data.rawInput === null ||
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
+      ? next.approvalCommand
+      : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -1018,6 +1014,7 @@ export function mergeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
+    ...(approvalCommand ? { approvalCommand } : {}),
     data,
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
@@ -1373,6 +1370,10 @@ export function embeddedTerminalIdsFromSessionUpdate(
   return terminalIds.length === 0 ? undefined : { toolCallId: update.toolCallId, terminalIds };
 }
 
+function isEmptyRecord(value: unknown): boolean {
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
 function isAcpToolCallLocation(value: unknown): value is EffectAcpSchema.ToolCallLocation {
   return isRecord(value) && typeof value.path === "string" && value.path.trim().length > 0;
 }
@@ -1393,30 +1394,6 @@ function isAcpToolCallContent(value: unknown): value is EffectAcpSchema.ToolCall
   }
 }
 
-const MAX_PERMISSION_LOCATION_LINES = 20;
-
-function formatPermissionLocations(toolCall: AcpToolCallState | undefined): string | undefined {
-  const rawLocations = toolCall?.data.locations;
-  if (!Array.isArray(rawLocations) || rawLocations.length === 0) {
-    return undefined;
-  }
-  const paths: Array<string> = [];
-  const seen = new Set<string>();
-  for (const entry of rawLocations) {
-    if (!isRecord(entry)) continue;
-    const path = filePathFromToolValue(entry.path);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
-    paths.push(path);
-  }
-  if (paths.length === 0) {
-    return undefined;
-  }
-  const shown = paths.slice(0, MAX_PERMISSION_LOCATION_LINES);
-  const remaining = paths.length - shown.length;
-  return remaining > 0 ? `${shown.join("\n")}\n+${remaining} more` : shown.join("\n");
-}
-
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
@@ -1424,22 +1401,30 @@ export function withTrackedPermissionToolCall(
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
   const { title, kind, rawInput, locations, content } = params.toolCall;
-  const emptyRawInput = isRecord(rawInput) && Object.keys(rawInput).length === 0;
-  const trackedRawInput =
-    (rawInput === undefined || emptyRawInput) &&
-    tracked.data.rawInput !== undefined &&
-    (!emptyRawInput ||
-      (isRecord(tracked.data.rawInput) && Object.keys(tracked.data.rawInput).length > 0))
-      ? tracked.data.rawInput
-      : undefined;
-  const trackedLocations =
+  const missingRawInput =
+    rawInput === undefined ||
+    (isEmptyRecord(rawInput) &&
+      tracked.data.rawInput !== null &&
+      !isEmptyRecord(tracked.data.rawInput));
+  const inheritKind =
+    kind === undefined &&
+    tracked.kind !== undefined &&
+    (params.subject?.type !== "command" || tracked.kind === "execute");
+  const inheritedLocations =
     locations === undefined && Array.isArray(tracked.data.locations)
       ? tracked.data.locations.filter(isAcpToolCallLocation)
-      : undefined;
-  const trackedContent =
+      : [];
+  // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
+  const inheritedContent =
     content === undefined && Array.isArray(tracked.data.content)
-      ? tracked.data.content.filter(isAcpToolCallContent)
-      : undefined;
+      ? tracked.data.content
+          .filter(isAcpToolCallContent)
+          .filter(
+            (entry) =>
+              tracked.changedPaths === "unknown" ||
+              acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+          )
+      : [];
   return {
     ...params,
     toolCall: {
@@ -1447,15 +1432,12 @@ export function withTrackedPermissionToolCall(
       ...(title === undefined && typeof tracked.data.title === "string"
         ? { title: tracked.data.title }
         : {}),
-      // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
-      ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(trackedRawInput !== undefined ? { rawInput: trackedRawInput } : {}),
-      ...(trackedLocations !== undefined && trackedLocations.length > 0
-        ? { locations: trackedLocations }
+      ...(inheritKind ? { kind: tracked.kind } : {}),
+      ...(missingRawInput && tracked.data.rawInput !== undefined
+        ? { rawInput: tracked.data.rawInput }
         : {}),
-      ...(trackedContent !== undefined && trackedContent.length > 0
-        ? { content: trackedContent }
-        : {}),
+      ...(inheritedLocations.length > 0 ? { locations: inheritedLocations } : {}),
+      ...(inheritedContent.length > 0 ? { content: inheritedContent } : {}),
     },
   };
 }
@@ -1558,12 +1540,147 @@ export function withUnknownChangedPaths(
   return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
 }
 
+const PERMISSION_RAW_INPUT_PATH_KEYS = [
+  "path",
+  "filePath",
+  "file_path",
+  "relativePath",
+  "filename",
+  "fileName",
+  "newPath",
+  "oldPath",
+] as const;
+
+const GENERIC_TOOL_SUMMARIES = new Set([
+  "Ran command",
+  "Changed files",
+  "Read file",
+  "Searched files",
+  TOOL_FALLBACK_SUMMARY,
+]);
+
+function dedupPermissionPathKey(path: string): string {
+  return path.startsWith("file://") ? path.slice("file://".length) : path;
+}
+
+function isGenericReadTitle(title: string): boolean {
+  const normalized = title.trim().toLowerCase();
+  return normalized === "read file" || normalized === "read files";
+}
+
+function titleNamesReadPath(title: string, path: string): boolean {
+  if (isGenericReadTitle(title)) {
+    return false;
+  }
+  const key = dedupPermissionPathKey(path);
+  if (key.length === 0 || path !== path.trim() || key !== key.trim()) {
+    return false;
+  }
+  let fromIndex = 0;
+  while (fromIndex <= title.length - key.length) {
+    const index = title.indexOf(key, fromIndex);
+    if (index === -1) return false;
+    const before = index === 0 ? undefined : title[index - 1];
+    const after = title[index + key.length];
+    const nextAfter = title[index + key.length + 1];
+    const beforeOk = before === undefined || /[\s"'`([]/u.test(before);
+    const afterOk =
+      after === undefined ||
+      /[\s"'`)\]:,;?!]/u.test(after) ||
+      (after === "." && (nextAfter === undefined || /[\s"'`)\]]/u.test(nextAfter)));
+    if (beforeOk && afterOk) return true;
+    fromIndex = index + 1;
+  }
+  return false;
+}
+
+/**
+ * Every file path named by a permission request's tool call (locations, diff content, and standard
+ * rawInput keys), deduplicated in display order while preserving exact string edges.
+ */
+export function extractPermissionFilePaths(
+  toolCall: EffectAcpSchema.ToolCallUpdate,
+): ReadonlyArray<string> {
+  const entries: Array<string> = [];
+  const seen = new Set<string>();
+  const addPath = (value: unknown) => {
+    const path = filePathFromToolValue(value);
+    if (path === undefined) return;
+    const key = dedupPermissionPathKey(path);
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(path);
+  };
+  const addMove = (oldValue: unknown, newValue: unknown) => {
+    const oldPath = filePathFromToolValue(oldValue);
+    const newPath = filePathFromToolValue(newValue);
+    if (oldPath === undefined || newPath === undefined) return false;
+    const oldKey = dedupPermissionPathKey(oldPath);
+    const newKey = dedupPermissionPathKey(newPath);
+    if (seen.has(oldKey) || seen.has(newKey)) return false;
+    seen.add(oldKey);
+    seen.add(newKey);
+    entries.push(`${oldPath} -> ${newPath}`);
+    return true;
+  };
+
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff" || !("changes" in entry) || !Array.isArray(entry.changes)) continue;
+      for (const change of entry.changes) {
+        if (change.operation === "move") {
+          addMove(change.oldPath, change.path);
+        }
+      }
+    }
+  }
+  if (toolCall.kind === "move" && isRecord(toolCall.rawInput)) {
+    addMove(toolCall.rawInput.oldPath, toolCall.rawInput.newPath);
+  }
+  if (Array.isArray(toolCall.locations)) {
+    for (const location of toolCall.locations) {
+      addPath(location.path);
+    }
+  }
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff") continue;
+      if ("changes" in entry && Array.isArray(entry.changes)) {
+        for (const change of entry.changes) {
+          if (change.operation === "move") {
+            addPath(change.oldPath);
+          }
+          addPath(change.path);
+        }
+      } else if ("path" in entry) {
+        addPath(entry.path);
+      }
+    }
+  }
+  if (isRecord(toolCall.rawInput)) {
+    for (const key of PERMISSION_RAW_INPUT_PATH_KEYS) {
+      addPath(toolCall.rawInput[key]);
+    }
+  }
+  return entries;
+}
+
+const MAX_PERMISSION_LOCATION_LINES = 20;
+
+export function joinPermissionPaths(paths: ReadonlyArray<string>, prefix = ""): string {
+  const lines = paths.slice(0, MAX_PERMISSION_LOCATION_LINES).map((path) => `${prefix}${path}`);
+  const remaining = paths.length - lines.length;
+  if (remaining > 0) lines.push(`+${remaining} more`);
+  return lines.join("\n");
+}
+
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionRequest {
   const toolCall = makeToolCallState(
     {
       toolCallId: params.toolCall.toolCallId,
+      name: params.toolCall.name,
       title: params.toolCall.title,
       kind: params.toolCall.kind,
       status: params.toolCall.status,
@@ -1571,26 +1688,56 @@ export function parsePermissionRequest(
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      _meta: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );
-  const kind = normalizeToolKind(params.toolCall.kind) ?? "unknown";
-  const locationDetail = formatPermissionLocations(toolCall);
-  const isFileChangeKind = kind === "edit" || kind === "delete" || kind === "move";
-  // The person approves the command or title as the agent sent it, so the card gets its edges too:
-  // a trailing carriage return is part of what would run.
-  const sentTitle = params.toolCall.title ?? undefined;
+  const kind =
+    params.subject?.type === "command"
+      ? "execute"
+      : (normalizeToolKind(params.toolCall.kind) ?? "unknown");
+  // The person approves the command, path, or title as the agent sent it, so the card gets its
+  // edges too: a trailing carriage return is part of what would run.
+  const subjectCommand =
+    params.subject?.type === "command" &&
+    typeof params.subject.command === "string" &&
+    params.subject.command.trim().length > 0
+      ? params.subject.command
+      : undefined;
+  const rawTitle = params.toolCall.title ?? params.title ?? undefined;
+  const sentTitle =
+    typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle : undefined;
+  const fileChangePaths =
+    kind === "edit" || kind === "delete" || kind === "move"
+      ? extractPermissionFilePaths(params.toolCall)
+      : [];
+  const readPaths = kind === "read" ? extractPermissionFilePaths(params.toolCall) : [];
+  const readDetail =
+    readPaths.length === 1 &&
+    sentTitle !== undefined &&
+    titleNamesReadPath(sentTitle, readPaths[0]!)
+      ? sentTitle
+      : readPaths.length > 0
+        ? joinPermissionPaths(readPaths, "Read ")
+        : undefined;
+  const specificPresentationTitle =
+    toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+      ? toolCall.title === sentTitle?.trim()
+        ? sentTitle
+        : toolCall.title
+      : undefined;
   const detail =
+    subjectCommand ??
     (toolCall?.command === undefined
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
-    (isFileChangeKind ? locationDetail : undefined) ??
-    (toolCall?.title !== undefined && toolCall.title === sentTitle?.trim()
-      ? sentTitle
-      : toolCall?.title) ??
-    locationDetail ??
+    (fileChangePaths.length > 0 ? joinPermissionPaths(fileChangePaths) : undefined) ??
+    readDetail ??
+    specificPresentationTitle ??
+    sentTitle ??
     toolCall?.detail ??
+    toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
   return {
     kind,

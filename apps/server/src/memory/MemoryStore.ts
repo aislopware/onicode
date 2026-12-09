@@ -31,6 +31,7 @@ import {
   fitIndex,
   indexLine,
   isReservedNoteName,
+  noteContentBytes,
   parseNote,
   parseRevisionMeta,
   serializeNote,
@@ -228,6 +229,8 @@ export class MemoryStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<MemoryNote>, MemoryStoreError>;
     readonly deleted: (
       scope: MemoryScopeId,
+      /** Already-loaded live notes for `scope`, avoiding a second stat pass in `list`. */
+      liveNotes?: ReadonlyArray<MemoryNote>,
     ) => Effect.Effect<ReadonlyArray<MemoryNoteSummary>, MemoryStoreError>;
     /** Every name the scope has held: live, deleted, or purged. */
     readonly knownNames: (
@@ -381,18 +384,31 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     );
 
   const configFile = path.join(directory, CONFIG_FILE);
-  const readConfig = readText(configFile).pipe(
-    Effect.map((contents) =>
-      Option.getOrElse(Option.flatMap(contents, decodeConfig), (): MemoryConfig => ({})),
-    ),
-  );
+  let cachedConfig:
+    | { readonly stamp: string | undefined; readonly value: MemoryConfig }
+    | undefined;
+  const readConfig = Effect.gen(function* () {
+    const stamp = yield* stampOf(configFile);
+    if (cachedConfig !== undefined && cachedConfig.stamp === stamp) {
+      return cachedConfig.value;
+    }
+    const contents = yield* readText(configFile);
+    const value = Option.getOrElse(
+      Option.flatMap(contents, decodeConfig),
+      (): MemoryConfig => ({}),
+    );
+    cachedConfig = { stamp, value };
+    return value;
+  });
   const updateConfig = Effect.fn("MemoryStore.updateConfig")(function* (
     update: (config: MemoryConfig) => MemoryConfig,
   ) {
     return yield* lockFor(CONFIG_FILE).withPermits(1)(
       Effect.gen(function* () {
+        cachedConfig = undefined;
         const next = update(yield* readConfig);
         yield* writeText(configFile, encodeConfig(next));
+        cachedConfig = { stamp: yield* stampOf(configFile), value: next };
         return next;
       }),
     );
@@ -513,11 +529,17 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     return out as ReadonlyArray<MemoryRevision>;
   });
 
-  const deleted = Effect.fn("MemoryStore.deleted")(function* (scope: MemoryScopeId) {
-    const live = new Set((yield* loadNotes(scope)).map((note) => note.name));
+  const deleted = Effect.fn("MemoryStore.deleted")(function* (
+    scope: MemoryScopeId,
+    liveNotes?: ReadonlyArray<MemoryNote>,
+  ) {
+    const loadedLive = liveNotes ?? (yield* loadNotes(scope));
+    const live = new Set(loadedLive.map((note) => note.name));
+    const liveKey = [...live].sort().join(",");
     const historyRoot = path.join(scopeDir(scope), HISTORY_DIR);
-    // Revisions land only beside a note write, which moves the scope directory's mtime.
-    const key = `${yield* mtimeOf(scopeDir(scope))}:${yield* mtimeOf(historyRoot)}`;
+    // Revisions land only beside a note write, which moves the scope directory's mtime; include liveKey
+    // so a concurrent delete between loadNotes and deleted cannot poison the cache under post-delete mtimes.
+    const key = `${yield* mtimeOf(scopeDir(scope))}:${yield* mtimeOf(historyRoot)}:${liveKey}`;
     const cached = deletedCache.get(scope);
     if (cached !== undefined && cached.key === key) return cached.notes;
     const out: Array<MemoryNoteSummary> = [];
@@ -529,7 +551,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
       const note = yield* readRevision(scope, name, last);
       if (note === undefined) continue;
       const { body: _body, ...summary } = note;
-      out.push(summary);
+      out.push({ ...summary, sizeBytes: noteContentBytes(note), latestRevisionId: last });
     }
     const notes = out.sort(byNewest) as ReadonlyArray<MemoryNoteSummary>;
     deletedCache.set(scope, { key, notes });

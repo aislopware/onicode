@@ -141,7 +141,9 @@ import { SettingsInstructionsRouteScreen } from "./features/settings/SettingsIns
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsMemoryNoteRouteScreen,
+  SettingsMemoryOtherScopesRouteScreen,
   SettingsMemoryRouteScreen,
+  SettingsMemoryScopeRouteScreen,
 } from "./features/settings/SettingsMemoryRouteScreens";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
@@ -245,6 +247,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsMemory: msg("Memory"),
+  SettingsMemoryOtherScopes: msg("Other folders"),
+  SettingsMemoryScope: msg("Memory"),
   SettingsMemoryNote: msg({ context: "settings page title" })`Memory note`,
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -492,6 +496,14 @@ const SETTINGS_SCREENS = {
   SettingsMemory: createNativeStackScreen({
     screen: SettingsMemoryRouteScreen,
     linking: "settings/memory",
+    options: settingsPage(),
+  }),
+  SettingsMemoryOtherScopes: createNativeStackScreen({
+    screen: SettingsMemoryOtherScopesRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsMemoryScope: createNativeStackScreen({
+    screen: SettingsMemoryScopeRouteScreen,
     options: settingsPage(),
   }),
   SettingsMemoryNote: createNativeStackScreen({

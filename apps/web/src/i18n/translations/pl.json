@@ -4342,7 +4342,11 @@
   "061db4286660c980": "To urządzenie jest offline",
   "39815d187e40e09b": [["host"], " ma starszą wersję Onicode"],
   "bd4cc54e0b51e479": ["Pod adresem ", ["host"], " odpowiada inne Onicode"],
+  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
+  "b997cb14745821fe": ["Onicode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
+  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "a3cef4dfb271a459": ["Onicode na ", ["host"], " nie zaakceptował tego urządzenia"],
   "775c496e0a449680": ["Nie udało się połączyć z Onicode na ", ["host"]],
   "a631a1a00876b7ac": ["Onicode na ", ["host"], " nie odpowiedział"],
@@ -4357,10 +4361,38 @@
     ["host"],
     " i sparuj je ponownie."
   ],
+  "296de0abdaad2844": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Sprawdź, czy reverse proxy przed ",
+    ["host"],
+    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
     " z tego urządzenia i dodaj go ponownie."
+  ],
+  "be9c037310085460": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
+    ["host"],
+    ", który przyznaje potrzebne uprawnienia."
   ],
   "a13e24621d73dee1": [
     "Logowanie tego urządzenia do ",
@@ -4385,6 +4417,9 @@
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "bf4c2c7d2c36677e": "Pod tym adresem odpowiada inna instalacja Onicode.",
   "49e6b7ec1a79408a": "Ten komputer nie loguje tego urządzenia z tailnetu. Zamiast tego sparuj je kodem z tamtego komputera.",
+  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
+  "4e35f20768655e8d": "Sesja środowiska wygasła.",
+  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
@@ -4854,6 +4889,7 @@
   "c999fb26bb4191ae": "Zaimportowana z Claude Code",
   "c293190e82375800": "Zaimportowana z Codex",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "850be5871b726e45": "Wszędzie",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -4907,6 +4943,8 @@
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
+  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "4c754cb7b77914db": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie Onicode.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
@@ -8667,6 +8705,7 @@
   "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
+  "1157f537c401b4c1": "Pokaż subagentów",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
   "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
@@ -9751,12 +9790,14 @@
   "8bd90cda18ebade3": "Gałąź tego wątku nie ma jeszcze pull requesta.",
   "a6eca6c52b605d23": "Ten wątek nie ma powiązanych elementów.",
   "7c0ef22b4d86d3b2": "Urządzenia są dostępne tylko z wątku.",
+  "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
   "55c60f20f43cc38d": "Dostępne tylko w aplikacji desktopowej.",
   "867cd06c54968cc5": "Dostępne, gdy projekt jest otwarty.",
   "087a6522627d7159": "Dostępne dla repozytoriów Git.",
   "73b40c54f292b3df": "Brak pull requesta na tej gałęzi.",
   "e5fd2e5bc474f6f6": "Brak dostępnych powiązanych elementów.",
   "386a6a7a91f8971f": "Dostępne z wątku.",
+  "af78759c2937cec5": "W tym wątku nie ma jeszcze subagentów.",
   "a431afada3e32d25": "Dostępne po pierwszej wiadomości.",
   "e16e8202786b7d0a": "Wznów dźwięk karty",
   "b9a80f392159f169": "Wycisz kartę",
@@ -9767,6 +9808,8 @@
   "3b14d39c5094189f": "Powiązane elementy",
   "1764defd1d3b1deb": "Urządzenie",
   "c3117cc485d775d5": "Oglądaj symulator iOS lub emulator Android.",
+  "9a471246c0b75e69": "Subagenci",
+  "87c43dba480dd8e0": "Obserwuj i otwieraj subagentów działających dla tego wątku.",
   "e00d3a5841d2ccdc": "Zadaj poboczne pytanie, podczas gdy ten wątek dalej pracuje.",
   "39727ba5f67a4a40": ["Wątek na ", ["label"]],
   "f95dc5670367329e": "wymaga zatwierdzenia",
@@ -12095,6 +12138,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Pokazuje to, co odczytano wcześniej.",
+  "df5fdc7a4d8c2be3": [
+    "na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Język: ", ["language"]],
   "851e344cd1d660bb": "Wyłącz zawijanie wierszy",
   "7680872380257a67": "Zawijaj wiersze",
@@ -12165,8 +12215,10 @@
     },
     " "
   ],
+  "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
   "83be7aade7ff6360": "Zalogowano",
   "ec21b232e0eacd4a": "Zaloguj się",
+  "7833bb766b06f6d4": "Nie pytaj ponownie",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "1433798d6416fb4a": [["server"], " wymaga zalogowania w Onicode"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
@@ -12178,6 +12230,7 @@
   "880d3e6e7ff86899": "Adres strony, którą otworzyła przeglądarka",
   "e52585cdfcf317cf": "Dokończ logowanie",
   "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
+  "68ffae44a05d622b": "Otwórz zapisaną pamięć w Ustawieniach",
   "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
   "eb2762ced90b31fa": "Cofnięto",
   "f510356291976f4f": "Cofnij",
@@ -12554,13 +12607,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Wróć do subagentów",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
   "a35ead4a249eb413": "Nie udało się usunąć czatu bocznego",
+  "82da957e7e4f0b27": "Nie udało się zatrzymać przepływu pracy",
+  "4366cec76d6e7174": "Nie udało się zatrzymać subagenta",
   "1c6364f171ad0ff0": "Dodaje ten czat boczny do następnej wiadomości głównego wątku.",
   "45c215da3febd92d": "Usuń czat boczny",
   "62f78eb2a68beddf": "Zamknij czat boczny",
+  "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
+  "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
   "a5e57fdfde50aade": "Dodaj do czatu",
+  "70821a606b7a7b4f": "Zatrzymaj cały przepływ pracy",
+  "3237699bd13dd4bb": "Zatrzymaj subagenta",
   "492a438bf9dbd45d": "Ten czat boczny został usunięty.",
   "255a537ab23ddd2d": "Ten wątek nie jest już dostępny.",
   "40e1974e273b1144": ["Umiejętność ", ["label"]],
@@ -12994,7 +13054,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Zatrzymaj cały przepływ pracy",
   "14172f88d51d8511": "Niepowodzenie",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
   "46a1f59b084a6fbe": "Rozpoczynanie",
@@ -13032,8 +13091,6 @@
   "2f1833ad03b2c8e2": "Poprzedni agenci",
   "a5e8accd9ab1ecdd": "Nie udało się scalić z powrotem",
   "23d9cb78e50a71b5": "Nie udało się rozłączyć sesji agenta",
-  "4366cec76d6e7174": "Nie udało się zatrzymać subagenta",
-  "82da957e7e4f0b27": "Nie udało się zatrzymać przepływu pracy",
   "7816664d19416de2": ["Scal z powrotem do ", ["parentTitle"]],
   "4573882893fc6858": "Scal z powrotem do rozmowy źródłowej",
   "7de8abc5df9004cc": "Zakończ uruchomienie w tym forku przed scaleniem z powrotem",
@@ -13043,6 +13100,7 @@
   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
   "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
   "205aebd39280171b": "Pochodzenie",
+  "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
   "e9cc11706d0f04d4": "Więcej akcji wątku",
   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
@@ -13052,14 +13110,6 @@
       "v": "v"
     },
     " zakończone niepowodzeniem"
-  ],
-  "3237699bd13dd4bb": "Zatrzymaj subagenta",
-  "df5fdc7a4d8c2be3": [
-    "na ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "075398ac562d74b0": "Rozłącz sesję agenta",
   "dc702d4d869058ac": ["Nie udało się dodać ", ["name"]],
@@ -13102,6 +13152,9 @@
   ],
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
   "3c7763243445b28d": "Zatrzymaj serwer",
+  "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
+  "bb587c71ad619254": "Nie udało się załadować subagentów",
+  "56a3cb02e961194c": "Brak subagentów",
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
   "16a8dea865f34121": "Projekt docelowy",
@@ -20267,52 +20320,285 @@
   "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
   "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
   "5528dc2da8d80128": "Sekret",
-  "d9c879efbd5f1fa0": "Przed nadpisaniem przez agenta",
-  "8acac05ee01f8915": "Przed edycją",
-  "08785b4c59814337": "Przed usunięciem",
-  "8c58981aef178b97": "Przed przywróceniem",
-  "935d7f5eefbe0952": "Przed importem",
-  "4d833dde8892fc5e": "Przed potwierdzeniem",
+  "109e1e57a230ca20": "Nie udało się otworzyć wątku do aktualizacji notatki",
+  "e08dcda12bac961b": "Najpierw otwórz projekt w tym środowisku, aby Onicode mogło zaktualizować tę notatkę.",
+  "9c963087a14a2aad": "Nie udało się otworzyć nowego wątku.",
+  "f00d7aef855de9f8": [["title"], " (zarchiwizowany)"],
+  "d6c8fad26b565faa": "Usunięte",
+  "839a96d38050dcd8": "Ta notatka nie zawiera dodatkowych szczegółów poza podsumowaniem.",
+  "165b1e80e7911320": "Otwieranie…",
+  "60bf6caa4302c829": "Poproś Onicode",
+  "b9d7e57d4ab212e4": "Dodaj to repozytorium jako projekt, aby zaktualizować ją za pomocą Onicode.",
   "3a3ae2f4f40d974f": "Nie udało się wczytać pamięci",
-  "d3b85641a996d7ab": ["Otwórz usuniętą notatkę ", ["title"]],
-  "02af1840fb9dcf29": ["Otwórz notatkę ", ["title"]],
-  "62f2db47f10293ca": "Porządkuj pamięć co noc",
-  "8aee23987f89a680": "Nowa notatka",
-  "4885dce2603b73f5": [
-    "Dołącza do instrukcji projektu ",
-    ["project"],
-    ", których przestrzega każdy jego wątek, i znika z pamięci."
+  "cfda9bd75efbf07a": "Cała pamięć",
+  "79e8f76fda024093": "Nie można skopiować ścieżki folderu",
+  "1d5257cdb4a5c923": "Skopiowano ścieżkę folderu",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " notatka"],
+        "few": [["count"], " notatki"],
+        "many": [["count"], " notatek"],
+        "other": [["count"], " notatek"]
+      }
+    ]
   ],
-  "75de69a1c43caf92": ["Usunąć ", ["title"], " na zawsze?"],
+  "c4119dc5135ee61b": "Szukaj zakresów lub notatek",
+  "30ace1d1f40a393f": "Szukaj repozytoriów lub notatek…",
+  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "db54cc84af3c4999": "Aktywne repozytoria",
+  "7ad760331c9ae2b1": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "few": [["folders"], " foldery"],
+        "many": [["folders"], " folderów"],
+        "other": [["folders"], " folderów"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " notatka"],
+        "few": [["notes"], " notatki"],
+        "many": [["notes"], " notatek"],
+        "other": [["notes"], " notatek"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "931e64593c7370c4": [
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "few": [["folders"], " foldery"],
+        "many": [["folders"], " folderów"],
+        "other": [["folders"], " folderów"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " notatka"],
+        "few": [["notes"], " notatki"],
+        "many": [["notes"], " notatek"],
+        "other": [["notes"], " notatek"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Współdzielona między wszystkimi projektami",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferencja"],
+        "few": [["preferences"], " preferencje"],
+        "many": [["preferences"], " preferencji"],
+        "other": [["preferences"], " preferencji"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fakt"],
+        "few": [["facts"], " fakty"],
+        "many": [["facts"], " faktów"],
+        "other": [["facts"], " faktów"]
+      }
+    ]
+  ],
+  "574efde545dc2b93": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferencja"],
+        "few": [["preferences"], " preferencje"],
+        "many": [["preferences"], " preferencji"],
+        "other": [["preferences"], " preferencji"]
+      }
+    ]
+  ],
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fakt"],
+        "few": [["facts"], " fakty"],
+        "many": [["facts"], " faktów"],
+        "other": [["facts"], " faktów"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Brak notatek",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " notatka nie mieści się w indeksie tury (nadal możliwa do wyszukania)"],
+        "other": [
+          ["count"],
+          " notatek nie mieści się w indeksie tury (nadal możliwe do wyszukania)"
+        ]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Nocne porządkowanie włączone",
+  "63ef8658a24c37c4": "Pasujące repozytoria",
+  "2468f5bc4c19fe12": "Pasujące notatki",
+  "5ec2b576c38f7e47": ["Pokaż wszystkie ", ["count"], " pasujące notatki"],
+  "f51150868613c9c1": "Współdzielona między wszystkimi projektami.",
+  "e83528b339ed6d35": "Folder lokalny bez aktywnego projektu.",
+  "b1c98476f1f6b1d4": "Brak powiązanego aktywnego projektu.",
+  "f013408af7f516d5": "Nie udało się zmienić nocnego porządkowania.",
+  "e6c9590ac9bcc8ac": "Nie udało się uruchomić porządkowania.",
+  "b377294f316c50e5": "Nie można teraz uruchomić wątku porządkowania.",
+  "6b3c7f2a60e9a7c9": ["Porządkowanie pamięci dla ", ["scope"]],
+  "71002213f8e6514a": "Agent sprawdza notatki pod kątem duplikatów i nieaktualnych faktów.",
+  "02323d982e107760": [["schedule"], " · Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Ostatnie porządkowanie ", ["when"]],
+  "876d547fdffef3f8": ["Ostatnie porządkowanie ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " na domyślnym modelu projektu."],
+  "ed974b84d9d782ee": "Zaplanowano automatycznie na domyślnym modelu projektu.",
+  "c006e221e02b6479": "Łączy duplikaty i poprawia lub usuwa nieaktualne fakty za pomocą domyślnego modelu projektu.",
+  "62f2db47f10293ca": "Porządkuj pamięć co noc",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępna przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępne przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępna przez wyszukiwanie)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępne przez wyszukiwanie)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (nadal dostępna przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (nadal dostępne przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (nadal dostępna przez wyszukiwanie)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (nadal dostępne przez wyszukiwanie)."
+        ]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filtruj notatki w tym repozytorium",
+  "53e8ddc846f5b8d0": "Filtruj notatki…",
+  "66f913e97eedb754": "Wyczyść filtr",
   "a9a2220a7676e90e": "Brak połączonego środowiska",
   "2e22fea5e4c74f16": "Połącz środowisko, aby zobaczyć notatki zapisane przez jego agentów.",
   "511b55e2fad87d1d": "Pamięć wymaga nowszego serwera",
   "258eef79490398d5": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
-  "a363437c94a97dae": "Agenci zapisują tu notatki, które widzą późniejsze wątki, u każdego dostawcy. Notatki z pamięci Claude Code i Codex są tu kopiowane, a ich własna pamięć pozostaje wyłączona w wątkach Onicode.",
-  "90567527ce7fbc9e": "Przechowywane w",
-  "e807fee27e5cd426": "Nowa notatka",
-  "9c8054771608b879": "Brak notatek",
-  "efa663ebbd38bdfd": "Agenci dodają notatki, gdy poznają Twoje preferencje i ten kod.",
-  "d6c8fad26b565faa": "Usunięte",
-  "115c69de3202f664": "Otwórz",
-  "9b0060a7582bddfe": "Potwierdzona",
-  "15b1f19d9811729d": "Porządkuj pamięć co noc",
-  "f5a8f0b8f2297b72": "Zaplanowane zadanie o 4:00 scala zduplikowane notatki oraz poprawia lub usuwa nieaktualne, korzystając z domyślnego modelu projektu.",
-  "3ac8ed47fe50bd34": "Tytuł",
-  "35dfd187a3f73c68": "Rodzaj",
-  "6c95f544aeab1b7c": "Jedna linia, którą każdy wątek widzi w swoim indeksie pamięci.",
-  "16062ac4bcd9ab9e": "Notatka",
-  "1634284963571239": "Historia",
-  "4fc630d6b2bf647f": "Przywróć",
-  "aba29e77e52bca46": "Usuń",
-  "9f339ffdddca80ac": "Cofnij potwierdzenie",
-  "4e3fc0fd5484575f": "Dodaj notatkę",
-  "672e5e7b00d63e8d": "Przenieś do instrukcji",
-  "17f2f29bd6264a1d": "Przenieść do instrukcji?",
-  "1f3e43c9417b9fff": "Dołącza do instrukcji tego środowiska, których przestrzega każdy wątek w każdym projekcie, i znika z pamięci.",
-  "80d58a3fd4e4212a": "Projekt",
-  "e6c1109fa39e2f8d": "Usuń na zawsze",
-  "1914cc84f43d91eb": "Notatka i wszystkie jej wcześniejsze wersje zostaną usunięte. Tego nie można cofnąć.",
+  "972c996d8cad1f5a": "Notatka jest niedostępna w tym zakresie",
+  "3d576f2a52b7bf40": "Żądana notatka pamięci należy do innego repozytorium spoza bieżącego filtra.",
+  "8d36ca86a3d24753": [
+    "Zapisano w",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "d9b6346615783cb7": "Widok tylko do odczytu tego, co Onicode pamięta. Poproś Onicode w wątku tego repozytorium (lub w dowolnym wątku dla Wszędzie), aby zaktualizowało lub zapomniało notatkę.",
+  "33b1f00f6d37788e": "Brak notatek repozytoriów",
+  "a51d305f40b45f01": "Agenci zapisują tu notatki, gdy poznają Twoje preferencje i repozytoria.",
+  "c5083991a9051fa7": "Wszędzie",
+  "8204875f905524ef": "Brak pasującej pamięci",
+  "838f58d9d0334a60": "Spróbuj innego słowa kluczowego, nazwy projektu lub preferencji.",
+  "9c006fd1364b8929": "Automatyczne porządkowanie",
+  "bba1e3a22505b87f": "Uruchamianie…",
+  "5dc9a57b98e848bc": "Uporządkuj teraz",
+  "f1d3e7f7f7ee0abd": "Indeks jest pełny",
+  "1594e99201ab43a1": "Preferencje",
+  "df599d5d28354057": "Fakty",
+  "b898d2a7a7b71856": "Żadna notatka nie pasuje do filtra",
+  "fb79b3edec0422cc": "Brak zapisanych preferencji",
+  "387a53e67477bb46": "Brak zapisanych faktów",
+  "10cb28cd1c3312d2": "Wyczyść filtr lub przełącz kartę.",
+  "360052ddc40fbe71": "Preferencje zapisują sposób pracy agentów i Twoje poprawki.",
+  "f8b7ba317f93870c": "Fakty gromadzą szczegóły repozytorium i odniesienia, które agenci weryfikują w razie potrzeby.",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
@@ -22099,7 +22385,7 @@
   "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
   "7ab7e47220db2448": "Domyślny stan pliku w diffach",
   "705185649eb930eb": "Zmiany białych znaków w diffach",
-  "462923364881e9ec": "Proaktywnie otwieraj panele pull requestów i zmian",
+  "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "086390aaf8ac8864": "Pokazuj umiejętności w menu slash",
   "a8b9148b7c375981": "Composer tekstu sformatowanego",
   "707775b217e0ff0b": "Skrót wysyłania",
@@ -22211,7 +22497,7 @@
   "ff16061e72d7207b": "Zresetuj domyślny stan pliku w diffach do domyślnego",
   "2af9803f8d97f2e2": "Zwinięte",
   "0f2f621b14cb9594": "Rozwinięte",
-  "ac6e0ccffc526b89": "Najpierw otwieraj powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
+  "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
   "04f0afcb696860e0": "Zresetuj proaktywne panele do domyślnych",
   "d0f59e3bd18a620a": "Kiedy kompaktować bezczynny wątek Claude o ponad 200 000 tokenów: po Twoim powrocie, tuż przed wygaśnięciem jego cache promptów albo nigdy. Każdy dostawca Claude może to nadpisać.",
   "c4187917b1a58a7f": "Zresetuj kompaktowanie bezczynnych wątków do domyślnych",
@@ -22554,6 +22840,7 @@
   "16404f8cc944920b": "Pokaż SKILL.md",
   "101db0f3cd98abd8": "Sprawdź aktualizację",
   "59208fb471d35a57": "Kopiuj do Onicode",
+  "aba29e77e52bca46": "Usuń",
   "2c0ec330ab40ba9f": "Przejrzyj zmiany. Nic się nie zmieni, dopóki ich nie zastosujesz.",
   "19d4b890532a5103": "Dodano",
   "234071c48c049844": "Usunięto",
@@ -23238,6 +23525,7 @@
   "bd4222786f070821": "Usuwaj zapisane przechwyty przeglądarki po tylu dniach. Starsze linki do przechwytów już się nie otworzą.",
   "2c7c50c2fa083703": "Usuwaj stare rotowane logi",
   "9b4cb2120752a649": "Usuwaj nieaktywne rotowane pliki logów po tylu dniach. Bieżące logi są zachowywane.",
+  "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Wątek",
   "3c0300c97b7abfeb": [
@@ -24427,7 +24715,7 @@
   "70b8c36ffa9244b8": "diff ignoruj spacje edycje domyślne",
   "3d6868c98d7d9bc1": "zwinięty rozwinięty zwiń rozwiń pliki pull request pr zakładka kodu",
   "569646fa8c570d95": "pionowo podziel obok siebie ujednolicony w linii widok",
-  "3e887183b5762f70": "proaktywnie automatycznie otwórz diff pull request pr prawy panel agent zakończenie",
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
@@ -24555,8 +24843,6 @@
   "1530004d22f67c92": "Dodaj dostawcę sekretów",
   "497f762abd2a7481": "nowy 1password bitwarden sejf bw op cli konto serwer url vault account server",
   "32649709cb8bbe90": "notatki zapamiętaj agenci zapisane preferencje uwagi opinie claude code codex pamięć import",
-  "5a17fb9548c7e5bf": "Usunięte notatki z pamięci",
-  "915fb035d2bbc10b": "przywróć wersja historia cofnij usuń na zawsze wyczyść",
   "9a4d81660c8f61be": "konsoliduj scal duplikaty nieaktualne notatki zaplanowane zadanie",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
   "bdf0ae3b21ae39bf": "przywróć otwórz ponownie usunięte historia projekty",
@@ -25843,6 +26129,7 @@
   "e5f0a740f34abf81": "otwórz uruchomienie",
   "b64bad46b0393fcc": "czytaj uruchomienie",
   "8779da9f65deb1b4": "filtruj",
+  "115c69de3202f664": "Otwórz",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -26167,18 +26454,6 @@
     " nie ma we wczytanym diffie."
   ],
   "400e883fd0e1a9b6": "Otwórz w Code",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " notatki"],
-        "many": [["count"], " notatek"],
-        "one": [["count"], " notatka"],
-        "other": [["count"], " notatek"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notatki do tego przystanku",
   "21f01eabc7b5096e": "Przegląd z przewodnikiem",
   "16d94435a8c5fa70": [

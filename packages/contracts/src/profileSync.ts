@@ -207,6 +207,7 @@ export const SERVER_SETTINGS_SYNC = {
   linkedEnvironmentsEnabled: "local",
   workflowsEnabled: "local",
   mcpGatewayEnabled: "local",
+  dismissedMcpSignIns: "local",
   backgroundActivity: "local",
   automaticGitFetchInterval: "local",
   providerHealthRefreshInterval: "local",

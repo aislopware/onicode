@@ -137,7 +137,7 @@ export default defineConfig((ctx) => ({
     allow_author_approval: !isGated(ctx),
     auto_review: {
       enabled: true,
-      auto_incremental_review: false,
+      auto_incremental_review: true,
       drafts: false,
     },
     pre_merge_checks: {

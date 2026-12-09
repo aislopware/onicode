@@ -6,6 +6,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
+import * as NodeZlib from "node:zlib";
 
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { beforeEach, vi } from "vite-plus/test";
@@ -2900,9 +2901,12 @@ describe("ClaudeAdapterV2 attachments", () => {
           mimeType: "application/pdf",
           sizeBytes: 4,
         });
+        const validPngBase64 =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const validPngBytes = Buffer.from(validPngBase64, "base64");
         yield* fileSystem.writeFile(
           path.join(attachmentsDir, attachmentRelativePath(attachment)!),
-          Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          validPngBytes,
         );
         const pdfBytes = Buffer.from(
           "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF",
@@ -2986,11 +2990,25 @@ describe("ClaudeAdapterV2 attachments", () => {
           });
           const imagePath = path.join(attachmentsDir, attachmentRelativePath(attachment)!);
           // The on-disk length deliberately disagrees with sizeBytes.
+          const paddedPayloadLen = 4 * 1024 * 1024 - validPngBytes.length - 12;
+          const paddedChunkHeader = Buffer.alloc(8);
+          paddedChunkHeader.writeUInt32BE(paddedPayloadLen, 0);
+          paddedChunkHeader.write("tEXt", 4, "ascii");
+          const paddedPayload = Buffer.alloc(paddedPayloadLen, 0x41);
+          paddedPayload.write("pad\0", 0, "latin1");
+          const paddedCrc = Buffer.alloc(4);
+          paddedCrc.writeUInt32BE(
+            NodeZlib.crc32(Buffer.concat([Buffer.from("tEXt", "ascii"), paddedPayload])),
+            0,
+          );
           yield* fileSystem.writeFile(
             imagePath,
             Buffer.concat([
-              Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-              Buffer.alloc(4 * 1024 * 1024 - 8),
+              validPngBytes.subarray(0, validPngBytes.length - 12),
+              paddedChunkHeader,
+              paddedPayload,
+              paddedCrc,
+              validPngBytes.subarray(validPngBytes.length - 12),
             ]),
           );
           if (["later-images", "partial-images"].includes(budget)) {
@@ -3131,7 +3149,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           source: {
             type: "base64",
             media_type: "image/png",
-            data: "iVBORw0KGgo=",
+            data: validPngBase64,
           },
         } as const;
         const expectedDocumentBlock = {
@@ -5050,12 +5068,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const truncatedPngBytes = pngBytes.subarray(0, 40);
   const heicBytes = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic")]);
   it.effect.each([
     { mimeType: "IMAGE/PNG", bytes: pngBytes, sentAs: "image/png" },
     { mimeType: "image/jpg", bytes: pngBytes, sentAs: "image/png" },
     { mimeType: "image/heic", bytes: pngBytes, sentAs: "image/png" },
+    { mimeType: "image/png", bytes: truncatedPngBytes, sentAs: undefined },
     { mimeType: "image/heic", bytes: heicBytes, sentAs: undefined },
     { mimeType: "image/png", bytes: heicBytes, sentAs: undefined },
   ] as const)(
@@ -5288,12 +5311,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           path.join(resumed.attachmentsDir, attachmentRelativePath(document)!),
           "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF",
         );
+        const padValidPng = (targetBytes: number) => {
+          const payloadLen = targetBytes - pngBytes.length - 12;
+          const header = Buffer.alloc(8);
+          header.writeUInt32BE(payloadLen, 0);
+          header.write("tEXt", 4, "ascii");
+          const payload = Buffer.alloc(payloadLen, 0x41);
+          payload.write("pad\0", 0, "latin1");
+          const crc = Buffer.alloc(4);
+          crc.writeUInt32BE(
+            NodeZlib.crc32(Buffer.concat([Buffer.from("tEXt", "ascii"), payload])),
+            0,
+          );
+          return Buffer.concat([
+            pngBytes.subarray(0, pngBytes.length - 12),
+            header,
+            payload,
+            crc,
+            pngBytes.subarray(pngBytes.length - 12),
+          ]);
+        };
         yield* fileSystem.writeFile(
           path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
-          Buffer.concat([
-            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-            Buffer.alloc(image.sizeBytes - 8, 1),
-          ]),
+          padValidPng(image.sizeBytes),
         );
         yield* resumed.runtime.startTurn({
           ...makeClaudeTestTurnInput({
@@ -17769,6 +17809,79 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    {
+      name: "terminal_reason image_error",
+      frame: makeResultFrame({
+        uuid: "00000000-0000-4000-8000-000000000791",
+        result: "API Error: 400 Could not process image",
+        terminalReason: "image_error",
+        isError: true,
+        apiErrorStatus: 400,
+      }),
+    },
+    {
+      name: "api_error 400 corrupted image text",
+      frame: makeResultFrame({
+        uuid: "00000000-0000-4000-8000-000000000792",
+        result:
+          'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}',
+        terminalReason: "api_error",
+        isError: true,
+        apiErrorStatus: 400,
+      }),
+    },
+  ] as const)(
+    "marks the Claude session broken and rejects resume after corrupted media ($name)",
+    ({ frame }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-corrupted-media"),
+            text: "Inspect this image.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(harness.sdkMessages, frame);
+        yield* harness.awaitTerminal(1);
+        const [terminal] = harness.terminalEvents();
+        assert.equal(terminal?.status, "failed");
+        if (terminal?.status !== "failed") return;
+        assert.equal(terminal.threadDisposition, "broken");
+        assert.equal(terminal.failure.code, "image_error");
+        assert.equal(terminal.failure.retryable, true);
+        const lastThreadUpdate = harness.events
+          .filter(
+            (
+              event,
+            ): event is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "provider_thread.updated" }
+            > => event.type === "provider_thread.updated",
+          )
+          .at(-1);
+        assert.equal(lastThreadUpdate?.providerThread.status, "error");
+        const resumeExit = yield* harness.runtime
+          .resumeThread({ providerThread: lastThreadUpdate!.providerThread })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(resumeExit));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   // regression: #37708 a gateway that holds the request open leaves Claude silent after "requesting"

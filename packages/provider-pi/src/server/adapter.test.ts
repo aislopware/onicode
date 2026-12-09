@@ -867,6 +867,10 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  const VALID_PNG_BASE64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const VALID_PNG_BYTES = Buffer.from(VALID_PNG_BASE64, "base64");
+
   it.effect("keeps native image bytes and the saved path in the prompt", () =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
@@ -876,10 +880,10 @@ describe("PiAdapterV2", () => {
         type: "image",
         name: "image.png",
         mimeType: "image/png",
-        sizeBytes: 3,
+        sizeBytes: VALID_PNG_BYTES.length,
       };
       const path = host.resolveAttachmentPath(attachment)!;
-      yield* fileSystem.writeFile(path, new Uint8Array([1, 2, 3]));
+      yield* fileSystem.writeFile(path, VALID_PNG_BYTES);
       const fake = yield* makeFakePi;
       const { runtime } = yield* openRuntime(fake);
       const providerThread = yield* runtime.ensureThread({
@@ -890,7 +894,9 @@ describe("PiAdapterV2", () => {
       yield* startTurn(runtime, providerThread, "default", [attachment]);
       const prompt = yield* fake.takeRequest("prompt");
       assert.include(String(prompt["message"]), path);
-      assert.deepEqual(prompt["images"], [{ type: "image", data: "AQID", mimeType: "image/png" }]);
+      assert.deepEqual(prompt["images"], [
+        { type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -903,13 +909,10 @@ describe("PiAdapterV2", () => {
         type: "image",
         name: "screenshot.jpg",
         mimeType: "image/jpeg",
-        sizeBytes: 8,
+        sizeBytes: VALID_PNG_BYTES.length,
       };
       const path = host.resolveAttachmentPath(attachment)!;
-      yield* fileSystem.writeFile(
-        path,
-        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      );
+      yield* fileSystem.writeFile(path, VALID_PNG_BYTES);
       const fake = yield* makeFakePi;
       const { runtime } = yield* openRuntime(fake);
       const providerThread = yield* runtime.ensureThread({
@@ -920,8 +923,36 @@ describe("PiAdapterV2", () => {
       yield* startTurn(runtime, providerThread, "default", [attachment]);
       const prompt = yield* fake.takeRequest("prompt");
       assert.deepEqual(prompt["images"], [
-        { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+        { type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" },
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a truncated PNG path-only instead of sending corrupted inline bytes", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const truncated = VALID_PNG_BYTES.subarray(0, 32);
+      const attachment: ChatAttachment = {
+        id: ChatAttachmentId.make("truncated"),
+        type: "image",
+        name: "truncated.png",
+        mimeType: "image/png",
+        sizeBytes: truncated.length,
+      };
+      const path = host.resolveAttachmentPath(attachment)!;
+      yield* fileSystem.writeFile(path, truncated);
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread, "default", [attachment]);
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.include(String(prompt["message"]), path);
+      assert.isUndefined(prompt["images"]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

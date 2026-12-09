@@ -257,6 +257,7 @@ export const make = Effect.gen(function* () {
       codeMode: true,
       instructions: true,
       memory: true,
+      memoryTidy: true,
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,

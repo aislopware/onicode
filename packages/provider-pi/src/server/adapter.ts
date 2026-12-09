@@ -1,4 +1,4 @@
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@onicode/shared/AgentScope";
@@ -3504,7 +3504,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         attachments: ReadonlyArray<ChatAttachment>,
       ) {
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
-        const message = yield* providerMessageTextWithAttachmentPaths({
+        const corruptedNotes: Array<string> = [];
+        const rawMessage = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments,
           resolveAttachmentPath: host.resolveAttachmentPath,
@@ -3515,13 +3516,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (path === null) continue;
           if (attachment.mimeType.startsWith("image/")) {
             const bytes = yield* fileSystem.readFile(path);
+            const validated = validateImageBytes(bytes, {
+              declaredMimeType: attachment.mimeType,
+            });
+            if (!validated.ok) {
+              if (validated.mimeType !== null || bytes.length === 0) {
+                corruptedNotes.push(
+                  formatCorruptedImageNote(attachment.name, bytes.length, validated.detail),
+                );
+              }
+              continue;
+            }
             images.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+              mimeType: validated.mimeType,
             });
           }
         }
+        const message =
+          corruptedNotes.length === 0
+            ? rawMessage
+            : rawMessage.length > 0
+              ? `${rawMessage}\n\n${corruptedNotes.join("\n")}`
+              : corruptedNotes.join("\n");
         return { message, images };
       });
 

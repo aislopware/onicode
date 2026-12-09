@@ -41,32 +41,35 @@ deleted in Onicode is not copied in again.
 
 When an agent saves or updates a note, its row in the transcript shows **Memory saved** with
 **Undo**. Undo puts the note back the way it was, or removes it if the agent created it. If the
-note changed again since that save, Undo leaves it as it is; its **History** keeps every version.
+note changed again since that save, Undo leaves it as it is.
 
 ## Settings → Memory
 
-**Settings → Memory**, also in the command palette, lists notes by repository on the desktop app
-and on mobile. You can:
+**Settings → Memory**, also in the command palette, is a read-only view of what Onicode remembers
+across **Everywhere** (notes shared across all projects), your **Active repositories**, and **Other
+folders** (stored notes not currently attached to a project). Clicking a **Memory saved** notice in
+a thread opens the saved note (or the matching scope when several notes were saved together).
 
-- write a note yourself, or edit any note;
-- **Confirm** a note to mark that you checked it; an agent's later edit clears the mark;
-- open **History** to see earlier versions, and **Restore** one (the current version stays in
-  history);
-- **Delete** a note; it moves to **Deleted**, where you can restore it or **Delete forever**;
-- **Move to instructions**: the note becomes a standing instruction for every thread in a
-  project, or in the environment for **All projects**, and leaves memory. When several projects
-  share the repository, you pick the project.
+Inside a repository, notes are grouped into **Preferences** (`About you` and `Feedback`) and
+**Facts** (`Project` and `Reference`). To add, update, or forget a note, ask Onicode in a thread for
+that repository (or any thread for **Everywhere**) — or open a note and choose **Ask Onicode** to
+start a draft thread referencing it.
 
-The page also shows the folder that holds the notes, `userdata/memory` in the Onicode home. Each
-note is a Markdown file.
+Notes are stored as Markdown files in `userdata/memory` inside the Onicode home.
 
-## Tidy memory nightly
+## Automatic tidying
 
-Over time, notes repeat each other or go stale. Turn on **Tidy memory nightly** for a repository
-and an agent runs at 4:00 each night, using the project's default model. It merges duplicates and
-fixes or removes notes that no longer hold. When several projects share the repository, it runs in
-the one selected in Settings. It is a [scheduled task](./project-settings.md), so it
-uses your provider subscription like any other thread.
+Over time, notes repeat each other or go stale. Inside any active repository in **Settings →
+Memory**:
+
+- turn on **Tidy memory nightly** to schedule a nightly consolidation run (4:00 by default) on the
+  project's default model;
+- use **Tidy now** to start a consolidation thread immediately, even when nightly tidying is off.
+
+Tidying merges duplicates and fixes or removes notes that no longer hold for that repository (it
+cannot change **Everywhere** notes). When several projects share the repository, it runs in the one
+selected in Settings. Nightly tidying is a [scheduled task](./project-settings.md), so you can
+change its schedule there, and it uses your provider subscription like any other thread.
 
 ## What agents cannot do
 
