@@ -8,11 +8,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { PersistenceSqlError } from "./Errors.ts";
 
-/** `environment` or `project:<id>`. */
-export type AgentInstructionsScopeKey = "environment" | `project:${string}`;
+/** `environment`, `project:<id>`, `shared`, or `repo:<repoScopeKey>`. */
+export type AgentInstructionsScopeKey =
+  | "environment"
+  | `project:${string}`
+  | "shared"
+  | `repo:${string}`;
 
 export const projectScopeKey = (projectId: ProjectId): AgentInstructionsScopeKey =>
   `project:${projectId}`;
+
+export const repoInstructionsScopeKey = (repoScopeKey: string): AgentInstructionsScopeKey =>
+  `repo:${repoScopeKey}`;
 
 export interface StoredInstructions {
   readonly text: string;

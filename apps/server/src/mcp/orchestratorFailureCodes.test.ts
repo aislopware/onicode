@@ -14,7 +14,10 @@ type SiteCode = "invalid_request" | "orchestration_error" | "not_found" | "confl
 
 const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>> = {
   "McpClientOAuth.ts": [['"invalid_request",', "invalid_request"]],
-  "McpHttpServer.ts": [["Preview snapshot did not contain requested PNG pix", "invalid_request"]],
+  "McpHttpServer.ts": [
+    ["Preview snapshot did not contain requested PNG pix", "invalid_request"],
+    ["Preview snapshot produced an invalid image (", "invalid_request"],
+  ],
   "McpToolAccess.ts": [
     ["This action acts as the calling thread, which is h", "invalid_request"],
     ["This environment cannot reach linked environments.", "orchestration_error"],
@@ -258,6 +261,18 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ['? "orchestration_error" : "invalid_request",', "orchestration_error"],
     [': "invalid_request", message: error.message,', "invalid_request"],
     ["Pass `source` to preview it", "invalid_request"],
+  ],
+  "toolkits/sync/handlers.ts": [
+    [
+      'new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });',
+      "invalid_request",
+    ],
+    ['new OrchestratorMcpFailure({ code: "not_found", message: error.detail });', "not_found"],
+    ['new OrchestratorMcpFailure({ code: "conflict", message: error.detail });', "conflict"],
+    [
+      'new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail });',
+      "orchestration_error",
+    ],
   ],
   "toolkits/thread/handlers.ts": [
     ["The pending user-input request was not found.", "not_found"],

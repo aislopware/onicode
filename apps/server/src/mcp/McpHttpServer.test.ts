@@ -268,7 +268,7 @@ it.effect.each([
       const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
       const connected = yield* Deferred.make<void>();
       const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
       const page = {
         url: "http://example.test/",
         loading: false,
@@ -370,7 +370,7 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
       const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
       const connected = yield* Deferred.make<void>();
       const capped =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
       const full =
         "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGBgYAAAAAYAAXKCmeoAAAAASUVORK5CYII=";
       const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
@@ -427,7 +427,7 @@ it.effect("keeps screenshot results only for provider instances that recover the
       });
       yield* sessions.captureToolResults(threadId);
       const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
       yield* serveSnapshots("mcp-capture-client", {
         ...snapshotResult,
         screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },

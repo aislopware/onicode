@@ -140,6 +140,57 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["outcome"],
     "categorical_bar",
   ),
+  widget(
+    "Rejected corrupted images",
+    FeatureMetrics.mediaImageRejections,
+    ["stage", "format"],
+    "categorical_bar",
+  ),
+  widget(
+    "Provider corrupted-media failures & recoveries",
+    FeatureMetrics.providerCorruptedMedia,
+    ["provider", "stage"],
+    "categorical_bar",
+  ),
+  widget(
+    "Profile sync sessions",
+    FeatureMetrics.profileSyncSessions,
+    ["transport", "outcome"],
+    "categorical_bar",
+  ),
+  widget(
+    "Profile sync entries",
+    FeatureMetrics.profileSyncEntries,
+    ["direction", "class"],
+    "categorical_bar",
+  ),
+  widget("Profile sync transfer size", FeatureMetrics.profileSyncBytes, ["direction", "kind"]),
+  widget("Profile sync reconcile latency", FeatureMetrics.profileSyncReconcileMs, ["outcome"]),
+  widget("Profile sync held entries", FeatureMetrics.profileSyncHeld, ["reason"], "bar"),
+  widget(
+    "Profile sync approvals",
+    FeatureMetrics.profileSyncApprovals,
+    ["decision", "namespace"],
+    "categorical_bar",
+  ),
+  widget(
+    "Profile sync relay operations",
+    FeatureMetrics.profileSyncRelayOps,
+    ["backend", "action", "outcome"],
+    "categorical_bar",
+  ),
+  widget(
+    "Profile sync mass-delete breaker trips",
+    FeatureMetrics.profileSyncMassDeleteBlocked,
+    ["namespace"],
+    "bar",
+  ),
+  widget(
+    "Vault provider locked reads",
+    FeatureMetrics.vaultProviderLockedReads,
+    ["providerKind", "outcome"],
+    "categorical_bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Read-only SQLite probe checks whether a Sync Profile exists on disk.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+
 import {
   type MemoryScopeId,
   type ProjectId,
@@ -12,10 +17,28 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
+import * as RepoBindings from "../persistence/RepoBindings.ts";
+import * as ProfileLedger from "../profileSync/ProfileLedger.ts";
+import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { repoScope } from "./MemoryStore.ts";
+
+function hasPersistedSyncProfile(stateDir: string): boolean {
+  const dbPath = NodePath.join(stateDir, "profile.sqlite");
+  if (!NodeFS.existsSync(dbPath)) return false;
+  let db: NodeSqlite.DatabaseSync | undefined;
+  try {
+    db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+    return db.prepare("SELECT 1 FROM profile LIMIT 1").get() !== undefined;
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
 
 /** One project's memory scope: its repository's, shared by every worktree and clone of it. */
 export interface ProjectMemoryScope {
@@ -27,6 +50,10 @@ export interface ProjectMemoryScope {
   readonly localScope: MemoryScopeId;
   /** The folder is missing, so whether its repository has a remote cannot be told. */
   readonly unresolved?: boolean;
+  /** Sticky bound repository scope key when bound via `repo_bindings`. */
+  readonly repoScopeKey?: string;
+  /** True when git remote URL changed after the project was bound (never auto-rebound). */
+  readonly remoteChanged?: boolean;
 }
 
 export class MemoryProjects extends Context.Service<
@@ -54,6 +81,27 @@ export const layer = Layer.effect(
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
     const environment = yield* HostProcess.Environment;
+    const repoBindings = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
+    const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+
+    const isInSyncProfile = Effect.fnUntraced(function* () {
+      const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+      if (Option.isSome(profileSyncOpt)) {
+        const status = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
+        return status !== null && status.profileId !== null;
+      }
+      const profileLedgerOpt = yield* Effect.serviceOption(ProfileLedger.ProfileLedger);
+      if (Option.isSome(profileLedgerOpt)) {
+        const profile = yield* profileLedgerOpt.value
+          .getProfile()
+          .pipe(Effect.orElseSucceed(() => null));
+        return profile !== null;
+      }
+      if (Option.isSome(serverConfig)) {
+        return hasPersistedSyncProfile(serverConfig.value.stateDir);
+      }
+      return false;
+    });
 
     const realPath = (value: string) =>
       fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
@@ -72,6 +120,57 @@ export const layer = Layer.effect(
           Effect.map((info) => info.type === "Directory"),
           Effect.orElseSucceed(() => false),
         ));
+
+      // Sticky `repo_bindings` closes the `git remote set-url` rebind attack: never auto-rebind.
+      if (Option.isSome(repoBindings)) {
+        const binding = yield* repoBindings.value
+          .get(project.id)
+          .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
+        if (Option.isSome(binding)) {
+          if (binding.value.boundVia === "unlinked") {
+            return {
+              projectId: project.id,
+              scope: localScope,
+              label: project.title,
+              workspaceRoot: project.workspaceRoot,
+              localScope,
+              ...(unresolved ? { unresolved } : {}),
+            } satisfies ProjectMemoryScope;
+          }
+          if (binding.value.repoScopeKey !== null) {
+            const boundKey = binding.value.repoScopeKey;
+            const remoteChanged =
+              binding.value.remoteUrlAtBind !== null &&
+              identity !== null &&
+              identity.locator.remoteUrl !== binding.value.remoteUrlAtBind;
+            return {
+              projectId: project.id,
+              scope: repoScope(boundKey),
+              label:
+                identity === null
+                  ? project.title
+                  : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
+              workspaceRoot: project.workspaceRoot,
+              localScope,
+              repoScopeKey: boundKey,
+              ...(remoteChanged ? { remoteChanged } : {}),
+              ...(unresolved ? { unresolved } : {}),
+            } satisfies ProjectMemoryScope;
+          }
+        }
+        // Fail closed only when joined to a Sync Profile; standalone servers keep repo:<groupingKey>.
+        if (yield* isInSyncProfile()) {
+          return {
+            projectId: project.id,
+            scope: localScope,
+            label: project.title,
+            workspaceRoot: project.workspaceRoot,
+            localScope,
+            ...(unresolved ? { unresolved } : {}),
+          } satisfies ProjectMemoryScope;
+        }
+      }
+
       return {
         projectId: project.id,
         scope: identity === null ? localScope : repoScope(repositoryGroupingKeyOf(identity)),

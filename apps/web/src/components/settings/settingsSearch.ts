@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
+  | "/settings/sync"
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
@@ -115,6 +116,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
+  "/settings/sync": msg("Synced machines"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
@@ -173,7 +175,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/sync", "/settings/access", "/settings/secrets"],
   },
   {
     heading: msg("More"),
@@ -1679,10 +1681,50 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "synced-machines",
+    title: msg("Synced machines"),
+    to: "/settings/sync",
+    searchTerms: [
+      msg(
+        "profile sync machines roster join admit leave revoke lost laptop always-on blind pipe ssh",
+      ),
+    ],
+  },
+  {
+    id: "sync-needs-attention",
+    title: msg("Sync approvals & attention"),
+    to: "/settings/sync",
+    searchTerms: [
+      msg(
+        "needs attention approval skill plugin mcp workflow clock skew dispute rollback unslop auto-accept",
+      ),
+    ],
+  },
+  {
+    id: "sync-relay",
+    title: msg("BYO encrypted relay"),
+    to: "/settings/sync",
+    searchTerms: [
+      msg("offline relay s3 bucket r2 minio garage icloud drive syncthing dropbox folder sync"),
+    ],
+  },
+  {
+    id: "sync-backup",
+    title: msg("Encrypted profile backup"),
+    to: "/settings/sync",
+    searchTerms: [msg("export import oniprofile enc passphrase disaster recovery clean epoch")],
+  },
+  {
+    id: "sync-repo-bindings",
+    title: msg("Repository sync bindings"),
+    to: "/settings/sync",
+    searchTerms: [msg("repo bindings sticky remote bind unlink checkout shared repo")],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
-    searchTerms: [msg("1password vault credentials api key")],
+    searchTerms: [msg("1password bitwarden vault bw op credentials api key unlock lock")],
     secretProvidersOnly: true,
   },
   {
@@ -1690,7 +1732,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Add secret provider"),
     to: "/settings/secrets",
     targetId: "secret-providers",
-    searchTerms: [msg("new 1password vault op cli account")],
+    searchTerms: [msg("new 1password bitwarden vault bw op cli account server url")],
     secretProvidersOnly: true,
   },
   {
@@ -1700,13 +1742,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("notes remember agents saved preferences feedback claude code codex memory import"),
     ],
-  },
-  {
-    id: "memory-deleted",
-    title: msg("Deleted memory notes"),
-    to: "/settings/memory",
-    targetId: "memory",
-    searchTerms: [msg("restore revision history undo delete forever purge")],
   },
   {
     id: "memory-consolidation",
@@ -1746,6 +1781,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
+  "/settings/sync": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,

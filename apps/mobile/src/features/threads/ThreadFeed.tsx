@@ -288,7 +288,6 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
-  resolveThreadWorkGroupInitialScroll,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -465,8 +464,6 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
-  /** Opens the feed at this row instead of its end, when the first render holds the row. */
-  readonly resumePosition?: ThreadWorkGroupScrollPosition;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -4295,10 +4292,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
-  // The list reads its initial scroll once, so later rows cannot move a feed that opened at its end.
-  const [resumeScroll] = useState(() =>
-    resolveThreadWorkGroupInitialScroll(groupedFeed, props.resumePosition),
-  );
   const { gapSeamsByRow, gapRowsKey, footerGapSeams } = deriveGapSeams(
     props.historyControls?.gaps,
     groupedFeed,
@@ -5141,19 +5134,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               scrollToOverflowEnabled
               estimatedItemSize={180}
               alignItemsAtEnd
-              {...(resumeScroll
-                ? {
-                    // The position was read from the viewport's top, which the content inset covers.
-                    initialScrollIndex: {
-                      index: resumeScroll.index,
-                      viewOffset: resumeScroll.viewOffset - contentTopInsetOffset,
-                    },
-                  }
-                : { initialScrollAtEnd: true })}
+              initialScrollAtEnd
               onReady={() => {
                 setLoadedListKey(feedThreadKey);
-                // A feed that opens at a row has no way to travel to its end, so it has landed.
-                if (resumeScroll) setLandedListKey(feedThreadKey);
                 reportMetrics(true);
                 // Never leave the feed hidden if end following stalls short of the end.
                 if (landingFallback.current !== null) clearTimeout(landingFallback.current);

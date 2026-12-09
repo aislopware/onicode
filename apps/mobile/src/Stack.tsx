@@ -131,6 +131,11 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsSecretProvidersRouteScreen } from "./features/settings/SettingsSecretProvidersRouteScreen";
+import { SettingsSyncAttentionRouteScreen } from "./features/settings/SettingsSyncAttentionRouteScreen";
+import { SettingsSyncedMachinesRouteScreen } from "./features/settings/SettingsSyncedMachinesRouteScreen";
+import { SyncApprovalSheet } from "./features/settings/SyncApprovalSheet";
+import { SyncRemoveMemberSheet } from "./features/settings/SyncRemoveMemberSheet";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsInstructionsRouteScreen } from "./features/settings/SettingsInstructionsRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
@@ -200,6 +205,11 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsSyncedMachines: msg("Synced machines"),
+  SettingsSyncAttention: msg("Needs attention"),
+  SettingsSecretProviders: msg("Secret providers"),
+  SyncApprovalSheet: msg("Review synced item"),
+  SyncRemoveMemberSheet: msg("Remove & revoke machine"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentMcp: msg("Use in another app"),
   SettingsEnvironmentTools: msg("MCP servers"),
@@ -290,6 +300,21 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsSyncedMachines: createNativeStackScreen({
+    screen: SettingsSyncedMachinesRouteScreen,
+    linking: "settings/synced-machines",
+    options: settingsPage(),
+  }),
+  SettingsSyncAttention: createNativeStackScreen({
+    screen: SettingsSyncAttentionRouteScreen,
+    linking: "settings/synced-machines/attention",
+    options: settingsPage(),
+  }),
+  SettingsSecretProviders: createNativeStackScreen({
+    screen: SettingsSecretProvidersRouteScreen,
+    linking: "settings/secret-providers",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
@@ -974,6 +999,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, androidFit: true }),
     }),
     ...SETTINGS_SCREENS,
+    SyncApprovalSheet: createNativeStackScreen({
+      screen: SyncApprovalSheet,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    SyncRemoveMemberSheet: createNativeStackScreen({
+      screen: SyncRemoveMemberSheet,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
     BugReport: createNativeStackScreen({
       screen: BugReportSheet,
       options: sheetRoute({ detent: 0.8, androidFit: true }),

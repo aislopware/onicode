@@ -4,6 +4,8 @@ import { renderExternalContextBlocks } from "@onicode/provider-core/server/exter
 
 import type { InstructionsDeliveryFacts } from "../persistence/AgentInstructions.ts";
 import {
+  ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+  measureInstructionsBytes,
   planInstructionsDelivery,
   renderInstructionsBlock,
   resolveInstructions,
@@ -55,6 +57,43 @@ describe("resolveInstructions", () => {
 
   it("strips characters a reader cannot see from rule text only", () => {
     assert.strictEqual(stripInvisibleRuleText("a‍b⁦c\u0007d️e\nf"), "abcde\nf");
+  });
+
+  it("renders all 4 tiers in order while staying byte-identical when shared and repo are empty", () => {
+    const legacy = resolveInstructions({
+      environment: "Host: mac-mini.",
+      project: { title: "App", text: "Local checkout rule." },
+    });
+    const emptyShared = resolveInstructions({
+      shared: "   ",
+      environment: "Host: mac-mini.",
+      repo: { label: "github.com/org/app", text: "" },
+      project: { title: "App", text: "Local checkout rule." },
+    });
+    assert.strictEqual(emptyShared?.body, legacy?.body);
+    assert.strictEqual(emptyShared?.hash, legacy?.hash);
+
+    const fourTier = resolveInstructions({
+      rules: [{ origin: "lint", text: "Run lint." }],
+      shared: "Prefer TypeScript.",
+      environment: "Host: mac-mini.",
+      repo: { label: "github.com/org/app", text: "Use pnpm." },
+      project: { title: "App", text: "Local checkout rule." },
+    });
+    assert.strictEqual(
+      fourTier?.body,
+      [
+        "## Plugin rules (lowest precedence)\n\n### lint\nRun lint.",
+        "## All machines\nPrefer TypeScript.",
+        "## Environment\nHost: mac-mini.",
+        "## Repository: github.com/org/app\nUse pnpm.",
+        "## Project: App\nLocal checkout rule.",
+      ].join("\n\n"),
+    );
+
+    const agyWarn = measureInstructionsBytes("a".repeat(ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES + 1));
+    assert.isTrue(agyWarn.antigravityOversized);
+    assert.isFalse(agyWarn.oversized);
   });
 });
 

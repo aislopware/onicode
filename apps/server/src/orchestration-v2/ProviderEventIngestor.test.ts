@@ -19,6 +19,7 @@ import {
   type OrchestrationV2TurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -69,7 +70,7 @@ const layerTestEventSink = EventSink.layer.pipe(
 );
 
 const layerGit = GitVcsDriver.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-git-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-git-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -2398,6 +2399,373 @@ layer("ProviderEventIngestorV2", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "attributes corrupted-media terminal failures to the offending image item on disk or most recent image",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+
+        const validPng = Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+          "base64",
+        );
+        const truncatedPng = validPng.subarray(0, 42);
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "corrupted-media-attr-" });
+        yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+
+        const makeRunEvent = (
+          threadId: OrchestrationV2AppThread["id"],
+          runId: RunId,
+          ordinal: number,
+          providerThreadId: ProviderThreadId,
+        ) =>
+          Effect.gen(function* () {
+            const event: OrchestrationV2DomainEvent = {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make(`msg:${runId}`),
+                rootNodeId: NodeId.make(`node:${runId}`),
+                activeAttemptId: RunAttemptId.make(`attempt:${runId}`),
+                status: "running",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              } satisfies OrchestrationV2Run,
+            };
+            return event;
+          });
+
+        const ingestCorruptedTerminal = (
+          threadId: OrchestrationV2AppThread["id"],
+          runId: RunId,
+          providerSessionId: ProviderSessionId,
+          providerThreadId: ProviderThreadId,
+          providerTurnId: ProviderTurnId,
+          runOrdinal: number,
+        ) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            runId,
+            nodeId: NodeId.make(`node:${runId}`),
+            event: {
+              type: "turn.terminal",
+              driver: ProviderDriverKind.make("antigravity"),
+              providerThreadId,
+              providerTurnId,
+              runOrdinal,
+              failureItemOrdinal: 10,
+              status: "failed",
+              failure: makeProviderFailure({
+                class: "provider_error",
+                code: "CORRUPTED_MEDIA",
+                message: "Antigravity rejected corrupted or malformed media in this session.",
+                retryable: true,
+              }),
+              threadDisposition: "broken",
+            },
+          });
+
+        // Case 1: dynamic_tool attachment on disk is a truncated PNG.
+        const thread1 = yield* threadCreatedEvent(now);
+        const session1 = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread1.threadId,
+        });
+        const providerThread1 = ProviderThreadId.make("pt:corrupted-att");
+        const run1 = RunId.make("run:corrupted-att");
+        const badAttachmentId = "att-corrupted-png-01";
+        yield* fs.writeFile(`${serverConfig.attachmentsDir}/${badAttachmentId}.png`, truncatedPng);
+        const badToolItemId = TurnItemId.make("item:run-code-bad-png");
+        yield* eventSink.write({
+          events: [
+            thread1,
+            yield* makeRunEvent(thread1.threadId, run1, 1, providerThread1),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread1.threadId }),
+              type: "turn-item.updated",
+              threadId: thread1.threadId,
+              runId: run1,
+              occurredAt: now,
+              payload: {
+                id: badToolItemId,
+                threadId: thread1.threadId,
+                runId: run1,
+                nodeId: NodeId.make(`node:${run1}`),
+                providerThreadId: providerThread1,
+                providerTurnId: ProviderTurnId.make("turn:corrupted-att"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: "run_code",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "dynamic_tool",
+                toolName: "run_code",
+                input: null,
+                output: {
+                  content: [
+                    {
+                      type: "image",
+                      mimeType: "image/png",
+                      attachmentId: badAttachmentId,
+                      name: "broken-chart.png",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        });
+        yield* ingestCorruptedTerminal(
+          thread1.threadId,
+          run1,
+          session1,
+          providerThread1,
+          ProviderTurnId.make("turn:corrupted-att"),
+          1,
+        );
+        const err1 = (yield* projectionStore.getThreadProjection(thread1.threadId)).turnItems.find(
+          (item) => item.type === "error",
+        );
+        assert.equal(err1?.type, "error");
+        if (err1?.type === "error") {
+          assert.include(err1.failure.message, badToolItemId);
+          assert.include(err1.failure.message, "run_code");
+          assert.include(err1.failure.message, badAttachmentId);
+          assert.include(err1.failure.message, `${truncatedPng.byteLength} bytes`);
+        }
+
+        // Case 2: prior run viewedImagePath on disk is corrupted, current run fails.
+        const thread2 = yield* threadCreatedEvent(now);
+        const session2 = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread2.threadId,
+        });
+        const providerThread2 = ProviderThreadId.make("pt:corrupted-prior");
+        const priorRun = RunId.make("run:prior-viewed");
+        const failingRun = RunId.make("run:failing-viewed");
+        const badFilePath = `${dir}/truncated-screen.png`;
+        yield* fs.writeFile(badFilePath, truncatedPng);
+        const viewedItemId = TurnItemId.make("item:prior-viewed-png");
+        yield* eventSink.write({
+          events: [
+            thread2,
+            yield* makeRunEvent(thread2.threadId, priorRun, 1, providerThread2),
+            yield* makeRunEvent(thread2.threadId, failingRun, 2, providerThread2),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread2.threadId }),
+              type: "turn-item.updated",
+              threadId: thread2.threadId,
+              runId: priorRun,
+              occurredAt: now,
+              payload: {
+                id: viewedItemId,
+                threadId: thread2.threadId,
+                runId: priorRun,
+                nodeId: NodeId.make(`node:${priorRun}`),
+                providerThreadId: providerThread2,
+                providerTurnId: ProviderTurnId.make("turn:prior-viewed"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: "read_file",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "dynamic_tool",
+                toolName: "read_file",
+                input: null,
+                output: null,
+                viewedImagePath: badFilePath,
+              },
+            },
+          ],
+        });
+        yield* ingestCorruptedTerminal(
+          thread2.threadId,
+          failingRun,
+          session2,
+          providerThread2,
+          ProviderTurnId.make("turn:failing-viewed"),
+          2,
+        );
+        const err2 = (yield* projectionStore.getThreadProjection(thread2.threadId)).turnItems.find(
+          (item) => item.type === "error",
+        );
+        assert.equal(err2?.type, "error");
+        if (err2?.type === "error") {
+          assert.include(err2.failure.message, viewedItemId);
+          assert.include(err2.failure.message, "truncated-screen.png");
+          assert.include(err2.failure.message, `${truncatedPng.byteLength} bytes`);
+        }
+
+        // Case 3: all files decode cleanly -> falls back to naming most recent image in failing run.
+        const thread3 = yield* threadCreatedEvent(now);
+        const session3 = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread3.threadId,
+        });
+        const providerThread3 = ProviderThreadId.make("pt:valid-fallback");
+        const run3 = RunId.make("run:valid-fallback");
+        const validFilePath = `${dir}/clean-image.png`;
+        yield* fs.writeFile(validFilePath, validPng);
+        const cleanItemId = TurnItemId.make("item:clean-viewed-png");
+        yield* eventSink.write({
+          events: [
+            thread3,
+            yield* makeRunEvent(thread3.threadId, run3, 1, providerThread3),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread3.threadId }),
+              type: "turn-item.updated",
+              threadId: thread3.threadId,
+              runId: run3,
+              occurredAt: now,
+              payload: {
+                id: cleanItemId,
+                threadId: thread3.threadId,
+                runId: run3,
+                nodeId: NodeId.make(`node:${run3}`),
+                providerThreadId: providerThread3,
+                providerTurnId: ProviderTurnId.make("turn:valid-fallback"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: "read_file",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "dynamic_tool",
+                toolName: "read_file",
+                input: null,
+                output: null,
+                viewedImagePath: validFilePath,
+              },
+            },
+          ],
+        });
+        yield* ingestCorruptedTerminal(
+          thread3.threadId,
+          run3,
+          session3,
+          providerThread3,
+          ProviderTurnId.make("turn:valid-fallback"),
+          1,
+        );
+        const err3 = (yield* projectionStore.getThreadProjection(thread3.threadId)).turnItems.find(
+          (item) => item.type === "error",
+        );
+        assert.equal(err3?.type, "error");
+        if (err3?.type === "error") {
+          assert.include(err3.failure.message, "most recent image:");
+          assert.include(err3.failure.message, cleanItemId);
+          assert.include(err3.failure.message, "clean-image.png");
+        }
+
+        // Case 4: non-coded failure + valid SVG in viewedImagePath: SVG is NOT falsely blamed,
+        // and enrichment sets canonical CORRUPTED_MEDIA code so next-turn recovery still triggers.
+        const thread4 = yield* threadCreatedEvent(now);
+        const session4 = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread4.threadId,
+        });
+        const providerThread4 = ProviderThreadId.make("pt:svg-and-raw-code");
+        const run4 = RunId.make("run:svg-and-raw-code");
+        const svgPath = `${dir}/diagram.svg`;
+        yield* fs.writeFileString(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+        const svgItemId = TurnItemId.make("item:viewed-svg");
+        yield* eventSink.write({
+          events: [
+            thread4,
+            yield* makeRunEvent(thread4.threadId, run4, 1, providerThread4),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread4.threadId }),
+              type: "turn-item.updated",
+              threadId: thread4.threadId,
+              runId: run4,
+              occurredAt: now,
+              payload: {
+                id: svgItemId,
+                threadId: thread4.threadId,
+                runId: run4,
+                nodeId: NodeId.make(`node:${run4}`),
+                providerThreadId: providerThread4,
+                providerTurnId: ProviderTurnId.make("turn:svg-and-raw-code"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: "read_file",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "dynamic_tool",
+                toolName: "read_file",
+                input: null,
+                output: null,
+                viewedImagePath: svgPath,
+              },
+            },
+          ],
+        });
+        yield* ingestor.ingestNormalized({
+          providerSessionId: session4,
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread4.threadId,
+          runId: run4,
+          nodeId: NodeId.make(`node:${run4}`),
+          event: {
+            type: "turn.terminal",
+            driver: CODEX_DRIVER,
+            providerThreadId: providerThread4,
+            providerTurnId: ProviderTurnId.make("turn:svg-and-raw-code"),
+            runOrdinal: 1,
+            failureItemOrdinal: 10,
+            status: "failed",
+            failure: makeProviderFailure({
+              class: "provider_error",
+              code: "invalid_request_error",
+              message: "Invalid image data",
+            }),
+            threadDisposition: "reusable",
+          },
+        });
+        const err4 = (yield* projectionStore.getThreadProjection(thread4.threadId)).turnItems.find(
+          (item) => item.type === "error",
+        );
+        assert.equal(err4?.type, "error");
+        if (err4?.type === "error") {
+          assert.equal(err4.failure.code, "CORRUPTED_MEDIA");
+          assert.notInclude(err4.failure.message, "unrecognized image signature");
+          assert.include(err4.failure.message, "most recent image:");
+        }
+      }),
   );
 });
 

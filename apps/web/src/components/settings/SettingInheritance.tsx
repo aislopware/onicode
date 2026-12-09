@@ -1,21 +1,38 @@
+import { useAtomValue } from "@effect/atom-react";
 import { idleCompactionModeLabel } from "@onicode/client-runtime/contract-labels";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
   globalIdleCompaction,
   IdleCompactionMode,
+  isManagedSettingPath,
   PROJECT_FILE_BACKED_SETTINGS,
+  PROJECT_SCOPED_SYNC_RULES,
   type ProjectFileBackedSettingKey,
+  ProviderInstanceId,
   resolveEnvironmentMachineKind,
+  SERVER_SETTINGS_SYNC,
+  type ServerProvider,
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@onicode/contracts";
-import { CheckIcon, ChevronRightIcon, LayersIcon } from "~/icons";
+import { CheckIcon, ChevronRightIcon, LayersIcon, TriangleAlertIcon } from "~/icons";
 import * as Equal from "effect/Equal";
+import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { useState } from "react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import type { EnvironmentPresentation } from "../../state/environments";
+import { useEnvironmentProviders, type EnvironmentPresentation } from "../../state/environments";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  profileSyncMachineOverridesListAtom,
+  repoBindingsListAtom,
+} from "../../state/profileSync";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
@@ -27,13 +44,94 @@ import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSetting
 import { isProjectScopedSettingKey } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 
-interface InheritanceLayer {
-  readonly key: "project" | "environment" | "onicode.json" | "built-in";
+export interface InheritanceLayer {
+  readonly key:
+    | "managed"
+    | "project"
+    | "shared-repo"
+    | "environment"
+    | "shared-profile"
+    | "onicode.json"
+    | "built-in";
   readonly label: string;
   readonly value: string;
   readonly effective: boolean;
   readonly set: boolean;
+}
+
+export interface SettingInheritanceSyncContext {
+  readonly profileActive?: boolean;
+  readonly machineOverridden?: boolean;
+  readonly sharedRepoActive?: boolean;
+  readonly sharedRepoLabel?: string;
+  readonly checkoutOverridden?: boolean;
+  readonly managedLocked?: boolean;
+  readonly managedOrganization?: string;
+}
+
+const MODEL_SELECTION_SETTING_KEYS: ReadonlySet<keyof ServerSettings> = new Set([
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+]);
+
+function isModelSelectionValue(
+  value: unknown,
+): value is { readonly instanceId?: string; readonly provider?: string; readonly model: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "model" in value &&
+    typeof value.model === "string" &&
+    value.model.length > 0
+  );
+}
+
+/**
+ * Explains when a synced/shared model selection cannot run on a machine because its provider
+ * instance is absent, disabled, or unavailable there, instead of silently falling back.
+ */
+export function resolveUnavailableModelNotice(input: {
+  readonly key: keyof ServerSettings;
+  readonly value: unknown;
+  readonly settings: ServerSettings;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly tierLabel: string;
+  readonly resolve?: MessageResolver;
+}): string | null {
+  if (!MODEL_SELECTION_SETTING_KEYS.has(input.key) || !isModelSelectionValue(input.value)) {
+    return null;
+  }
+  const resolve = input.resolve ?? m;
+  const instanceId = input.value.instanceId ?? input.value.provider;
+  if (!instanceId) return null;
+  const instanceKey = ProviderInstanceId.make(instanceId);
+  const instanceConfig = input.settings.providerInstances[instanceKey];
+  const runtimeProvider = input.providers?.find(
+    (candidate) =>
+      candidate.instanceId === instanceKey || candidate.driver === instanceConfig?.driver,
+  );
+  const providerName =
+    instanceConfig?.displayName ??
+    runtimeProvider?.displayName ??
+    runtimeProvider?.instanceId ??
+    instanceId;
+  const enabled = instanceConfig?.enabled ?? runtimeProvider?.enabled ?? false;
+  const available =
+    runtimeProvider === undefined
+      ? instanceConfig !== undefined
+      : runtimeProvider.availability !== "unavailable" &&
+        runtimeProvider.status !== "disabled" &&
+        runtimeProvider.status !== "error";
+  if (enabled && available) return null;
+  return resolve(
+    msg`${{ tier: input.tierLabel }}: ${{ model: input.value.model }} (unavailable here: ${{ provider: providerName }} not set up)`,
+  );
 }
 
 const WRITING_STYLE_LABELS: Record<string, string> = {
@@ -155,38 +253,92 @@ export function isEnvironmentSettingCustomized(
   );
 }
 
-/** Matches resolveProjectSettings order. */
+/** Matches resolveProjectSettings + Profile Sync precedence order. */
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
   resolve: MessageResolver = m,
+  syncContext?: SettingInheritanceSyncContext,
 ): readonly InheritanceLayer[] {
   const environmentValue = settingValueForLayer(environmentSettings, key);
   const defaultValue = settingValueForLayer(DEFAULT_SERVER_SETTINGS, key);
   const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
+  const managedLocked = syncContext?.managedLocked === true;
+  const profileActive =
+    syncContext?.profileActive === true && SERVER_SETTINGS_SYNC[key] === "shared";
+  const machineOverridden = syncContext?.machineOverridden === true;
+  const sharedRepoActive =
+    syncContext?.sharedRepoActive === true &&
+    target.projectId !== null &&
+    isProjectScopedSettingKey(key) &&
+    PROJECT_SCOPED_SYNC_RULES[key] === "shared";
+
   const layers: InheritanceLayer[] = [];
-  if (target.projectId !== null && isProjectScopedSettingKey(key)) {
+  if (managedLocked) {
     layers.push({
-      key: "project",
-      label: resolve(msg("Project")),
-      value:
-        source === "project"
-          ? formatValue(key, target.settings[key], resolve)
-          : resolve(msg("Inherits")),
-      effective: source === "project",
-      set: source === "project",
+      key: "managed",
+      label: syncContext?.managedOrganization
+        ? resolve(msg`Managed policy (${{ organization: syncContext.managedOrganization }})`)
+        : resolve(msg("Managed policy")),
+      value: formatValue(key, target.settings[key], resolve),
+      effective: true,
+      set: true,
     });
   }
+  const checkoutOverridden = syncContext?.checkoutOverridden === true;
+  const sharedRepoSet = sharedRepoActive && source === "project" && !checkoutOverridden;
+  if (target.projectId !== null && isProjectScopedSettingKey(key)) {
+    const checkoutSet = source === "project" && (!sharedRepoActive || checkoutOverridden);
+    layers.push({
+      key: "project",
+      label: sharedRepoActive ? resolve(msg("This checkout")) : resolve(msg("Project")),
+      value: checkoutSet
+        ? formatValue(key, target.settings[key], resolve)
+        : resolve(msg("Inherits")),
+      effective: !managedLocked && checkoutSet,
+      set: checkoutSet,
+    });
+  }
+  if (sharedRepoActive) {
+    layers.push({
+      key: "shared-repo",
+      label: syncContext?.sharedRepoLabel
+        ? resolve(msg`Shared repo (${{ repo: syncContext.sharedRepoLabel }})`)
+        : resolve(msg("Shared repo")),
+      value: sharedRepoSet
+        ? formatValue(key, target.settings[key], resolve)
+        : checkoutOverridden && source === "project"
+          ? resolve(msg("Overridden locally"))
+          : resolve(msg("Inherits")),
+      effective: !managedLocked && sharedRepoSet,
+      set: sharedRepoSet,
+    });
+  }
+  const machineSet = profileActive ? machineOverridden : environmentSet;
   layers.push({
     key: "environment",
-    label: target.label,
-    value: environmentSet ? formatValue(key, environmentValue, resolve) : resolve(msg("Inherits")),
-    effective: source === "environment" && environmentSet,
-    set: environmentSet,
+    label: profileActive ? resolve(msg("This machine")) : target.label,
+    value: machineSet ? formatValue(key, environmentValue, resolve) : resolve(msg("Inherits")),
+    effective: !managedLocked && source === "environment" && machineSet,
+    set: machineSet,
   });
+  if (profileActive) {
+    const sharedSet = environmentSet && !machineOverridden;
+    layers.push({
+      key: "shared-profile",
+      label: resolve(msg("Shared profile")),
+      value: sharedSet
+        ? formatValue(key, environmentValue, resolve)
+        : machineOverridden
+          ? resolve(msg("Overridden locally"))
+          : resolve(msg("Inherits")),
+      effective: !managedLocked && source === "environment" && sharedSet,
+      set: sharedSet,
+    });
+  }
   if (fileBacked && target.projectId !== null) {
     layers.push({
       key: "onicode.json",
@@ -195,17 +347,19 @@ export function settingInheritanceLayers(
         source === "onicode.json"
           ? formatValue(key, target.settings[key], resolve)
           : resolve(msg("Inherits")),
-      effective: source === "onicode.json",
+      effective: !managedLocked && source === "onicode.json",
       set: source === "onicode.json",
     });
   }
   // File-backed defaults come from the resolver, not the schema's decoded null.
   const builtIn = fileBacked ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn : defaultValue;
+  const builtInEffective =
+    !managedLocked && source === "environment" && !environmentSet && !machineOverridden;
   layers.push({
     key: "built-in",
     label: resolve(msg({ context: "built-in default value" })`Default`),
     value: formatValue(key, builtIn, resolve),
-    effective: source === "environment" && !environmentSet,
+    effective: builtInEffective,
     set: true,
   });
   return layers;
@@ -229,6 +383,105 @@ export interface SettingOverridingProject extends ProjectOverrideEntry {
   readonly open: () => void;
 }
 
+function MachineOverrideControls({
+  environmentId,
+  settingKey,
+  overridden,
+  onSetMachineOverride,
+  onResetToShared,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly settingKey: keyof ServerSettings;
+  readonly overridden: boolean;
+  readonly onSetMachineOverride?: (
+    environmentId: EnvironmentId,
+    key: keyof ServerSettings,
+  ) => Promise<void> | void;
+  readonly onResetToShared?: (
+    environmentId: EnvironmentId,
+    key: keyof ServerSettings,
+  ) => Promise<void> | void;
+}) {
+  const gt = useGT();
+  const canSetOverride = useAtomValue(
+    profileSyncEnvironment.setMachineOverride.permissionAtom(environmentId),
+  );
+  const canResetShared = useAtomValue(
+    profileSyncEnvironment.resetToShared.permissionAtom(environmentId),
+  );
+  const setMachineOverrideCommand = useAtomCommand(profileSyncEnvironment.setMachineOverride, {
+    reportFailure: false,
+  });
+  const resetToSharedCommand = useAtomCommand(profileSyncEnvironment.resetToShared, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+
+  const handleSetThisMachine = async () => {
+    setBusy(true);
+    if (onSetMachineOverride) {
+      await onSetMachineOverride(environmentId, settingKey);
+      setBusy(false);
+      return;
+    }
+    const result = await setMachineOverrideCommand({
+      environmentId,
+      input: { ns: "settings", key: String(settingKey), enabled: true },
+    });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not override on this machine`,
+      });
+    }
+  };
+
+  const handleResetToShared = async () => {
+    setBusy(true);
+    if (onResetToShared) {
+      await onResetToShared(environmentId, settingKey);
+      setBusy(false);
+      return;
+    }
+    const result = await resetToSharedCommand({
+      environmentId,
+      input: { ns: "settings", key: String(settingKey) },
+    });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not reset to shared profile`,
+      });
+    }
+  };
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border px-2 pt-2">
+      {overridden ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy || (!onResetToShared && !canResetShared)}
+          onClick={() => void handleResetToShared()}
+        >
+          <T>Reset to shared</T>
+        </Button>
+      ) : (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy || (!onSetMachineOverride && !canSetOverride)}
+          onClick={() => void handleSetThisMachine()}
+        >
+          <T>This machine</T>
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function SettingInheritance({
   state,
   summary,
@@ -237,6 +490,9 @@ export function SettingInheritance({
   keys,
   overridingProjects = [],
   onClearOverrides,
+  onSetMachineOverride,
+  onResetToShared,
+  machineOverrideKeysByEnvironment,
 }: {
   state: SettingInheritanceState;
   summary: string;
@@ -248,10 +504,37 @@ export function SettingInheritance({
   keys: readonly (keyof ServerSettings)[];
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
+  onSetMachineOverride?: (
+    environmentId: EnvironmentId,
+    key: keyof ServerSettings,
+  ) => Promise<void> | void;
+  onResetToShared?: (
+    environmentId: EnvironmentId,
+    key: keyof ServerSettings,
+  ) => Promise<void> | void;
+  machineOverrideKeysByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
 }) {
   const messages = useMessages();
   const gt = useGT();
   const scopeContext = useOptionalSettingsScope();
+  const providersByEnvironment = useEnvironmentProviders();
+  const syncEnvIds = environments
+    .filter((environment) => offersProfileSync(environment.serverConfig))
+    .map((environment) => environment.environmentId);
+  const projectSyncEnvIds = targets.some((target) => target.projectId !== null)
+    ? syncEnvIds.filter((environmentId) =>
+        targets.some(
+          (target) => target.environmentId === environmentId && target.projectId !== null,
+        ),
+      )
+    : [];
+  const profileIdMap = useAtomValue(profileSyncEnvironment.environmentProfileIdMapAtom(syncEnvIds));
+  const machineOverridesLists = useAtomValue(
+    profileSyncMachineOverridesListAtom(environmentIdsKey(syncEnvIds)),
+  );
+  const repoBindingsLists = useAtomValue(
+    repoBindingsListAtom(environmentIdsKey(projectSyncEnvIds)),
+  );
   const key = keys[0];
   if (!key || targets.length === 0) return null;
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
@@ -277,13 +560,86 @@ export function SettingInheritance({
     const secondary = [labels.secondary, path?.split(/[\\/]/).filter(Boolean).slice(-2).join("/")]
       .filter(Boolean)
       .join(" · ");
+    const syncIndex = syncEnvIds.indexOf(target.environmentId);
+    const profileId =
+      profileIdMap instanceof Map && profileIdMap.has(target.environmentId)
+        ? (profileIdMap.get(target.environmentId) ?? null)
+        : (environment.serverConfig.profileId ?? null);
+    const profileActive = profileId !== null;
+    const overrideResult = syncIndex >= 0 ? machineOverridesLists[syncIndex] : undefined;
+    const overridesFromQuery =
+      overrideResult !== undefined
+        ? AsyncResult.getOrElse(overrideResult, () => null)?.overrides
+        : undefined;
+    const explicitOverrideSet = machineOverrideKeysByEnvironment?.get(target.environmentId);
+    const machineOverridden =
+      explicitOverrideSet !== undefined
+        ? explicitOverrideSet.has(String(key))
+        : (overridesFromQuery?.some(
+            (record) => record.ns === "settings" && record.key === String(key),
+          ) ?? false);
+    const repoSyncIndex = projectSyncEnvIds.indexOf(target.environmentId);
+    const repoBindingsResult = repoSyncIndex >= 0 ? repoBindingsLists[repoSyncIndex] : undefined;
+    const repoBindings =
+      repoBindingsResult !== undefined
+        ? AsyncResult.getOrElse(repoBindingsResult, () => null)?.bindings
+        : undefined;
+    const boundRecord =
+      target.projectId !== null
+        ? repoBindings?.find(
+            (record) =>
+              record.projectId === target.projectId &&
+              record.repoScopeKey !== null &&
+              record.boundVia !== "unlinked",
+          )
+        : undefined;
+    const boundRepoKey = boundRecord?.repoScopeKey ?? null;
+    const checkoutOverridden =
+      boundRepoKey !== null &&
+      (overridesFromQuery?.some(
+        (record) =>
+          record.ns === "repo-settings" &&
+          (record.key === `${boundRepoKey}/${String(key)}` || record.key === String(key)),
+      ) ??
+        false);
+    const managedPolicy = environment.serverConfig.managedPolicy;
+    const managedLocked = isManagedSettingPath(managedPolicy, String(key));
+    const syncContext: SettingInheritanceSyncContext | undefined =
+      profileActive || managedLocked
+        ? {
+            profileActive,
+            machineOverridden,
+            sharedRepoActive: profileActive && boundRepoKey !== null,
+            ...(boundRepoKey !== null ? { sharedRepoLabel: boundRepoKey } : {}),
+            checkoutOverridden,
+            managedLocked,
+            ...(managedPolicy?.organization
+              ? { managedOrganization: managedPolicy.organization }
+              : {}),
+          }
+        : undefined;
     const layers = settingInheritanceLayers(
       target,
       environment.serverConfig.settings,
       key,
       messages,
+      syncContext,
     );
     const winningLayer = layers.find((layer) => layer.effective);
+    const tierLabel =
+      winningLayer?.key === "shared-repo"
+        ? gt`Shared repo`
+        : winningLayer?.key === "shared-profile"
+          ? gt`Shared profile`
+          : (winningLayer?.label ?? gt`Shared profile`);
+    const modelNotice = resolveUnavailableModelNotice({
+      key,
+      value: settingValueForLayer(target.settings, key),
+      settings: environment.serverConfig.settings,
+      providers: providersByEnvironment.get(target.environmentId),
+      tierLabel,
+      resolve: messages,
+    });
     return [
       {
         id: `${target.environmentId}:${target.projectId ?? ""}`,
@@ -294,9 +650,17 @@ export function SettingInheritance({
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         layers,
         winningLayer,
+        profileActive,
+        machineOverridden,
+        canOverrideLocally:
+          profileActive &&
+          !managedLocked &&
+          target.projectId === null &&
+          SERVER_SETTINGS_SYNC[key] === "shared",
+        modelNotice,
         resolution: {
           winner: winningLayer?.key,
-          layers: layers.map(({ key, value }) => [key, value]),
+          layers: layers.map(({ key: layerKey, value }) => [layerKey, value]),
           settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
         },
       },
@@ -349,7 +713,17 @@ export function SettingInheritance({
           {groups.map((members) => {
             const first = members[0];
             if (!first) return null;
-            const { id, target, machine, layers, winningLayer } = first;
+            const {
+              id,
+              target,
+              machine,
+              layers,
+              winningLayer,
+              profileActive,
+              machineOverridden,
+              canOverrideLocally,
+              modelNotice,
+            } = first;
             const chain = (
               <ol role="list" className="text-sm">
                 {layers.map((layer) => (
@@ -366,7 +740,9 @@ export function SettingInheritance({
                         layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                     >
-                      {layer.key === "environment" ? gt`Environment` : layer.label}
+                      {layer.key === "environment" && !profileActive
+                        ? gt`Environment`
+                        : layer.label}
                     </span>
                     <span
                       className={cn(
@@ -414,7 +790,7 @@ export function SettingInheritance({
                             {winningLayer?.value}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            {winningLayer?.key === "environment"
+                            {winningLayer?.key === "environment" && !profileActive
                               ? gt`Environment`
                               : winningLayer?.label}
                           </span>
@@ -454,6 +830,24 @@ export function SettingInheritance({
                     ) : null}
                   </>
                 )}
+                {modelNotice ? (
+                  <p
+                    role="status"
+                    className="mt-2 flex items-start gap-1.5 rounded-md bg-warning/8 px-2 py-1.5 text-xs text-warning-foreground"
+                  >
+                    <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{modelNotice}</span>
+                  </p>
+                ) : null}
+                {canOverrideLocally ? (
+                  <MachineOverrideControls
+                    environmentId={target.environmentId}
+                    settingKey={key}
+                    overridden={machineOverridden}
+                    {...(onSetMachineOverride ? { onSetMachineOverride } : {})}
+                    {...(onResetToShared ? { onResetToShared } : {})}
+                  />
+                ) : null}
                 {(() => {
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),

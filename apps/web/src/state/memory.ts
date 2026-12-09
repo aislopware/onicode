@@ -7,13 +7,9 @@ import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { instructionsEnvironment } from "./instructions";
 import { environmentPresentations } from "./presentation";
 
-export const memoryEnvironment = createMemoryEnvironmentAtoms(
-  connectionAtomRuntime,
-  instructionsEnvironment.read,
-);
+export const memoryEnvironment = createMemoryEnvironmentAtoms(connectionAtomRuntime);
 
 /** False only for a connected server too old to keep memory; unknown until it connects. */
 export const memoryOfferedAtom = Atom.family((environmentId: EnvironmentId) =>

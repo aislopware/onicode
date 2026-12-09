@@ -26,6 +26,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   CLIENT_GUARDED_RPC_SCOPES,
+  clientRpcRequiredScopes,
   hubCardRequestId,
   RuntimeRequestId,
 } from "@onicode/contracts";
@@ -126,7 +127,7 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("lets thread readers list and read skills and takes the settings grant to fetch or change them", () => {
+  it("lets thread readers list and read skills and takes provider management to fetch or change them", () => {
     for (const method of [
       WS_METHODS.skillsList,
       WS_METHODS.skillsSubscribe,
@@ -134,7 +135,7 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
-    // A preview or search reaches the network on the environment's behalf.
+    // Skills steer and execute tools in every agent session, as plugins and instructions do.
     for (const method of [
       WS_METHODS.skillsSearch,
       WS_METHODS.skillsPreview,
@@ -145,8 +146,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.skillsImport,
       WS_METHODS.skillsSetEnabled,
     ]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
-      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthProvidersManageScope);
     }
   });
 });
@@ -1065,6 +1066,345 @@ it.effect("requires provider management to sign an MCP server in or out through 
     expect(handled).toEqual(["reconnect", "revoke-thread-allow", "authenticate", "callback"]);
   }).pipe(Effect.scoped),
 );
+
+describe("profile sync, repo bindings, secret providers, and workflow control authorization", () => {
+  it("declares exact scopes for all new profile sync, shared instruction, repo binding, secret provider, and workflow RPCs", () => {
+    for (const method of [
+      WS_METHODS.profileSyncStatus,
+      WS_METHODS.profileSyncMembers,
+      WS_METHODS.profileSyncPendingApprovals,
+      WS_METHODS.profileSyncAttention,
+      WS_METHODS.profileSyncListMachineOverrides,
+      WS_METHODS.repoBindingsList,
+      WS_METHODS.workflowsGetControlState,
+      WS_METHODS.scheduledTasksListRemote,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+
+    for (const method of [
+      WS_METHODS.profileSyncReconcile,
+      WS_METHODS.profileSyncOfferRoute,
+      WS_METHODS.profileSyncReadClientPrefs,
+      WS_METHODS.profileSyncWriteClientPrefs,
+      WS_METHODS.profileSyncSetMachineOverride,
+      WS_METHODS.profileSyncResetToShared,
+      WS_METHODS.repoBindingsBind,
+      WS_METHODS.repoBindingsUnlink,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);
+    }
+
+    for (const method of [
+      WS_METHODS.profileSyncCreate,
+      WS_METHODS.profileSyncPrepareJoin,
+      WS_METHODS.profileSyncAdmit,
+      WS_METHODS.profileSyncCompleteJoin,
+      WS_METHODS.profileSyncRemoveMember,
+      WS_METHODS.profileSyncLeave,
+      WS_METHODS.profileSyncResolveDispute,
+      WS_METHODS.profileSyncStartCleanEpoch,
+      WS_METHODS.profileSyncConfigureRelay,
+      WS_METHODS.profileSyncExportBackup,
+      WS_METHODS.profileSyncImportBackup,
+    ]) {
+      expect(clientRpcRequiredScopes(method, {})).toEqual([
+        AuthAccessWriteScope,
+        AuthSettingsWriteScope,
+        AuthProvidersManageScope,
+      ]);
+    }
+
+    for (const method of [
+      WS_METHODS.profileSyncRejectApproval,
+      WS_METHODS.profileSyncTrustSkillOrigin,
+      WS_METHODS.profileSyncRollbackSkill,
+      WS_METHODS.profileSyncDiscardFutureEntry,
+      WS_METHODS.instructionsReadShared,
+      WS_METHODS.instructionsWriteShared,
+      WS_METHODS.secretProvidersStatus,
+      WS_METHODS.secretProvidersAuthenticate,
+      WS_METHODS.secretProvidersUnlock,
+      WS_METHODS.secretProvidersLock,
+      WS_METHODS.secretProvidersSearchItems,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthProvidersManageScope);
+    }
+
+    expect(requiredScopeForRpcMethod(WS_METHODS.workflowsSetTriggersEnabled)).toBe(
+      AuthTerminalOperateScope,
+    );
+    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowsSetTriggersEnabled]).toBe(
+      AuthTerminalOperateScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workflowsClearTriggerQuarantine)).toBe(
+      AuthTerminalOperateScope,
+    );
+    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowsClearTriggerQuarantine]).toBe(
+      AuthTerminalOperateScope,
+    );
+  });
+
+  it.effect(
+    "enforces dynamic per-namespace scopes on profileSync.approve (workflow, defaultProjectScripts, repo-exec scripts, mcp)",
+    () =>
+      Effect.gen(function* () {
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              typeof WS_METHODS.profileSyncApprove
+            > => tag !== WS_METHODS.profileSyncApprove,
+          ),
+        );
+        const approved: Array<string> = [];
+        const handler = group.toLayerHandler(
+          WS_METHODS.profileSyncApprove,
+          ({ ns, key, execHash }) =>
+            Effect.sync(() => {
+              approved.push(`${ns}/${key}`);
+              return { approved: true as const, ns, key, execHash };
+            }),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+          );
+
+        const workflowReq = { ns: "workflow", key: "triage", execHash: "hash-wf" };
+        const settingsScriptsReq = {
+          ns: "settings-exec",
+          key: "defaultProjectScripts",
+          execHash: "hash-scripts",
+        };
+        const repoScriptsReq = {
+          ns: "repo-exec",
+          key: "org/repo/defaultProjectScripts",
+          execHash: "hash-repo-scripts",
+        };
+        const mcpReq = { ns: "mcp", key: "linear", execHash: "hash-mcp" };
+
+        // workflow requires BOTH terminal:operate and providers:manage.
+        const providersAndSettings = yield* clientWith(
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        );
+        expect(
+          yield* providersAndSettings[WS_METHODS.profileSyncApprove](workflowReq).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        const terminalOnly = yield* clientWith(AuthTerminalOperateScope);
+        expect(
+          yield* terminalOnly[WS_METHODS.profileSyncApprove](workflowReq).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        const workflowApprover = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        );
+        yield* workflowApprover[WS_METHODS.profileSyncApprove](workflowReq);
+
+        // defaultProjectScripts (settings-exec and repo-exec) require orchestration:operate + settings:write.
+        expect(
+          yield* providersAndSettings[WS_METHODS.profileSyncApprove](settingsScriptsReq).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+        expect(
+          yield* providersAndSettings[WS_METHODS.profileSyncApprove](repoScriptsReq).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+        const scriptsApprover = yield* clientWith(
+          AuthOrchestrationOperateScope,
+          AuthSettingsWriteScope,
+        );
+        yield* scriptsApprover[WS_METHODS.profileSyncApprove](settingsScriptsReq);
+        yield* scriptsApprover[WS_METHODS.profileSyncApprove](repoScriptsReq);
+
+        // Other Class B resources (e.g. mcp/linear) require providers:manage + settings:write.
+        expect(
+          yield* scriptsApprover[WS_METHODS.profileSyncApprove](mcpReq).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        yield* providersAndSettings[WS_METHODS.profileSyncApprove](mcpReq);
+
+        expect(approved).toEqual([
+          "workflow/triage",
+          "settings-exec/defaultProjectScripts",
+          "repo-exec/org/repo/defaultProjectScripts",
+          "mcp/linear",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "requires access:write + settings:write + providers:manage for profile admin mutations",
+    () =>
+      Effect.gen(function* () {
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              typeof WS_METHODS.profileSyncCreate
+            > => tag !== WS_METHODS.profileSyncCreate,
+          ),
+        );
+        let created = 0;
+        const handler = group.toLayerHandler(WS_METHODS.profileSyncCreate, () =>
+          Effect.sync(() => {
+            created++;
+            return {
+              enabled: true,
+              profileId: null,
+              profileName: null,
+              memberId: null,
+              replicaId: null,
+              clockState: "ok" as const,
+              memberCount: 0,
+              connectedPeerCount: 0,
+              pendingApprovalCount: 0,
+              attentionCount: 0,
+              tombstoneCount: 0,
+              blobBytes: 0,
+              relay: null,
+              lastReconciledAt: null,
+            };
+          }),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+          );
+
+        const missingProviders = yield* clientWith(AuthAccessWriteScope, AuthSettingsWriteScope);
+        expect(
+          yield* missingProviders[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+
+        const missingSettings = yield* clientWith(AuthAccessWriteScope, AuthProvidersManageScope);
+        expect(
+          yield* missingSettings[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        const missingAccess = yield* clientWith(AuthSettingsWriteScope, AuthProvidersManageScope);
+        expect(
+          yield* missingAccess[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+
+        expect(created).toBe(0);
+
+        const fullAdmin = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthSettingsWriteScope,
+          AuthProvidersManageScope,
+        );
+        yield* fullAdmin[WS_METHODS.profileSyncCreate]({ profileName: "Personal" });
+        expect(created).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "enforces dynamic scopes on profileSync.history, profileSync.rejectApproval, and profileSync.trustSkillOrigin",
+    () =>
+      Effect.gen(function* () {
+        const kept = new Set<string>([
+          WS_METHODS.profileSyncHistory,
+          WS_METHODS.profileSyncRejectApproval,
+          WS_METHODS.profileSyncTrustSkillOrigin,
+        ]);
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              | typeof WS_METHODS.profileSyncHistory
+              | typeof WS_METHODS.profileSyncRejectApproval
+              | typeof WS_METHODS.profileSyncTrustSkillOrigin
+            > => !kept.has(tag),
+          ),
+        );
+        const handlers = Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.profileSyncHistory, (input) =>
+            Effect.succeed({ kind: input.kind, instructions: [], settings: [] }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRejectApproval, (input) =>
+            Effect.succeed({ rejected: true as const, ns: input.ns, key: input.key }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncTrustSkillOrigin, (input) =>
+            Effect.succeed({
+              skillSlug: input.skillSlug,
+              originSignPubHex: "00".repeat(32),
+              enabled: input.enabled,
+            }),
+          ),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        const readerOnly = yield* clientWith(AuthOrchestrationReadScope);
+        expect(
+          yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        const providersOnly = yield* clientWith(AuthProvidersManageScope);
+        yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" });
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        // Rejecting a workflow requires terminal:operate + providers:manage (matching approve).
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncRejectApproval]({
+            ns: "workflow",
+            key: "deploy",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        const workflowApprover = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        );
+        yield* workflowApprover[WS_METHODS.profileSyncRejectApproval]({
+          ns: "workflow",
+          key: "deploy",
+        });
+
+        // trustSkillOrigin requires both providers:manage and settings:write (same as skill approval).
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncTrustSkillOrigin]({
+            skillSlug: "unslop",
+            originMemberId: "member-1" as never,
+            enabled: true,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        const skillApprover = yield* clientWith(AuthProvidersManageScope, AuthSettingsWriteScope);
+        yield* skillApprover[WS_METHODS.profileSyncTrustSkillOrigin]({
+          skillSlug: "unslop",
+          originMemberId: "member-1" as never,
+          enabled: true,
+        });
+      }).pipe(Effect.scoped),
+  );
+});
 
 it.effect("requires provider management to run memory.tidy", () =>
   Effect.gen(function* () {

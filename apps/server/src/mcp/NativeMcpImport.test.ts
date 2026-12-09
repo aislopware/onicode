@@ -544,3 +544,78 @@ it.effect("gives an earlier copy the OAuth client its entry names once, and keep
     ),
   ),
 );
+
+it.effect(
+  "dedupes native MCP servers against synced shared servers by secret-agnostic endpoint",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-sync-" });
+      yield* fs.writeFileString(
+        path.join(home, ".claude.json"),
+        JSON.stringify({
+          mcpServers: {
+            slack: {
+              type: "http",
+              url: "https://MCP.Slack.com/mcp/?token=local-secret",
+              headers: { Authorization: "Bearer xoxp-different-local-secret" },
+            },
+            localonly: {
+              command: "npx",
+              args: ["-y", "local-tool"],
+            },
+          },
+        }),
+      );
+
+      const k1 = NativeMcpImport.transportEndpointKey({
+        type: "http",
+        url: "https://mcp.slack.com/mcp/",
+        headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+      });
+      const k2 = NativeMcpImport.transportEndpointKey({
+        type: "http",
+        url: "https://MCP.Slack.com/mcp?foo=bar",
+        headers: [{ name: "Authorization", value: "Bearer real-token", sensitive: true }],
+      });
+      assert.strictEqual(k1, k2);
+
+      const sharedLayer = Layer.succeed(
+        NativeMcpImport.SyncedSharedMcpSource,
+        NativeMcpImport.SyncedSharedMcpSource.of({
+          sharedServers: Effect.succeed({
+            slack: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.slack.com/mcp",
+                headers: [
+                  { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+                ],
+              },
+            },
+          }),
+        }),
+      );
+
+      const result = yield* importRun(home, new Map()).pipe(Effect.provide(sharedLayer));
+      assert.deepEqual(result.environment, ["localonly"]);
+      assert.strictEqual(result.shadowed?.length, 1);
+      assert.strictEqual(result.shadowed?.[0]?.status, "shadowed_by_shared");
+      assert.strictEqual(result.shadowed?.[0]?.sharedName, "slack");
+      assert.strictEqual(result.shadowed?.[0]?.nativeName, "slack");
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const saved = yield* settings.getSettings;
+      assert.isUndefined(saved.mcpServers["slack-2" as McpServerName]);
+      assert.isDefined(saved.mcpServers.localonly);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.ServerSettingsService.layerTest(),
+          ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
+);

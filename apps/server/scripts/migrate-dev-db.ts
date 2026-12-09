@@ -144,6 +144,27 @@ const removeDatabaseFiles = Effect.fn("removeDatabaseFiles")(function* (database
   }
 });
 
+// Dev checkouts must never sync into or share credentials with the live profile fleet.
+const removeProfileSyncState = Effect.fn("removeProfileSyncState")(function* (stateDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* removeDatabaseFiles(path.join(stateDir, "profile.sqlite"));
+  const secretsDir = path.join(stateDir, "secrets");
+  yield* fs
+    .remove(path.join(secretsDir, "bitwarden"), { recursive: true, force: true })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const secretEntries = yield* fs
+    .readDirectory(secretsDir)
+    .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+  for (const entry of secretEntries) {
+    if (entry.startsWith("profile-")) {
+      yield* fs
+        .remove(path.join(secretsDir, entry), { recursive: true, force: true })
+        .pipe(Effect.orElseSucceed(() => undefined));
+    }
+  }
+});
+
 const ServerRuntimeState = Schema.fromJsonString(Schema.Struct({ pid: Schema.Number }));
 const decodeServerRuntimeState = Schema.decodeEffect(ServerRuntimeState);
 
@@ -771,6 +792,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     // A server may have started during pruning; re-check before replacing its database.
     yield* ensureNotInUse(databasePath);
     yield* removeDatabaseFiles(databasePath);
+    yield* removeProfileSyncState(stateDir);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`VACUUM INTO ${databasePath}`;

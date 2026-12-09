@@ -1,6 +1,7 @@
 // Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
 import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
-import { TextGenerationError } from "@onicode/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, TextGenerationError } from "@onicode/contracts";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import * as NodeURL from "node:url";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -141,8 +142,16 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       if (!isProviderNativeImageAttachment(attachment)) continue;
       const path = resolveAttachmentPath(attachment);
       if (path === null) continue;
-      const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-      if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+      const bytes = yield* fileSystem
+        .stream(path, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunks) => Buffer.concat(chunks)),
+          Effect.orElseSucceed(() => null),
+        );
+      if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
+      if (!validateImageBytes(bytes).ok) continue;
+      images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
     }
     yield* client.session.prompt({
       sessionID: session.id,

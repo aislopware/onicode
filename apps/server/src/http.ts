@@ -68,6 +68,12 @@ import {
   failEnvironmentInternal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
+import {
+  isProfileSyncUpgradePath,
+  makeProfilePipeRouteLayer,
+  makeProfileSyncRouteLayer,
+} from "./profileSync/ProfileTransport.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import {
@@ -537,7 +543,9 @@ export const layerApiCors = HttpRouter.middleware(
     const withCors = apiCors(httpEffect);
     return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
       const path = request.url.split("?", 1)[0];
-      return path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)
+      return path === MCP_HTTP_PATH ||
+        path?.startsWith(`${MCP_HTTP_PATH}/up/`) ||
+        isProfileSyncUpgradePath(request.url)
         ? httpEffect
         : withCors;
     });
@@ -863,3 +871,15 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       : HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
 );
+
+const resolveProfileSyncContext = Effect.fn("http.resolveProfileSyncContext")(function* () {
+  const profileSync = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+  if (Option.isNone(profileSync)) return null;
+  return yield* profileSync.value.getTransportContext().pipe(Effect.orElseSucceed(() => null));
+});
+
+/** Direct S2S SIGMA-I endpoint (`/profile-sync`); main listener only, never Tailscale Funnel. */
+export const layerProfileSyncRoute = makeProfileSyncRouteLayer(resolveProfileSyncContext);
+
+/** Blind SIGMA-I pipe endpoint (`/profile-sync/pipe`); main listener only, never Tailscale Funnel. */
+export const layerProfilePipeRoute = makeProfilePipeRouteLayer(resolveProfileSyncContext);

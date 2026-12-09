@@ -1,0 +1,1127 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+} from "./auth.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ScheduledTaskId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import { ExecutionEnvironmentPlatform } from "./environment.ts";
+import { SyncedInstructionsEntry, SyncedInstructionsScope } from "./instructions.ts";
+import {
+  ScheduledTaskRunStatus,
+  ScheduledTaskSchedule,
+  ScheduledTaskThreadMode,
+} from "./scheduledTask.ts";
+import { SecretProviderId } from "./secretReference.ts";
+import type { ClientSettings, ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
+
+export const PROFILE_SYNC_PROTOCOL_VERSION = 1;
+export const PROFILE_SYNC_ENVELOPE_VERSION = 1;
+
+/** Five domain-separated signature preimage tags (every signature binds `profileId`). */
+export const PROFILE_SYNC_SIGNATURE_DOMAINS = {
+  entry: "onicode-profile-entry-v1",
+  withdraw: "onicode-profile-withdraw-v1",
+  sigmaHandshake: "onicode-profile-sync-sigma-v1",
+  relayWrap: "onicode-profile-wrap-v1",
+  relayHead: "onicode-profile-head-v1",
+} as const;
+
+export const PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+export const PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES = 25 * 1024 * 1024;
+export const PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES = 8 * 1024 * 1024;
+export const PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
+
+export const ProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("ProfileId"),
+);
+export type ProfileId = typeof ProfileId.Type;
+
+export const ProfileMemberId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("ProfileMemberId"),
+);
+export type ProfileMemberId = typeof ProfileMemberId.Type;
+
+export const ProfileReplicaId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("ProfileReplicaId"),
+);
+export type ProfileReplicaId = typeof ProfileReplicaId.Type;
+
+/** Known namespaces in protocol v1; unknown namespaces are stored and relayed opaquely. */
+export const KNOWN_PROFILE_NAMESPACES = [
+  "profile",
+  "member",
+  "settings",
+  "settings-exec",
+  "provider",
+  "provider-exec",
+  "model-favorite",
+  "model-pref",
+  "instructions",
+  "memory",
+  "client",
+  "keybinding",
+  "theme",
+  "theme-css",
+  "theme-default",
+  "repo-settings",
+  "repo-exec",
+  "mcp",
+  "mcp-switch",
+  "plugin",
+  "skill",
+  "workflow",
+  "schedule",
+  "text-generator",
+  "usage-source",
+  "secret-provider",
+  "source-control-exec",
+  "device-host",
+  "issue-tracker-account",
+  "relay",
+] as const;
+export type KnownProfileNamespace = (typeof KNOWN_PROFILE_NAMESPACES)[number];
+
+export const ProfileNamespace = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^[a-z][a-z0-9-]*$/),
+);
+export type ProfileNamespace = typeof ProfileNamespace.Type;
+
+/** `shared` = Class A auto-apply, `local` = Class C unsynced, `approval` = Class B exec_hash gated, `split` = partitioned across sub-namespaces. */
+export type ProfileSyncRuleKind = "shared" | "local" | "approval" | "split";
+
+export const SERVER_SETTINGS_SYNC = {
+  // Class A: auto-synced shared fields
+  favorites: "shared",
+  providerModelPreferences: "shared",
+  responseStreamingMode: "shared",
+  enableProviderUpdateChecks: "shared",
+  continueThreadsAfterServerUpdate: "shared",
+  speechModelId: "shared",
+  speechProjectCustomWords: "shared",
+  speechPostProcessingModelSelection: "shared",
+  defaultAutoPull: "shared",
+  defaultModelSelection: "shared",
+  fallbackModelSelection: "shared",
+  githubStarPromptDismissed: "shared",
+  sidebarAutoSettleAfterDays: "shared",
+  compactIdleThreads: "shared",
+  idleCompaction: "shared",
+  snoozeLimitedThreads: "shared",
+  autoResumeLimitedThreads: "shared",
+  snoozePresets: "shared",
+  hiddenThreadTags: "shared",
+  hideTaggedThreads: "shared",
+  threadGroupsEnabled: "shared",
+  workflowSkippedRunsKept: "shared",
+  promptSuggestionsEnabled: "shared",
+  sidebarAutoSettleKeepPullRequests: "shared",
+  sidebarAutoSettleOnMerge: "shared",
+  defaultTheme: "shared",
+  defaultThemeSetAt: "shared",
+  defaultAppearance: "shared",
+  defaultAppearanceSetAt: "shared",
+  defaultThreadEnvMode: "shared",
+  newWorktreesStartFromOrigin: "shared",
+  worktreeSubmodules: "shared",
+  ghqCloneLayout: "shared",
+  textGenerationModelSelection: "shared",
+  threadTitleInstructions: "shared",
+  branchNamingMode: "shared",
+  branchNamePrefix: "shared",
+  branchNameInstructions: "shared",
+  removeAgentCreditsOnMerge: "shared",
+  sourceControlWritingStyle: "shared",
+  sourceControlWriterModelSelection: "shared",
+  reviewGuidesEnabled: "shared",
+  reviewGuideModelSelection: "shared",
+  reviewGuideInstructions: "shared",
+  pullRequestMergeMethod: "shared",
+  offeredSourceControlProviders: "shared",
+  usageHistoryRetentionDays: "shared",
+  usagePriceOverrides: "shared",
+  usageModelAliases: "shared",
+  usageModelFilter: "shared",
+  disabledSkills: "shared",
+
+  // Class B — Approval-gated (8 fields)
+  defaultProjectScripts: "approval",
+  cloudSpeechCredentials: "approval",
+  textGenerators: "approval",
+  usageLimitSources: "approval",
+  secretProviders: "approval",
+  deviceHosts: "approval",
+  easDeviceHosts: "approval",
+  farmDeviceHosts: "approval",
+
+  // Split composite fields (4 fields)
+  providerInstances: "split",
+  mcpServers: "split",
+  sourceControlHosts: "split",
+  observability: "split",
+
+  // Class C — Machine-local (40 fields)
+  worktreeCleanup: "local",
+  storageCleanup: "local",
+  worktreesDirectory: "local",
+  fastWorktreeCheckout: "local",
+  codeMode: "local",
+  previousWorktreesDirectories: "local",
+  keepAwakeWhileAgentsWork: "local",
+  enableAgentBrowserAccess: "local",
+  enablePreviewTunnel: "local",
+  speechAcceleration: "local",
+  speechModelUnloadTimeout: "local",
+  projectAgentBrowserAccessOverrides: "local",
+  projectScriptOverrides: "local",
+  projectAutoPullOverrides: "local",
+  defaultRuntimeMode: "local",
+  projectSettingsOverrides: "local",
+  projectSettingsFolded: "local",
+  providerDisplayNamesMigrated: "local",
+  enableAgentDeviceAccess: "local",
+  enableAgentBrowserUse: "local",
+  agentBrowserUseTarget: "local",
+  agentBrowserUsePort: "local",
+  enableAgentComputerAccess: "local",
+  agentComputerPermissionMode: "local",
+  agentComputerAccessProviders: "local",
+  tailnetSignIn: "local",
+  enableDeviceSupport: "local",
+  deviceOnboardingCompleted: "local",
+  publicWebhooksEnabled: "local",
+  publicAgentsEnabled: "local",
+  linkedEnvironmentsEnabled: "local",
+  workflowsEnabled: "local",
+  mcpGatewayEnabled: "local",
+  dismissedMcpSignIns: "local",
+  backgroundActivity: "local",
+  automaticGitFetchInterval: "local",
+  providerHealthRefreshInterval: "local",
+  backgroundActivityProfile: "local",
+  environmentIcon: "local",
+  environmentName: "local",
+  addProjectBaseDirectory: "local",
+} as const satisfies { readonly [K in keyof ServerSettings]: ProfileSyncRuleKind };
+
+export const PROJECT_SCOPED_SYNC_RULES = {
+  // Excluded from Shared Repo (6 local host-posture keys)
+  worktreeCleanup: "local",
+  defaultRuntimeMode: "local",
+  enableAgentBrowserAccess: "local",
+  enableAgentBrowserUse: "local",
+  enableAgentDeviceAccess: "local",
+  enableAgentComputerAccess: "local",
+
+  // Shared Repo (23 portable keys; disabledSkills clamped against This Machine)
+  defaultModelSelection: "shared",
+  defaultThreadEnvMode: "shared",
+  newWorktreesStartFromOrigin: "shared",
+  worktreeSubmodules: "shared",
+  defaultAutoPull: "shared",
+  textGenerationModelSelection: "shared",
+  threadTitleInstructions: "shared",
+  sourceControlWriterModelSelection: "shared",
+  reviewGuideModelSelection: "shared",
+  reviewGuideInstructions: "shared",
+  sourceControlWritingStyle: "shared",
+  removeAgentCreditsOnMerge: "shared",
+  branchNamingMode: "shared",
+  branchNamePrefix: "shared",
+  branchNameInstructions: "shared",
+  pullRequestMergeMethod: "shared",
+  sidebarAutoSettleOnMerge: "shared",
+  sidebarAutoSettleAfterDays: "shared",
+  sidebarAutoSettleKeepPullRequests: "shared",
+  continueThreadsAfterServerUpdate: "shared",
+  responseStreamingMode: "shared",
+  speechProjectCustomWords: "shared",
+  disabledSkills: "shared",
+
+  // Approval / Split (scripts in repo-exec; mcpServers splits switches vs transports vs .mcp.json local)
+  defaultProjectScripts: "approval",
+  mcpServers: "split",
+} as const satisfies { readonly [K in ProjectScopedServerSettingKey]: ProfileSyncRuleKind };
+
+export const CLIENT_SETTINGS_SYNC = {
+  // Portable desktop client preferences (synced)
+  diffColorScheme: "shared",
+  diffFilesCollapsed: "shared",
+  diffIgnoreWhitespace: "shared",
+  diffLayout: "shared",
+  chatWidth: "shared",
+  htmlPreviewWidth: "shared",
+  effortDisplay: "shared",
+  loadBalancingEnabled: "shared",
+  loadBalancingWeights: "shared",
+  appearanceContrast: "shared",
+  browserDefaultViewport: "shared",
+  browserDefaultAppearance: "shared",
+  browserRecordingFrameRate: "shared",
+  browserRecordingShowKeyPresses: "shared",
+  browserRecordingShowMousePresses: "shared",
+  browserLinkTarget: "shared",
+  browserAutoShowFloatingPreview: "shared",
+  confirmQuit: "shared",
+  confirmThreadArchive: "shared",
+  confirmTerminalClose: "shared",
+  confirmThreadDelete: "shared",
+  confirmThreadUnpin: "shared",
+  environmentIdentificationMode: "shared",
+  persistComposerContextStrip: "shared",
+  pullRequestLinksOpenInApp: "shared",
+  composerRichTextEnabled: "shared",
+  followUpBehavior: "shared",
+  sideThreadOpenTarget: "shared",
+  proactivePanelsEnabled: "shared",
+  showSkillsInSlashMenu: "shared",
+  boringSidebarEnabled: "shared",
+  boringSidebarMultilineRows: "shared",
+  threadPopoutWindowsEnabled: "shared",
+  toolCallVisibility: "shared",
+  screenReaderAnnouncements: "shared",
+  screenReaderWindowTitle: "shared",
+  threadDetailsUsageEnabled: "shared",
+  threadDetailsItems: "shared",
+  threadDetailsOrder: "shared",
+  sidebarRowLayout: "shared",
+  sidebarWorkingShelfEnabled: "shared",
+  sidebarProjectGroupingMode: "shared",
+  sidebarProjectGroupingOverrides: "shared",
+  sidebarProjectSortOrder: "shared",
+  sidebarThreadSortOrder: "shared",
+  timestampFormat: "shared",
+  speechLanguage: "shared",
+  speechTranslateToEnglish: "shared",
+  speechCustomWords: "shared",
+  speechSilenceFiltering: "shared",
+  speechStreaming: "shared",
+  speechRemoveFillerWords: "shared",
+  speechPostProcessingPrompt: "shared",
+  speechCorrectionWord: "shared",
+  language: "shared",
+  wordWrap: "shared",
+  mathRenderingEnabled: "shared",
+
+  // Device-local (never synced — 35 fields)
+  notificationMode: "local",
+  inAppNotificationsEnabled: "local",
+  panelAnimationDurationMs: "local",
+  browserDefaultZoomFactor: "local",
+  browserSearchEngine: "local",
+  browserCustomSearchUrl: "local",
+  remoteDesktopHostEnabled: "local",
+  browserProfiles: "local",
+  browserDefaultProfileId: "local",
+  glassOpacity: "local",
+  fontSizeInterface: "local",
+  fontSizePrompt: "local",
+  fontSizeCode: "local",
+  fontSizeTerminal: "local",
+  fontFamilyCode: "local",
+  fontFamilyComposer: "local",
+  fontFamilySans: "local",
+  fontFamilyTerminal: "local",
+  fontSmoothing: "local",
+  onboardingCompletedAt: "local",
+  githubStarPromptDismissed: "local",
+  favorites: "local",
+  providerModelPreferences: "local",
+  pullRequestMergeMethodOverrides: "local",
+  sendShortcut: "local",
+  voiceMicrophone: "local",
+  voiceMicrophones: "local",
+  voiceShortcutMode: "local",
+  readAloud: "local",
+  snapShotEnabled: "local",
+  snapShotIncludeAccessibility: "local",
+  snapShotShortcut: "local",
+  snapShotPlaySound: "local",
+  snapShotSound: "local",
+  snapShotFlash: "local",
+  snapShotAnimations: "local",
+} as const satisfies { readonly [K in keyof ClientSettings]: "shared" | "local" };
+
+/** Dynamic scope authorization for `profileSync.approve` by target namespace and key. */
+export function requiredScopesForProfileSyncApproval(
+  ns: string,
+  key: string,
+): ReadonlyArray<AuthEnvironmentScope> {
+  if (ns === "workflow") {
+    return [AuthTerminalOperateScope, AuthProvidersManageScope];
+  }
+  if (
+    ns === "schedule" ||
+    (ns === "settings-exec" && key === "defaultProjectScripts") ||
+    (ns === "repo-exec" && key.endsWith("/defaultProjectScripts"))
+  ) {
+    return [AuthOrchestrationOperateScope, AuthSettingsWriteScope];
+  }
+  return [AuthProvidersManageScope, AuthSettingsWriteScope];
+}
+
+export const ProfileSyncHeldReason = Schema.Literals([
+  "unsupported_namespace",
+  "unsupported_schema",
+  "future_clock",
+  "revoked_origin",
+  "mutual_removal",
+  "duplicate_replica",
+  "awaiting_blob",
+  "policy_locked",
+  "shadowed_native",
+  "too_large",
+  "approval",
+]);
+export type ProfileSyncHeldReason = typeof ProfileSyncHeldReason.Type;
+
+export const ProfileSyncClockState = Schema.Literals(["ok", "ahead", "behind_suspected"]);
+export type ProfileSyncClockState = typeof ProfileSyncClockState.Type;
+
+export const ProfileSyncMemberAdmit = Schema.Struct({
+  memberId: ProfileMemberId,
+  environmentId: EnvironmentId,
+  signPubKeyB64: TrimmedNonEmptyString,
+  encPubKeyB64: TrimmedNonEmptyString,
+  admittedBy: ProfileMemberId,
+  admittedAt: IsoDateTime,
+});
+export type ProfileSyncMemberAdmit = typeof ProfileSyncMemberAdmit.Type;
+
+export const ProfileSyncMemberSelf = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  platform: ExecutionEnvironmentPlatform,
+  alwaysOn: Schema.Boolean,
+  origins: Schema.Array(TrimmedNonEmptyString),
+});
+export type ProfileSyncMemberSelf = typeof ProfileSyncMemberSelf.Type;
+
+export const ProfileSyncMemberReplica = Schema.Struct({
+  replicaId: ProfileReplicaId,
+  succeeds: Schema.NullOr(ProfileReplicaId),
+  createdAt: IsoDateTime,
+});
+export type ProfileSyncMemberReplica = typeof ProfileSyncMemberReplica.Type;
+
+export const ProfileSyncMemberRemoved = Schema.Struct({
+  removedBy: ProfileMemberId,
+  keepAdmitted: Schema.Array(ProfileMemberId),
+  reason: Schema.optionalKey(Schema.String),
+  removedAt: IsoDateTime,
+});
+export type ProfileSyncMemberRemoved = typeof ProfileSyncMemberRemoved.Type;
+
+export const ProfileSyncMemberSummary = Schema.Struct({
+  memberId: ProfileMemberId,
+  environmentId: EnvironmentId,
+  replicaId: Schema.NullOr(ProfileReplicaId),
+  label: TrimmedNonEmptyString,
+  platform: Schema.optionalKey(ExecutionEnvironmentPlatform),
+  alwaysOn: Schema.Boolean,
+  origins: Schema.Array(TrimmedNonEmptyString),
+  status: Schema.Literals(["active", "removed", "disputed", "unendorsed"]),
+  isSelf: Schema.Boolean,
+  admittedBy: Schema.Array(ProfileMemberId),
+  connected: Schema.Boolean,
+  transport: Schema.optionalKey(Schema.Literals(["direct", "ssh", "pipe", "relay", "offline"])),
+  lastSyncedAt: Schema.NullOr(IsoDateTime),
+});
+export type ProfileSyncMemberSummary = typeof ProfileSyncMemberSummary.Type;
+
+export const ProfileSyncPendingApproval = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+  execHash: TrimmedNonEmptyString,
+  originMemberId: ProfileMemberId,
+  originLabel: TrimmedNonEmptyString,
+  summary: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  targetUrls: Schema.Array(Schema.String),
+  secretNames: Schema.Array(Schema.String),
+  warnings: Schema.Array(Schema.String),
+  isUpdate: Schema.Boolean,
+  canAutoAcceptUpdates: Schema.Boolean,
+  requiredScopes: Schema.Array(Schema.String),
+  updatedAt: IsoDateTime,
+});
+export type ProfileSyncPendingApproval = typeof ProfileSyncPendingApproval.Type;
+
+export const ProfileSyncAttentionKind = Schema.Literals([
+  "approval",
+  "provider_sign_in",
+  "secret_provider_locked",
+  "local_secret_missing",
+  "future_clock",
+  "clock_ahead",
+  "clock_behind",
+  "duplicate_replica",
+  "mutual_removal",
+  "shadowed_native",
+  "too_large",
+  "instructions_updated",
+  "relay_gap",
+  "repo_bind_prompt",
+  "repo_remote_changed",
+  "workflow_triggers_quarantined",
+]);
+export type ProfileSyncAttentionKind = typeof ProfileSyncAttentionKind.Type;
+
+export const ProfileSyncAttentionItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  ns: Schema.String,
+  key: Schema.String,
+  kind: ProfileSyncAttentionKind,
+  title: Schema.String,
+  detail: Schema.String,
+  activatesAt: Schema.optionalKey(IsoDateTime),
+  createdAt: IsoDateTime,
+});
+export type ProfileSyncAttentionItem = typeof ProfileSyncAttentionItem.Type;
+
+export const ProfileRelayConfig = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("folder"),
+    enabled: Schema.Boolean,
+    /** Folder path is machine-local (Class C); stored locally per machine. */
+    localPath: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("s3"),
+    enabled: Schema.Boolean,
+    endpoint: TrimmedNonEmptyString,
+    bucket: TrimmedNonEmptyString,
+    region: TrimmedNonEmptyString,
+    prefix: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+    forcePathStyle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  }),
+]);
+export type ProfileRelayConfig = typeof ProfileRelayConfig.Type;
+
+export const ProfileSyncStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  policyDeniedReason: Schema.optionalKey(Schema.String),
+  profileId: Schema.NullOr(ProfileId),
+  profileName: Schema.NullOr(TrimmedNonEmptyString),
+  memberId: Schema.NullOr(ProfileMemberId),
+  replicaId: Schema.NullOr(ProfileReplicaId),
+  clockState: ProfileSyncClockState,
+  memberCount: NonNegativeInt,
+  connectedPeerCount: NonNegativeInt,
+  pendingApprovalCount: NonNegativeInt,
+  attentionCount: NonNegativeInt,
+  tombstoneCount: NonNegativeInt,
+  blobBytes: NonNegativeInt,
+  relay: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(["folder", "s3"]),
+      enabled: Schema.Boolean,
+      lastSyncedAt: Schema.NullOr(IsoDateTime),
+      warning: Schema.optionalKey(Schema.String),
+      localPath: Schema.optionalKey(Schema.String),
+      endpoint: Schema.optionalKey(Schema.String),
+      bucket: Schema.optionalKey(Schema.String),
+      region: Schema.optionalKey(Schema.String),
+      prefix: Schema.optionalKey(Schema.String),
+      forcePathStyle: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  lastReconciledAt: Schema.NullOr(IsoDateTime),
+});
+export type ProfileSyncStatus = typeof ProfileSyncStatus.Type;
+
+export const RepoBindingVia = Schema.Literals([
+  "clone",
+  "worktree",
+  "grandfathered",
+  "confirmed",
+  "manual",
+  "unlinked",
+]);
+export type RepoBindingVia = typeof RepoBindingVia.Type;
+
+export const RepoBindingRecord = Schema.Struct({
+  projectId: ProjectId,
+  repoScopeKey: Schema.NullOr(TrimmedNonEmptyString),
+  boundVia: RepoBindingVia,
+  boundAt: IsoDateTime,
+});
+export type RepoBindingRecord = typeof RepoBindingRecord.Type;
+
+export const ProfileJoinPrepareResult = Schema.Struct({
+  environmentId: EnvironmentId,
+  memberId: ProfileMemberId,
+  label: TrimmedNonEmptyString,
+  platform: ExecutionEnvironmentPlatform,
+  signPubKeyB64: TrimmedNonEmptyString,
+  encPubKeyB64: TrimmedNonEmptyString,
+});
+export type ProfileJoinPrepareResult = typeof ProfileJoinPrepareResult.Type;
+
+export const ProfileJoinAdmitInput = Schema.Struct({
+  candidate: ProfileJoinPrepareResult,
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
+  origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ProfileJoinAdmitInput = typeof ProfileJoinAdmitInput.Type;
+
+export const ProfileJoinBundle = Schema.Struct({
+  profileId: ProfileId,
+  profileName: TrimmedNonEmptyString,
+  founderMemberId: ProfileMemberId,
+  admitEntriesJson: Schema.String,
+  peerOrigins: Schema.Array(TrimmedNonEmptyString),
+});
+export type ProfileJoinBundle = typeof ProfileJoinBundle.Type;
+
+export const ProfileSyncErrorReason = Schema.Literals([
+  "not_in_profile",
+  "already_in_profile",
+  "duplicate_environment",
+  "policy_denied",
+  "invalid_signature",
+  "invalid_input",
+  "member_not_found",
+  "approval_mismatch",
+  "approval_not_found",
+  "clock_ahead",
+  "relay_error",
+  "backup_error",
+  "storage_error",
+]);
+export type ProfileSyncErrorReason = typeof ProfileSyncErrorReason.Type;
+
+export class ProfileSyncError extends Schema.TaggedError<ProfileSyncError>()("ProfileSyncError", {
+  reason: ProfileSyncErrorReason,
+  detail: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class RepoBindingError extends Schema.TaggedError<RepoBindingError>()("RepoBindingError", {
+  message: Schema.String,
+}) {}
+
+export const ProfileSyncMembersResult = Schema.Struct({
+  members: Schema.Array(ProfileSyncMemberSummary),
+});
+export type ProfileSyncMembersResult = typeof ProfileSyncMembersResult.Type;
+
+export const ProfileSyncPendingApprovalsResult = Schema.Struct({
+  approvals: Schema.Array(ProfileSyncPendingApproval),
+});
+export type ProfileSyncPendingApprovalsResult = typeof ProfileSyncPendingApprovalsResult.Type;
+
+export const ProfileSyncAttentionResult = Schema.Struct({
+  items: Schema.Array(ProfileSyncAttentionItem),
+});
+export type ProfileSyncAttentionResult = typeof ProfileSyncAttentionResult.Type;
+
+export const ProfileSyncHistoryInput = Schema.Struct({
+  kind: Schema.Literals(["instructions", "settings"]),
+  scopeKey: Schema.optionalKey(Schema.String),
+  ns: Schema.optionalKey(Schema.String),
+  key: Schema.optionalKey(Schema.String),
+});
+export type ProfileSyncHistoryInput = typeof ProfileSyncHistoryInput.Type;
+
+export const ProfileSyncInstructionHistoryRecord = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  scopeKey: Schema.String,
+  savedAt: Schema.String,
+  originMemberId: ProfileMemberId,
+  text: Schema.String,
+});
+export type ProfileSyncInstructionHistoryRecord = typeof ProfileSyncInstructionHistoryRecord.Type;
+
+export const ProfileSyncSettingsRestoreRecord = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  ns: Schema.String,
+  key: Schema.String,
+  prevValueJson: Schema.Unknown,
+  replacedAt: Schema.String,
+  byMemberId: ProfileMemberId,
+  diffSummary: Schema.NullOr(Schema.String),
+});
+export type ProfileSyncSettingsRestoreRecord = typeof ProfileSyncSettingsRestoreRecord.Type;
+
+export const ProfileSyncHistoryResult = Schema.Struct({
+  kind: Schema.Literals(["instructions", "settings"]),
+  instructions: Schema.optionalKey(Schema.Array(ProfileSyncInstructionHistoryRecord)),
+  settings: Schema.optionalKey(Schema.Array(ProfileSyncSettingsRestoreRecord)),
+});
+export type ProfileSyncHistoryResult = typeof ProfileSyncHistoryResult.Type;
+
+export const ProfileSyncReconcileInput = Schema.Struct({
+  memberId: Schema.optionalKey(ProfileMemberId),
+  force: Schema.optionalKey(Schema.Boolean),
+});
+export type ProfileSyncReconcileInput = typeof ProfileSyncReconcileInput.Type;
+
+export const ProfileSyncReconcileResult = Schema.Struct({
+  syncedPeers: NonNegativeInt,
+  mergedEntries: NonNegativeInt,
+  relayPulledEntries: NonNegativeInt,
+  relayPushed: Schema.Boolean,
+  appliedCount: NonNegativeInt,
+  pendingApprovalCount: NonNegativeInt,
+});
+export type ProfileSyncReconcileResult = typeof ProfileSyncReconcileResult.Type;
+
+export const ProfileSyncOfferRouteInput = Schema.Struct({
+  memberId: ProfileMemberId,
+  url: TrimmedNonEmptyString,
+  ttlMs: Schema.optionalKey(PositiveInt),
+});
+export type ProfileSyncOfferRouteInput = typeof ProfileSyncOfferRouteInput.Type;
+
+export const ProfileSyncOfferRouteResult = Schema.Struct({
+  memberId: ProfileMemberId,
+  url: TrimmedNonEmptyString,
+  offeredAtMs: NonNegativeInt,
+  expiresAtMs: NonNegativeInt,
+});
+export type ProfileSyncOfferRouteResult = typeof ProfileSyncOfferRouteResult.Type;
+
+export const ProfileSyncCreateInput = Schema.Struct({
+  profileName: TrimmedNonEmptyString,
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
+  origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ProfileSyncCreateInput = typeof ProfileSyncCreateInput.Type;
+
+export const ProfileSyncCompleteJoinInput = Schema.Struct({
+  bundle: ProfileJoinBundle,
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
+  origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ProfileSyncCompleteJoinInput = typeof ProfileSyncCompleteJoinInput.Type;
+
+export const ProfileSyncRemoveMemberInput = Schema.Struct({
+  memberId: ProfileMemberId,
+  keepAdmitted: Schema.Array(ProfileMemberId),
+  reason: Schema.optionalKey(Schema.String),
+  revokeSessions: Schema.optionalKey(Schema.Boolean),
+});
+export type ProfileSyncRemoveMemberInput = typeof ProfileSyncRemoveMemberInput.Type;
+
+export const ProfileSyncRemoveMemberResult = Schema.Struct({
+  removedMemberId: ProfileMemberId,
+  reauthoredCount: NonNegativeInt,
+  purgedEntries: NonNegativeInt,
+  purgedWithdrawals: NonNegativeInt,
+  revokedPeerLink: Schema.Boolean,
+  revokedSessionCount: NonNegativeInt,
+  rotatedRelayKey: Schema.Boolean,
+});
+export type ProfileSyncRemoveMemberResult = typeof ProfileSyncRemoveMemberResult.Type;
+
+export const ProfileSyncLeaveInput = Schema.Struct({
+  flattenToLocal: Schema.optionalKey(Schema.Boolean),
+});
+export type ProfileSyncLeaveInput = typeof ProfileSyncLeaveInput.Type;
+
+export const ProfileSyncLeaveResult = Schema.Struct({
+  leftProfileId: ProfileId,
+});
+export type ProfileSyncLeaveResult = typeof ProfileSyncLeaveResult.Type;
+
+export const ProfileSyncResolveDisputeInput = Schema.Struct({
+  targetMemberId: ProfileMemberId,
+  decision: Schema.Literals(["keep", "remove"]),
+});
+export type ProfileSyncResolveDisputeInput = typeof ProfileSyncResolveDisputeInput.Type;
+
+export const ProfileSyncResolveDisputeResult = Schema.Struct({
+  targetMemberId: ProfileMemberId,
+  decision: Schema.Literals(["keep", "remove"]),
+});
+export type ProfileSyncResolveDisputeResult = typeof ProfileSyncResolveDisputeResult.Type;
+
+export const ProfileSyncStartCleanEpochInput = Schema.Struct({
+  profileName: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncStartCleanEpochInput = typeof ProfileSyncStartCleanEpochInput.Type;
+
+export const ProfileSyncStartCleanEpochResult = Schema.Struct({
+  profileId: ProfileId,
+  replicaId: ProfileReplicaId,
+  authoredCount: NonNegativeInt,
+});
+export type ProfileSyncStartCleanEpochResult = typeof ProfileSyncStartCleanEpochResult.Type;
+
+export const ProfileSyncApproveInput = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+  execHash: TrimmedNonEmptyString,
+});
+export type ProfileSyncApproveInput = typeof ProfileSyncApproveInput.Type;
+
+export const ProfileSyncApproveResult = Schema.Struct({
+  approved: Schema.Literal(true),
+  ns: Schema.String,
+  key: Schema.String,
+  execHash: Schema.String,
+});
+export type ProfileSyncApproveResult = typeof ProfileSyncApproveResult.Type;
+
+export const ProfileSyncRejectApprovalInput = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+});
+export type ProfileSyncRejectApprovalInput = typeof ProfileSyncRejectApprovalInput.Type;
+
+export const ProfileSyncRejectApprovalResult = Schema.Struct({
+  rejected: Schema.Literal(true),
+  ns: Schema.String,
+  key: Schema.String,
+});
+export type ProfileSyncRejectApprovalResult = typeof ProfileSyncRejectApprovalResult.Type;
+
+export const ProfileSyncTrustSkillOriginInput = Schema.Struct({
+  skillSlug: TrimmedNonEmptyString,
+  originMemberId: ProfileMemberId,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncTrustSkillOriginInput = typeof ProfileSyncTrustSkillOriginInput.Type;
+
+export const ProfileSyncTrustSkillOriginResult = Schema.Struct({
+  skillSlug: Schema.String,
+  originSignPubHex: Schema.String,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncTrustSkillOriginResult = typeof ProfileSyncTrustSkillOriginResult.Type;
+
+export const ProfileSyncRollbackSkillInput = Schema.Struct({
+  skillSlug: TrimmedNonEmptyString,
+});
+export type ProfileSyncRollbackSkillInput = typeof ProfileSyncRollbackSkillInput.Type;
+
+export const ProfileSyncRollbackSkillResult = Schema.Struct({
+  rolledBack: Schema.Literal(true),
+  skillSlug: Schema.String,
+  execHash: Schema.String,
+});
+export type ProfileSyncRollbackSkillResult = typeof ProfileSyncRollbackSkillResult.Type;
+
+export const ProfileSyncDiscardFutureEntryInput = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+});
+export type ProfileSyncDiscardFutureEntryInput = typeof ProfileSyncDiscardFutureEntryInput.Type;
+
+export const ProfileSyncDiscardFutureEntryResult = Schema.Struct({
+  discarded: Schema.Literal(true),
+  ns: Schema.String,
+  key: Schema.String,
+});
+export type ProfileSyncDiscardFutureEntryResult = typeof ProfileSyncDiscardFutureEntryResult.Type;
+
+export const ProfileSyncSetMachineOverrideInput = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncSetMachineOverrideInput = typeof ProfileSyncSetMachineOverrideInput.Type;
+
+export const ProfileSyncResetToSharedInput = Schema.Struct({
+  ns: ProfileNamespace,
+  key: TrimmedNonEmptyString,
+});
+export type ProfileSyncResetToSharedInput = typeof ProfileSyncResetToSharedInput.Type;
+
+export const ProfileSyncMachineOverrideResult = Schema.Struct({
+  ns: Schema.String,
+  key: Schema.String,
+  enabled: Schema.Boolean,
+});
+export type ProfileSyncMachineOverrideResult = typeof ProfileSyncMachineOverrideResult.Type;
+
+export const ProfileSyncMachineOverrideRecord = Schema.Struct({
+  ns: Schema.String,
+  key: Schema.String,
+  setAt: Schema.String,
+});
+export type ProfileSyncMachineOverrideRecord = typeof ProfileSyncMachineOverrideRecord.Type;
+
+export const ProfileSyncListMachineOverridesResult = Schema.Struct({
+  overrides: Schema.Array(ProfileSyncMachineOverrideRecord),
+});
+export type ProfileSyncListMachineOverridesResult =
+  typeof ProfileSyncListMachineOverridesResult.Type;
+
+export const ProfileSyncClientPrefEntry = Schema.Struct({
+  value: Schema.Unknown,
+  hlcWall: NonNegativeInt,
+  hlcCnt: NonNegativeInt,
+});
+export type ProfileSyncClientPrefEntry = typeof ProfileSyncClientPrefEntry.Type;
+
+export const ProfileSyncReadClientPrefsResult = Schema.Struct({
+  entries: Schema.Record(Schema.String, ProfileSyncClientPrefEntry),
+});
+export type ProfileSyncReadClientPrefsResult = typeof ProfileSyncReadClientPrefsResult.Type;
+
+export const ProfileSyncWriteClientPrefItem = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  value: Schema.Unknown,
+  deleted: Schema.optionalKey(Schema.Boolean),
+});
+export type ProfileSyncWriteClientPrefItem = typeof ProfileSyncWriteClientPrefItem.Type;
+
+export const ProfileSyncWriteClientPrefsInput = Schema.Struct({
+  entries: Schema.Array(ProfileSyncWriteClientPrefItem),
+});
+export type ProfileSyncWriteClientPrefsInput = typeof ProfileSyncWriteClientPrefsInput.Type;
+
+export const ProfileSyncWriteClientPrefsResult = Schema.Struct({
+  writtenKeys: Schema.Array(Schema.String),
+});
+export type ProfileSyncWriteClientPrefsResult = typeof ProfileSyncWriteClientPrefsResult.Type;
+
+export const ProfileSyncRelayS3Credentials = Schema.Struct({
+  accessKeyId: TrimmedNonEmptyString,
+  secretAccessKey: TrimmedNonEmptyString,
+  sessionToken: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncRelayS3Credentials = typeof ProfileSyncRelayS3Credentials.Type;
+
+export const ProfileSyncConfigureRelayInput = Schema.Struct({
+  config: Schema.NullOr(ProfileRelayConfig),
+  credentials: Schema.optionalKey(ProfileSyncRelayS3Credentials),
+});
+export type ProfileSyncConfigureRelayInput = typeof ProfileSyncConfigureRelayInput.Type;
+
+export const ProfileSyncConfigureRelayResult = Schema.Struct({
+  configured: Schema.Boolean,
+  relay: ProfileSyncStatus.fields.relay,
+});
+export type ProfileSyncConfigureRelayResult = typeof ProfileSyncConfigureRelayResult.Type;
+
+export const ProfileSyncExportBackupInput = Schema.Struct({
+  passphrase: TrimmedNonEmptyString,
+});
+export type ProfileSyncExportBackupInput = typeof ProfileSyncExportBackupInput.Type;
+
+export const ProfileSyncExportBackupResult = Schema.Struct({
+  bytesBase64: Schema.String,
+  entryCount: NonNegativeInt,
+  blobCount: NonNegativeInt,
+});
+export type ProfileSyncExportBackupResult = typeof ProfileSyncExportBackupResult.Type;
+
+export const ProfileSyncImportBackupInput = Schema.Struct({
+  bytesBase64: TrimmedNonEmptyString,
+  passphrase: TrimmedNonEmptyString,
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
+  origins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ProfileSyncImportBackupInput = typeof ProfileSyncImportBackupInput.Type;
+
+export const ProfileSyncImportBackupResult = Schema.Struct({
+  profileId: ProfileId,
+  importedEntryCount: NonNegativeInt,
+  importedBlobCount: NonNegativeInt,
+});
+export type ProfileSyncImportBackupResult = typeof ProfileSyncImportBackupResult.Type;
+
+export const InstructionsReadSharedInput = Schema.Struct({
+  scope: SyncedInstructionsScope,
+  repoScopeKey: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type InstructionsReadSharedInput = typeof InstructionsReadSharedInput.Type;
+
+export const InstructionsReadSharedResult = Schema.Struct({
+  scope: SyncedInstructionsScope,
+  repoScopeKey: Schema.optionalKey(TrimmedNonEmptyString),
+  entry: SyncedInstructionsEntry,
+});
+export type InstructionsReadSharedResult = typeof InstructionsReadSharedResult.Type;
+
+export const RepoBindingsListResult = Schema.Struct({
+  bindings: Schema.Array(RepoBindingRecord),
+});
+export type RepoBindingsListResult = typeof RepoBindingsListResult.Type;
+
+export const RepoBindingBindInput = Schema.Struct({
+  projectId: ProjectId,
+  repoScopeKey: TrimmedNonEmptyString,
+  boundVia: Schema.optionalKey(
+    Schema.Literals(["clone", "worktree", "grandfathered", "confirmed", "manual"]),
+  ),
+  remoteUrlAtBind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type RepoBindingBindInput = typeof RepoBindingBindInput.Type;
+
+export const RepoBindingUnlinkInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type RepoBindingUnlinkInput = typeof RepoBindingUnlinkInput.Type;
+
+export const SecretProviderStatusStateSchema = Schema.Literals([
+  "ready",
+  "locked",
+  "unauthenticated",
+  "cli_missing",
+  "error",
+]);
+export type SecretProviderStatusStateSchema = typeof SecretProviderStatusStateSchema.Type;
+
+export const SecretProviderIdInput = Schema.Struct({
+  providerId: SecretProviderId,
+});
+export type SecretProviderIdInput = typeof SecretProviderIdInput.Type;
+
+export const SecretProviderStatusResult = Schema.Struct({
+  state: SecretProviderStatusStateSchema,
+  account: Schema.optionalKey(Schema.String),
+  serverUrl: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+});
+export type SecretProviderStatusResult = typeof SecretProviderStatusResult.Type;
+
+export const SecretProviderAuthenticateInput = Schema.Struct({
+  providerId: SecretProviderId,
+  clientId: Schema.optionalKey(Schema.String),
+  clientSecret: Schema.optionalKey(Schema.String),
+  password: Schema.optionalKey(Schema.String),
+  account: Schema.optionalKey(Schema.String),
+});
+export type SecretProviderAuthenticateInput = typeof SecretProviderAuthenticateInput.Type;
+
+export const SecretProviderUnlockInput = Schema.Struct({
+  providerId: SecretProviderId,
+  masterPassword: Schema.String,
+});
+export type SecretProviderUnlockInput = typeof SecretProviderUnlockInput.Type;
+
+export const SecretProviderSearchItemsInput = Schema.Struct({
+  providerId: SecretProviderId,
+  query: Schema.String,
+});
+export type SecretProviderSearchItemsInput = typeof SecretProviderSearchItemsInput.Type;
+
+export const SecretProviderItemSummaryResult = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  username: Schema.optionalKey(Schema.String),
+  fields: Schema.Array(Schema.String),
+});
+export type SecretProviderItemSummaryResult = typeof SecretProviderItemSummaryResult.Type;
+
+export const SecretProviderSearchItemsResult = Schema.Struct({
+  items: Schema.Array(SecretProviderItemSummaryResult),
+});
+export type SecretProviderSearchItemsResult = typeof SecretProviderSearchItemsResult.Type;
+
+export const SecretProviderLifecycleOperation = Schema.Literals([
+  "status",
+  "authenticate",
+  "unlock",
+  "lock",
+  "searchItems",
+]);
+export type SecretProviderLifecycleOperation = typeof SecretProviderLifecycleOperation.Type;
+
+export const SecretProviderLifecycleErrorReason = Schema.Literals([
+  "not_found",
+  "unsupported",
+  "invalid_config",
+  "cli_missing",
+  "unauthenticated",
+  "locked",
+  "insecure_transport",
+  "timeout",
+  "failed",
+]);
+export type SecretProviderLifecycleErrorReason = typeof SecretProviderLifecycleErrorReason.Type;
+
+export class SecretProviderLifecycleError extends Schema.TaggedError<SecretProviderLifecycleError>()(
+  "SecretProviderLifecycleError",
+  {
+    providerId: Schema.String,
+    operation: SecretProviderLifecycleOperation,
+    reason: SecretProviderLifecycleErrorReason,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export const WorkflowLocalControlStateResult = Schema.Struct({
+  workflowName: TrimmedNonEmptyString,
+  triggersEnabled: Schema.Boolean,
+  draining: Schema.Boolean,
+  syncOwned: Schema.optionalKey(Schema.Boolean),
+  closureDir: Schema.optionalKey(Schema.String),
+  quarantined: Schema.optionalKey(Schema.Boolean),
+});
+export type WorkflowLocalControlStateResult = typeof WorkflowLocalControlStateResult.Type;
+
+export const WorkflowClearTriggerQuarantineInput = Schema.Struct({});
+export type WorkflowClearTriggerQuarantineInput = typeof WorkflowClearTriggerQuarantineInput.Type;
+
+export const WorkflowClearTriggerQuarantineResult = Schema.Struct({
+  cleared: Schema.Boolean,
+});
+export type WorkflowClearTriggerQuarantineResult = typeof WorkflowClearTriggerQuarantineResult.Type;
+
+export const WorkflowSetTriggersEnabledInput = Schema.Struct({
+  workflowName: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+});
+export type WorkflowSetTriggersEnabledInput = typeof WorkflowSetTriggersEnabledInput.Type;
+
+export const WorkflowGetControlStateInput = Schema.Struct({
+  workflowName: TrimmedNonEmptyString,
+});
+export type WorkflowGetControlStateInput = typeof WorkflowGetControlStateInput.Type;
+
+export const RemoteScheduleMovedFrom = Schema.Struct({
+  memberId: TrimmedNonEmptyString,
+  taskId: TrimmedNonEmptyString,
+});
+export type RemoteScheduleMovedFrom = typeof RemoteScheduleMovedFrom.Type;
+
+export const RemoteScheduleReplica = Schema.Struct({
+  ownerMemberId: TrimmedNonEmptyString,
+  ownerLabel: Schema.optionalKey(Schema.String),
+  taskId: ScheduledTaskId,
+  title: TrimmedNonEmptyString,
+  prompt: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  schedule: ScheduledTaskSchedule,
+  timeZone: TrimmedNonEmptyString,
+  threadMode: ScheduledTaskThreadMode,
+  hasBoundThread: Schema.Boolean,
+  nextRunAt: Schema.NullOr(Schema.String),
+  lastRunAt: Schema.NullOr(Schema.String),
+  lastRunStatus: ScheduledTaskRunStatus,
+  updatedAt: Schema.String,
+  repoScopeKey: Schema.optionalKey(Schema.String),
+  movedFrom: Schema.optionalKey(RemoteScheduleMovedFrom),
+  isMemoryConsolidation: Schema.optionalKey(Schema.Boolean),
+});
+export type RemoteScheduleReplica = typeof RemoteScheduleReplica.Type;
+
+export const ScheduledTasksListRemoteResult = Schema.Struct({
+  schedules: Schema.Array(RemoteScheduleReplica),
+});
+export type ScheduledTasksListRemoteResult = typeof ScheduledTasksListRemoteResult.Type;

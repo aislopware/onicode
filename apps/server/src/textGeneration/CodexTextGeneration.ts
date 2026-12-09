@@ -10,9 +10,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   type CodexSettings,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ServerProvider,
   TextGenerationError,
 } from "@onicode/contracts";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
 
@@ -193,6 +195,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       }
       const fileInfo = yield* fileSystem.stat(resolvedPath).pipe(Effect.orElseSucceed(() => null));
       if (!fileInfo || fileInfo.type !== "File") {
+        continue;
+      }
+      const bytes = yield* fileSystem
+        .stream(resolvedPath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunks) => Buffer.concat(chunks)),
+          Effect.orElseSucceed(() => null),
+        );
+      if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        continue;
+      }
+      if (!validateImageBytes(bytes, { declaredMimeType: attachment.mimeType }).ok) {
         continue;
       }
       imagePaths.push(resolvedPath);

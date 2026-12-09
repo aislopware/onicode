@@ -190,4 +190,68 @@ describe("FeatureMetrics", () => {
       };
     assert.ok(typed && named);
   });
+
+  it("forbids Sentry-scrubbed words in profile_sync.* and vault_provider.* names, attributes, and enum values", () => {
+    const forbidden = /auth|secret|token|key|password/i;
+    const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
+      (metric) =>
+        metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_provider."),
+    );
+    assert.sameMembers(
+      syncAndVault.map((metric) => metric.name),
+      [
+        "profile_sync.session",
+        "profile_sync.entries",
+        "profile_sync.bytes",
+        "profile_sync.reconcile_ms",
+        "profile_sync.held",
+        "profile_sync.approval",
+        "profile_sync.relay",
+        "profile_sync.mass_delete_blocked",
+        "vault_provider.locked_reads",
+      ],
+    );
+
+    const violations: Array<string> = [];
+    for (const metric of syncAndVault) {
+      if (forbidden.test(metric.name)) {
+        violations.push(`metric:${metric.name}`);
+      }
+      for (const [attrName, domain] of Object.entries(metric.attributes)) {
+        if (forbidden.test(attrName)) {
+          violations.push(`${metric.name}.attr:${attrName}`);
+        }
+        if (Array.isArray(domain)) {
+          for (const literal of domain) {
+            if (forbidden.test(literal)) {
+              violations.push(`${metric.name}.${attrName}=${literal}`);
+            }
+          }
+        }
+      }
+    }
+    assert.deepStrictEqual(violations, []);
+  });
+
+  it("maps profile sync and vault provider categories into low-cardinality scrubber-safe enums", () => {
+    assert.strictEqual(FeatureMetrics.vaultProviderKind("bitwarden"), "bitwarden");
+    assert.strictEqual(FeatureMetrics.vaultProviderKind("one_password"), "one_pass");
+    assert.strictEqual(FeatureMetrics.vaultProviderKind("custom"), "other");
+    assert.strictEqual(FeatureMetrics.vaultProviderKind(undefined), "other");
+
+    assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("keybinding"), "shortcuts");
+    assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("skill"), "skill");
+    assert.strictEqual(FeatureMetrics.profileSyncMassDeleteNamespace("future-ns"), "other");
+
+    assert.strictEqual(
+      FeatureMetrics.profileSyncApprovalNamespace("provider-exec"),
+      "provider_exec",
+    );
+    assert.strictEqual(FeatureMetrics.profileSyncApprovalNamespace("theme-css"), "theme_css");
+    assert.strictEqual(FeatureMetrics.profileSyncApprovalNamespace("text-generator"), "other");
+
+    assert.strictEqual(FeatureMetrics.profileSyncEntryClass("settings"), "a");
+    assert.strictEqual(FeatureMetrics.profileSyncEntryClass("skill"), "b");
+    assert.strictEqual(FeatureMetrics.profileSyncEntryClass("unknown-future-ns"), "opaque");
+  });
 });

@@ -7536,7 +7536,7 @@ e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch o
 0708252364	take	fix(pi): idle Pi threads stay open long enough to refresh the prompt cache (#50837)
 6f037a7d91	skip	infra/relay/ only (removed in Onicode)
 7fe2ee3edd	take	fix(server): moving a thread keeps unstaged edits to force-added files (#50859)
-a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check another tab (#50863)
+a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check another tab (#50863) — reverted on phone (iPhone Back leaves the chat; compact Chats opens on its list)
 851ebf019b	take	kept oni_queue + promote_to_steer slash-command clause + Onicode agentContextBudget.json base (4169/3866/81446, -1 byte exact delta)
 d320a59c0d	take	fix(server): linked thread writes blame the link's access, not the caller's mode (#50907)
 46f54961db	take	fix(server): Claude CronCreate and /loop jobs keep an idle thread's process alive (#50903)

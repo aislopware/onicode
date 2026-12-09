@@ -33,6 +33,7 @@ import {
 } from "@onicode/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -78,6 +79,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
+import { SyncToolkit } from "./toolkits/sync/tools.ts";
+import * as SyncHandlers from "./toolkits/sync/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -830,14 +833,41 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 needsPixels && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
+              const savedBytes =
+                payload?.save === true
+                  ? fullScreenshot
+                    ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
+                    : png
+                  : undefined;
+              // Untraced: inside the MCP preview_snapshot tool request span.
+              const validatePreviewPng = Effect.fnUntraced(function* (imageBytes: Uint8Array) {
+                const validated = validateImageBytes(imageBytes, {
+                  declaredMimeType: "image/png",
+                });
+                if (!validated.ok || validated.mimeType !== "image/png") {
+                  const detail = validated.ok
+                    ? `expected image/png, got ${validated.mimeType}`
+                    : validated.detail;
+                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                    stage: "code_mode",
+                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
+                  });
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Preview snapshot produced an invalid image (${imageBytes.byteLength} bytes: ${detail}).`,
+                  });
+                }
+              });
+              const validatedInline = includeImage && png !== undefined;
+              if (validatedInline) {
+                yield* validatePreviewPng(png);
+              }
+              if (savedBytes !== undefined && (!validatedInline || savedBytes !== png)) {
+                yield* validatePreviewPng(savedBytes);
+              }
               const screenshotPath =
-                payload?.save === true && png
-                  ? yield* saveScreenshot(
-                      snapshot.url,
-                      fullScreenshot
-                        ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
-                        : png,
-                    )
+                savedBytes !== undefined
+                  ? yield* saveScreenshot(snapshot.url, savedBytes)
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
@@ -1004,31 +1034,51 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
+            // Untraced: inside the MCP image tool request span.
+            onSuccess: Effect.fnUntraced(function* ({ encodedResult }) {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              const imageBytes = new Uint8Array(Buffer.from(screenshot.data, "base64"));
+              const validated = validateImageBytes(imageBytes, {
+                declaredMimeType: screenshot.mimeType,
+              });
+              if (!validated.ok) {
+                yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                  stage: "code_mode",
+                  format: FeatureMetrics.imageFormatLabel(
+                    validated.mimeType ?? screenshot.mimeType,
+                  ),
+                });
+                return new McpSchema.CallToolResult({
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: `${tool.name} produced an invalid image (${imageBytes.byteLength} bytes: ${validated.detail}).`,
+                    },
+                  ],
+                });
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
-                  mimeType: screenshot.mimeType,
+                  mimeType: validated.mimeType,
                   width: screenshot.width,
                   height: screenshot.height,
                 },
               };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+              return new McpSchema.CallToolResult({
+                isError: false,
+                structuredContent: metadata,
+                content: [
+                  { type: "text", text: encodeJsonText(metadata) },
+                  {
+                    type: "image" as const,
+                    data: imageBytes,
+                    mimeType: validated.mimeType,
+                  },
+                ],
+              });
+            }),
           }),
         );
       }),
@@ -1386,6 +1436,8 @@ export const layerEnvironmentToolkit = toolkitRegistration(
 
 const layerSkillsToolkit = toolkitRegistration(SkillsToolkit, SkillsHandlers.layer);
 
+const layerSyncToolkit = toolkitRegistration(SyncToolkit, SyncHandlers.layer);
+
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
@@ -1460,6 +1512,7 @@ export const layerTools = Layer.mergeAll(
   layerProjectRegistration,
   layerEnvironmentToolkit,
   layerSkillsToolkit,
+  layerSyncToolkit,
   layerThemeToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,

@@ -381,6 +381,27 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsEnvironments"),
       },
       {
+        key: "syncedMachines",
+        kind: "action",
+        title: gt`Synced machines`,
+        searchTerms: ["sync", "profile", "machines", "revoke", "relay"],
+        run: () => openSettings(navigation, "SettingsSyncedMachines"),
+      },
+      {
+        key: "syncAttention",
+        kind: "action",
+        title: gt`Sync: Review attention items`,
+        searchTerms: ["sync", "approvals", "attention", "pending"],
+        run: () => openSettings(navigation, "SettingsSyncAttention"),
+      },
+      {
+        key: "secretProviders",
+        kind: "action",
+        title: gt`Secret providers`,
+        searchTerms: ["bitwarden", "1password", "vault", "unlock", "secrets"],
+        run: () => openSettings(navigation, "SettingsSecretProviders"),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: gt`Scheduled tasks`,

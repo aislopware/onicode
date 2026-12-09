@@ -106,7 +106,78 @@ import {
   InstructionsReadResult,
   InstructionsWriteInput,
   InstructionsWriteResult,
+  SyncedInstructionsWriteInput,
+  SyncedInstructionsWriteResult,
 } from "./instructions.ts";
+import {
+  InstructionsReadSharedInput,
+  InstructionsReadSharedResult,
+  ProfileJoinAdmitInput,
+  ProfileJoinBundle,
+  ProfileJoinPrepareResult,
+  ProfileSyncApproveInput,
+  ProfileSyncApproveResult,
+  ProfileSyncAttentionResult,
+  ProfileSyncCompleteJoinInput,
+  ProfileSyncConfigureRelayInput,
+  ProfileSyncConfigureRelayResult,
+  ProfileSyncCreateInput,
+  ProfileSyncDiscardFutureEntryInput,
+  ProfileSyncDiscardFutureEntryResult,
+  ProfileSyncError,
+  ProfileSyncExportBackupInput,
+  ProfileSyncExportBackupResult,
+  ProfileSyncHistoryInput,
+  ProfileSyncHistoryResult,
+  ProfileSyncImportBackupInput,
+  ProfileSyncImportBackupResult,
+  ProfileSyncLeaveInput,
+  ProfileSyncLeaveResult,
+  ProfileSyncListMachineOverridesResult,
+  ProfileSyncMachineOverrideResult,
+  ProfileSyncMembersResult,
+  ProfileSyncOfferRouteInput,
+  ProfileSyncOfferRouteResult,
+  ProfileSyncPendingApprovalsResult,
+  ProfileSyncReadClientPrefsResult,
+  ProfileSyncReconcileInput,
+  ProfileSyncReconcileResult,
+  ProfileSyncRejectApprovalInput,
+  ProfileSyncRejectApprovalResult,
+  ProfileSyncRemoveMemberInput,
+  ProfileSyncRemoveMemberResult,
+  ProfileSyncResetToSharedInput,
+  ProfileSyncResolveDisputeInput,
+  ProfileSyncResolveDisputeResult,
+  ProfileSyncRollbackSkillInput,
+  ProfileSyncRollbackSkillResult,
+  ProfileSyncSetMachineOverrideInput,
+  ProfileSyncStartCleanEpochInput,
+  ProfileSyncStartCleanEpochResult,
+  ProfileSyncStatus,
+  ProfileSyncTrustSkillOriginInput,
+  ProfileSyncTrustSkillOriginResult,
+  ProfileSyncWriteClientPrefsInput,
+  ProfileSyncWriteClientPrefsResult,
+  RepoBindingBindInput,
+  RepoBindingError,
+  RepoBindingRecord,
+  RepoBindingUnlinkInput,
+  RepoBindingsListResult,
+  ScheduledTasksListRemoteResult,
+  SecretProviderAuthenticateInput,
+  SecretProviderIdInput,
+  SecretProviderLifecycleError,
+  SecretProviderSearchItemsInput,
+  SecretProviderSearchItemsResult,
+  SecretProviderStatusResult,
+  SecretProviderUnlockInput,
+  WorkflowClearTriggerQuarantineInput,
+  WorkflowClearTriggerQuarantineResult,
+  WorkflowGetControlStateInput,
+  WorkflowLocalControlStateResult,
+  WorkflowSetTriggersEnabledInput,
+} from "./profileSync.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -773,6 +844,8 @@ export const WS_METHODS = {
   instructionsRead: "instructions.read",
   instructionsWrite: "instructions.write",
   instructionsSubscribe: "instructions.subscribe",
+  instructionsReadShared: "instructions.readShared",
+  instructionsWriteShared: "instructions.writeShared",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -821,6 +894,9 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+  workflowsSetTriggersEnabled: "workflows.setTriggersEnabled",
+  workflowsGetControlState: "workflows.getControlState",
+  workflowsClearTriggerQuarantine: "workflows.clearTriggerQuarantine",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -828,6 +904,46 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  scheduledTasksListRemote: "scheduledTasks.listRemote",
+
+  profileSyncStatus: "profileSync.status",
+  profileSyncMembers: "profileSync.members",
+  profileSyncPendingApprovals: "profileSync.pendingApprovals",
+  profileSyncAttention: "profileSync.attention",
+  profileSyncHistory: "profileSync.history",
+  profileSyncReconcile: "profileSync.reconcile",
+  profileSyncOfferRoute: "profileSync.offerRoute",
+  profileSyncCreate: "profileSync.create",
+  profileSyncPrepareJoin: "profileSync.prepareJoin",
+  profileSyncAdmit: "profileSync.admit",
+  profileSyncCompleteJoin: "profileSync.completeJoin",
+  profileSyncRemoveMember: "profileSync.removeMember",
+  profileSyncLeave: "profileSync.leave",
+  profileSyncResolveDispute: "profileSync.resolveDispute",
+  profileSyncStartCleanEpoch: "profileSync.startCleanEpoch",
+  profileSyncApprove: "profileSync.approve",
+  profileSyncRejectApproval: "profileSync.rejectApproval",
+  profileSyncTrustSkillOrigin: "profileSync.trustSkillOrigin",
+  profileSyncRollbackSkill: "profileSync.rollbackSkill",
+  profileSyncDiscardFutureEntry: "profileSync.discardFutureEntry",
+  profileSyncSetMachineOverride: "profileSync.setMachineOverride",
+  profileSyncResetToShared: "profileSync.resetToShared",
+  profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
+  profileSyncReadClientPrefs: "profileSync.readClientPrefs",
+  profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
+  profileSyncConfigureRelay: "profileSync.configureRelay",
+  profileSyncExportBackup: "profileSync.exportBackup",
+  profileSyncImportBackup: "profileSync.importBackup",
+
+  repoBindingsList: "repoBindings.list",
+  repoBindingsBind: "repoBindings.bind",
+  repoBindingsUnlink: "repoBindings.unlink",
+
+  secretProvidersStatus: "secretProviders.status",
+  secretProvidersAuthenticate: "secretProviders.authenticate",
+  secretProvidersUnlock: "secretProviders.unlock",
+  secretProvidersLock: "secretProviders.lock",
+  secretProvidersSearchItems: "secretProviders.searchItems",
   secretsAnswerRequest: "secrets.answerRequest",
   publicAccessSubscribeStatus: "publicAccess.subscribeStatus",
   agentSignInsSubscribe: "agentSignIns.subscribe",
@@ -1298,6 +1414,18 @@ const WsInstructionsSubscribeRpc = Rpc.make(WS_METHODS.instructionsSubscribe, {
   success: InstructionsChange,
   error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
   stream: true,
+});
+
+const WsInstructionsReadSharedRpc = Rpc.make(WS_METHODS.instructionsReadShared, {
+  payload: InstructionsReadSharedInput,
+  success: InstructionsReadSharedResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+});
+
+const WsInstructionsWriteSharedRpc = Rpc.make(WS_METHODS.instructionsWriteShared, {
+  payload: SyncedInstructionsWriteInput,
+  success: SyncedInstructionsWriteResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -3015,6 +3143,253 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsWorkflowsSetTriggersEnabledRpc = Rpc.make(WS_METHODS.workflowsSetTriggersEnabled, {
+  payload: WorkflowSetTriggersEnabledInput,
+  success: WorkflowLocalControlStateResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowsGetControlStateRpc = Rpc.make(WS_METHODS.workflowsGetControlState, {
+  payload: WorkflowGetControlStateInput,
+  success: WorkflowLocalControlStateResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsWorkflowsClearTriggerQuarantineRpc = Rpc.make(WS_METHODS.workflowsClearTriggerQuarantine, {
+  payload: WorkflowClearTriggerQuarantineInput,
+  success: WorkflowClearTriggerQuarantineResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsScheduledTasksListRemoteRpc = Rpc.make(WS_METHODS.scheduledTasksListRemote, {
+  payload: Schema.Struct({}),
+  success: ScheduledTasksListRemoteResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const ProfileSyncRpcError = Schema.Union([ProfileSyncError, EnvironmentAuthorizationError]);
+const RepoBindingRpcError = Schema.Union([RepoBindingError, EnvironmentAuthorizationError]);
+const SecretProviderRpcError = Schema.Union([
+  SecretProviderLifecycleError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsProfileSyncStatusRpc = Rpc.make(WS_METHODS.profileSyncStatus, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncStatus,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncMembersRpc = Rpc.make(WS_METHODS.profileSyncMembers, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncMembersResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncPendingApprovalsRpc = Rpc.make(WS_METHODS.profileSyncPendingApprovals, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncPendingApprovalsResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncAttentionRpc = Rpc.make(WS_METHODS.profileSyncAttention, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncAttentionResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncHistoryRpc = Rpc.make(WS_METHODS.profileSyncHistory, {
+  payload: ProfileSyncHistoryInput,
+  success: ProfileSyncHistoryResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncReconcileRpc = Rpc.make(WS_METHODS.profileSyncReconcile, {
+  payload: ProfileSyncReconcileInput,
+  success: ProfileSyncReconcileResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncOfferRouteRpc = Rpc.make(WS_METHODS.profileSyncOfferRoute, {
+  payload: ProfileSyncOfferRouteInput,
+  success: ProfileSyncOfferRouteResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncCreateRpc = Rpc.make(WS_METHODS.profileSyncCreate, {
+  payload: ProfileSyncCreateInput,
+  success: ProfileSyncStatus,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncPrepareJoinRpc = Rpc.make(WS_METHODS.profileSyncPrepareJoin, {
+  payload: Schema.Struct({}),
+  success: ProfileJoinPrepareResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncAdmitRpc = Rpc.make(WS_METHODS.profileSyncAdmit, {
+  payload: ProfileJoinAdmitInput,
+  success: ProfileJoinBundle,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncCompleteJoinRpc = Rpc.make(WS_METHODS.profileSyncCompleteJoin, {
+  payload: ProfileSyncCompleteJoinInput,
+  success: ProfileSyncStatus,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRemoveMemberRpc = Rpc.make(WS_METHODS.profileSyncRemoveMember, {
+  payload: ProfileSyncRemoveMemberInput,
+  success: ProfileSyncRemoveMemberResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncLeaveRpc = Rpc.make(WS_METHODS.profileSyncLeave, {
+  payload: ProfileSyncLeaveInput,
+  success: ProfileSyncLeaveResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncResolveDisputeRpc = Rpc.make(WS_METHODS.profileSyncResolveDispute, {
+  payload: ProfileSyncResolveDisputeInput,
+  success: ProfileSyncResolveDisputeResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncStartCleanEpochRpc = Rpc.make(WS_METHODS.profileSyncStartCleanEpoch, {
+  payload: ProfileSyncStartCleanEpochInput,
+  success: ProfileSyncStartCleanEpochResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncApproveRpc = Rpc.make(WS_METHODS.profileSyncApprove, {
+  payload: ProfileSyncApproveInput,
+  success: ProfileSyncApproveResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRejectApprovalRpc = Rpc.make(WS_METHODS.profileSyncRejectApproval, {
+  payload: ProfileSyncRejectApprovalInput,
+  success: ProfileSyncRejectApprovalResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncTrustSkillOriginRpc = Rpc.make(WS_METHODS.profileSyncTrustSkillOrigin, {
+  payload: ProfileSyncTrustSkillOriginInput,
+  success: ProfileSyncTrustSkillOriginResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRollbackSkillRpc = Rpc.make(WS_METHODS.profileSyncRollbackSkill, {
+  payload: ProfileSyncRollbackSkillInput,
+  success: ProfileSyncRollbackSkillResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncDiscardFutureEntryRpc = Rpc.make(WS_METHODS.profileSyncDiscardFutureEntry, {
+  payload: ProfileSyncDiscardFutureEntryInput,
+  success: ProfileSyncDiscardFutureEntryResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncSetMachineOverrideRpc = Rpc.make(WS_METHODS.profileSyncSetMachineOverride, {
+  payload: ProfileSyncSetMachineOverrideInput,
+  success: ProfileSyncMachineOverrideResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncResetToSharedRpc = Rpc.make(WS_METHODS.profileSyncResetToShared, {
+  payload: ProfileSyncResetToSharedInput,
+  success: ProfileSyncMachineOverrideResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncListMachineOverridesRpc = Rpc.make(WS_METHODS.profileSyncListMachineOverrides, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncListMachineOverridesResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncReadClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefs, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncReadClientPrefsResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncWriteClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefs, {
+  payload: ProfileSyncWriteClientPrefsInput,
+  success: ProfileSyncWriteClientPrefsResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncConfigureRelayRpc = Rpc.make(WS_METHODS.profileSyncConfigureRelay, {
+  payload: ProfileSyncConfigureRelayInput,
+  success: ProfileSyncConfigureRelayResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncExportBackupRpc = Rpc.make(WS_METHODS.profileSyncExportBackup, {
+  payload: ProfileSyncExportBackupInput,
+  success: ProfileSyncExportBackupResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncImportBackupRpc = Rpc.make(WS_METHODS.profileSyncImportBackup, {
+  payload: ProfileSyncImportBackupInput,
+  success: ProfileSyncImportBackupResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsRepoBindingsListRpc = Rpc.make(WS_METHODS.repoBindingsList, {
+  payload: Schema.Struct({}),
+  success: RepoBindingsListResult,
+  error: RepoBindingRpcError,
+});
+
+const WsRepoBindingsBindRpc = Rpc.make(WS_METHODS.repoBindingsBind, {
+  payload: RepoBindingBindInput,
+  success: RepoBindingRecord,
+  error: RepoBindingRpcError,
+});
+
+const WsRepoBindingsUnlinkRpc = Rpc.make(WS_METHODS.repoBindingsUnlink, {
+  payload: RepoBindingUnlinkInput,
+  success: RepoBindingRecord,
+  error: RepoBindingRpcError,
+});
+
+const WsSecretProvidersStatusRpc = Rpc.make(WS_METHODS.secretProvidersStatus, {
+  payload: SecretProviderIdInput,
+  success: SecretProviderStatusResult,
+  error: SecretProviderRpcError,
+});
+
+const WsSecretProvidersAuthenticateRpc = Rpc.make(WS_METHODS.secretProvidersAuthenticate, {
+  payload: SecretProviderAuthenticateInput,
+  success: Schema.Void,
+  error: SecretProviderRpcError,
+});
+
+const WsSecretProvidersUnlockRpc = Rpc.make(WS_METHODS.secretProvidersUnlock, {
+  payload: SecretProviderUnlockInput,
+  success: Schema.Void,
+  error: SecretProviderRpcError,
+});
+
+const WsSecretProvidersLockRpc = Rpc.make(WS_METHODS.secretProvidersLock, {
+  payload: SecretProviderIdInput,
+  success: Schema.Void,
+  error: SecretProviderRpcError,
+});
+
+const WsSecretProvidersSearchItemsRpc = Rpc.make(WS_METHODS.secretProvidersSearchItems, {
+  payload: SecretProviderSearchItemsInput,
+  success: SecretProviderSearchItemsResult,
+  error: SecretProviderRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3239,6 +3614,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsInstructionsReadRpc,
   WsInstructionsWriteRpc,
   WsInstructionsSubscribeRpc,
+  WsInstructionsReadSharedRpc,
+  WsInstructionsWriteSharedRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
@@ -3284,12 +3661,52 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsWorkflowsSetTriggersEnabledRpc,
+  WsWorkflowsGetControlStateRpc,
+  WsWorkflowsClearTriggerQuarantineRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsScheduledTasksListRemoteRpc,
+  WsProfileSyncStatusRpc,
+  WsProfileSyncMembersRpc,
+  WsProfileSyncPendingApprovalsRpc,
+  WsProfileSyncAttentionRpc,
+  WsProfileSyncHistoryRpc,
+  WsProfileSyncReconcileRpc,
+  WsProfileSyncOfferRouteRpc,
+  WsProfileSyncCreateRpc,
+  WsProfileSyncPrepareJoinRpc,
+  WsProfileSyncAdmitRpc,
+  WsProfileSyncCompleteJoinRpc,
+  WsProfileSyncRemoveMemberRpc,
+  WsProfileSyncLeaveRpc,
+  WsProfileSyncResolveDisputeRpc,
+  WsProfileSyncStartCleanEpochRpc,
+  WsProfileSyncApproveRpc,
+  WsProfileSyncRejectApprovalRpc,
+  WsProfileSyncTrustSkillOriginRpc,
+  WsProfileSyncRollbackSkillRpc,
+  WsProfileSyncDiscardFutureEntryRpc,
+  WsProfileSyncSetMachineOverrideRpc,
+  WsProfileSyncResetToSharedRpc,
+  WsProfileSyncListMachineOverridesRpc,
+  WsProfileSyncReadClientPrefsRpc,
+  WsProfileSyncWriteClientPrefsRpc,
+  WsProfileSyncConfigureRelayRpc,
+  WsProfileSyncExportBackupRpc,
+  WsProfileSyncImportBackupRpc,
+  WsRepoBindingsListRpc,
+  WsRepoBindingsBindRpc,
+  WsRepoBindingsUnlinkRpc,
+  WsSecretProvidersStatusRpc,
+  WsSecretProvidersAuthenticateRpc,
+  WsSecretProvidersUnlockRpc,
+  WsSecretProvidersLockRpc,
+  WsSecretProvidersSearchItemsRpc,
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

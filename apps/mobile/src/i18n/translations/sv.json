@@ -3036,6 +3036,86 @@
       }
     ]
   ],
+  "033159567264632a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade profilsynkstatus ", ["count"], " gång"],
+        "other": ["Kontrollerade profilsynkstatus ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "150e3d650cc90b88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera profilsynkstatus ", ["count"], " gång"],
+        "other": ["Försökte kontrollera profilsynkstatus ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "817fe797609c4e7b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade synkade datorer ", ["count"], " gång"],
+        "other": ["Listade synkade datorer ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d4b981154cc4a5cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista synkade datorer ", ["count"], " gång"],
+        "other": ["Försökte lista synkade datorer ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "fb82024956605f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade väntande synkgodkännanden ", ["count"], " gång"],
+        "other": ["Listade väntande synkgodkännanden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0f54d9597bfa6e84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista väntande synkgodkännanden ", ["count"], " gång"],
+        "other": ["Försökte lista väntande synkgodkännanden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e2908cd48cd4c266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stämde av profilsynk ", ["count"], " gång"],
+        "other": ["Stämde av profilsynk ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0c6d253efeb5dc2d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte stämma av profilsynk ", ["count"], " gång"],
+        "other": ["Försökte stämma av profilsynk ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "854c0437cca7a6c7": [
     ["provider"],
     " har en nyare version. Använd ”Sök efter uppdatering” för att granska den."
@@ -3399,7 +3479,11 @@
   "061db4286660c980": "Den här enheten är offline",
   "39815d187e40e09b": [["host"], " kör en äldre Onicode"],
   "bd4cc54e0b51e479": ["En annan Onicode svarar på adressen till ", ["host"]],
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "a3cef4dfb271a459": ["Onicode på ", ["host"], " godtog inte den här enheten"],
   "775c496e0a449680": ["Det gick inte att ansluta till Onicode på ", ["host"]],
   "a631a1a00876b7ac": ["Onicode på ", ["host"], " svarade inte"],
@@ -3414,10 +3498,38 @@
     ["host"],
     " och parkopplar det igen."
   ],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
   ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
@@ -3446,6 +3558,9 @@
   ],
   "bf4c2c7d2c36677e": "En annan Onicode-installation svarar på den här adressen.",
   "49e6b7ec1a79408a": "Den datorn loggar inte in den här enheten från tailnet. Parkoppla den med en kod från den datorn i stället.",
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -3880,6 +3995,7 @@
   "c999fb26bb4191ae": "Importerad från Claude Code",
   "c293190e82375800": "Importerad från Codex",
   "b80b9f86f2172c46": "Alla projekt",
+  "850be5871b726e45": "Överallt",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -3927,6 +4043,8 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "4c754cb7b77914db": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna Onicode igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -6418,6 +6536,62 @@
       }
     ]
   ],
+  "c4fab0cabdc00ccf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste profilsynkstatus",
+        "declined": "Avböjde att läsa profilsynkstatus",
+        "failed": "Kunde inte läsa profilsynkstatus",
+        "inProgress": "Läser profilsynkstatus",
+        "other": "Läser profilsynkstatus",
+        "stopped": "Slutade läsa profilsynkstatus"
+      }
+    ]
+  ],
+  "f1a46415b396134e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade synkade datorer",
+        "declined": "Avböjde att lista synkade datorer",
+        "failed": "Kunde inte lista synkade datorer",
+        "inProgress": "Listar synkade datorer",
+        "other": "Listar synkade datorer",
+        "stopped": "Slutade lista synkade datorer"
+      }
+    ]
+  ],
+  "683bea689efb1182": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade väntande synkgodkännanden",
+        "declined": "Avböjde att lista väntande synkgodkännanden",
+        "failed": "Kunde inte lista väntande synkgodkännanden",
+        "inProgress": "Listar väntande synkgodkännanden",
+        "other": "Listar väntande synkgodkännanden",
+        "stopped": "Slutade lista väntande synkgodkännanden"
+      }
+    ]
+  ],
+  "755b356364752faf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stämde av profilsynk",
+        "declined": "Avböjde att stämma av profilsynk",
+        "failed": "Kunde inte stämma av profilsynk",
+        "inProgress": "Stämmer av profilsynk",
+        "other": "Stämmer av profilsynk",
+        "stopped": "Slutade stämma av profilsynk"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",
@@ -6886,6 +7060,11 @@
   "cae675e4fe1f0bae": ["återställs om ", ["duration"]],
   "5c9546c1890c92e4": "Inställningar",
   "5fc39e81d8249875": "Miljöer",
+  "d0d8d5d99839835d": "Synkade datorer",
+  "969c6dfdfacd5f51": "Behöver åtgärdas",
+  "f820aa6f07a35735": "Hemlighetsleverantörer",
+  "c0d0147956a65096": "Granska synkat objekt",
+  "bc2d698fa583cb85": "Ta bort och återkalla dator",
   "96f454d7c26fe401": "Använd i en annan app",
   "66029954dc3532cb": "MCP-servrar",
   "4bbcf45a5431af18": "MCP-server",
@@ -9010,6 +9189,7 @@
   "c0a2d58ea50122a3": "Ärendehanteraren nekade.",
   "255cee0e782b345c": "Ny tråd i…",
   "03bc8a7318d5c286": "Hantera miljöer",
+  "11af460a227a09f6": "Synk: Granska objekt som behöver åtgärdas",
   "7ea34b669956ae45": "Minne",
   "6c6f3fe0e66aed59": "Användning",
   "9a9813c9ac981d18": "Triagera ett ärende",
@@ -9017,6 +9197,7 @@
   "c994fd04f92ed6ed": "På den här datorn",
   "abd95723403df0ca": ["Ny tråd i ", ["project"]],
   "8253bf01dd74b3f5": "Gå till fil",
+  "ee4d104c54e60bd3": "Agenter",
   "b0fa7077d63b1b71": "Öppna terminal",
   "e5303c69b96c06dc": "Granska ändringar",
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
@@ -10999,11 +11180,15 @@
   "5bb94761835c3a6c": "Andra appar",
   "13358be809b1ba8a": "Använd i en annan app (MCP)",
   "1e4b10484ef5f0f9": "Anslut Claude Code, Codex, ChatGPT och andra appar till den här miljön.",
+  "9097cd37cfd2491c": "Synk och hemligheter",
+  "d2b5a5f213f87091": ["Profil: ", ["profile"]],
+  "046def805f8f2bad": "Skapa eller gå med i en synkprofil för den här datorn.",
+  "f228bb92e6f9c3a5": [["count"], " synkade objekt väntar på granskning på den här datorn."],
+  "1c6afa390a32a407": "Lås upp Bitwarden eller granska konfigurerade hemlighetsvalv.",
   "d06388e2bf319e45": "Färdigheter, kommandon, hooks, regler och MCP-servrar som varje agent här får.",
   "764828e4b7507466": "Fjärrskrivbord",
   "880078d5909f2abe": "Visa skärm",
   "9ab5c295738af58a": "Se och styr den här datorn medan dess skrivbordsapp delar den.",
-  "ee4d104c54e60bd3": "Agenter",
   "320deaf240a0a6d1": "Lägg till, redigera och logga in på MCP-servrarna som varje agent här får.",
   "f3bf872514930a0b": "Lägg till, uppdatera och växla de skills som varje agent här får.",
   "034a77be6f19e5b8": "Uppdatera leverantörer",
@@ -11112,9 +11297,13 @@
   "50e8493a09ba1bce": "Konverterat",
   "93ae2fa5b129bf50": "Via Onicode",
   "8d237c21512045de": "Nej",
+  "485671443775970e": "Väntande synkgodkännande",
+  "f9b4d07d614395cd": [["count"], " synkade plugins väntar"],
+  "ea29a2b17cddacc5": "Granska och godkänn synkade plugins innan de körs på den här datorn.",
   "f5a11f2aede2297d": "Behöver inställningar innan dess servrar startar.",
   "b447d6cc43e835b5": "På",
   "30744965b7824336": "Av",
+  "d68914ee54054b6d": ["Synkad från ", ["machine"]],
   "bcd686aaf7e5f5ee": "Installerade av dina agenter",
   "580361b77736b777": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Grok Build läser fortfarande in Cursors egna kopior. Deras filer lämnas orörda.",
   "c7a733f1cb056742": ["Importera ", ["name"]],
@@ -11182,14 +11371,21 @@
   "b17001f9f6c83e45": "Från en mapp i den här miljön eller ett Git-repo. Inget körs förrän du har granskat det.",
   "0e69d5f40934023c": "Inget: det har inga hooks, servrar eller program.",
   "1a9acf7d03fd6cc8": "Ange ett värde.",
+  "edbbc0a8ccbd9f24": [["count"], " synkade skills väntar"],
+  "8e3cf052b823eb10": "Granska synkade skills eller uppdateringar innan de blir aktiva här.",
   "c1ad008ed5f07e40": "Varje agent får varje skill en gång. Brytarna här gäller hela miljön.",
   "7d3cbc8d8c9c1b4f": "Brytarna här gäller det här projektet och ersätter miljöns.",
   "e59856a251390a12": "Läser in skills…",
   "fe63ad29daac837e": "Visa SKILL.md",
+  "1326da910e1818a8": "Återställ synkad uppdatering",
   "0eeb5953d9745af1": "Kopiera till Onicode",
   "6712ecc879f2c68e": ["Kunde inte öppna ", ["skill"], "."],
   "971bf16c7e73f67f": ["Kunde inte söka efter uppdateringar för ", ["skill"], "."],
   "3e463cbf2c4859ba": [["skill"], " är uppdaterad"],
+  "0d90458d3ed5cfe2": ["Återställ ", ["skill"], "?"],
+  "16d633d6bb09643e": "Återställer den tidigare godkända versionen av den här synkade skillen på den här datorn.",
+  "6bb464666d35beac": "Återställ",
+  "425d0eb20456af57": ["Kunde inte återställa ", ["skill"], "."],
   "b9c28599fb7df689": ["Kunde inte kopiera ", ["skill"], "."],
   "b26f5560edf57210": ["Radera ", ["skill"], "?"],
   "56bea0c0d5191fb4": "Onicode raderar sin kopia, och ingen agent får skillen från Onicode igen.",
@@ -11233,6 +11429,8 @@
   "cbf47c59b0ae22c4": "Inloggad",
   "a41f942a5d5544d7": "Kräver inloggning",
   "c7b3ae5f93e6f973": "Andra servrar",
+  "9f7abfcb1f26396b": [["count"], " synkade MCP-servrar väntar"],
+  "37397776ef44445c": "Granska och godkänn synkade MCP-servrar innan agenter här kan starta dem.",
   "2c9fe5d16838766f": "Lägg till server",
   "91a3131f48cbca88": "Hanteras av ett tillägg.",
   "197cea22cd1da496": "Loggar ut …",
@@ -11322,9 +11520,7 @@
     },
     " när du skickar."
   ],
-  "70a988e9bec70b85": ["Alla projekt på ", ["environment"]],
   "9df697d5f989cd8f": "Det här projektet",
-  "d7fce5b9621fc978": [["project"], " på ", ["environment"]],
   "1019f7f4e0084b01": "Kasta ändringarna?",
   "93ba9bd4e6aea7c1": "Dina osparade ändringar går förlorade.",
   "30276660969a337e": "Fortsätt redigera",
@@ -11333,7 +11529,28 @@
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
   "12737a56f0a88470": "Uppdatera Onicode i den här miljön för att spara instruktioner.",
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
-  "1ef3260ec65cdb2a": "Den här anslutningen kan inte ändra instruktionerna i den här miljön.",
+  "d7fce5b9621fc978": [["project"], " på ", ["environment"]],
+  "70a988e9bec70b85": ["Alla projekt på ", ["environment"]],
+  "a90c78326de4d220": "Det här repot, alla datorer",
+  "43bf2eed1c7a7a8e": ["Synkas över kopplade utcheckningar av ", ["repo"]],
+  "74a9817e4c37c3ff": "Synkas över varje kopplad utcheckning av det här repot",
+  "e4fd73123b3e67e4": ["Den här utcheckningen (", ["environment"], ")"],
+  "a08f0c505329b6d9": "Alla mina datorer",
+  "6022b9ce96d36cf3": "Synkas i din profil",
+  "67629e33f06f3e5c": ["Den här datorn (", ["environment"], ")"],
+  "862027d9c87bd114": ["Kombinerade instruktioner: ", ["size"]],
+  "7db859decf5a9d18": [
+    "De kombinerade instruktionerna överskrider ",
+    ["limit"],
+    " och ",
+    ["agyLimit"],
+    " (Antigravity trunkerar över 24 KB). De sparas ändå, men det rekommenderas att korta ner dem."
+  ],
+  "5ca6c177e9c9ca4f": [
+    "De kombinerade instruktionerna överskrider ",
+    ["agyLimit"],
+    ". Antigravity släpper instruktionstext efter 24 KB."
+  ],
   "2b81b746b5fc7a6b": "Det gick inte att spara instruktionerna",
   "e7387aa504b8b9bb": "Inga instruktioner än",
   "144fddc5fe0818fa": "Återställ",
@@ -11342,8 +11559,10 @@
     ["limit"],
     " tar upp agentens kontext. De sparas ändå."
   ],
+  "09b68077a6fc8503": ["Instruktioner över ", ["limit"], " trunkeras av Antigravity."],
   "0f93db0c5f2c1e27": "Läs in igen",
-  "a37b2009443dec49": "Agenter får de här instruktionerna när en konversation börjar. Ett projekts instruktioner läggs till dem för alla projekt.",
+  "a33569084da21b6f": "Agenter får de här instruktionerna när en konversation startar. Delade profil- och repoinstruktioner kombineras med den här datorns lokala instruktioner.",
+  "2836ae8c45902bde": "Den här anslutningen kan inte ändra instruktioner i den här miljön.",
   "dfed3855773ac92f": "Om du sparar en tom text tas de här instruktionerna bort.",
   "91febac179da4bc9": "De här instruktionerna har ändrats någon annanstans sedan du började redigera. Läs in igen för att se dem och kasta dina ändringar, eller behåll dina för att spara över dem.",
   "6ed1f6ebea9e3f63": "Skicka meddelande",
@@ -11383,26 +11602,6 @@
       }
     ]
   ],
-  "55673da035cedbb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " preferens"],
-        "other": [["count"], " preferenser"]
-      }
-    ]
-  ],
-  "2c07c3b55c33e42e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aktivt repo"],
-        "other": [["count"], " aktiva repon"]
-      }
-    ]
-  ],
   "2fd8f7b2b667030c": "Inga träffar",
   "7b2f5135ddd1655e": "Inget matchande minne",
   "f3803b909da64f8c": "Prova ett annat sökord, projektnamn eller en preferens.",
@@ -11410,7 +11609,6 @@
   "2468f5bc4c19fe12": "Matchande anteckningar",
   "5ec2b576c38f7e47": ["Visa alla ", ["count"], " matchande anteckningar"],
   "db54cc84af3c4999": "Aktiva arkiv",
-  "d3bac0e5f028524a": "Inget aktivt projekt",
   "9d83a31eea8780ee": [
     [
       "count",
@@ -11418,6 +11616,16 @@
       {
         "one": [["count"], " mapp"],
         "other": [["count"], " mappar"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preferens"],
+        "other": [["count"], " preferenser"]
       }
     ]
   ],
@@ -11431,8 +11639,8 @@
       }
     ]
   ],
+  "bbbd136830f44c8a": "Inga anteckningar ännu",
   "33cce66e80e65723": "Nattlig städning",
-  "850be5871b726e45": "Överallt",
   "1732c4811bf5821b": "Delas i alla projekt",
   "3b57d69490ac0b76": "Inga andra mappar",
   "aff00f62902889c1": "Allt sparat minne tillhör dina aktiva projekt.",
@@ -11442,35 +11650,14 @@
   "b377294f316c50e5": "Det gick inte att starta en städtråd just nu.",
   "ae95ba69141733e1": "Städar minne",
   "71002213f8e6514a": "En agent letar efter dubbletter och inaktuella fakta.",
-  "ebcf9e0f8ec593eb": ["Glöm alla anteckningar i ", ["scope"], "?"],
-  "56ff165240bbb77b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Den här anteckningen flyttas till Nyligen raderade, där du fortfarande kan återställa den.",
-        "other": [
-          "Alla ",
-          ["count"],
-          " anteckningar flyttas till Nyligen raderade, där du fortfarande kan återställa dem."
-        ]
-      }
-    ]
-  ],
-  "76b1a278aaf03da2": "Glöm allt",
-  "40e4174b04c6b5df": "Det gick inte att glömma anteckningarna",
-  "475f672350320558": "Det gick inte att återställa anteckningarna",
   "02323d982e107760": [["schedule"], " · Senaste körningen misslyckades (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Senaste körningen misslyckades (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Senast städat ", ["when"]],
   "876d547fdffef3f8": ["Senast städat ", ["when"]],
   "dcc1fd7621bafbf5": [["schedule"], " med projektets standardmodell."],
   "c006e221e02b6479": "Slår ihop dubbletter och rättar eller tar bort inaktuella fakta med projektets standardmodell.",
-  "cbc8c349c33c0b8b": "Mer",
-  "f4f3d46e7e3bae1b": "Lägg till anteckning manuellt",
-  "bffc0568e5a8a02f": "Kopiera mappsökväg",
-  "c2e6f91c11998f93": "Glöm alla anteckningar i mappen…",
   "53e8ddc846f5b8d0": "Filtrera anteckningar…",
+  "d3bac0e5f028524a": "Inget aktivt projekt",
   "e9a6ee1559823ad1": "Automatisk städning",
   "62f2db47f10293ca": "Städa minnet varje natt",
   "a223179a7330b897": "Kunde inte ändra den nattliga städningen",
@@ -11517,85 +11704,56 @@
   "26ccd4641e002375": ["Fakta (", ["count"], ")"],
   "aba29d437ae25c42": "Preferenser",
   "d6cf1b164302ad4b": "Fakta",
+  "17c0cdc7f675a57f": "Endast lokalt för den här utcheckningen. Koppla det här repot för att synka anteckningar mellan datorer.",
+  "b498714f1a51bdb1": "Synkas mellan datorerna i din profil.",
   "875cb323f6d33141": "Inga anteckningar matchar filtret",
   "7c190a9cacbe1d70": "Inga preferenser sparade ännu",
   "1cb101dbe3833449": "Inga fakta sparade ännu",
   "7fa92316c8559803": "Rensa filtret eller byt flik.",
   "daddb725943be1dc": "Preferenser sparar hur du vill att agenter ska arbeta och rättelser du gett.",
   "a4b3948317ecc18a": "Fakta fångar detaljer och referenser i arkivet som agenter kontrollerar igen vid behov.",
-  "a6aad44d2a223a87": ["Nyligen raderade (", ["count"], ")"],
-  "15164e861c8feaa6": "Öppna en borttagen anteckning för att återställa den eller ta bort den för alltid.",
-  "eaa44c884905fdbc": "Återställ alla",
-  "a204db1afdee729c": "Bekräftad",
   "f00d7aef855de9f8": [["title"], " (arkiverad)"],
   "a5d6d67660dba773": "Ursprungstråd",
-  "836ea91e7a814dae": "Kunde inte spara anteckningen",
-  "2502094cd1639ed2": "Kunde inte återställa anteckningen",
   "170a65c89426fe11": "Kunde inte starta tråd",
   "563b7873be3bc844": "Inget projekt tillgängligt",
-  "74625896611f4db0": "Öppna ett projekt i den här miljön först så att Onicode kan redigera anteckningen.",
+  "e08dcda12bac961b": "Öppna ett projekt i den här miljön först så att Onicode kan uppdatera anteckningen.",
   "ec4ec70cdccf87ed": "Kunde inte öppna tråd",
   "bd3eb121e41826a9": "Utkasten kunde inte läsas in.",
   "fbc93ccd5af5f6cd": "Uppdatera minne",
-  "8aee23987f89a680": "Ny anteckning",
-  "297f415036fbc412": "Historik",
-  "775c5b060cbd7631": "Flytta till instruktioner?",
-  "3351e445fcd08158": "Anteckningen blir en instruktion och lämnar minnet. Du kan återställa den från Borttagna.",
-  "aa8f176288a20ba1": [
-    "Anteckningen blir en instruktion för ",
-    ["project"],
-    " och lämnar minnet. Du kan återställa den från Borttagna."
-  ],
-  "c9403ff5411abf38": "Kunde inte flytta anteckningen",
-  "defd4746199af13a": ["Flytta till ", ["project"]],
-  "a3a3da10069a858f": "Flytta till instruktioner…",
-  "a8dba5d260fb035d": ["Historik (", ["count"], ")"],
-  "d4c9cf3787545f93": "Redigera manuellt",
-  "ca5f9da157b9e762": "Radera anteckning",
-  "f5f5efe1b07459b8": "Kunde inte ta bort anteckningen",
-  "43fcfd1dcb02d09d": "Versioner",
-  "e9b744743c641bd0": "När du återställer en version sparas den nuvarande i historiken.",
-  "8b4f6a1d2f589a51": "Tillbaka till anteckning",
-  "b840360edbb64d6b": "Återställ denna version",
-  "01924a7ad03745c7": "Återställa den här versionen?",
-  "38cff4f1fa314e4a": "Återställ",
-  "bfc2ae6dff306097": "Anteckning",
-  "b8280dcc9dac7ca8": "Titel",
-  "d6a09e7ed0fbbb2d": "En rad som talar om för en agent när anteckningen är relevant",
-  "e73eb069acce4b24": "Brödtext",
-  "6345fa1e1439b60a": "Typ",
-  "8de89493e87a4ccf": "Spara",
-  "4b809238e23ca1f6": "Preferens",
-  "8ab5eb6aa1f4a1cf": "Fakta",
   "24a80b5b89852823": "Borttagen",
-  "cdb78a9b3e4b314f": "Be Onicode uppdatera",
-  "f37060b3ad39d329": "Vad ska ändras?",
-  "322ed48ed9c5fc55": "t.ex. Uppdatera, kontrollera eller glöm detta…",
   "05997971fe3d210f": "Fråga Onicode",
-  "0d71b46167ed165d": "Bekräftad",
-  "4ac0d1ab829e23c1": "Ser rätt ut",
-  "9d58e2251747351c": "Tryck för att ta bort bekräftelse.",
-  "118abc24c34c9113": "Markera att du har granskat den här preferensen.",
-  "e49303776b6dd93a": "Kunde inte ändra anteckningen",
-  "1d9d3be050cc4702": "Ta bort för alltid",
-  "65ee336724282cd6": "Ta bort anteckningen för alltid?",
-  "b08be70619de48a5": "Anteckningen och hela dess historik tas bort. Det går inte att ångra.",
+  "51dc73d682be0192": "Öppna ett trådutkast för att uppdatera eller glömma anteckningen.",
   "34eb59d0956c8bd9": "Vid webhook",
   "da84d6f85d459480": ["En gång kl. ", ["time"]],
   "6b3d4217064fa954": ["Dagligen kl. ", ["time"]],
-  "9885179d7635238b": "Före en sparning",
-  "8acac05ee01f8915": "Före en ändring",
-  "08785b4c59814337": "Innan den togs bort",
-  "8c58981aef178b97": "Före en återställning",
-  "935d7f5eefbe0952": "Före en import",
-  "33c571062ac792b6": "Före bekräftelse",
+  "d9b6346615783cb7": "Skrivskyddad vy över vad Onicode minns. Be Onicode i en tråd för repot (eller i valfri tråd för Överallt) att uppdatera eller glömma en anteckning.",
   "33b1f00f6d37788e": "Inga arkivanteckningar ännu",
-  "2ccc1f1c4a6c3644": "Agenter lägger till anteckningar när de lär sig dina preferenser och arkiv.",
-  "fb3824a627896904": "Sparade minnesmappar utan aktivt projekt i miljön. Öppna en mapp för att granska eller glömma dess anteckningar.",
+  "a51d305f40b45f01": "Agenter sparar anteckningar här när de lär sig dina preferenser och arkiv.",
+  "24d11b741566b790": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Lagras i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "9c4b6636071e3d40": [
+    "Lagras i ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "95eacff42ca7943a": "Lagrade minnesmappar utan aktivt projekt i den här miljön.",
   "157894a45511421d": "Läser in minnesmappar…",
   "b2b7060944e3a789": "Läser in minne…",
   "f1d3e7f7f7ee0abd": "Indexet är fullt",
-  "50038baf6f214358": "Den här anteckningen har ingen brödtext utöver sin korta beskrivning.",
+  "25ac75280bca45a6": "Läser in anteckning…",
+  "839a96d38050dcd8": "Den här anteckningen har inga fler detaljer utöver sammanfattningen.",
+  "b9d7e57d4ab212e4": "Lägg till repot som projekt för att uppdatera anteckningen med Onicode.",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "55e1dbf06069a49a": "Flikordning",
@@ -11767,6 +11925,7 @@
     },
     " på inloggningssidan."
   ],
+  "6fa3bc4a1dd7206f": "Inte ansluten",
   "776b57ff6b80a04d": "Sök i inställningar",
   "b35682794f0edef1": "Anslutningar",
   "a2e7c3bdcb180f43": ["Inga inställningar matchar ”", ["query"], "”."],
@@ -11911,6 +12070,11 @@
   "ee3624f690dee81b": "Kör nu",
   "fd18f42dccbb6610": "Ta bort uppgiften?",
   "8e922e5211799412": ["Åtgärder för ", ["title"]],
+  "68caf1118d357a1e": [["environment"], " · Andra synkade datorer"],
+  "dd1ea3bfbd6369f0": "Skrivskyddade scheman som ägs av andra datorer i din synkprofil.",
+  "d5af7702c7b927f8": [["owner"], " · Pausad"],
+  "c1354730b81e2524": [["owner"], " · ", ["nextRun"]],
+  "5609257a64e75ceb": ["Körs på ", ["owner"]],
   "8dcb8bfee463ca18": [
     "Filter ",
     {
@@ -11932,6 +12096,34 @@
       "v": "v"
     }
   ],
+  "0c725392b87eaf78": "Anslut till den här miljön för att hantera dess hemlighetsleverantörer.",
+  "7fad66da85cb982c": "Välj en ansluten miljö för att visa dess hemlighetsleverantörer.",
+  "03942efec4777377": "Kunde inte läsa valvstatus.",
+  "e80f0fc48d298e6d": "Kunde inte låsa upp valvet.",
+  "26b5af4e4fc17437": "Kunde inte låsa valvet.",
+  "9c43497c17a9f8c2": "Kunde inte logga in på valvet.",
+  "e1f5c9a545aa8e5c": "Bitwarden",
+  "33c30127f426599b": ["Huvudlösenord för ", ["vault"]],
+  "28d9a5e72cd58a02": "Huvudlösenord",
+  "2eb78cf987403bb0": "Lås upp Bitwarden",
+  "4522a99712f86388": "Lås upp valv",
+  "ec5d1cc1a0b762b8": "API-klient-ID",
+  "7900f282c03af0e3": "API-klienthemlighet",
+  "d5c6675f61ec49b1": "Logga in med API-nyckel",
+  "c440340b3e132af4": "Lås valv",
+  "44ad75ab8645e4bf": "Uppdatera status",
+  "70088606cb5fb2ec": "Upplåst",
+  "9119efe941b9fc8c": "Låst",
+  "6ac112d1fd762a45": "Utloggad",
+  "bc5b6345bd95438a": "CLI saknas",
+  "921e608e5fef7ef6": "Fel",
+  "9de71be79cdb5bb7": "Kontrollera valvstatus, logga in på headless-valv och lås upp eller lås hemlighetsleverantörer på dina anslutna datorer.",
+  "8e965e874abf9a20": "Uppdatera Onicode på den här datorn för att låsa upp eller hantera hemlighetsleverantörer på distans.",
+  "519576f0b5cd7caf": "Inga hemlighetsleverantörer är konfigurerade på den här datorn ännu. Lägg till en i skrivbordsinställningarna.",
+  "e2dafd62cb100cc1": "Den här sessionen behöver behörighet för leverantörshantering för att granska eller låsa upp det här valvet.",
+  "e5d510cc428dc291": "Osäker anslutning blockerad",
+  "45c8cf14cc206573": "Fjärrinloggning till eller upplåsning av Bitwarden kräver HTTPS, Tailscale eller en SSH-tunnel. Okrypterade LAN- och overifierade CGNAT-anslutningar blockeras.",
+  "d3b6c6048fd5fe98": "Logga in i headless-läge med din Bitwarden-API-nyckel (client_id och client_secret från säkerhetsinställningarna för ditt Bitwarden-konto).",
   "ad3fe30b154b130f": "Trådar",
   "e6535d88f90039cc": "Ärv",
   "ffa92a10a5c3cda6": "Använd repots onicode.json, eller initiera rekursivt.",
@@ -12008,6 +12200,237 @@
   "de1ce76602af2a2d": "Ett konto till",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "ce2136b36f87b655": "Anslut den här miljön för att ändra dess inställningar.",
+  "b420fa008e50ddef": "Inga synkade datorer valda",
+  "9ea3ac9b7401a758": "Anslut en miljö med Profilsynk för att granska väntande godkännanden och varningar.",
+  "517c2002dda22a34": "Kassera tillbakahållen post?",
+  "c2abaa3fa923a0e7": [
+    "Kasserar den framtidsdaterade synkade ändringen för ",
+    ["item"],
+    " på ",
+    ["machine"],
+    "."
+  ],
+  "6259b6bf43690cf3": "Kunde inte kassera framtidsdaterad post.",
+  "b5dfbcaffe0d655a": "Kunde inte lösa konflikten.",
+  "91de4f70015eb449": "Senaste skill-uppdateringarna",
+  "28a6f12ccddf0941": "Väntande godkännanden",
+  "2f00cc4d4a0a7695": "Synkade körbara objekt förblir inaktiverade på den här datorn tills du granskar och godkänner dem.",
+  "6dc6e15aee107fc5": ["Från ", ["origin"]],
+  "0475363ab0dea4b0": "Ny",
+  "6c19320960b44ca7": [["count"], " varning"],
+  "19e1ab8c6f28b954": "Leverantörsinloggning",
+  "bbb5927d5ee0295f": "Logga in på den här datorn så att synkade leverantörsinställningar kan köra trådar här.",
+  "2f746c6c82c8cdb9": ["Inte inloggad på ", ["machine"]],
+  "99fa7d1d790cde0c": "Hantera och lås upp valv",
+  "a51987ceccfb0758": ["Lås upp Bitwarden eller kontrollera valvstatus på ", ["machine"], "."],
+  "f40103207ca9a34b": "Medlems- och kopievarningar",
+  "c4719d20b31a4981": "Konflikter löses lokalt på varje dator tills flottan är överens.",
+  "901bab7d5e3ecb36": "Borttagningskonflikt",
+  "faf74e28f49823ad": "Möjlig dubblettkopia",
+  "a55843ae598e90aa": "Behåll dator",
+  "ea39798c8f0fac6f": "Ta bort dator",
+  "49230a0d67fa5ea5": "Granska i Synkade datorer",
+  "47fe8ccb0390a6ed": "Tillbakahållen på grund av klocka före",
+  "dba1b8a455e26bb9": "Poster som är tidsstämplade mer än 5 minuter före den här datorns klocka väntar tills deras tidpunkt inträffar om de inte kasseras.",
+  "7a67ba2b824320de": "Övriga synkmeddelanden",
+  "d5d0078620717ddb": "Återuppta utlösare",
+  "89e7a900a3125950": "Det gick inte att återuppta arbetsflödesutlösare.",
+  "56a820af6908a6dc": "Kunde inte återkalla automatiskt godkännande.",
+  "60a0c6b435c4e0a2": [
+    "Återställer föregående godkända version av denna skill på ",
+    ["machine"],
+    " och pausar automatiska uppdateringar."
+  ],
+  "2c2613721b3f9d01": "Kunde inte återställa skillen.",
+  "1cfe802e69c79864": [
+    "Nyligen uppdaterade skills på ",
+    ["machine"],
+    " kan återställas till sin föregående godkända version eller få automatiskt godkännande återkallat."
+  ],
+  "4a23617c29ecbe77": "Återkalla automatiskt godkännande",
+  "af3b4e84f72a4aa4": "Inte ansluten till någon synkprofil ännu.",
+  "4aa0de9665ef4c3d": "Allt är uppdaterat.",
+  "457b4471cec8cdf5": [
+    "Aktiveras kl. ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "rt"
+    },
+    ")"
+  ],
+  "b8c667c7ce3adae3": "Inga anslutna miljöer",
+  "818fd34f6381f640": "Anslut en dator under Miljöer för att skapa eller gå med i en synkprofil.",
+  "5fb8eff7f059de98": ["Skapade synkprofilen ”", ["name"], "”."],
+  "fb885b30cc93a6b3": "Kunde inte skapa synkprofil.",
+  "a8e61a7a9112ecc0": ["Förbereder identitet på ", ["machine"], "…"],
+  "697e3853026a6528": "Kunde inte förbereda den här datorn för att gå med.",
+  "d41f52c590046ad3": ["Godkänner via ", ["admitter"], "…"],
+  "dce5559eadaa4660": [["admitter"], " kunde inte godkänna den här datorn."],
+  "4f38815e1be56132": ["Slutför anslutning på ", ["machine"], "…"],
+  "2d0df155d02cd48b": ["Gick med i ”", ["name"], "” via ", ["admitter"], "."],
+  "dbab95ea6301bc69": "Synkprofil",
+  "036ee3bb7ac5e022": "Kunde inte slutföra anslutningen.",
+  "3614e60b4dab492c": ["Synkade ", ["peers"], " noder, slog ihop ", ["entries"], " uppdateringar."],
+  "ca1db2e8da4dd1df": "Synkronisering misslyckades. Försök igen.",
+  "2d8ce7795f5a383f": "Lämna synkprofil?",
+  "87f3e5d088d8c4f9": [
+    ["machine"],
+    " kommer att sluta synka med andra datorer. Dina nuvarande inställningar, instruktioner, minne, skills och plugins finns kvar lokalt."
+  ],
+  "719c683ee7fcbd71": "Lämna profil",
+  "ca639f42b812a6f6": "Lämnade synkprofilen. Lokala inställningar behölls.",
+  "afe1328f3e38b026": "Kunde inte lämna synkprofilen.",
+  "0132654708c1d7f8": "Kunde inte lösa medlemskonflikten.",
+  "eb971e17da636581": "Kunde inte återställa åsidosättningen till delad profil.",
+  "0041c6e72ce46d72": "Koppla bort reposynk?",
+  "218db4fe40635203": [
+    ["project"],
+    " behåller sina lokala inställningar och slutar ärva delade repoinställningar och instruktioner."
+  ],
+  "924e0352121dc0b3": "Koppla bort",
+  "8ec5576750fe68f3": "Kunde inte koppla bort repot.",
+  "31fc2fc60f205269": "Skapa synkprofil",
+  "084b6cdcb5eec4c1": [
+    "Startar en ny synkprofil på ",
+    ["machine"],
+    ". Andra datorer kan sedan gå med från den här telefonen."
+  ],
+  "970b485c0df86bbd": "Profilnamn",
+  "cab5e910e1f1ae13": "Mina datorer",
+  "8f44805bacb79e72": "Skapa profil",
+  "7dd9fb8eaacb8b9a": "Alltid aktiv hubbdator",
+  "cf5a1fbcdd0235ac": "Aktivera för stationära datorer eller servrar som förblir online så att bärbara datorer kan synka via dem.",
+  "0daa9dfcca45d0db": "Gå med i en befintlig profil",
+  "1ed0e93b8fb90060": "Klientförmedlad anslutning verifierar båda datorerna direkt med dina sessionsbehörigheter.",
+  "d77aea29376a44ec": ["Gå med i ”", ["profile"], "”"],
+  "b1739734ac6db7d9": ["Godkänn ", ["target"], " via ", ["admitter"]],
+  "6715f88eb49182db": "Kräver behörigheter för åtkomst, inställningar och leverantörer på båda datorerna.",
+  "94668eea7d3fceb0": "Systemklockan går före",
+  "b48b8e8c8b7cbcf0": "Systemklockan kan gå efter",
+  "349ee08c3f79b46f": [
+    "Synkpublicering på ",
+    ["machine"],
+    " är pausad eftersom klockan går mer än 5 minuter före andra noder. Korrigera systemtiden för att återuppta synkning."
+  ],
+  "617c10f684af91af": [
+    "Poster från flera noder verkar daterade i framtiden på ",
+    ["machine"],
+    ". Kontrollera automatiskt datum och tid (NTP) på den här datorn."
+  ],
+  "6c1841338ef69e66": "Åtgärd krävs",
+  "d8b04cc793c93be1": "Lös medlemskonflikter lokalt så att synkroniseringen kan återupptas för berörda poster.",
+  "951217d1dad24180": "Ömsesidig borttagningskonflikt",
+  "0934582aa2da8be9": "Dubblettkopia upptäckt",
+  "1c3e515941d5f52c": [["connected"], "/", ["total"], " noder online"],
+  "3af997dd5e9d4fd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv dator"],
+        "other": [["count"], " aktiva datorer"]
+      }
+    ],
+    " · ",
+    ["size"],
+    " synkade tillgångar"
+  ],
+  "ea9332c4741b2afe": "Synka nu",
+  "04093c35bd29f562": "Behöver åtgärdas och godkännas",
+  "825d05acf05ab566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt väntar på ", ["machine"]],
+        "other": [["count"], " objekt väntar på ", ["machine"]]
+      }
+    ]
+  ],
+  "2f39ea28907187d8": "Inga väntande godkännanden eller varningar",
+  "f4f3342d5a2f2a5f": ["Lås upp Bitwarden eller granska valvstatus på ", ["machine"], "."],
+  "c3686f351a9f76de": "Datorer i profilen",
+  "8c7e5692129fb125": "Ta bort en borttappad eller pensionerad dator för att omedelbart återkalla dess synkåtkomst, sessioner och nodlänkar i hela flottan.",
+  "8f36f5abcec7a7c5": "Läser in datorer…",
+  "819c63ee0a7aa205": "Inga medlemmar hittades.",
+  "26ae99e654c28a70": "Den här datorn",
+  "38e3dd905a62005d": "Alltid på",
+  "b700919b0b439148": "Online",
+  "63017a5a1c6eb4e8": "Offline",
+  "0e36a73f51f30816": "Konflikt",
+  "956adcc722552806": "Borttagen",
+  "1b67d81c107df16a": "Obekräftad",
+  "e1a8a1ecfcc84b6b": "Ta bort och återkalla",
+  "70f0668bc1433382": "Offlinerelä och krypterad säkerhetskopia",
+  "8d3bcf6c2d3b1552": "Konfigurera egna S3- eller synkade mappreläer och exportera krypterade .oniprofile.enc-säkerhetskopior i skrivbordsinställningarna.",
+  "a6f47b15033b4d81": "Inget offlinerelä konfigurerat",
+  "2c350160bc752743": "Krypterat S3-relä",
+  "674d9cf9165edfc3": "Synkat mapprelä",
+  "c90da13fa3cdd713": "Datoråsidosättningar",
+  "95959b95ce64c90f": [
+    "De här inställningarna åsidosätter den delade profilen på ",
+    ["machine"],
+    ". Återställ valfri post för att ärva den delade profilens värde igen."
+  ],
+  "5d81195922b55ab5": "Återställ till delad",
+  "761a69f6c2b444b6": "Utlösare för arbetsflöden på den här datorn",
+  "6727830246342590": "Synkade arbetsflöden har utlösare avstängda som standard på andra noder för att undvika dubbla automatiska körningar.",
+  "b43860f8658e8936": "Synkade repokopplingar",
+  "bc5168672da17967": "Kopplade utcheckningar ärver delade repoinställningar, minne och instruktioner mellan datorer.",
+  "5cdc09274aa53ea4": "Scheman på andra datorer",
+  "57eca722cca751ae": "Skrivskyddade kopior av schemalagda uppgifter som ägs av andra datorer i den här profilen.",
+  "0325345a208bc875": "Aktiv",
+  "bf147c555e661c46": ["Lämna ”", ["profile"], "”"],
+  "54ed76ffd38f28bf": [
+    "Behåll nuvarande inställningar lokalt på ",
+    ["machine"],
+    " som en fristående miljö."
+  ],
+  "75ac2623ee472039": "Kunde inte uppdatera arbetsflödets utlösare",
+  "5d5749787020dab0": "Avslutar aktiva körningar före borttagning.",
+  "c50712bda53ff349": "Synkat arbetsflöde · lokala automatiska utlösare",
+  "fd320a2380dfb6dc": "Lokala automatiska utlösare",
+  "f71466c75ff94e96": "Synka inställningar, instruktioner, minne, skills, plugins, MCP-servrar och arbetsflöden mellan dina datorer med totalt signerad synk. Körbara ändringar väntar alltid på lokalt godkännande.",
+  "05f1cbfc283ddc57": "Uppdatera Onicode på den här datorn för att använda Synkade datorer.",
+  "a743f85130edd983": "Läser in synkstatus…",
+  "c0cc373effe52208": "Synk inaktiverad av policy",
+  "acb97b92bf18b75a": "Ingen annan ansluten dator tillhör någon synkprofil ännu. Skapa en ovan eller anslut en redan synkad dator.",
+  "776cd419f04b4e14": [
+    "Senast synkad ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "0767804d4d298a90": "Inte avstämd ännu",
+  "4d6837c042cf9fd8": [
+    "Senast sedd ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "2ad6112356ca5163": "Aktuell värd",
+  "1f1e039fb20e2faa": "Aldrig direkt synkad",
+  "3b21fecb0abcb384": [
+    "Senaste reläsynk ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "a73705f5f66aa4a2": [
+    "Nästa ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "982f001ae8ae0e6c": "Lägg till dynamiska arbetsflöden i mobilappen",
   "13bd2f6aaa42b18b": "Studio-Mac",
   "21a55baa48b25330": "Arbetsstation",
@@ -12090,6 +12513,101 @@
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "a71ffae963a09dca": "Välj en inställning",
+  "4734127778ddb0cd": "Kunde inte godkänna.",
+  "3b4208416eb49149": "Godkänd, men kunde inte aktivera automatiska uppdateringar från den här datorn.",
+  "d559f638d5b7aad2": "Avvisa synkat objekt?",
+  "7838948890b19f70": [
+    ["key"],
+    " förblir inaktiverad på ",
+    ["machine"],
+    " tills en nyare version kommer in."
+  ],
+  "f574e91662aef3a8": "Avvisa",
+  "090978c50589885b": "Kunde inte avvisa synkat objekt.",
+  "778a3fb375cd6f97": [
+    "Återställer den tidigare godkända versionen av den här skillen på ",
+    ["machine"],
+    "."
+  ],
+  "53c865bb26124a44": ["Godkänn på ", ["count"], " datorer"],
+  "5d18e8a86f226a1a": ["Godkänn på ", ["machine"]],
+  "b5a6cb0d57f8b508": "Läser in godkännandedetaljer…",
+  "5e2fbc9791056357": ["Det här objektet väntar inte längre på godkännande på ", ["machine"], "."],
+  "37adabd37fb3a7e4": [
+    "Den här anslutningen saknar nödvändig behörighet (",
+    ["scopes"],
+    ") för att godkänna det här objektet på ",
+    ["machine"],
+    "."
+  ],
+  "073358bdfddc1150": "Mål-URL:er",
+  "676a43d8d5aa9c45": "Refererade hemligheter",
+  "9c4987aa8e757e81": "Aktivera även på",
+  "9991e7bf161b54e6": "Varje vald dator får sitt eget lokala godkännande för exakt den här versionen.",
+  "ad92c1165f396fa6": "Automatiska skill-uppdateringar",
+  "7c5ec7c634e64b27": [
+    "Tillåt att alla processer som skriver till skills-mappen på ",
+    ["origin"],
+    " automatiskt uppdaterar agentinstruktioner och skript på ",
+    ["machine"],
+    ". Du kan återkalla eller återställa när som helst."
+  ],
+  "67cfa7877cd088c2": ["Acceptera framtida uppdateringar från ", ["origin"], " automatiskt"],
+  "ad79f8be645e3b12": [
+    "Från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "957abce073351d18": "Kunde inte ta bort och återkalla den här datorn.",
+  "f709a439e7cb3ac7": "Rotera inloggningsuppgifter för hemlighetsvalv",
+  "824a9304476fbbf5": "Rotera din Bitwarden-API-nyckel och ditt huvudlösenord, eller återkalla 1Password-åtkomsten på den borttappade enheten.",
+  "ceb16860c0b8536b": "Återkalla leverantörsinloggningar",
+  "ae4086e082faa903": "Logga ut eller rotera OAuth-sessioner och API-nycklar för Claude, OpenAI, Cursor, GitHub och Linear.",
+  "f0ef084def856054": "Rotera reläets inloggningsuppgifter",
+  "38758fbe57879614": "Profilens krypteringsnyckel för reläet har roterats för framtida skrivningar. Rotera dina S3- eller delade mappuppgifter så att den gamla enheten inte kan ta bort reläfiler.",
+  "22c37f13ee3d8b0a": "Om du använder en S3-bucket eller ett synkat mapprelä bör du rotera dess åtkomstuppgifter.",
+  "1c5fb74d608ba397": "Ta bort enhet från Tailscale och SSH",
+  "0a2a9370fac6e437": "Återkalla datorns Tailscale-nodnyckel och ta bort dess SSH-nycklar från andra servrar.",
+  "d114461c0b3c68f3": "Dator återkallad",
+  "2a8abf7a0322c4f1": [["machine"], " har tagits bort och återkallats."],
+  "0eb5dc97ebec6d2b": [
+    "Återkallade ",
+    ["sessions"],
+    " aktiva sessioner, skrev om ",
+    ["reauthored"],
+    " delade poster och rensade ",
+    ["purged"],
+    " poster signerade av den datorn."
+  ],
+  "0e1d2a4d451114ea": "Checklista för säkerhetsuppföljning",
+  "1f5bc1333664084d": "Slutför de här stegen om enheten tappats bort eller stulits.",
+  "a0f4249606a24098": ["Ta bort och återkalla ", ["machine"]],
+  "8a45a93b2ae61846": ["Datorer godkända av ", ["machine"]],
+  "8088e3344d487d70": "Av som standard. Låt vara av för att automatiskt avvisa datorer som lagts till av en borttappad eller stulen bärbar dator. Aktivera bara för datorer du känner igen och vill behålla i den här profilen.",
+  "631f367a96fdd45a": "Även bekräftad av en annan aktiv dator.",
+  "ab3ea808966bf752": "Kommer att avvisas om du inte behåller den.",
+  "85647f7be1d4807d": ["Inga andra aktiva datorer godkändes av ", ["machine"], "."],
+  "7828e75710f16d8d": "Anledning (valfritt)",
+  "6b6591e2fe126add": "Anledning till borttagning av dator",
+  "bfd1d751309ac532": "Borttappad eller stulen bärbar dator",
+  "b1d4af97849a1a80": "Nodlänkar till den här datorn har återkallats.",
+  "fc9cb38afdcc01db": [
+    "Återkalla ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "947d675993be9fc9": "Att ta bort den här datorn blockerar den permanent från synkning, återkallar dess autentiseringssessioner och nodlänkar på anslutna datorer samt roterar reläets krypteringsnycklar.",
+  "eff6be4b69792b9c": "Den här sessionen behöver behörigheter för åtkomst, inställningar och leverantörer för att ta bort en synkad dator.",
   "75ade74292559f5e": "Överst",
   "0406a08168fb1f93": "Mitten",
   "a115c2a37255cde3": "Nederst",
@@ -12183,6 +12701,18 @@
   "18419a544e2ba1b4": "Ingen version hittades.",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
   "caa740edef55246a": "Tidsgränsen överskreds vid sökning efter uppdateringar. Försök igen.",
+  "0157f2ca0b063755": "Skill",
+  "c1899370994a56c8": "Leverantör",
+  "493391792f9ad836": "Tema-CSS",
+  "a8efad3dd1cdad73": "Enhetsvärd",
+  "9560e42d19f54b72": "Skript och slutpunkter",
+  "6b268e06ed44479c": "Relä",
+  "d5e1ea1351765b80": "Hemlighetsleverantör",
+  "7949e3e9b0d3ddc1": "Textgenerator",
+  "b7ed9428405781b8": "Användningskälla",
+  "c3b53d05717c10dd": "Versionshantering",
+  "52e452daee895624": "Schema",
+  "95dff7744f1a61f7": "Synkat objekt",
   "8ff45796457632f4": ["Tråd ", ["id"]],
   "652b56316179c8ac": "Varje vecka",
   "dfa48ee9d2d04b19": [
@@ -12318,6 +12848,28 @@
   "9d049fe8ac073264": "installera plugin",
   "6f6018edd7df132a": "färdigheter",
   "a8e90d3b18586528": "hooks",
+  "371b33127cfcdc33": "synk",
+  "bb5a79e085712f94": "profil",
+  "f19335034506b3d8": "synkade datorer",
+  "676ddc586e7706c0": "gå med",
+  "bc8e7f213b91cb23": "lämna",
+  "70d25c4705ec20bc": "återkalla",
+  "cbe86f303873b8eb": "borttappad bärbar dator",
+  "045cf69cfb95da04": "relä",
+  "6f51e4a93f8fc9cd": "säkerhetskopia",
+  "0975c1c2c513db5a": "godkännanden",
+  "d137aa0e91de4aa6": "åsidosättningar",
+  "fdc05cbc8fe95a79": "behöver åtgärdas",
+  "c010995df1072431": "väntande godkännanden",
+  "37259064f1298954": "godkänn",
+  "e27727afb7e97e8f": "konflikt",
+  "7b37100b8169cc9f": "klockavvikelse",
+  "d29aa6295b2ed960": "logga in",
+  "5df30bd321698c5f": "hemligheter",
+  "b040f6bedda83c8b": "valv",
+  "1de23f28fec03c06": "lås upp",
+  "8559e03caf39fd07": "lås",
+  "73217d245f200775": "api-nyckel",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "aviseringar",
   "c72e241accfe5c70": "liveaktivitet",
@@ -12434,7 +12986,6 @@
   "7ad97e99a67c320a": "återställ",
   "dbe4d4294fc7cffa": "avarkivera",
   "c2e01983b55f8e79": "leverantörskonton",
-  "d29aa6295b2ed960": "logga in",
   "d84e696bb1658803": "inloggning",
   "7575ab5ac39016f6": "autentisering",
   "19a2e237d7cffa73": "anpassade instruktioner",
@@ -12641,7 +13192,6 @@
   "bd011a70a5d3a000": "Kunde inte pulla",
   "d718fdf33b5ef28a": "Ditt nästa meddelande startar en ny session. Agenten ser inte tidigare meddelanden i tråden.",
   "47d48991411b7be7": "Behåll den aktuella sessionen",
-  "c3b53d05717c10dd": "Versionshantering",
   "37266f9174b14d46": "Visa",
   "95aa1ee493ef0d9d": "Frågar länkade datorer…",
   "eb1ec0903b8ed338": "Den här maskinen har inga länkade maskiner.",
@@ -12847,6 +13397,7 @@
   "73d44d409110de05": "Inloggningen kunde inte fortsätta. Försök igen.",
   "22061afc7cad5f74": "Adressen till sidan som webbläsaren öppnade",
   "08ace06c89b1257e": "Slutför inloggningen",
+  "702686f194689cec": "Fråga inte igen",
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
   "68ffae44a05d622b": "Öppna sparat minne i Inställningar",
@@ -12860,7 +13411,6 @@
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
   "19074843c7d134dc": "Ingen transkription än.",
-  "63017a5a1c6eb4e8": "Offline",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
   "d026e4c5624bd14c": ["Fäst ", ["title"]],
   "49c9b8a07b7e7cf2": ["Dölj anslutningsdetaljer för ", ["title"]],
@@ -13212,6 +13762,7 @@
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
+  "2a61b633ec5035a5": "Inga agenter än",
   "f633934087f0e639": "Fästa",
   "ea787f86d6102a07": "Aktiva",
   "0cf13c0cce4c25bc": "Snoozade",
@@ -13599,7 +14150,6 @@
   "bb2de4c542ba09b3": "Tråden har tagits bort eller är inte längre tillgänglig.",
   "a5e8accd9ab1ecdd": "Kunde inte merga tillbaka",
   "4e7c2a355bae7758": ["Subagent till ", ["title"]],
-  "6dc6e15aee107fc5": ["Från ", ["origin"]],
   "41205c2f80ac7c09": "Kunde inte återuppta tråden",
   "d775066d1e25943a": "Kunde inte återställa utkastet",
   "aaefb2f83f151149": "Standard",
@@ -13640,7 +14190,6 @@
   "92482884b20a2264": "Avbryt trådinställningar",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Endast favoriter",
-  "c1899370994a56c8": "Leverantör",
   "3810eda57e4cf9bb": "Visa äldre modeller",
   "6981a79a41fb2188": "Spara",
   "44e006e05711cd76": "Alternativ",
@@ -13695,7 +14244,6 @@
     ]
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
-  "2a61b633ec5035a5": "Inga agenter än",
   "16b4c53c12aac779": "Välj mapp",
   "73ec94623d406aa9": "Fortsätt utan projekt",
   "498701a5b08b60f0": "Flytta tråden till ett projekt",
@@ -15041,43 +15589,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
-  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
-  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
-  "296de0abdaad2844": [
-    "Den här enhetens session på ",
-    ["host"],
-    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "Den här enhetens åtkomst till ",
-    ["host"],
-    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Kontrollera om en omvänd proxy framför ",
-    ["host"],
-    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "Den här enhetens inloggning till ",
-    ["host"],
-    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
-    ["host"],
-    " som ger de behörigheter som behövs."
-  ],
-  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
-  "4e35f20768655e8d": "Miljösessionen har gått ut.",
-  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
-  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
-  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
-  "702686f194689cec": "Fråga inte igen"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

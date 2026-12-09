@@ -3,7 +3,7 @@ import { T, useGT } from "gt-react";
 
 import {
   InstructionsAvailabilityNotice,
-  InstructionsEditor,
+  TieredInstructionsEditors,
   useInstructionsAvailability,
 } from "../InstructionsEditor";
 import { Button } from "../ui/button";
@@ -15,17 +15,16 @@ import { useSearchableSetting } from "./settingsSearch";
 export function InstructionsSettingsPanel() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const { scope } = useSettingsScope();
-  // The page picks one environment, so every scope it reaches here names one.
+  const { scope, environment } = useSettingsScope();
   const environmentId =
     scope.kind === "environment" || scope.kind === "project" || scope.kind === "checkout"
-      ? scope.environmentId
-      : null;
+      ? (scope.environmentId ?? environment?.environmentId ?? null)
+      : (environment?.environmentId ?? null);
   return (
     <SettingsPageContainer>
       <SettingsSection
         {...setting("instructions")}
-        description={gt`Every agent reads these at the start of each conversation. A project's instructions apply to its threads only.`}
+        description={gt`Every agent reads these at the start of each conversation. Shared instructions sync across your profile; machine and checkout instructions stay local.`}
       >
         {environmentId === null ? (
           <div className="p-4">
@@ -42,7 +41,6 @@ export function InstructionsSettingsPanel() {
 }
 
 function InstructionsScopes({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
   const { scope, selectScope } = useSettingsScope();
   const availability = useInstructionsAvailability(environmentId);
   if (availability !== "available") {
@@ -55,12 +53,7 @@ function InstructionsScopes({ environmentId }: { readonly environmentId: Environ
   if (scope.kind !== "project" && scope.kind !== "checkout") {
     return (
       <div className="p-4">
-        <InstructionsEditor
-          environmentId={environmentId}
-          projectId={null}
-          title={gt`All projects`}
-          description={gt`Every agent on this environment gets these. To add some for one project, choose it above.`}
-        />
+        <TieredInstructionsEditors environmentId={environmentId} projectId={null} />
       </div>
     );
   }
@@ -69,21 +62,20 @@ function InstructionsScopes({ environmentId }: { readonly environmentId: Environ
     <>
       {members.map((member) => (
         <div key={member.id} className="p-4">
-          <InstructionsEditor
+          <TieredInstructionsEditors
             environmentId={environmentId}
             projectId={member.id}
-            title={
+            checkoutLabel={
               members.length > 1
                 ? `${scope.group.displayName} · ${settingsScopeCheckoutLabel(member, members)}`
                 : scope.group.displayName
             }
-            description={gt`Only this project's threads get these, after the instructions for all projects.`}
           />
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2 p-4">
         <p className="me-auto text-ui text-muted-foreground">
-          <T>Instructions for all projects on this environment apply here too.</T>
+          <T>Instructions for all projects apply before repository and checkout instructions.</T>
         </p>
         <Button size="sm" variant="outline" onClick={() => selectScope({ machine: environmentId })}>
           <T>Edit instructions for all projects</T>

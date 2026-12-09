@@ -3050,6 +3050,86 @@
       }
     ]
   ],
+  "033159567264632a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Profil-Sync-Status ", ["count"], "-mal geprüft"],
+        "other": ["Profil-Sync-Status ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "150e3d650cc90b88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, den Profil-Sync-Status zu prüfen"],
+        "other": [["count"], "-mal versucht, den Profil-Sync-Status zu prüfen"]
+      }
+    ]
+  ],
+  "817fe797609c4e7b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Synchronisierte Rechner ", ["count"], "-mal aufgelistet"],
+        "other": ["Synchronisierte Rechner ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "d4b981154cc4a5cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, synchronisierte Rechner aufzulisten"],
+        "other": [["count"], "-mal versucht, synchronisierte Rechner aufzulisten"]
+      }
+    ]
+  ],
+  "fb82024956605f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ausstehende Sync-Genehmigungen ", ["count"], "-mal aufgelistet"],
+        "other": ["Ausstehende Sync-Genehmigungen ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "0f54d9597bfa6e84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, ausstehende Sync-Genehmigungen aufzulisten"],
+        "other": [["count"], "-mal versucht, ausstehende Sync-Genehmigungen aufzulisten"]
+      }
+    ]
+  ],
+  "e2908cd48cd4c266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Profil-Sync ", ["count"], "-mal abgeglichen"],
+        "other": ["Profil-Sync ", ["count"], "-mal abgeglichen"]
+      }
+    ]
+  ],
+  "0c6d253efeb5dc2d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, Profil-Sync abzugleichen"],
+        "other": [["count"], "-mal versucht, Profil-Sync abzugleichen"]
+      }
+    ]
+  ],
   "854c0437cca7a6c7": [
     ["provider"],
     " hat eine neuere Version. Mit „Nach Update suchen“ kannst du sie prüfen."
@@ -3413,7 +3493,11 @@
   "061db4286660c980": "Dieses Gerät ist offline",
   "39815d187e40e09b": [["host"], " verwendet eine ältere Onicode-Version"],
   "bd4cc54e0b51e479": ["Unter der Adresse von ", ["host"], " antwortet ein anderes Onicode"],
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "b997cb14745821fe": ["Onicode auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
   "0e7c41f9168ff3d4": "Dieses Gerät konnte die Verbindung nicht vorbereiten",
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "a3cef4dfb271a459": ["Onicode auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "775c496e0a449680": ["Keine Verbindung zu Onicode auf ", ["host"]],
   "a631a1a00876b7ac": ["Onicode auf ", ["host"], " hat nicht geantwortet"],
@@ -3428,10 +3512,38 @@
     ["host"],
     " und kopple es erneut."
   ],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
     " von diesem Gerät und füge es erneut hinzu."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
   ],
   "a13e24621d73dee1": [
     "Die Anmeldung dieses Geräts bei ",
@@ -3456,6 +3568,9 @@
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
   "bf4c2c7d2c36677e": "Unter dieser Adresse antwortet eine andere Onicode-Installation.",
   "49e6b7ec1a79408a": "Dieser Rechner meldet dieses Gerät nicht über das Tailnet an. Kopple es stattdessen mit einem Code von diesem Rechner.",
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
   "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
   "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
   "b554ce38015db36b": "Die Umgebung hat die Authentifizierungsanfrage abgelehnt.",
@@ -3926,6 +4041,7 @@
   "c999fb26bb4191ae": "Aus Claude Code importiert",
   "c293190e82375800": "Aus Codex importiert",
   "b80b9f86f2172c46": "Alle Projekte",
+  "850be5871b726e45": "Überall",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -3973,6 +4089,8 @@
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "4c754cb7b77914db": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende Onicode und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
@@ -6488,6 +6606,62 @@
       }
     ]
   ],
+  "c4fab0cabdc00ccf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Profil-Sync-Status gelesen",
+        "declined": "Lesen des Profil-Sync-Status abgelehnt",
+        "failed": "Profil-Sync-Status konnte nicht gelesen werden",
+        "inProgress": "Profil-Sync-Status wird gelesen",
+        "other": "Profil-Sync-Status wird gelesen",
+        "stopped": "Lesen des Profil-Sync-Status abgebrochen"
+      }
+    ]
+  ],
+  "f1a46415b396134e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Synchronisierte Rechner aufgelistet",
+        "declined": "Auflisten synchronisierter Rechner abgelehnt",
+        "failed": "Synchronisierte Rechner konnten nicht aufgelistet werden",
+        "inProgress": "Synchronisierte Rechner werden aufgelistet",
+        "other": "Synchronisierte Rechner werden aufgelistet",
+        "stopped": "Auflisten synchronisierter Rechner abgebrochen"
+      }
+    ]
+  ],
+  "683bea689efb1182": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ausstehende Sync-Genehmigungen aufgelistet",
+        "declined": "Auflisten ausstehender Sync-Genehmigungen abgelehnt",
+        "failed": "Ausstehende Sync-Genehmigungen konnten nicht aufgelistet werden",
+        "inProgress": "Ausstehende Sync-Genehmigungen werden aufgelistet",
+        "other": "Ausstehende Sync-Genehmigungen werden aufgelistet",
+        "stopped": "Auflisten ausstehender Sync-Genehmigungen abgebrochen"
+      }
+    ]
+  ],
+  "755b356364752faf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Profil-Sync abgeglichen",
+        "declined": "Abgleichen des Profil-Syncs abgelehnt",
+        "failed": "Profil-Sync konnte nicht abgeglichen werden",
+        "inProgress": "Profil-Sync wird abgeglichen",
+        "other": "Profil-Sync wird abgeglichen",
+        "stopped": "Abgleichen des Profil-Syncs abgebrochen"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "9993eae2878cea04": "Kontext wird komprimiert",
@@ -6956,6 +7130,11 @@
   "cae675e4fe1f0bae": ["wird in ", ["duration"], " zurückgesetzt"],
   "5c9546c1890c92e4": "Einstellungen",
   "5fc39e81d8249875": "Umgebungen",
+  "d0d8d5d99839835d": "Synchronisierte Rechner",
+  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "f820aa6f07a35735": "Geheimnisanbieter",
+  "c0d0147956a65096": "Synchronisiertes Element prüfen",
+  "bc2d698fa583cb85": "Rechner entfernen & widerrufen",
   "96f454d7c26fe401": "In einer anderen App nutzen",
   "66029954dc3532cb": "MCP-Server",
   "4bbcf45a5431af18": "MCP-Server",
@@ -9108,6 +9287,7 @@
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "255cee0e782b345c": "Neuer Thread in…",
   "03bc8a7318d5c286": "Umgebungen verwalten",
+  "11af460a227a09f6": "Sync: Offene Punkte prüfen",
   "7ea34b669956ae45": "Gedächtnis",
   "6c6f3fe0e66aed59": "Nutzung",
   "9a9813c9ac981d18": "Ein Issue einordnen",
@@ -9115,6 +9295,7 @@
   "c994fd04f92ed6ed": "Auf diesem Rechner",
   "abd95723403df0ca": ["Neuer Thread in ", ["project"]],
   "8253bf01dd74b3f5": "Gehe zu Datei",
+  "ee4d104c54e60bd3": "Agenten",
   "b0fa7077d63b1b71": "Terminal öffnen",
   "e5303c69b96c06dc": "Änderungen prüfen",
   "d06b4f34bb41ab30": "PR-Link oder Thread kopieren",
@@ -11067,11 +11248,18 @@
   "5bb94761835c3a6c": "Andere Apps",
   "13358be809b1ba8a": "In einer anderen App verwenden (MCP)",
   "1e4b10484ef5f0f9": "Verbinde Claude Code, Codex, ChatGPT und andere Apps mit dieser Umgebung.",
+  "9097cd37cfd2491c": "Sync & Geheimnisse",
+  "d2b5a5f213f87091": ["Profil: ", ["profile"]],
+  "046def805f8f2bad": "Erstelle ein Sync-Profil für diesen Rechner oder tritt einem bei.",
+  "f228bb92e6f9c3a5": [
+    ["count"],
+    " synchronisierte Elemente warten auf diesem Rechner auf Prüfung."
+  ],
+  "1c6afa390a32a407": "Bitwarden entsperren oder konfigurierte Geheimnistresore prüfen.",
   "d06388e2bf319e45": "Skills, Befehle, Hooks, Regeln und MCP-Server, die jeder Agent hier bekommt.",
   "764828e4b7507466": "Remote-Desktop",
   "880078d5909f2abe": "Bildschirm ansehen",
   "9ab5c295738af58a": "Diesen Rechner ansehen und steuern, während seine Desktop-App ihn teilt.",
-  "ee4d104c54e60bd3": "Agenten",
   "320deaf240a0a6d1": "Füge die MCP-Server hinzu, bearbeite sie und melde dich an, die jeder Agent hier erhält.",
   "f3bf872514930a0b": "Skills hinzufügen, aktualisieren und schalten, die jeder Agent hier erhält.",
   "034a77be6f19e5b8": "Anbieter aktualisieren",
@@ -11184,9 +11372,13 @@
   "50e8493a09ba1bce": "Umgewandelt",
   "93ae2fa5b129bf50": "Über Onicode",
   "8d237c21512045de": "Nein",
+  "485671443775970e": "Ausstehende Sync-Genehmigung",
+  "f9b4d07d614395cd": [["count"], " synchronisierte Plugins warten"],
+  "ea29a2b17cddacc5": "Prüfe und genehmige synchronisierte Plugins, bevor sie auf diesem Rechner ausgeführt werden.",
   "f5a11f2aede2297d": "Braucht Einstellungen, bevor seine Server starten.",
   "b447d6cc43e835b5": "An",
   "30744965b7824336": "Aus",
+  "d68914ee54054b6d": ["Synchronisiert von ", ["machine"]],
   "bcd686aaf7e5f5ee": "Von deinen Agenten installiert",
   "580361b77736b777": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Grok Build lädt weiterhin die eigenen Kopien von Cursor. Ihre Dateien bleiben unverändert.",
   "c7a733f1cb056742": [["name"], " importieren"],
@@ -11257,14 +11449,21 @@
   "b17001f9f6c83e45": "Aus einem Ordner in dieser Umgebung oder einem Git-Repository. Nichts wird ausgeführt, bevor du es geprüft hast.",
   "0e69d5f40934023c": "Nichts: Es hat keine Hooks, Server oder Programme.",
   "1a9acf7d03fd6cc8": "Gib einen Wert ein.",
+  "edbbc0a8ccbd9f24": [["count"], " synchronisierte Skills warten"],
+  "8e3cf052b823eb10": "Prüfe synchronisierte Skills oder Updates, bevor sie hier aktiv werden.",
   "c1ad008ed5f07e40": "Jeder Agent erhält jeden Skill genau einmal. Schalter hier gelten für die gesamte Umgebung.",
   "7d3cbc8d8c9c1b4f": "Schalter hier gelten für dieses Projekt und überschreiben die der Umgebung.",
   "e59856a251390a12": "Skills werden geladen…",
   "fe63ad29daac837e": "SKILL.md anzeigen",
+  "1326da910e1818a8": "Synchronisiertes Update zurücksetzen",
   "0eeb5953d9745af1": "Nach Onicode kopieren",
   "6712ecc879f2c68e": [["skill"], " konnte nicht geöffnet werden."],
   "971bf16c7e73f67f": ["Updates für ", ["skill"], " konnten nicht geprüft werden."],
   "3e463cbf2c4859ba": [["skill"], " ist aktuell"],
+  "0d90458d3ed5cfe2": [["skill"], " zurücksetzen?"],
+  "16d633d6bb09643e": "Stellt die zuvor genehmigte Version dieses synchronisierten Skills auf diesem Rechner wieder her.",
+  "6bb464666d35beac": "Zurücksetzen",
+  "425d0eb20456af57": [["skill"], " konnte nicht zurückgesetzt werden."],
   "b9c28599fb7df689": [["skill"], " konnte nicht kopiert werden."],
   "b26f5560edf57210": [["skill"], " löschen?"],
   "56bea0c0d5191fb4": "Onicode löscht seine Kopie, und kein Agent erhält den Skill mehr von Onicode.",
@@ -11308,6 +11507,8 @@
   "cbf47c59b0ae22c4": "Angemeldet",
   "a41f942a5d5544d7": "Anmeldung erforderlich",
   "c7b3ae5f93e6f973": "Weitere Server",
+  "9f7abfcb1f26396b": [["count"], " synchronisierte MCP-Server warten"],
+  "37397776ef44445c": "Prüfe und genehmige synchronisierte MCP-Server, bevor Agenten hier sie starten können.",
   "2c9fe5d16838766f": "Server hinzufügen",
   "91a3131f48cbca88": "Von einem Plugin verwaltet.",
   "197cea22cd1da496": "Wird abgemeldet …",
@@ -11397,9 +11598,7 @@
     },
     " gedrückt."
   ],
-  "70a988e9bec70b85": ["Jedes Projekt auf ", ["environment"]],
   "9df697d5f989cd8f": "Dieses Projekt",
-  "d7fce5b9621fc978": [["project"], " auf ", ["environment"]],
   "1019f7f4e0084b01": "Änderungen verwerfen?",
   "93ba9bd4e6aea7c1": "Deine nicht gespeicherten Änderungen gehen verloren.",
   "30276660969a337e": "Weiter bearbeiten",
@@ -11408,7 +11607,28 @@
   "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
   "12737a56f0a88470": "Aktualisiere Onicode in dieser Umgebung, um Anweisungen zu speichern.",
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
-  "1ef3260ec65cdb2a": "Diese Verbindung kann die Anweisungen in dieser Umgebung nicht ändern.",
+  "d7fce5b9621fc978": [["project"], " auf ", ["environment"]],
+  "70a988e9bec70b85": ["Jedes Projekt auf ", ["environment"]],
+  "a90c78326de4d220": "Dieses Repo, alle Rechner",
+  "43bf2eed1c7a7a8e": ["Synchronisiert über verknüpfte Checkouts von ", ["repo"]],
+  "74a9817e4c37c3ff": "Synchronisiert über jeden verknüpften Checkout dieses Repositorys",
+  "e4fd73123b3e67e4": ["Dieser Checkout (", ["environment"], ")"],
+  "a08f0c505329b6d9": "Alle meine Rechner",
+  "6022b9ce96d36cf3": "Über dein Profil synchronisiert",
+  "67629e33f06f3e5c": ["Dieser Rechner (", ["environment"], ")"],
+  "862027d9c87bd114": ["Kombinierte Anweisungen: ", ["size"]],
+  "7db859decf5a9d18": [
+    "Die kombinierten Anweisungen überschreiten ",
+    ["limit"],
+    " und ",
+    ["agyLimit"],
+    " (Antigravity kürzt über 24 KB). Sie werden trotzdem gespeichert, aber Kürzen wird empfohlen."
+  ],
+  "5ca6c177e9c9ca4f": [
+    "Die kombinierten Anweisungen überschreiten ",
+    ["agyLimit"],
+    ". Antigravity verwirft Anweisungstext jenseits von 24 KB."
+  ],
   "2b81b746b5fc7a6b": "Anweisungen konnten nicht gespeichert werden",
   "e7387aa504b8b9bb": "Noch keine Anweisungen",
   "144fddc5fe0818fa": "Verwerfen",
@@ -11417,8 +11637,10 @@
     ["limit"],
     " füllen den Kontext des Agenten. Sie werden trotzdem gespeichert."
   ],
+  "09b68077a6fc8503": ["Anweisungen über ", ["limit"], " werden von Antigravity gekürzt."],
   "0f93db0c5f2c1e27": "Neu laden",
-  "a37b2009443dec49": "Agenten erhalten diese Anweisungen zu Beginn einer Unterhaltung. Die Anweisungen eines Projekts ergänzen die für alle Projekte.",
+  "a33569084da21b6f": "Agenten erhalten diese Anweisungen zu Beginn einer Unterhaltung. Geteilte Profil- und Repository-Anweisungen werden mit den lokalen Anweisungen dieses Rechners kombiniert.",
+  "2836ae8c45902bde": "Diese Verbindung kann Anweisungen in dieser Umgebung nicht ändern.",
   "dfed3855773ac92f": "Wenn du einen leeren Text speicherst, werden diese Anweisungen entfernt.",
   "91febac179da4bc9": "Diese Anweisungen wurden anderswo geändert, seit du mit dem Bearbeiten begonnen hast. Lade neu, um sie zu sehen und deine Änderungen zu verwerfen, oder behalte deine, um sie zu überschreiben.",
   "6ed1f6ebea9e3f63": "Nachricht senden",
@@ -11458,26 +11680,6 @@
       }
     ]
   ],
-  "55673da035cedbb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Präferenz"],
-        "other": [["count"], " Präferenzen"]
-      }
-    ]
-  ],
-  "2c07c3b55c33e42e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aktives Repo"],
-        "other": [["count"], " aktive Repos"]
-      }
-    ]
-  ],
   "2fd8f7b2b667030c": "Keine Treffer",
   "7b2f5135ddd1655e": "Keine passenden Notizen",
   "f3803b909da64f8c": "Versuche ein anderes Stichwort, einen Projektnamen oder eine Präferenz.",
@@ -11485,7 +11687,6 @@
   "2468f5bc4c19fe12": "Passende Notizen",
   "5ec2b576c38f7e47": ["Alle ", ["count"], " passenden Notizen anzeigen"],
   "db54cc84af3c4999": "Aktive Repositories",
-  "d3bac0e5f028524a": "Kein aktives Projekt",
   "9d83a31eea8780ee": [
     [
       "count",
@@ -11493,6 +11694,16 @@
       {
         "one": [["count"], " Ordner"],
         "other": [["count"], " Ordner"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Präferenz"],
+        "other": [["count"], " Präferenzen"]
       }
     ]
   ],
@@ -11506,8 +11717,8 @@
       }
     ]
   ],
+  "bbbd136830f44c8a": "Noch keine Notizen",
   "33cce66e80e65723": "Nächtliches Aufräumen",
-  "850be5871b726e45": "Überall",
   "1732c4811bf5821b": "Projektübergreifend geteilt",
   "3b57d69490ac0b76": "Keine weiteren Ordner",
   "aff00f62902889c1": "Alle gespeicherten Notizen gehören zu deinen aktiven Projekten.",
@@ -11517,35 +11728,14 @@
   "b377294f316c50e5": "Es konnte gerade kein Aufräum-Thread gestartet werden.",
   "ae95ba69141733e1": "Speicher wird aufgeräumt",
   "71002213f8e6514a": "Ein Agent prüft Notizen auf Duplikate und veraltete Fakten.",
-  "ebcf9e0f8ec593eb": ["Alle Notizen in ", ["scope"], " vergessen?"],
-  "56ff165240bbb77b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Diese Notiz wird in „Kürzlich gelöscht“ verschoben, wo du sie weiterhin wiederherstellen kannst.",
-        "other": [
-          "Alle ",
-          ["count"],
-          " Notizen werden in „Kürzlich gelöscht“ verschoben, wo du sie weiterhin wiederherstellen kannst."
-        ]
-      }
-    ]
-  ],
-  "76b1a278aaf03da2": "Alle vergessen",
-  "40e4174b04c6b5df": "Notizen konnten nicht vergessen werden",
-  "475f672350320558": "Notizen konnten nicht wiederhergestellt werden",
   "02323d982e107760": [["schedule"], " · Letzter Lauf fehlgeschlagen (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Letzter Lauf fehlgeschlagen (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Zuletzt aufgeräumt ", ["when"]],
   "876d547fdffef3f8": ["Zuletzt aufgeräumt ", ["when"]],
   "dcc1fd7621bafbf5": [["schedule"], " mit dem Standardmodell des Projekts."],
   "c006e221e02b6479": "Führt doppelte Notizen zusammen und korrigiert oder entfernt veraltete Fakten mit dem Standardmodell des Projekts.",
-  "cbc8c349c33c0b8b": "Mehr",
-  "f4f3d46e7e3bae1b": "Notiz manuell hinzufügen",
-  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
-  "c2e6f91c11998f93": "Alle Notizen im Ordner vergessen…",
   "53e8ddc846f5b8d0": "Notizen filtern…",
+  "d3bac0e5f028524a": "Kein aktives Projekt",
   "e9a6ee1559823ad1": "Automatisches Aufräumen",
   "62f2db47f10293ca": "Gedächtnis jede Nacht aufräumen",
   "a223179a7330b897": "Nächtliches Aufräumen konnte nicht geändert werden",
@@ -11589,85 +11779,56 @@
   "26ccd4641e002375": ["Fakten (", ["count"], ")"],
   "aba29d437ae25c42": "Präferenzen",
   "d6cf1b164302ad4b": "Fakten",
+  "17c0cdc7f675a57f": "Nur lokal für diesen Checkout. Ordne dieses Repository zu, um Notizen über Rechner hinweg zu synchronisieren.",
+  "b498714f1a51bdb1": "Über die Rechner in deinem Profil synchronisiert.",
   "875cb323f6d33141": "Keine Notizen passen zu diesem Filter",
   "7c190a9cacbe1d70": "Noch keine Präferenzen gespeichert",
   "1cb101dbe3833449": "Noch keine Fakten gespeichert",
   "7fa92316c8559803": "Leere den Filter oder wechsle den Tab.",
   "daddb725943be1dc": "Präferenzen halten fest, wie Agenten arbeiten sollen und welche Korrekturen du gegeben hast.",
   "a4b3948317ecc18a": "Fakten erfassen Besonderheiten und Verweise im Repository, die Agenten bei Bedarf erneut prüfen.",
-  "a6aad44d2a223a87": ["Zuletzt gelöscht (", ["count"], ")"],
-  "15164e861c8feaa6": "Öffne eine gelöschte Notiz, um sie wiederherzustellen oder endgültig zu löschen.",
-  "eaa44c884905fdbc": "Alle wiederherstellen",
-  "a204db1afdee729c": "Bestätigt",
   "f00d7aef855de9f8": [["title"], " (archiviert)"],
   "a5d6d67660dba773": "Ursprungs-Thread",
-  "836ea91e7a814dae": "Notiz konnte nicht gespeichert werden",
-  "2502094cd1639ed2": "Notiz konnte nicht wiederhergestellt werden",
   "170a65c89426fe11": "Thread konnte nicht gestartet werden",
   "563b7873be3bc844": "Kein Projekt verfügbar",
-  "74625896611f4db0": "Öffne zuerst ein Projekt in dieser Umgebung, damit Onicode diese Notiz bearbeiten kann.",
+  "e08dcda12bac961b": "Öffne zuerst ein Projekt in dieser Umgebung, damit Onicode diese Notiz aktualisieren kann.",
   "ec4ec70cdccf87ed": "Thread konnte nicht geöffnet werden",
   "bd3eb121e41826a9": "Entwürfe konnten nicht geladen werden.",
   "fbc93ccd5af5f6cd": "Gedächtnis aktualisieren",
-  "8aee23987f89a680": "Neue Notiz",
-  "297f415036fbc412": "Verlauf",
-  "775c5b060cbd7631": "In Anweisungen verschieben?",
-  "3351e445fcd08158": "Die Notiz wird zu einer Anweisung und aus dem Gedächtnis entfernt. Du kannst sie unter „Gelöscht“ wiederherstellen.",
-  "aa8f176288a20ba1": [
-    "Die Notiz wird zu einer Anweisung von ",
-    ["project"],
-    " und aus dem Gedächtnis entfernt. Du kannst sie unter „Gelöscht“ wiederherstellen."
-  ],
-  "c9403ff5411abf38": "Notiz konnte nicht verschoben werden",
-  "defd4746199af13a": ["Nach ", ["project"], " verschieben"],
-  "a3a3da10069a858f": "In Anweisungen verschieben…",
-  "a8dba5d260fb035d": ["Verlauf (", ["count"], ")"],
-  "d4c9cf3787545f93": "Manuell bearbeiten",
-  "ca5f9da157b9e762": "Notiz löschen",
-  "f5f5efe1b07459b8": "Notiz konnte nicht gelöscht werden",
-  "43fcfd1dcb02d09d": "Versionen",
-  "e9b744743c641bd0": "Beim Wiederherstellen einer Version bleibt die aktuelle im Verlauf erhalten.",
-  "8b4f6a1d2f589a51": "Zurück zur Notiz",
-  "b840360edbb64d6b": "Diese Version wiederherstellen",
-  "01924a7ad03745c7": "Diese Version wiederherstellen?",
-  "38cff4f1fa314e4a": "Wiederherstellen",
-  "bfc2ae6dff306097": "Notiz",
-  "b8280dcc9dac7ca8": "Titel",
-  "d6a09e7ed0fbbb2d": "Eine Zeile, die einem Agenten sagt, wann diese Notiz wichtig ist",
-  "e73eb069acce4b24": "Inhalt",
-  "6345fa1e1439b60a": "Typ",
-  "8de89493e87a4ccf": "Speichern",
-  "4b809238e23ca1f6": "Präferenz",
-  "8ab5eb6aa1f4a1cf": "Fakt",
   "24a80b5b89852823": "Gelöscht",
-  "cdb78a9b3e4b314f": "Onicode um Aktualisierung bitten",
-  "f37060b3ad39d329": "Was soll geändert werden?",
-  "322ed48ed9c5fc55": "z. B. Fakt aktualisieren, prüfen oder vergessen…",
   "05997971fe3d210f": "Onicode fragen",
-  "0d71b46167ed165d": "Bestätigt",
-  "4ac0d1ab829e23c1": "Sieht richtig aus",
-  "9d58e2251747351c": "Tippen, um Bestätigung zu entfernen.",
-  "118abc24c34c9113": "Markieren, dass du diese Präferenz geprüft hast.",
-  "e49303776b6dd93a": "Notiz konnte nicht geändert werden",
-  "1d9d3be050cc4702": "Endgültig löschen",
-  "65ee336724282cd6": "Diese Notiz endgültig löschen?",
-  "b08be70619de48a5": "Die Notiz und ihr gesamter Verlauf werden entfernt. Das kann nicht rückgängig gemacht werden.",
+  "51dc73d682be0192": "Öffnet einen Thread-Entwurf, um diese Notiz zu aktualisieren oder zu vergessen.",
   "34eb59d0956c8bd9": "Per Webhook",
   "da84d6f85d459480": ["Einmal um ", ["time"]],
   "6b3d4217064fa954": ["Täglich um ", ["time"]],
-  "9885179d7635238b": "Vor einem Speichern",
-  "8acac05ee01f8915": "Vor einer Bearbeitung",
-  "08785b4c59814337": "Vor dem Löschen",
-  "8c58981aef178b97": "Vor einer Wiederherstellung",
-  "935d7f5eefbe0952": "Vor einem Import",
-  "33c571062ac792b6": "Vor dem Bestätigen",
+  "d9b6346615783cb7": "Schreibgeschützte Ansicht dessen, was Onicode speichert. Bitte Onicode in einem Thread für dieses Repository (oder in einem beliebigen Thread für Überall), eine Notiz zu aktualisieren oder zu vergessen.",
   "33b1f00f6d37788e": "Noch keine Repository-Notizen",
-  "2ccc1f1c4a6c3644": "Agenten fügen Notizen hinzu, während sie deine Vorlieben und Repositories kennenlernen.",
-  "fb3824a627896904": "Gespeicherte Speicherordner ohne aktives Projekt in dieser Umgebung. Öffne einen Ordner, um seine Notizen anzusehen oder zu vergessen.",
+  "a51d305f40b45f01": "Agenten speichern hier Notizen, während sie deine Vorlieben und Repositories kennenlernen.",
+  "24d11b741566b790": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Gespeichert in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "9c4b6636071e3d40": [
+    "Gespeichert in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "95eacff42ca7943a": "Gespeicherte Erinnerungsordner ohne aktives Projekt in dieser Umgebung.",
   "157894a45511421d": "Speicherordner werden geladen…",
   "b2b7060944e3a789": "Speicher wird geladen…",
   "f1d3e7f7f7ee0abd": "Index ist voll",
-  "50038baf6f214358": "Diese Notiz hat keinen Text über ihre Kurzbeschreibung hinaus.",
+  "25ac75280bca45a6": "Notiz wird geladen…",
+  "839a96d38050dcd8": "Diese Notiz enthält keine weiteren Details über die Zusammenfassung hinaus.",
+  "b9d7e57d4ab212e4": "Füge dieses Repository als Projekt hinzu, um die Notiz mit Onicode zu aktualisieren.",
   "594e7e2af13a8e52": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
   "e4ae57e5f7524e2b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "55e1dbf06069a49a": "Tab-Reihenfolge",
@@ -11843,6 +12004,7 @@
     },
     " auf der Anmeldeseite ein."
   ],
+  "6fa3bc4a1dd7206f": "Nicht beigetreten",
   "776b57ff6b80a04d": "Einstellungen durchsuchen",
   "b35682794f0edef1": "Verbindungen",
   "a2e7c3bdcb180f43": ["Keine Einstellungen für „", ["query"], "“ gefunden."],
@@ -11987,6 +12149,11 @@
   "ee3624f690dee81b": "Jetzt ausführen",
   "fd18f42dccbb6610": "Aufgabe löschen?",
   "8e922e5211799412": ["Aktionen für ", ["title"]],
+  "68caf1118d357a1e": [["environment"], " · Andere synchronisierte Rechner"],
+  "dd1ea3bfbd6369f0": "Schreibgeschützte Zeitpläne anderer Rechner in deinem Sync-Profil.",
+  "d5af7702c7b927f8": [["owner"], " · Pausiert"],
+  "c1354730b81e2524": [["owner"], " · ", ["nextRun"]],
+  "5609257a64e75ceb": ["Läuft auf ", ["owner"]],
   "8dcb8bfee463ca18": [
     "Filter ",
     {
@@ -12008,6 +12175,34 @@
       "v": "v"
     }
   ],
+  "0c725392b87eaf78": "Verbinde dich mit dieser Umgebung, um ihre Geheimnisanbieter zu verwalten.",
+  "7fad66da85cb982c": "Wähle eine verbundene Umgebung aus, um ihre Geheimnisanbieter anzuzeigen.",
+  "03942efec4777377": "Tresor-Status konnte nicht gelesen werden.",
+  "e80f0fc48d298e6d": "Tresor konnte nicht entsperrt werden.",
+  "26b5af4e4fc17437": "Tresor konnte nicht gesperrt werden.",
+  "9c43497c17a9f8c2": "Anmeldung beim Tresor fehlgeschlagen.",
+  "e1f5c9a545aa8e5c": "Bitwarden",
+  "33c30127f426599b": ["Master-Passwort für ", ["vault"]],
+  "28d9a5e72cd58a02": "Master-Passwort",
+  "2eb78cf987403bb0": "Bitwarden entsperren",
+  "4522a99712f86388": "Tresor entsperren",
+  "ec5d1cc1a0b762b8": "API-Client-ID",
+  "7900f282c03af0e3": "API-Client-Secret",
+  "d5c6675f61ec49b1": "Mit API-Schlüssel anmelden",
+  "c440340b3e132af4": "Tresor sperren",
+  "44ad75ab8645e4bf": "Status aktualisieren",
+  "70088606cb5fb2ec": "Entsperrt",
+  "9119efe941b9fc8c": "Gesperrt",
+  "6ac112d1fd762a45": "Abgemeldet",
+  "bc5b6345bd95438a": "CLI fehlt",
+  "921e608e5fef7ef6": "Fehler",
+  "9de71be79cdb5bb7": "Prüfe den Tresor-Status, melde Headless-Tresore an und entsperre oder sperre Geheimnisanbieter auf deinen verbundenen Rechnern.",
+  "8e965e874abf9a20": "Aktualisiere Onicode auf diesem Rechner, um Geheimnisanbieter aus der Ferne zu entsperren oder zu verwalten.",
+  "519576f0b5cd7caf": "Auf diesem Rechner sind noch keine Geheimnisanbieter konfiguriert. Füge einen in den Desktop-Einstellungen hinzu.",
+  "e2dafd62cb100cc1": "Diese Sitzung benötigt Berechtigungen zur Anbieterverwaltung, um diesen Tresor zu prüfen oder zu entsperren.",
+  "e5d510cc428dc291": "Unsichere Verbindung blockiert",
+  "45c8cf14cc206573": "Das Anmelden bei oder Entsperren von Bitwarden aus der Ferne erfordert HTTPS, Tailscale oder einen SSH-Tunnel. Unverschlüsselte LAN- und nicht verifizierte CGNAT-Verbindungen werden blockiert.",
+  "d3b6c6048fd5fe98": "Melde dich im Headless-Modus mit deinem Bitwarden-API-Schlüssel an (client_id und client_secret aus den Sicherheitseinstellungen deines Bitwarden-Kontos).",
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Übernehmen",
   "ffa92a10a5c3cda6": "Die onicode.json des Repositorys verwenden oder rekursiv initialisieren.",
@@ -12084,6 +12279,242 @@
   "de1ce76602af2a2d": "Weiteres Konto",
   "27bc969b35a90c51": ["Verbinde einen zweiten ", ["tracker"], "-Workspace oder -Nutzer."],
   "ce2136b36f87b655": "Verbinde diese Umgebung, um ihre Einstellungen zu ändern.",
+  "b420fa008e50ddef": "Keine synchronisierten Rechner ausgewählt",
+  "9ea3ac9b7401a758": "Verbinde eine Umgebung mit Profil-Sync, um ausstehende Genehmigungen und Hinweise zu prüfen.",
+  "517c2002dda22a34": "Zurückgehaltenen Eintrag verwerfen?",
+  "c2abaa3fa923a0e7": [
+    "Verwirft die vordatierte synchronisierte Änderung für ",
+    ["item"],
+    " auf ",
+    ["machine"],
+    "."
+  ],
+  "6259b6bf43690cf3": "Vordatierter Eintrag konnte nicht verworfen werden.",
+  "b5dfbcaffe0d655a": "Konflikt konnte nicht gelöst werden.",
+  "91de4f70015eb449": "Aktuelle Skill-Updates",
+  "28a6f12ccddf0941": "Ausstehende Genehmigungen",
+  "2f00cc4d4a0a7695": "Synchronisierte ausführbare Elemente bleiben auf diesem Rechner deaktiviert, bis du sie prüfst und genehmigst.",
+  "6dc6e15aee107fc5": ["Von ", ["origin"]],
+  "0475363ab0dea4b0": "Neu",
+  "6c19320960b44ca7": [["count"], " Warnung"],
+  "19e1ab8c6f28b954": "Anbieter-Anmeldung",
+  "bbb5927d5ee0295f": "Melde dich auf diesem Rechner an, damit synchronisierte Anbietereinrichtungen hier Threads ausführen können.",
+  "2f746c6c82c8cdb9": ["Nicht angemeldet auf ", ["machine"]],
+  "99fa7d1d790cde0c": "Tresore verwalten & entsperren",
+  "a51987ceccfb0758": ["Bitwarden entsperren oder Tresor-Status auf ", ["machine"], " prüfen."],
+  "f40103207ca9a34b": "Mitgliedschafts- & Replikat-Hinweise",
+  "c4719d20b31a4981": "Konflikte werden auf jedem Rechner lokal gelöst, bis sich die Flotte einig ist.",
+  "901bab7d5e3ecb36": "Entfernungskonflikt",
+  "faf74e28f49823ad": "Mögliches doppeltes Replikat",
+  "a55843ae598e90aa": "Rechner behalten",
+  "ea39798c8f0fac6f": "Rechner entfernen",
+  "49230a0d67fa5ea5": "In „Synchronisierte Rechner“ prüfen",
+  "47fe8ccb0390a6ed": "Wegen vorgestellter Uhr zurückgehalten",
+  "dba1b8a455e26bb9": "Einträge mit einem Zeitstempel mehr als 5 Minuten vor der Uhr dieses Rechners warten bis zum Erreichen ihres Zeitstempels, sofern sie nicht verworfen werden.",
+  "7a67ba2b824320de": "Weitere Sync-Hinweise",
+  "d5d0078620717ddb": "Trigger fortsetzen",
+  "89e7a900a3125950": "Workflow-Trigger konnten nicht fortgesetzt werden.",
+  "56a820af6908a6dc": "Automatische Annahme konnte nicht widerrufen werden.",
+  "60a0c6b435c4e0a2": [
+    "Stellt die zuvor genehmigte Version dieses Skills auf ",
+    ["machine"],
+    " wieder her und pausiert automatische Updates."
+  ],
+  "2c2613721b3f9d01": "Skill konnte nicht zurückgesetzt werden.",
+  "1cfe802e69c79864": [
+    "Kürzlich aktualisierte Skills auf ",
+    ["machine"],
+    " können auf ihre zuvor genehmigte Version zurückgesetzt werden, oder die automatische Annahme kann widerrufen werden."
+  ],
+  "4a23617c29ecbe77": "Automatische Annahme widerrufen",
+  "af3b4e84f72a4aa4": "Noch keinem Sync-Profil beigetreten.",
+  "4aa0de9665ef4c3d": "Alles ist auf dem neuesten Stand.",
+  "457b4471cec8cdf5": [
+    "Wird aktiv um ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "rt"
+    },
+    ")"
+  ],
+  "b8c667c7ce3adae3": "Keine verbundenen Umgebungen",
+  "818fd34f6381f640": "Verbinde einen Rechner unter „Umgebungen“, um ein Sync-Profil zu erstellen oder einem beizutreten.",
+  "5fb8eff7f059de98": ["Sync-Profil „", ["name"], "“ erstellt."],
+  "fb885b30cc93a6b3": "Sync-Profil konnte nicht erstellt werden.",
+  "a8e61a7a9112ecc0": ["Identität auf ", ["machine"], " wird vorbereitet…"],
+  "697e3853026a6528": "Dieser Rechner konnte nicht für den Beitritt vorbereitet werden.",
+  "d41f52c590046ad3": ["Aufnahme über ", ["admitter"], "…"],
+  "dce5559eadaa4660": [["admitter"], " konnte diesen Rechner nicht aufnehmen."],
+  "4f38815e1be56132": ["Beitritt auf ", ["machine"], " wird abgeschlossen…"],
+  "2d0df155d02cd48b": ["„", ["name"], "“ über ", ["admitter"], " beigetreten."],
+  "dbab95ea6301bc69": "Sync-Profil",
+  "036ee3bb7ac5e022": "Beitritt konnte nicht abgeschlossen werden.",
+  "3614e60b4dab492c": [
+    ["peers"],
+    " Peers synchronisiert, ",
+    ["entries"],
+    " Updates zusammengeführt."
+  ],
+  "ca1db2e8da4dd1df": "Synchronisierung fehlgeschlagen. Versuche es erneut.",
+  "2d8ce7795f5a383f": "Sync-Profil verlassen?",
+  "87f3e5d088d8c4f9": [
+    ["machine"],
+    " wird nicht mehr mit anderen Rechnern synchronisieren. Deine aktuellen Einstellungen, Anweisungen, Gedächtnis, Skills und Plugins bleiben lokal erhalten."
+  ],
+  "719c683ee7fcbd71": "Profil verlassen",
+  "ca639f42b812a6f6": "Sync-Profil verlassen. Lokale Einstellungen wurden behalten.",
+  "afe1328f3e38b026": "Sync-Profil konnte nicht verlassen werden.",
+  "0132654708c1d7f8": "Mitgliedschaftskonflikt konnte nicht gelöst werden.",
+  "eb971e17da636581": "Überschreibung konnte nicht auf geteilt zurückgesetzt werden.",
+  "0041c6e72ce46d72": "Repository-Sync-Verknüpfung aufheben?",
+  "218db4fe40635203": [
+    ["project"],
+    " behält seine lokalen Einstellungen und übernimmt keine geteilten Repository-Einstellungen oder Anweisungen mehr."
+  ],
+  "924e0352121dc0b3": "Verknüpfung aufheben",
+  "8ec5576750fe68f3": "Repository-Verknüpfung konnte nicht aufgehoben werden.",
+  "31fc2fc60f205269": "Sync-Profil erstellen",
+  "084b6cdcb5eec4c1": [
+    "Startet ein neues Sync-Profil auf ",
+    ["machine"],
+    ". Weitere Rechner können danach von diesem Smartphone aus beitreten."
+  ],
+  "970b485c0df86bbd": "Profilname",
+  "cab5e910e1f1ae13": "Meine Rechner",
+  "8f44805bacb79e72": "Profil erstellen",
+  "7dd9fb8eaacb8b9a": "Immer aktiver Hub-Rechner",
+  "cf5a1fbcdd0235ac": "Für Desktops oder Server aktivieren, die online bleiben, damit Laptops über sie synchronisieren können.",
+  "0daa9dfcca45d0db": "Vorhandenem Profil beitreten",
+  "1ed0e93b8fb90060": "Der Client-vermittelte Beitritt verifiziert beide Rechner direkt mit deinen Sitzungsberechtigungen.",
+  "d77aea29376a44ec": ["„", ["profile"], "“ beitreten"],
+  "b1739734ac6db7d9": [["target"], " über ", ["admitter"], " aufnehmen"],
+  "6715f88eb49182db": "Benötigt Zugriffs-, Einstellungs- und Anbieterberechtigungen auf beiden Rechnern.",
+  "94668eea7d3fceb0": "Systemuhr geht vor",
+  "b48b8e8c8b7cbcf0": "Systemuhr geht möglicherweise nach",
+  "349ee08c3f79b46f": [
+    "Die Sync-Veröffentlichung auf ",
+    ["machine"],
+    " ist pausiert, weil die Uhr mehr als 5 Minuten vor den Peers liegt. Korrigiere die Systemzeit, um die Synchronisierung fortzusetzen."
+  ],
+  "617c10f684af91af": [
+    "Einträge mehrerer Peers erscheinen auf ",
+    ["machine"],
+    " vordatiert. Prüfe Datum und Uhrzeit (NTP) auf diesem Rechner."
+  ],
+  "6c1841338ef69e66": "Aktion erforderlich",
+  "d8b04cc793c93be1": "Löse Mitgliedschaftskonflikte lokal, damit die Synchronisierung für betroffene Einträge fortgesetzt werden kann.",
+  "951217d1dad24180": "Gegenseitiger Entfernungskonflikt",
+  "0934582aa2da8be9": "Doppeltes Replikat erkannt",
+  "1c3e515941d5f52c": [["connected"], "/", ["total"], " Peers online"],
+  "3af997dd5e9d4fd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Rechner"],
+        "other": [["count"], " aktive Rechner"]
+      }
+    ],
+    " · ",
+    ["size"],
+    " synchronisierte Assets"
+  ],
+  "ea9332c4741b2afe": "Jetzt synchronisieren",
+  "04093c35bd29f562": "Erfordert Aufmerksamkeit & Genehmigungen",
+  "825d05acf05ab566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element wartet auf ", ["machine"]],
+        "other": [["count"], " Elemente warten auf ", ["machine"]]
+      }
+    ]
+  ],
+  "2f39ea28907187d8": "Keine ausstehenden Genehmigungen oder Hinweise",
+  "f4f3342d5a2f2a5f": ["Bitwarden entsperren oder Tresor-Status auf ", ["machine"], " prüfen."],
+  "c3686f351a9f76de": "Rechner im Profil",
+  "8c7e5692129fb125": "Entferne einen verlorenen oder ausgemusterten Rechner, um seinen Sync-Zugriff, seine Sitzungen und Peer-Verknüpfungen sofort flottenweit zu widerrufen.",
+  "8f36f5abcec7a7c5": "Rechner werden geladen…",
+  "819c63ee0a7aa205": "Keine Mitglieder gefunden.",
+  "26ae99e654c28a70": "Dieser Rechner",
+  "38e3dd905a62005d": "Immer aktiv",
+  "b700919b0b439148": "Online",
+  "63017a5a1c6eb4e8": "Offline",
+  "0e36a73f51f30816": "Strittig",
+  "956adcc722552806": "Entfernt",
+  "1b67d81c107df16a": "Nicht bestätigt",
+  "e1a8a1ecfcc84b6b": "Entfernen & widerrufen",
+  "70f0668bc1433382": "Offline-Relay & verschlüsseltes Backup",
+  "8d3bcf6c2d3b1552": "Konfiguriere eigene S3- oder Ordner-Relays und exportiere verschlüsselte .oniprofile.enc-Backups in den Desktop-Einstellungen.",
+  "a6f47b15033b4d81": "Kein Offline-Relay konfiguriert",
+  "2c350160bc752743": "Verschlüsseltes S3-Relay",
+  "674d9cf9165edfc3": "Synchronisiertes Ordner-Relay",
+  "c90da13fa3cdd713": "Rechner-Überschreibungen",
+  "95959b95ce64c90f": [
+    "Diese Einstellungen überschreiben das geteilte Profil auf ",
+    ["machine"],
+    ". Setze einen Eintrag zurück, um wieder den geteilten Profilwert zu übernehmen."
+  ],
+  "5d81195922b55ab5": "Auf geteilt zurücksetzen",
+  "761a69f6c2b444b6": "Workflow-Auslöser auf diesem Rechner",
+  "6727830246342590": "Bei synchronisierten Workflows sind Auslöser auf Peers standardmäßig deaktiviert, um doppelte automatische Läufe zu vermeiden.",
+  "b43860f8658e8936": "Synchronisierte Repository-Zuordnungen",
+  "bc5168672da17967": "Verknüpfte Checkouts übernehmen geteilte Repository-Einstellungen, Gedächtnis und Anweisungen über Rechner hinweg.",
+  "5cdc09274aa53ea4": "Zeitpläne auf anderen Rechnern",
+  "57eca722cca751ae": "Schreibgeschützte Replikate geplanter Aufgaben anderer Rechner in diesem Profil.",
+  "0325345a208bc875": "Aktiv",
+  "bf147c555e661c46": ["„", ["profile"], "“ verlassen"],
+  "54ed76ffd38f28bf": [
+    "Aktuelle Einstellungen lokal auf ",
+    ["machine"],
+    " als eigenständige Umgebung behalten."
+  ],
+  "75ac2623ee472039": "Workflow-Auslöser konnten nicht aktualisiert werden",
+  "5d5749787020dab0": "Aktive Läufe werden vor der Entfernung abgeschlossen.",
+  "c50712bda53ff349": "Synchronisierter Workflow · lokale automatische Auslöser",
+  "fd320a2380dfb6dc": "Lokale automatische Auslöser",
+  "f71466c75ff94e96": "Synchronisiere Einstellungen, Anweisungen, Gedächtnis, Skills, Plugins, MCP-Server und Workflows Ende-zu-Ende-signiert über deine Rechner. Ausführbare Änderungen warten immer auf lokale Genehmigung.",
+  "05f1cbfc283ddc57": "Aktualisiere Onicode auf diesem Rechner, um „Synchronisierte Rechner“ zu nutzen.",
+  "a743f85130edd983": "Sync-Status wird geladen…",
+  "c0cc373effe52208": "Sync durch Richtlinie deaktiviert",
+  "acb97b92bf18b75a": "Noch kein anderer verbundener Rechner gehört zu einem Sync-Profil. Erstelle oben eines oder verbinde einen bereits synchronisierten Rechner.",
+  "776cd419f04b4e14": [
+    "Zuletzt synchronisiert ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "0767804d4d298a90": "Noch nicht abgeglichen",
+  "4d6837c042cf9fd8": [
+    "Zuletzt gesehen ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "2ad6112356ca5163": "Aktueller Host",
+  "1f1e039fb20e2faa": "Nie direkt synchronisiert",
+  "3b21fecb0abcb384": [
+    "Letzter Relay-Sync ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "a73705f5f66aa4a2": [
+    "Nächster ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "982f001ae8ae0e6c": "Dynamische Workflows zur mobilen App hinzufügen",
   "13bd2f6aaa42b18b": "Studio-Mac",
   "21a55baa48b25330": "Workstation",
@@ -12166,6 +12597,100 @@
   "de8c535b20542f32": "Vergessen",
   "c067130b3f0daf9d": [["title"], " vergessen"],
   "a71ffae963a09dca": "Einstellung auswählen",
+  "4734127778ddb0cd": "Konnte nicht genehmigt werden.",
+  "3b4208416eb49149": "Genehmigt, aber automatische Updates von diesem Rechner konnten nicht aktiviert werden.",
+  "d559f638d5b7aad2": "Synchronisiertes Element ablehnen?",
+  "7838948890b19f70": [
+    ["key"],
+    " bleibt auf ",
+    ["machine"],
+    " deaktiviert, bis eine neuere Version eintrifft."
+  ],
+  "f574e91662aef3a8": "Ablehnen",
+  "090978c50589885b": "Synchronisiertes Element konnte nicht abgelehnt werden.",
+  "778a3fb375cd6f97": [
+    "Stellt die zuvor genehmigte Version dieses Skills auf ",
+    ["machine"],
+    " wieder her."
+  ],
+  "53c865bb26124a44": ["Auf ", ["count"], " Rechnern genehmigen"],
+  "5d18e8a86f226a1a": ["Auf ", ["machine"], " genehmigen"],
+  "b5a6cb0d57f8b508": "Genehmigungsdetails werden geladen…",
+  "5e2fbc9791056357": ["Dieses Element wartet auf ", ["machine"], " nicht mehr auf Genehmigung."],
+  "37adabd37fb3a7e4": [
+    "Dieser Verbindung fehlt die erforderliche Berechtigung (",
+    ["scopes"],
+    "), um dieses Element auf ",
+    ["machine"],
+    " zu genehmigen."
+  ],
+  "073358bdfddc1150": "Ziel-URLs",
+  "676a43d8d5aa9c45": "Referenzierte Geheimnisse",
+  "9c4987aa8e757e81": "Auch aktivieren auf",
+  "9991e7bf161b54e6": "Jeder ausgewählte Rechner erhält seine eigene lokale Genehmigung für genau diese Version.",
+  "ad92c1165f396fa6": "Automatische Skill-Updates",
+  "7c5ec7c634e64b27": [
+    "Erlaube jedem Prozess, der in den Skills-Ordner auf ",
+    ["origin"],
+    " schreibt, Agenten-Anweisungen und Skripte auf ",
+    ["machine"],
+    " automatisch zu aktualisieren. Du kannst dies jederzeit widerrufen oder zurücksetzen."
+  ],
+  "67cfa7877cd088c2": ["Künftige Updates von ", ["origin"], " automatisch akzeptieren"],
+  "ad79f8be645e3b12": [
+    "Von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "957abce073351d18": "Dieser Rechner konnte nicht entfernt und widerrufen werden.",
+  "f709a439e7cb3ac7": "Zugangsdaten des Geheimnistresors rotieren",
+  "824a9304476fbbf5": "Rotiere deinen Bitwarden-API-Schlüssel und dein Master-Passwort oder widerrufe den 1Password-Zugriff auf dem verlorenen Gerät.",
+  "ceb16860c0b8536b": "Anbieter-Anmeldungen widerrufen",
+  "ae4086e082faa903": "Melde OAuth-Sitzungen und API-Schlüssel für Claude, OpenAI, Cursor, GitHub und Linear ab oder rotiere sie.",
+  "f0ef084def856054": "Relay-Zugangsdaten rotieren",
+  "38758fbe57879614": "Der Profil-Relay-Verschlüsselungsschlüssel wurde für künftige Schreibvorgänge rotiert. Rotiere deine S3- oder Ordner-Zugangsdaten, damit das alte Gerät keine Relay-Dateien löschen kann.",
+  "22c37f13ee3d8b0a": "Wenn du einen S3-Bucket oder ein synchronisiertes Ordner-Relay nutzt, rotiere dessen Zugangsdaten.",
+  "1c5fb74d608ba397": "Gerät aus Tailscale und SSH entfernen",
+  "0a2a9370fac6e437": "Widerrufe den Tailscale-Knotenschlüssel des Rechners und entferne seine SSH-Schlüssel von anderen Servern.",
+  "d114461c0b3c68f3": "Rechner widerrufen",
+  "2a8abf7a0322c4f1": [["machine"], " wurde entfernt und widerrufen."],
+  "0eb5dc97ebec6d2b": [
+    ["sessions"],
+    " aktive Sitzungen widerrufen, ",
+    ["reauthored"],
+    " geteilte Einträge neu signiert und ",
+    ["purged"],
+    " von diesem Rechner signierte Einträge bereinigt."
+  ],
+  "0e1d2a4d451114ea": "Sicherheits-Checkliste",
+  "1f5bc1333664084d": "Führe diese Schritte aus, falls das Gerät verloren gegangen ist oder gestohlen wurde.",
+  "a0f4249606a24098": [["machine"], " entfernen & widerrufen"],
+  "8a45a93b2ae61846": ["Von ", ["machine"], " aufgenommene Rechner"],
+  "8088e3344d487d70": "Standardmäßig aus. Lasse diese Option aus, um Rechner automatisch abzulehnen, die über einen verlorenen oder gestohlenen Laptop hinzugefügt wurden. Aktiviere sie nur für Rechner, die du wiedererkennst und in diesem Profil behalten möchtest.",
+  "631f367a96fdd45a": "Auch von einem anderen aktiven Rechner bestätigt.",
+  "ab3ea808966bf752": "Wird abgelehnt, sofern du ihn nicht behältst.",
+  "85647f7be1d4807d": ["Keine anderen aktiven Rechner wurden von ", ["machine"], " aufgenommen."],
+  "7828e75710f16d8d": "Grund (optional)",
+  "6b6591e2fe126add": "Grund für das Entfernen des Rechners",
+  "bfd1d751309ac532": "Verlorener oder gestohlener Laptop",
+  "b1d4af97849a1a80": "Peer-Verknüpfungen zu diesem Rechner wurden widerrufen.",
+  "fc9cb38afdcc01db": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " widerrufen"
+  ],
+  "947d675993be9fc9": "Das Entfernen dieses Rechners sperrt ihn dauerhaft für die Synchronisierung, widerruft seine Authentifizierungssitzungen und Peer-Verknüpfungen auf verbundenen Rechnern und rotiert Relay-Verschlüsselungsschlüssel.",
+  "eff6be4b69792b9c": "Diese Sitzung benötigt Zugriffs-, Einstellungs- und Anbieterberechtigungen, um einen synchronisierten Rechner zu entfernen.",
   "75ade74292559f5e": "Oben",
   "0406a08168fb1f93": "Mitte",
   "a115c2a37255cde3": "Unten",
@@ -12268,6 +12793,18 @@
   "18419a544e2ba1b4": "Es wurde kein Release gefunden.",
   "fd5639b545281ae6": "Es konnte nicht nach Updates gesucht werden.",
   "caa740edef55246a": "Zeitüberschreitung bei der Suche nach Updates. Versuch es erneut.",
+  "0157f2ca0b063755": "Skill",
+  "c1899370994a56c8": "Anbieter",
+  "493391792f9ad836": "Theme-CSS",
+  "a8efad3dd1cdad73": "Geräte-Host",
+  "9560e42d19f54b72": "Skripte & Endpunkte",
+  "6b268e06ed44479c": "Relay",
+  "d5e1ea1351765b80": "Geheimnisanbieter",
+  "7949e3e9b0d3ddc1": "Textgenerator",
+  "b7ed9428405781b8": "Nutzungsquelle",
+  "c3b53d05717c10dd": "Versionskontrolle",
+  "52e452daee895624": "Zeitplan",
+  "95dff7744f1a61f7": "Synchronisiertes Element",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "652b56316179c8ac": "Jede Woche",
   "dfa48ee9d2d04b19": [
@@ -12403,6 +12940,28 @@
   "9d049fe8ac073264": "Plugin installieren",
   "6f6018edd7df132a": "Skills",
   "a8e90d3b18586528": "Hooks",
+  "371b33127cfcdc33": "sync",
+  "bb5a79e085712f94": "profil",
+  "f19335034506b3d8": "synchronisierte rechner",
+  "676ddc586e7706c0": "beitreten",
+  "bc8e7f213b91cb23": "verlassen",
+  "70d25c4705ec20bc": "widerrufen",
+  "cbe86f303873b8eb": "verlorener laptop",
+  "045cf69cfb95da04": "relay",
+  "6f51e4a93f8fc9cd": "backup",
+  "0975c1c2c513db5a": "genehmigungen",
+  "d137aa0e91de4aa6": "überschreibungen",
+  "fdc05cbc8fe95a79": "erfordert aufmerksamkeit",
+  "c010995df1072431": "ausstehende genehmigungen",
+  "37259064f1298954": "genehmigen",
+  "e27727afb7e97e8f": "konflikt",
+  "7b37100b8169cc9f": "zeitabweichung",
+  "d29aa6295b2ed960": "anmelden",
+  "5df30bd321698c5f": "geheimnisse",
+  "b040f6bedda83c8b": "tresor",
+  "1de23f28fec03c06": "entsperren",
+  "8559e03caf39fd07": "sperren",
+  "73217d245f200775": "api-schlüssel",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "benachrichtigungen",
   "c72e241accfe5c70": "live-aktivität",
@@ -12519,7 +13078,6 @@
   "7ad97e99a67c320a": "wiederherstellen",
   "dbe4d4294fc7cffa": "aus archiv holen",
   "c2e01983b55f8e79": "anbieterkonten",
-  "d29aa6295b2ed960": "anmelden",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "authentifizierung",
   "19a2e237d7cffa73": "benutzerdefinierte Anweisungen",
@@ -12730,7 +13288,6 @@
   "bd011a70a5d3a000": "Pullen fehlgeschlagen",
   "d718fdf33b5ef28a": "Deine nächste Nachricht startet eine neue Sitzung. Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
   "47d48991411b7be7": "Aktuelle Sitzung behalten",
-  "c3b53d05717c10dd": "Versionskontrolle",
   "37266f9174b14d46": "Ansehen",
   "95aa1ee493ef0d9d": "Verknüpfte Rechner werden gefragt…",
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
@@ -12937,6 +13494,7 @@
   "73d44d409110de05": "Die Anmeldung konnte nicht fortgesetzt werden. Versuche es erneut.",
   "22061afc7cad5f74": "Adresse der Seite, die dein Browser geöffnet hat",
   "08ace06c89b1257e": "Anmeldung abschließen",
+  "702686f194689cec": "Nicht mehr fragen",
   "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "03f491b712fb39ed": "Speichern im Gedächtnis konnte nicht rückgängig gemacht werden",
   "68ffae44a05d622b": "Gespeicherte Notiz in den Einstellungen öffnen",
@@ -12950,7 +13508,6 @@
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
-  "63017a5a1c6eb4e8": "Offline",
   "3b4b7b3a42fdd919": [["title"], " loslösen"],
   "d026e4c5624bd14c": [["title"], " anheften"],
   "49c9b8a07b7e7cf2": ["Verbindungsdetails für ", ["title"], " ausblenden"],
@@ -13313,6 +13870,7 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
+  "2a61b633ec5035a5": "Noch keine Agenten",
   "f633934087f0e639": "Angeheftet",
   "ea787f86d6102a07": "Aktiv",
   "0cf13c0cce4c25bc": "Zurückgestellt",
@@ -13716,7 +14274,6 @@
   "bb2de4c542ba09b3": "Dieser Thread wurde gelöscht oder ist nicht mehr verfügbar.",
   "a5e8accd9ab1ecdd": "Zurückführen fehlgeschlagen",
   "4e7c2a355bae7758": ["Subagent von ", ["title"]],
-  "6dc6e15aee107fc5": ["Von ", ["origin"]],
   "41205c2f80ac7c09": "Thread konnte nicht fortgesetzt werden",
   "d775066d1e25943a": "Entwurf konnte nicht wiederhergestellt werden",
   "aaefb2f83f151149": "Standard",
@@ -13757,7 +14314,6 @@
   "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Nur Favoriten",
-  "c1899370994a56c8": "Anbieter",
   "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
   "6981a79a41fb2188": "Speichern",
   "44e006e05711cd76": "Option",
@@ -13812,7 +14368,6 @@
     ]
   ],
   "ad759f5617a56aad": "Sein Thread ist noch nicht verfügbar",
-  "2a61b633ec5035a5": "Noch keine Agenten",
   "16b4c53c12aac779": "Ordner auswählen",
   "73ec94623d406aa9": "Ohne Projekt fortfahren",
   "498701a5b08b60f0": "Thread in ein Projekt verschieben",
@@ -15198,43 +15753,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
-  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "b997cb14745821fe": ["Onicode auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
-  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
-  "296de0abdaad2844": [
-    "Die Sitzung dieses Geräts auf ",
-    ["host"],
-    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "Der Zugriff dieses Geräts auf ",
-    ["host"],
-    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Prüfe, ob ein Reverse-Proxy vor ",
-    ["host"],
-    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "Die Anmeldung dieses Geräts bei ",
-    ["host"],
-    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
-    ["host"],
-    ", der die benötigten Berechtigungen enthält."
-  ],
-  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
-  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
-  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
-  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
-  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
-  "702686f194689cec": "Nicht mehr fragen"
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- sha256 over a skill's files, as attachmentStore does.
 import * as NodeCrypto from "node:crypto";
+import * as HostProcess from "@onicode/shared/HostProcess";
 
 import { SKILL_SLUG_PATTERN, SkillsError, type SkillFileChange } from "@onicode/contracts";
 import { graphemeFloor } from "@onicode/shared/String";
@@ -21,6 +22,133 @@ export interface SkillTreeFile {
   /** Relative to the skill folder, with `/` separators. */
   readonly path: string;
   readonly bytes: Uint8Array;
+  /** POSIX execute bit; never inferred from NTFS or file extensions on Windows. */
+  readonly executable?: boolean;
+}
+
+export interface SkillManifestFileEntry {
+  readonly path: string;
+  readonly exec: boolean;
+  readonly sha256: string;
+}
+
+const WINDOWS_RESERVED_BASENAMES: ReadonlySet<string> = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "com1",
+  "com2",
+  "com3",
+  "com4",
+  "com5",
+  "com6",
+  "com7",
+  "com8",
+  "com9",
+  "lpt1",
+  "lpt2",
+  "lpt3",
+  "lpt4",
+  "lpt5",
+  "lpt6",
+  "lpt7",
+  "lpt8",
+  "lpt9",
+]);
+
+const FORBIDDEN_PATH_CHARS = /[\0-\x1f\\:"<>|?*]/;
+
+/**
+ * Validates relative tree paths for cross-platform safety: rejects traversal (`..`), absolute
+ * paths, Windows reserved device names, trailing dots/spaces, colons, and case-insensitive
+ * file/directory collisions within the same tree. Returns an error message or `null` when valid.
+ */
+export function validatePortableTreePaths(paths: ReadonlyArray<string>): string | null {
+  const seenLower = new Map<string, string>();
+  const dirPrefixesLower = new Set<string>();
+  const filePathsLower = new Set<string>();
+
+  for (const rawPath of paths) {
+    if (rawPath.length === 0) return "Tree contains an empty path.";
+    if (rawPath.startsWith("/") || rawPath.endsWith("/") || rawPath.startsWith("\\")) {
+      return `Unsafe absolute or edge-slashed path: ${rawPath}`;
+    }
+    if (FORBIDDEN_PATH_CHARS.test(rawPath)) {
+      return `Unsafe characters in path: ${rawPath}`;
+    }
+    const segments = rawPath.split("/");
+    for (const segment of segments) {
+      if (segment.length === 0 || segment === "." || segment === "..") {
+        return `Unsafe path segment in ${rawPath}`;
+      }
+      if (segment.endsWith(".") || segment.endsWith(" ")) {
+        return `Trailing dot or space not portable on Windows: ${rawPath}`;
+      }
+      const base = segment.split(".")[0]?.toLowerCase() ?? "";
+      if (WINDOWS_RESERVED_BASENAMES.has(base)) {
+        return `Windows reserved filename in path: ${rawPath}`;
+      }
+    }
+    const lower = rawPath.toLowerCase();
+    const existing = seenLower.get(lower);
+    if (existing !== undefined) {
+      return `Case-insensitive path collision: ${existing} vs ${rawPath}`;
+    }
+    seenLower.set(lower, rawPath);
+    filePathsLower.add(lower);
+    for (let idx = 1; idx < segments.length; idx += 1) {
+      dirPrefixesLower.add(segments.slice(0, idx).join("/").toLowerCase());
+    }
+  }
+  for (const fileLower of filePathsLower) {
+    if (dirPrefixesLower.has(fileLower)) {
+      return `Path collides with a directory prefix: ${seenLower.get(fileLower)}`;
+    }
+  }
+  return null;
+}
+
+export function sha256HexBytes(bytes: Uint8Array): string {
+  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+function writeUint32Be(hash: NodeCrypto.Hash, value: number): void {
+  const buf = Buffer.allocUnsafe(4);
+  buf.writeUInt32BE(value >>> 0, 0);
+  hash.update(buf);
+}
+
+/** Canonical signed manifest hash over `(path, exec, sha256)` using length-prefixed framing. */
+export function canonicalTreeManifestHash(manifest: ReadonlyArray<SkillManifestFileEntry>): string {
+  const sorted = [...manifest].toSorted((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update("onicode-tree-manifest-v1");
+  writeUint32Be(hash, sorted.length);
+  for (const entry of sorted) {
+    const pathBytes = Buffer.from(entry.path, "utf8");
+    writeUint32Be(hash, pathBytes.byteLength);
+    hash.update(pathBytes);
+    hash.update(Buffer.from([entry.exec ? 1 : 0]));
+    const digestBytes = Buffer.from(entry.sha256, "utf8");
+    writeUint32Be(hash, digestBytes.byteLength);
+    hash.update(digestBytes);
+  }
+  return hash.digest("hex");
+}
+
+export function buildSkillManifest(
+  files: ReadonlyArray<SkillTreeFile>,
+): ReadonlyArray<SkillManifestFileEntry> {
+  return [...files]
+    .toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+    .map((file) => ({
+      path: file.path,
+      exec: file.executable === true,
+      sha256: sha256HexBytes(file.bytes),
+    }));
 }
 
 const decoder = new TextDecoder("utf-8", { fatal: false });
@@ -32,11 +160,15 @@ const ioError = (message: string) => (cause: unknown) =>
  * Every regular file below `directory`, sorted by path. A symlink is refused: a copied link could
  * point anywhere on the machine, and providers would follow it.
  */
-export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: string) {
+export const readSkillTree = Effect.fn("SkillTree.read")(function* (
+  directory: string,
+  options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const files: Array<SkillTreeFile> = [];
   let total = 0;
+  const isPosix = (yield* HostProcess.Platform) !== "win32";
   const visit: (relative: string) => Effect.Effect<void, SkillsError> = Effect.fn(
     "SkillTree.visit",
   )(function* (relative: string) {
@@ -70,8 +202,11 @@ export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: s
       const bytes = yield* fs
         .readFile(path.join(directory, child))
         .pipe(Effect.mapError(ioError(`Couldn't read ${child}.`)));
+      const executable = isPosix
+        ? (info.mode & 0o111) !== 0
+        : options?.preservedExecPaths?.has(child) === true;
       total += bytes.byteLength;
-      files.push({ path: child, bytes });
+      files.push({ path: child, bytes, ...(executable ? { executable: true } : {}) });
     }
   });
   yield* visit("");
@@ -157,29 +292,29 @@ export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
 });
 
 export function skillTreeHash(files: ReadonlyArray<SkillTreeFile>): string {
-  const hash = NodeCrypto.createHash("sha256");
-  for (const file of files) {
-    hash.update(file.path);
-    hash.update("\0");
-    hash.update(String(file.bytes.byteLength));
-    hash.update("\0");
-    hash.update(file.bytes);
-  }
-  return hash.digest("hex");
+  return canonicalTreeManifestHash(buildSkillManifest(files));
 }
 
-/** Writes a tree into a new folder, files 0644 so providers can read them. */
+/** Writes a tree into a new folder, rejecting unsafe paths and restoring POSIX exec bits. */
 export const writeSkillTree = Effect.fn("SkillTree.write")(function* (
   directory: string,
   files: ReadonlyArray<SkillTreeFile>,
 ) {
+  const pathError = validatePortableTreePaths(files.map((file) => file.path));
+  if (pathError !== null) {
+    return yield* new SkillsError({ reason: "invalid-source", message: pathError });
+  }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isPosix = (yield* HostProcess.Platform) !== "win32";
   yield* fs.makeDirectory(directory, { recursive: true });
   for (const file of files) {
     const target = path.join(directory, ...file.path.split("/"));
     yield* fs.makeDirectory(path.dirname(target), { recursive: true });
     yield* fs.writeFile(target, file.bytes);
+    if (file.executable === true && isPosix) {
+      yield* fs.chmod(target, 0o755);
+    }
   }
 });
 

@@ -84,5 +84,25 @@ export function createInstructionsEnvironmentAtoms<R, E>(
           );
         }),
     }),
+    readShared: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:instructions:readShared",
+      tag: WS_METHODS.instructionsReadShared,
+    }),
+    writeShared: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:instructions:writeShared",
+      tag: WS_METHODS.instructionsWriteShared,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.scope]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          const projectId: ProjectId | undefined =
+            input.scope.type === "repo" ? input.scope.projectId : undefined;
+          registry.refresh(
+            read({ environmentId, input: projectId === undefined ? {} : { projectId } }),
+          );
+        }),
+    }),
   };
 }

@@ -1,7 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@onicode/contracts";
+import {
+  AuthSettingsWriteScope,
+  SERVER_SETTINGS_SYNC,
+  type EnvironmentId,
+  type ProfileId,
+} from "@onicode/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -47,7 +53,11 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { supportsSharedSettingsSync } from "@onicode/client-runtime/state/shared-settings";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import {
+  environmentProfileIdOf,
+  supportsSharedSettingsSync,
+} from "@onicode/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -198,21 +208,90 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "snoozeLimitedThreads",
 ]);
 
+function splitProfileSharedPatch(patch: ServerSettingsPatch): {
+  readonly sharedPatch: ServerSettingsPatch;
+  readonly localPatch: ServerSettingsPatch;
+} {
+  const shared: Record<string, unknown> = {};
+  const local: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared") {
+      shared[key] = value;
+    } else {
+      local[key] = value;
+    }
+  }
+  return {
+    sharedPatch: shared as ServerSettingsPatch,
+    localPatch: local as ServerSettingsPatch,
+  };
+}
+
+function deduplicateSharedProfileTargets(
+  targets: readonly ScopedMobileSettingsTarget[],
+  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
+): readonly ScopedMobileSettingsTarget[] {
+  const seenProfiles = new Set<ProfileId>();
+  return targets.filter((target) => {
+    const profileId = environmentProfileIdOf(target.environment, profileIdByEnvironment);
+    if (profileId === null) return true;
+    if (seenProfiles.has(profileId)) return false;
+    seenProfiles.add(profileId);
+    return true;
+  });
+}
+
 function planServerSettingsWrites(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
+  profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
 ) {
   const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
   const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
+  if (projectSelected) {
+    return [
+      ...planMobileScopedSettingsPatch(capable, true, patch),
+      ...(Object.keys(othersPatch).length > 0
+        ? planMobileScopedSettingsPatch(others, true, othersPatch)
+        : []),
+    ];
+  }
+  const writeFor = (
+    group: readonly ScopedMobileSettingsTarget[],
+    groupPatch: ServerSettingsPatch,
+  ) => {
+    const { sharedPatch, localPatch } = splitProfileSharedPatch(groupPatch);
+    const hasShared = Object.keys(sharedPatch).length > 0;
+    const hasLocal = Object.keys(localPatch).length > 0;
+    if (!hasShared) return planMobileScopedSettingsPatch(group, false, localPatch);
+    const sharedRecipients = new Set(
+      deduplicateSharedProfileTargets(group, profileIdByEnvironment).map(
+        (target) => target.environment.environmentId,
+      ),
+    );
+    const writes: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly patch: ServerSettingsPatch;
+    }> = [];
+    for (const target of group) {
+      const receivesShared = sharedRecipients.has(target.environment.environmentId);
+      if (receivesShared && hasLocal) {
+        writes.push({ environmentId: target.environment.environmentId, patch: groupPatch });
+      } else if (receivesShared) {
+        writes.push({ environmentId: target.environment.environmentId, patch: sharedPatch });
+      } else if (hasLocal) {
+        writes.push({ environmentId: target.environment.environmentId, patch: localPatch });
+      }
+    }
+    return writes;
+  };
   return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
+    ...writeFor(capable, patch),
+    ...(Object.keys(othersPatch).length > 0 ? writeFor(others, othersPatch) : []),
   ];
 }
 
@@ -246,6 +325,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
+  const profileSyncIds = selectedTargets
+    .filter((target) => offersProfileSync(target.serverConfig))
+    .map((target) => target.environmentId);
+  const rawProfileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
+  );
+  const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -285,7 +371,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    const writes = planServerSettingsWrites(
+      targets,
+      projectSelected,
+      patch,
+      profileIdByEnvironment,
+    );
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);

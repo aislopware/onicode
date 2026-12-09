@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { ANTIGRAVITY_CORRUPTED_MEDIA_CODE, isCorruptedMediaErrorText } from "../corruptedMedia.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -254,6 +255,23 @@ function turnFailure(
         message:
           "Antigravity's saved conversation can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
         code: "INVALID_THINKING_SIGNATURE",
+        retryable: true,
+      }),
+      threadDisposition: "broken",
+    };
+  }
+  if (
+    isCorruptedMediaErrorText(text) &&
+    (apiError?.[1] === "400" ||
+      apiError?.[3] === "INVALID_ARGUMENT" ||
+      /\binvalid_request_error\b/.test(text))
+  ) {
+    return {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message:
+          "Antigravity rejected corrupted or malformed media in this session. Send another message to continue in a fresh session with this thread's context.",
+        code: ANTIGRAVITY_CORRUPTED_MEDIA_CODE,
         retryable: true,
       }),
       threadDisposition: "broken",

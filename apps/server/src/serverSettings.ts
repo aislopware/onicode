@@ -23,8 +23,6 @@ import {
   type ServerSettingsPatch,
   type ManagedPolicySummary,
   globalIdleCompaction,
-  isSecretReference,
-  type SecretReference,
   withIdleCompaction,
 } from "@onicode/contracts";
 import * as Cache from "effect/Cache";
@@ -80,7 +78,8 @@ import {
 
 import {
   mapSettingsSecrets,
-  mapSettingsSecretValues,
+  redactSettingsSecretReferences,
+  withEchoedSecretReferences,
   withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
   SECRET_REDACTED,
@@ -181,6 +180,7 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly mcpSecretReferences?: boolean;
 }
 
 export function redactServerSettingsForClient(
@@ -192,25 +192,24 @@ export function redactServerSettingsForClient(
       ? { value: "", redacted: secret.redacted || secret.value.length > 0 }
       : { value: secret.value, redacted: false },
   );
-  // Older clients decode secret fields as strings and fail on a reference, so they see a saved secret.
-  const shaped = client.secretReferences
-    ? redacted
-    : mapSettingsSecretValues(redacted, (value) =>
-        isSecretReference(value) ? SECRET_REDACTED : value,
-      );
-  return redactMcpServerSecrets({
-    ...shaped,
-    observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
-    secretProviders: withoutUnknownSecretProviderConfigs(shaped),
-    // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
-    usageLimitSources: client.httpUsageLimitSources
-      ? shaped.usageLimitSources
-      : Object.fromEntries(
-          Object.entries(shaped.usageLimitSources).filter(
-            ([, source]) => source.kind === "cliproxy",
+  // Older clients decode secret fields as strings and strip env `secret`, so they see saved secrets.
+  const shaped = client.secretReferences ? redacted : redactSettingsSecretReferences(redacted);
+  return redactMcpServerSecrets(
+    {
+      ...shaped,
+      observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
+      secretProviders: withoutUnknownSecretProviderConfigs(shaped),
+      // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
+      usageLimitSources: client.httpUsageLimitSources
+        ? shaped.usageLimitSources
+        : Object.fromEntries(
+            Object.entries(shaped.usageLimitSources).filter(
+              ([, source]) => source.kind === "cliproxy",
+            ),
           ),
-        ),
-  });
+    },
+    { secretReferences: client.mcpSecretReferences === true },
+  );
 }
 
 type ObservabilityUrlKey = "otlpTracesUrl" | "otlpMetricsUrl" | "otlpLogsUrl";
@@ -237,19 +236,6 @@ function withEchoedObservabilityUrls(
       return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
     }),
   };
-}
-
-/** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
-function withEchoedSecretReferences(current: ServerSettings, next: ServerSettings): ServerSettings {
-  const references = new Map<string, SecretReference>();
-  mapSettingsSecretValues(current, (value, secretName) => {
-    if (isSecretReference(value)) references.set(secretName, value);
-    return value;
-  });
-  if (references.size === 0) return next;
-  return mapSettingsSecretValues(next, (value, secretName) =>
-    value === SECRET_REDACTED ? (references.get(secretName) ?? value) : value,
-  );
 }
 
 // A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.

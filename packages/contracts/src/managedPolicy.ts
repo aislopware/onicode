@@ -64,6 +64,20 @@ export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 export const ManagedPolicyClient = Schema.Literals(["desktop", "local", "remote"]);
 export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
 
+export const ManagedSyncPolicy = Schema.Struct({
+  /** `false` disables cross-environment profile sync completely on this host. */
+  enabled: Schema.optionalKey(Schema.Boolean),
+  /** `false` forbids BYO Folder/S3 offline relay backends. */
+  allowRelay: Schema.optionalKey(Schema.Boolean),
+  /** `false` disables per-origin auto-accept for updating synced skills. */
+  allowSkillAutoAccept: Schema.optionalKey(Schema.Boolean),
+  /** Caps synced local/native plugin tree bundles in bytes. */
+  maxPluginBundleBytes: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 * 1024 * 1024 })),
+  ),
+});
+export type ManagedSyncPolicy = typeof ManagedSyncPolicy.Type;
+
 /**
  * Restrictions that are not settings: users cannot opt out of them anywhere. For the boolean
  * capabilities, omitted means allowed and only `false` restricts.
@@ -79,6 +93,7 @@ export const ManagedPolicyLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  sync: Schema.optionalKey(ManagedSyncPolicy),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -92,6 +107,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  sync: Schema.optionalKey(ManagedSyncPolicy),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -202,6 +218,9 @@ const CAPABILITY_LABELS = {
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",
+  profileSync: "cross-environment profile sync",
+  profileSyncRelay: "offline profile sync relays",
+  profileSyncSkillAutoAccept: "automatic updates for synced skills",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */
@@ -211,13 +230,30 @@ export function managedCapabilityDenial(
 ): string | undefined {
   const limits = summary?.limits;
   if (summary === undefined || limits === undefined) return undefined;
+  const remoteDisabled = limits.clients !== undefined && !limits.clients.includes("remote");
   const denied =
     capability === "remoteClients"
-      ? limits.clients !== undefined && !limits.clients.includes("remote")
-      : limits[capability] === false;
+      ? remoteDisabled
+      : capability === "profileSync"
+        ? remoteDisabled || limits.sync?.enabled === false
+        : capability === "profileSyncRelay"
+          ? remoteDisabled || limits.sync?.enabled === false || limits.sync?.allowRelay === false
+          : capability === "profileSyncSkillAutoAccept"
+            ? remoteDisabled ||
+              limits.sync?.enabled === false ||
+              limits.sync?.allowSkillAutoAccept === false
+            : limits[capability] === false;
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
+}
+
+export function managedSyncMaxPluginBundleBytes(
+  summary: ManagedPolicySummary | undefined,
+  defaultCap: number,
+): number {
+  const configured = summary?.limits?.sync?.maxPluginBundleBytes;
+  return configured === undefined ? defaultCap : Math.min(defaultCap, configured);
 }
 
 /** Whether the preview tunnel serves: the setting is on and no policy switches it off. */

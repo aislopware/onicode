@@ -12,18 +12,24 @@ import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.t
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
+import type * as NodeStream from "node:stream";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpMiddleware, HttpRouter, HttpServer } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -73,6 +79,15 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as RepoBindings from "./persistence/RepoBindings.ts";
+import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
+import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
+import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
+import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
+import {
+  isProfileSyncUpgradePath,
+  PROFILE_SYNC_MAX_FRAME_BYTES,
+} from "./profileSync/ProfileTransport.ts";
 import * as PluginRepository from "./persistence/Plugins.ts";
 import * as PluginService from "./plugins/PluginService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
@@ -226,6 +241,8 @@ import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
+  SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS,
+  ScheduledTaskReconcileGate,
   ScheduledTaskWebhookOrigin,
   ScheduledTaskWebhookOrigins,
 } from "./scheduledTasks/ScheduledTaskService.ts";
@@ -257,6 +274,7 @@ import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
+import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -393,6 +411,13 @@ const layerResourceDiagnostics = Layer.mergeAll(
 const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
 const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
 
+type HttpServerServe = Parameters<typeof HttpServer.make>[0]["serve"];
+type UpgradeListener = (
+  req: NodeHttp.IncomingMessage,
+  socket: NodeStream.Duplex,
+  head: Buffer,
+) => void;
+
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -407,34 +432,148 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
-      () => {
-        const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
-          () => Ref.getUnsafe(migrationProgress.current),
+    const layerServer = Layer.effect(
+      HttpServer.HttpServer,
+      Effect.gen(function* () {
+        let rawServer: NodeHttp.Server | null = null;
+        const baseServer = yield* NodeHttpServer.make(
+          () => {
+            const server = rejectRequestsUntilServing(
+              keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+              () => Ref.getUnsafe(migrationProgress.current),
+            );
+            if (config.tailnetOnly) {
+              runSync(closeNonPrivateNetworkConnections(server, "tailnet"));
+            } else if (config.privateNetworkOnly) {
+              runSync(closeNonPrivateNetworkConnections(server));
+            }
+            rawServer = server;
+            return server;
+          },
+          {
+            host: bindHost,
+            port: config.port,
+            gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
+            // Context takeover stays enabled (ws default) so the compression
+            // window is shared across frames — that also makes small frames cheap
+            // to compress, so no size threshold is set (ws only honors
+            // `threshold` when context takeover is disabled).
+            websocket: { perMessageDeflate: true },
+          },
         );
-        if (config.tailnetOnly) {
-          runSync(closeNonPrivateNetworkConnections(server, "tailnet"));
-        } else if (config.privateNetworkOnly) {
-          runSync(closeNonPrivateNetworkConnections(server));
-        }
-        return server;
-      },
-      {
-        host: bindHost,
-        port: config.port,
-        gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
-        // Context takeover stays enabled (ws default) so the compression
-        // window is shared across frames — that also makes small frames cheap
-        // to compress, so no size threshold is set (ws only honors
-        // `threshold` when context takeover is disabled).
-        websocket: { perMessageDeflate: true },
-      },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+        // Dedicated WS server enforces 1 MiB maxPayload and disables compression on /profile-sync* upgrades.
+        const profileSyncWsServer = yield* Effect.acquireRelease(
+          Effect.sync(
+            () =>
+              new NodeWS.WebSocketServer({
+                noServer: true,
+                maxPayload: PROFILE_SYNC_MAX_FRAME_BYTES,
+                perMessageDeflate: false,
+              }),
+          ),
+          (wss) =>
+            Effect.callback<void>((resume) => {
+              for (const client of wss.clients) {
+                client.terminate();
+              }
+              wss.close(() => resume(Effect.void));
+            }),
+        );
+
+        // Shares baseServer.serve's tracing boundary.
+        const serve: HttpServerServe = Effect.fnUntraced(function* (
+          httpApp: Parameters<HttpServerServe>[0],
+          middleware?: Parameters<HttpServerServe>[1],
+        ) {
+          const serveScope = yield* Effect.scope;
+          const profileUpgradeScope = yield* Scope.fork(serveScope);
+          const beforeUpgradeListeners =
+            rawServer !== null
+              ? (rawServer.listeners("upgrade") as ReadonlyArray<UpgradeListener>)
+              : [];
+
+          if (middleware !== undefined) {
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            yield* baseServer.serve(httpApp, middleware);
+          } else {
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            yield* baseServer.serve(httpApp);
+          }
+
+          if (rawServer === null) return;
+          const server = rawServer;
+          const afterUpgradeListeners = server.listeners(
+            "upgrade",
+          ) as ReadonlyArray<UpgradeListener>;
+          const addedUpgradeListeners = afterUpgradeListeners.filter(
+            (listener) => !beforeUpgradeListeners.includes(listener),
+          );
+          if (addedUpgradeListeners.length === 0) return;
+
+          // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+          const profileSyncUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
+            Effect.succeed(profileSyncWsServer),
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            httpApp,
+            { scope: profileUpgradeScope, middleware },
+          );
+
+          for (const listener of addedUpgradeListeners) {
+            server.off("upgrade", listener);
+          }
+
+          let profileUpgradesClosed = false;
+          const profileSyncSockets = new Set<NodeStream.Duplex>();
+          const routedUpgrade: UpgradeListener = (req, socket, head) => {
+            if (isProfileSyncUpgradePath(req.url)) {
+              if (profileUpgradesClosed) {
+                socket.destroy();
+                return;
+              }
+              profileSyncSockets.add(socket);
+              socket.once("close", () => {
+                profileSyncSockets.delete(socket);
+              });
+              profileSyncUpgradeHandler(req, socket, head);
+              return;
+            }
+            for (const listener of addedUpgradeListeners) {
+              listener(req, socket, head);
+            }
+          };
+
+          server.on("upgrade", routedUpgrade);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              profileUpgradesClosed = true;
+              for (const client of profileSyncWsServer.clients) {
+                client.close(1001);
+              }
+              for (const socket of profileSyncSockets) {
+                socket.destroy();
+              }
+              profileSyncSockets.clear();
+              server.off("upgrade", routedUpgrade);
+            }),
+          );
+        });
+
+        return HttpServer.make({
+          address: baseServer.address,
+          serve,
+        });
+      }),
+    );
+
+    return layerServer.pipe(
+      Layer.merge(NodeHttpServer.layerHttpServices),
+      Layer.merge(layerSpawner),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
-  // NodeHttpServer.layer also outputs NodeServices, whose spawner would shadow the wrapped one.
+  // NodeHttpServer.layerHttpServices also outputs NodeServices, whose spawner would shadow the wrapped one.
   (layer) => ProcessLauncher.layerServer.pipe(Layer.provideMerge(layer)),
 );
 
@@ -445,7 +584,293 @@ const layerPlatformServices = DocumentText.layer.pipe(
   ),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+const layerPersistence = RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+
+const layerWorkflowTriggerControl = WorkflowTriggerControl.layer;
+
+class ReconcileGateSlot extends Context.Service<
+  ReconcileGateSlot,
+  Deferred.Deferred<ScheduledTaskReconcileGate["Service"]>
+>()("onicode/server/ReconcileGateSlot") {}
+
+const layerReconcileGateSlot = Layer.effect(
+  ReconcileGateSlot,
+  Deferred.make<ScheduledTaskReconcileGate["Service"]>(),
+);
+
+const layerScheduledTaskReconcileGate = Layer.effect(
+  ScheduledTaskReconcileGate,
+  Effect.gen(function* () {
+    const slot = yield* ReconcileGateSlot;
+    return ScheduledTaskReconcileGate.of({
+      awaitFirstReconcile: Deferred.await(slot).pipe(
+        Effect.timeoutOption(Duration.millis(SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (gate) => gate.awaitFirstReconcile,
+          }),
+        ),
+      ),
+      isReconciled: Deferred.poll(slot).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(false),
+            onSome: (ready) => Effect.flatMap(ready, (gate) => gate.isReconciled),
+          }),
+        ),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerReconcileGateSlot));
+
+const layerProfileSync = ProfileSyncService.layer.pipe(
+  Layer.provide(ProfileCrypto.layer),
+  Layer.provide(ProfileLedger.layer),
+);
+
+const themeSyncDigest = (item: EnvironmentTheme.ExportedSyncableTheme): string =>
+  sha256Hex(
+    new TextEncoder().encode(
+      canonicalizeJson({
+        theme: item.theme,
+        css: item.css ?? null,
+        bgExt: item.background?.extension ?? null,
+        bgSha256: item.background !== undefined ? sha256Hex(item.background.bytes) : null,
+      }),
+    ),
+  );
+
+const layerProfileSyncWatchers = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const profileSync = yield* ProfileSyncService.ProfileSyncService;
+    const skillStore = yield* SkillStore.SkillStore;
+    const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+
+    const knownSkillSlugs = new Set<string>();
+    const knownSkillHashes = new Map<string, string>();
+    const initialSkills = yield* skillStore
+      .exportSyncableSkills()
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to seed skill sync watcher state", { error }).pipe(
+            Effect.as([] as ReadonlyArray<SkillStore.ExportedSyncableSkill>),
+          ),
+        ),
+      );
+    for (const s of initialSkills) {
+      knownSkillSlugs.add(s.slug);
+      knownSkillHashes.set(s.slug, s.contentHash);
+    }
+
+    const skillChanges = yield* skillStore.subscribeSyncChanges;
+    yield* skillChanges.pipe(
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
+          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
+          const exported = yield* skillStore.exportSyncableSkills().pipe(
+            Effect.asSome,
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to export syncable skills", { error }).pipe(
+                Effect.as(Option.none<ReadonlyArray<SkillStore.ExportedSyncableSkill>>()),
+              ),
+            ),
+          );
+          if (Option.isNone(exported)) {
+            yield* profileSync
+              .publishLocalSkillChange({
+                source: "watcher_scan",
+                storeReadable: false,
+                previousCount: knownSkillSlugs.size,
+                skills: [],
+                deletedSlugs: [],
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to report unreadable skill store to profile sync", {
+                    error,
+                  }),
+                ),
+              );
+            return;
+          }
+          const current = exported.value;
+          const currentSlugs = new Set(current.map((s) => s.slug));
+          const deletedSlugs = Array.from(knownSkillSlugs).filter(
+            (slug) => !currentSlugs.has(slug),
+          );
+          const changedSkills = current
+            .filter((s) => knownSkillHashes.get(s.slug) !== s.contentHash)
+            .map((s) => {
+              const blobs = new Map<string, Uint8Array>();
+              const bytesByPath = new Map(s.files.map((f) => [f.path, f.bytes]));
+              for (const entry of s.manifest) {
+                const bytes = bytesByPath.get(entry.path);
+                if (bytes !== undefined) blobs.set(entry.sha256, bytes);
+              }
+              return {
+                slug: s.slug,
+                payload: {
+                  slug: s.slug,
+                  manifest: s.manifest,
+                  contentHash: s.contentHash,
+                  ...(s.description !== undefined ? { description: s.description } : {}),
+                },
+                blobs,
+              };
+            });
+          if (changedSkills.length === 0 && deletedSlugs.length === 0) return;
+          const previousCount = knownSkillSlugs.size;
+          const publishResult = yield* profileSync
+            .publishLocalSkillChange({
+              source: "watcher_scan",
+              storeReadable: true,
+              previousCount,
+              skills: changedSkills,
+              deletedSlugs,
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish local skill changes to profile sync", {
+                  error,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          if (publishResult !== null && publishResult.breaker.action === "allow") {
+            knownSkillSlugs.clear();
+            knownSkillHashes.clear();
+            for (const s of current) {
+              knownSkillSlugs.add(s.slug);
+              knownSkillHashes.set(s.slug, s.contentHash);
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+    const knownThemeIds = new Set<string>();
+    const knownThemeDigests = new Map<string, string>();
+    const knownThemeHasCss = new Set<string>();
+    const knownThemeHasBg = new Set<string>();
+    const initialThemes = yield* environmentTheme.exportSyncableThemes();
+    for (const item of initialThemes) {
+      knownThemeIds.add(item.themeId);
+      knownThemeDigests.set(item.themeId, themeSyncDigest(item));
+      if (item.css !== undefined && item.css.length > 0) knownThemeHasCss.add(item.themeId);
+      if (item.background !== undefined) knownThemeHasBg.add(item.themeId);
+    }
+
+    yield* environmentTheme.streamChanges.pipe(
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
+          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
+          const exported = yield* environmentTheme.exportSyncableThemes();
+          const currentIds = new Set(exported.map((t) => t.themeId));
+          for (const item of exported) {
+            const digest = themeSyncDigest(item);
+            if (knownThemeDigests.get(item.themeId) === digest) continue;
+            const hasCss = item.css !== undefined && item.css.length > 0;
+            const hasBg = item.background !== undefined;
+            const cssInput = hasCss
+              ? item.css
+              : knownThemeHasCss.has(item.themeId)
+                ? null
+                : undefined;
+            const bgInput = hasBg
+              ? item.background
+              : knownThemeHasBg.has(item.themeId)
+                ? null
+                : undefined;
+            const ok = yield* profileSync
+              .publishLocalThemeChange({
+                themeId: item.themeId,
+                theme: item.theme,
+                ...(cssInput !== undefined ? { css: cssInput } : {}),
+                ...(bgInput !== undefined ? { background: bgInput } : {}),
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to publish local theme change to profile sync", {
+                    themeId: item.themeId,
+                    error,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+            if (ok) {
+              knownThemeIds.add(item.themeId);
+              knownThemeDigests.set(item.themeId, digest);
+              if (hasCss) knownThemeHasCss.add(item.themeId);
+              else knownThemeHasCss.delete(item.themeId);
+              if (hasBg) knownThemeHasBg.add(item.themeId);
+              else knownThemeHasBg.delete(item.themeId);
+            }
+          }
+          for (const previousId of Array.from(knownThemeIds)) {
+            if (!currentIds.has(previousId)) {
+              const ok = yield* profileSync
+                .publishLocalThemeChange({
+                  themeId: previousId,
+                  theme: null,
+                  css: null,
+                  background: null,
+                })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logWarning("Failed to publish local theme tombstone to profile sync", {
+                      themeId: previousId,
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                );
+              if (ok) {
+                knownThemeIds.delete(previousId);
+                knownThemeDigests.delete(previousId);
+                knownThemeHasCss.delete(previousId);
+                knownThemeHasBg.delete(previousId);
+              }
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+    // Run boot reconcile immediately to release the scheduled-task gate, then reconcile peers periodically.
+    yield* profileSync.reconcileNow({ force: false }).pipe(
+      Effect.catch((error) =>
+        error.reason === "policy_denied" || error.reason === "not_in_profile"
+          ? Effect.void
+          : Effect.logWarning("Background profile sync reconcile failed", { error }),
+      ),
+      Effect.repeat(Schedule.spaced(Duration.minutes(2))),
+      Effect.asVoid,
+      Effect.forkScoped,
+    );
+  }),
+);
+
+const layerProfileSyncRuntime = Layer.mergeAll(
+  layerProfileSync,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const slot = yield* ReconcileGateSlot;
+      const gate = yield* ScheduledTaskReconcileGate;
+      yield* Deferred.succeed(slot, gate).pipe(Effect.asVoid);
+    }),
+  ).pipe(
+    Layer.provide(ProfileSyncService.makeReconcileGateLayer.pipe(Layer.provide(layerProfileSync))),
+  ),
+  layerProfileSyncWatchers.pipe(Layer.provide(layerProfileSync)),
+).pipe(
+  Layer.provide(PeerLinks.layer),
+  Layer.provide(IssueTrackerBindings.layer),
+  Layer.provide(layerReconcileGateSlot),
+);
 
 const layerPlugins = PluginService.layerInstructionRuleSource.pipe(
   Layer.provideMerge(PluginService.layer),
@@ -700,6 +1125,8 @@ const layerScheduledTaskWebhookOrigin = Layer.mergeAll(
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerScheduledTaskReconcileGate),
+  Layer.provide(layerWorkflowTriggerControl),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -988,9 +1415,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(Layer.mergeAll(AssetSigner.layer, WorkspacePreviewRevisions.layer)),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerPublicAccessState),
+  Layer.provideMerge(layerWorkflowTriggerControl),
+  Layer.provideMerge(layerReconcileGateSlot),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerRuntimeDependencies = layerProfileSyncRuntime.pipe(
+  Layer.provideMerge(layerRuntimeCoreDependencies),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -1042,6 +1472,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfilePipeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

@@ -118,6 +118,7 @@ const builtInRuns = {
   project: BuiltInOpRun.makeRuns(T.project, rows),
   pullRequests: BuiltInOpRun.makeRuns(T.pullRequests, rows),
   skills: BuiltInOpRun.makeRuns(T.skills, rows),
+  sync: BuiltInOpRun.makeRuns(T.sync, rows),
   theme: BuiltInOpRun.makeRuns(T.theme, rows),
   thread: BuiltInOpRun.makeRuns(T.thread, rows),
   worktree: BuiltInOpRun.makeRuns(T.worktree, rows),

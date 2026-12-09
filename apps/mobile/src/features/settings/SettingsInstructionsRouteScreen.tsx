@@ -5,19 +5,24 @@ import { offersInstructions } from "@onicode/client-runtime/state/instructions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
 import {
   INSTRUCTIONS_WARN_BYTES,
   InstructionsError,
   instructionsByteLength,
+  type AgentInstructionsEntry,
   type AgentInstructionsScope,
   type EnvironmentId,
+  type ProfileId,
   type ProjectId,
+  type SyncedInstructionsEntry,
+  type SyncedInstructionsScope,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,6 +34,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useProject } from "../../state/entities";
 import { instructionsEnvironment } from "../../state/instructions";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -38,8 +44,13 @@ import {
   editInstructionsDraft,
   shownInstructionsEntry,
   type InstructionsDraft,
+  type InstructionsEntryLike,
   type InstructionsWritten,
 } from "./instructions.logic";
+import {
+  ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+  combinedInstructionsByteBudget,
+} from "./profileSync.logic";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 /** Set when a thread opens the page: that environment, and the thread's project first. */
@@ -50,15 +61,29 @@ export type SettingsInstructionsRouteParams = {
   readonly projectId?: ProjectId;
 };
 
-interface InstructionsEditorTarget {
+interface InstructionsEditorGroupTarget {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly title: string;
-  readonly scope: AgentInstructionsScope;
+  readonly environmentLabel: string;
+  readonly supportsProfileSync: boolean;
+  readonly serverProfileId: ProfileId | null;
+  readonly projectId?: ProjectId;
+  readonly projectTitle?: string;
 }
 
-const editorKey = (environmentId: EnvironmentId, scope: AgentInstructionsScope) =>
-  scope.type === "project" ? `${environmentId}:project:${scope.projectId}` : `${environmentId}`;
+const EMPTY_SHARED_INSTRUCTIONS_ENTRY: SyncedInstructionsEntry = {
+  scope: { type: "shared" },
+  text: "",
+  updatedAt: null,
+  bytes: 0,
+};
+
+const draftKey = (
+  environmentId: EnvironmentId,
+  tier: "shared" | "environment" | "repo" | "project",
+  projectId?: ProjectId,
+) =>
+  projectId === undefined ? `${environmentId}:${tier}` : `${environmentId}:${tier}:${projectId}`;
 
 export function SettingsInstructionsRouteScreen({
   route,
@@ -85,16 +110,16 @@ export function SettingsInstructionsRouteScreen({
   const selectedProject = projectSelected
     ? filter.projectGroups.find((group) => group.key === filter.selectedProjectKey)
     : undefined;
-  const environmentEditors = capable.map((target): InstructionsEditorTarget => {
-    const scope = { type: "environment" } as const;
-    return {
-      key: editorKey(target.environmentId, scope),
-      environmentId: target.environmentId,
-      title: gt`Every project on ${{ environment: target.label }}`,
-      scope,
-    };
-  });
-  const projectEditors = (
+
+  const environmentGroups: ReadonlyArray<InstructionsEditorGroupTarget> = capable.map((target) => ({
+    key: `env:${target.environmentId}`,
+    environmentId: target.environmentId,
+    environmentLabel: target.label,
+    supportsProfileSync: offersProfileSync(target.serverConfig),
+    serverProfileId: target.serverConfig.profileId ?? null,
+  }));
+
+  const projectGroups: ReadonlyArray<InstructionsEditorGroupTarget> = (
     pinnedProjectId !== undefined
       ? capable.map((target) => ({
           target,
@@ -109,20 +134,32 @@ export function SettingsInstructionsRouteScreen({
             ? []
             : [{ target, projectId: member.project.id, projectTitle: member.project.title }];
         })
-  ).map(({ target, projectId, projectTitle }): InstructionsEditorTarget => {
-    const scope = { type: "project", projectId } as const;
-    return {
-      key: editorKey(target.environmentId, scope),
-      environmentId: target.environmentId,
-      title: gt`${{ project: projectTitle }} on ${{ environment: target.label }}`,
-      scope,
-    };
-  });
-  const editors = pinned
-    ? [...projectEditors, ...environmentEditors]
-    : projectSelected
-      ? projectEditors
-      : environmentEditors;
+  ).map(({ target, projectId, projectTitle }) => ({
+    key: `project:${target.environmentId}:${projectId}`,
+    environmentId: target.environmentId,
+    environmentLabel: target.label,
+    supportsProfileSync: offersProfileSync(target.serverConfig),
+    serverProfileId: target.serverConfig.profileId ?? null,
+    projectId,
+    projectTitle,
+  }));
+
+  const groups =
+    pinned !== undefined
+      ? pinnedProjectId !== undefined
+        ? projectGroups
+        : environmentGroups
+      : projectSelected
+        ? projectGroups
+        : environmentGroups;
+
+  const updateDraft = (key: string, draft: InstructionsDraft | undefined) =>
+    setDrafts((current) => {
+      const rest = Object.fromEntries(
+        Object.entries(current).filter(([entryKey]) => entryKey !== key),
+      );
+      return draft === undefined ? rest : { ...rest, [key]: draft };
+    });
 
   // Drafts of editors a filter change hid still count: leaving would lose them unseen.
   const hasChanges = Object.keys(drafts).length > 0;
@@ -144,14 +181,14 @@ export function SettingsInstructionsRouteScreen({
         : gt`Use the filter above to select a connected environment.`
       : capable.length === 0
         ? gt`Update Onicode on this environment to keep instructions.`
-        : editors.length === 0
+        : groups.length === 0
           ? gt`Select a project with a checkout on a connected environment.`
           : null;
 
   return (
     <SettingsScreen
       title={gt`Instructions`}
-      menus={pinned ? undefined : [environmentMenu]}
+      {...(pinned ? {} : { menus: [environmentMenu] })}
       // Native Back pops before removal guards; a bar action lets the guard run first.
       guardBack={hasChanges}
     >
@@ -166,26 +203,19 @@ export function SettingsInstructionsRouteScreen({
       >
         <Text className="px-2 text-sm text-foreground-muted">
           <T>
-            Agents get these instructions when a conversation starts. A project's instructions add
-            to the ones for every project.
+            Agents get these instructions when a conversation starts. Shared profile and repository
+            instructions combine with this machine's local instructions.
           </T>
         </Text>
         {unavailable !== null ? (
           <Text className="px-2 text-base text-foreground-muted">{unavailable}</Text>
         ) : (
-          editors.map((editor) => (
-            <InstructionsEditor
-              key={editor.key}
-              target={editor}
-              draft={drafts[editor.key]}
-              onDraft={(draft) =>
-                setDrafts((current) => {
-                  const rest = Object.fromEntries(
-                    Object.entries(current).filter(([key]) => key !== editor.key),
-                  );
-                  return draft === undefined ? rest : { ...rest, [editor.key]: draft };
-                })
-              }
+          groups.map((group) => (
+            <InstructionsTierGroup
+              key={group.key}
+              group={group}
+              drafts={drafts}
+              onDraft={updateDraft}
             />
           ))
         )}
@@ -194,34 +224,58 @@ export function SettingsInstructionsRouteScreen({
   );
 }
 
-function InstructionsEditor(props: {
-  readonly target: InstructionsEditorTarget;
-  readonly draft: InstructionsDraft | undefined;
-  readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+function InstructionsTierGroup(props: {
+  readonly group: InstructionsEditorGroupTarget;
+  readonly drafts: Readonly<Record<string, InstructionsDraft>>;
+  readonly onDraft: (key: string, draft: InstructionsDraft | undefined) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const { environmentId, scope } = props.target;
-  const permitted = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
+  const {
+    environmentId,
+    environmentLabel,
+    supportsProfileSync,
+    serverProfileId,
+    projectId,
+    projectTitle,
+  } = props.group;
+  const canWriteLocal = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
+  const canWriteShared = useAtomValue(
+    instructionsEnvironment.writeShared.permissionAtom(environmentId),
+  );
   const query = useEnvironmentQuery(
-    permitted
+    canWriteLocal || canWriteShared
       ? instructionsEnvironment.read({
           environmentId,
-          input: scope.type === "project" ? { projectId: scope.projectId } : {},
+          input: projectId === undefined ? {} : { projectId },
         })
       : null,
   );
-  const write = useAtomCommand(instructionsEnvironment.write);
-  const [written, setWritten] = useState<InstructionsWritten | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [conflict, setConflict] = useState(false);
-  const read = scope.type === "project" ? query.data?.project : query.data?.environment;
-  const saved = shownInstructionsEntry(read, written);
+  const profileSyncStatusQuery = useEnvironmentQuery(
+    supportsProfileSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+  );
+  const isJoinedToProfile =
+    supportsProfileSync &&
+    (profileSyncStatusQuery.data !== null
+      ? profileSyncStatusQuery.data.profileId !== null
+      : serverProfileId !== null);
+  const emptyRepoEntry = useMemo<SyncedInstructionsEntry | undefined>(
+    () =>
+      projectId === undefined
+        ? undefined
+        : { scope: { type: "repo", projectId }, text: "", updatedAt: null, bytes: 0 },
+    [projectId],
+  );
 
-  if (permitted && saved === undefined && query.error !== null) {
+  const fallbackTitle =
+    projectId !== undefined
+      ? gt`${{ project: projectTitle ?? gt`This project` }} on ${{ environment: environmentLabel }}`
+      : gt`Every project on ${{ environment: environmentLabel }}`;
+
+  if ((canWriteLocal || canWriteShared) && query.data === null && query.error !== null) {
     return (
-      <SettingsSection title={props.target.title}>
+      <SettingsSection title={fallbackTitle}>
         <View className="gap-3 px-4 py-3">
           <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
             {query.error}
@@ -232,42 +286,253 @@ function InstructionsEditor(props: {
     );
   }
 
-  if (!permitted || saved === undefined) {
+  if (!canWriteLocal && !canWriteShared) {
     return (
-      <SettingsSection title={props.target.title}>
+      <SettingsSection title={fallbackTitle}>
         <Text className="px-4 py-3 text-sm text-foreground-muted">
-          {!permitted
-            ? gt`This connection cannot change instructions on this environment.`
-            : gt`Loading…`}
+          <T>This connection cannot change instructions on this environment.</T>
         </Text>
       </SettingsSection>
     );
   }
 
+  if (query.data === null) {
+    return (
+      <SettingsSection title={fallbackTitle}>
+        <Text className="px-4 py-3 text-sm text-foreground-muted">{gt`Loading…`}</Text>
+      </SettingsSection>
+    );
+  }
+
+  const data = query.data;
+  const warnBytes = data.warnBytes ?? INSTRUCTIONS_WARN_BYTES;
+  const isProjectView = projectId !== undefined;
+  const sharedEntry: SyncedInstructionsEntry | undefined =
+    data.shared ?? (isJoinedToProfile ? EMPTY_SHARED_INSTRUCTIONS_ENTRY : undefined);
+  const repoEntry: SyncedInstructionsEntry | undefined =
+    data.repo ??
+    (isProjectView && isJoinedToProfile && data.repoScopeKey !== undefined
+      ? emptyRepoEntry
+      : undefined);
+
+  const sharedKey = draftKey(environmentId, "shared");
+  const envKey = draftKey(environmentId, "environment");
+  const repoKey = draftKey(environmentId, "repo", projectId);
+  const projectKey = draftKey(environmentId, "project", projectId);
+
+  const combinedTexts: string[] = [
+    props.drafts[sharedKey]?.text ?? sharedEntry?.text ?? "",
+    props.drafts[envKey]?.text ?? data.environment.text,
+    ...(isProjectView
+      ? [
+          props.drafts[repoKey]?.text ?? repoEntry?.text ?? "",
+          props.drafts[projectKey]?.text ?? data.project?.text ?? "",
+        ]
+      : []),
+  ];
+  const combined = combinedInstructionsByteBudget(combinedTexts, warnBytes);
+
+  return (
+    <View className="gap-5">
+      {isProjectView ? (
+        <>
+          {repoEntry !== undefined ? (
+            <SyncedInstructionsCard
+              environmentId={environmentId}
+              title={gt`This repo, all machines`}
+              subtitle={
+                data.repoScopeKey !== undefined
+                  ? gt`Synced across bound checkouts of ${{ repo: data.repoScopeKey }}`
+                  : gt`Synced across every bound checkout of this repository`
+              }
+              scope={{ type: "repo", projectId }}
+              read={repoEntry}
+              warnBytes={warnBytes}
+              permitted={canWriteShared}
+              draft={props.drafts[repoKey]}
+              onDraft={(next) => props.onDraft(repoKey, next)}
+              onRefresh={query.refresh}
+            />
+          ) : null}
+          {data.project !== undefined ? (
+            <LocalInstructionsCard
+              environmentId={environmentId}
+              title={
+                repoEntry !== undefined
+                  ? gt`This checkout (${{ environment: environmentLabel }})`
+                  : gt`${{ project: projectTitle ?? gt`This project` }} on ${{ environment: environmentLabel }}`
+              }
+              scope={{ type: "project", projectId }}
+              read={data.project}
+              warnBytes={warnBytes}
+              permitted={canWriteLocal}
+              draft={props.drafts[projectKey]}
+              onDraft={(next) => props.onDraft(projectKey, next)}
+              onRefresh={query.refresh}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {sharedEntry !== undefined ? (
+            <SyncedInstructionsCard
+              environmentId={environmentId}
+              title={gt`All my machines`}
+              subtitle={gt`Synced across your profile`}
+              scope={{ type: "shared" }}
+              read={sharedEntry}
+              warnBytes={warnBytes}
+              permitted={canWriteShared}
+              draft={props.drafts[sharedKey]}
+              onDraft={(next) => props.onDraft(sharedKey, next)}
+              onRefresh={query.refresh}
+            />
+          ) : null}
+          <LocalInstructionsCard
+            environmentId={environmentId}
+            title={
+              sharedEntry !== undefined
+                ? gt`This machine (${{ environment: environmentLabel }})`
+                : gt`Every project on ${{ environment: environmentLabel }}`
+            }
+            scope={{ type: "environment" }}
+            read={data.environment}
+            warnBytes={warnBytes}
+            permitted={canWriteLocal}
+            draft={props.drafts[envKey]}
+            onDraft={(next) => props.onDraft(envKey, next)}
+            onRefresh={query.refresh}
+          />
+        </>
+      )}
+
+      {combined.overAntigravityLimit ? (
+        <View className="gap-1 rounded-2xl bg-warning/60 px-4 py-3">
+          <Text className="font-oni-medium text-xs text-warning-foreground">
+            {gt`Combined instructions: ${{ size: formatBytes(combined.totalBytes, locale, m) }}`}
+          </Text>
+          <Text className="text-xs leading-normal text-warning-foreground">
+            {combined.overWarnLimit
+              ? gt`Combined instructions exceed ${{ limit: formatCapacity(warnBytes, locale, m) }} and ${{ agyLimit: formatCapacity(ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES, locale, m) }} (Antigravity truncates above 24 KB). They still save, but trimming is recommended.`
+              : gt`Combined instructions exceed ${{ agyLimit: formatCapacity(ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES, locale, m) }}. Antigravity drops instruction text beyond 24 KB.`}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function LocalInstructionsCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly scope: AgentInstructionsScope;
+  readonly read: AgentInstructionsEntry;
+  readonly warnBytes: number;
+  readonly permitted: boolean;
+  readonly draft: InstructionsDraft | undefined;
+  readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onRefresh: () => void;
+}) {
+  const write = useAtomCommand(instructionsEnvironment.write);
+  return (
+    <InstructionsEditorCard
+      title={props.title}
+      read={props.read}
+      warnBytes={props.warnBytes}
+      permitted={props.permitted}
+      draft={props.draft}
+      onDraft={props.onDraft}
+      onRefresh={props.onRefresh}
+      onSave={async (text, expectedUpdatedAt) =>
+        write({
+          environmentId: props.environmentId,
+          input: {
+            scope: props.scope,
+            text,
+            ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+          },
+        })
+      }
+    />
+  );
+}
+
+function SyncedInstructionsCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly scope: SyncedInstructionsScope;
+  readonly read: SyncedInstructionsEntry;
+  readonly warnBytes: number;
+  readonly permitted: boolean;
+  readonly draft: InstructionsDraft | undefined;
+  readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onRefresh: () => void;
+}) {
+  const writeShared = useAtomCommand(instructionsEnvironment.writeShared);
+  return (
+    <InstructionsEditorCard
+      title={props.title}
+      subtitle={props.subtitle}
+      read={props.read}
+      warnBytes={props.warnBytes}
+      permitted={props.permitted}
+      draft={props.draft}
+      onDraft={props.onDraft}
+      onRefresh={props.onRefresh}
+      onSave={async (text, expectedUpdatedAt) =>
+        writeShared({
+          environmentId: props.environmentId,
+          input: {
+            scope: props.scope,
+            text,
+            ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+          },
+        })
+      }
+    />
+  );
+}
+
+function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly read: T;
+  readonly warnBytes: number;
+  readonly permitted: boolean;
+  readonly draft: InstructionsDraft | undefined;
+  readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onRefresh: () => void;
+  readonly onSave: (
+    text: string,
+    expectedUpdatedAt: string | null | undefined,
+  ) => Promise<AtomCommandResult<{ readonly entry: T }, unknown>>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const [written, setWritten] = useState<InstructionsWritten<T> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const saved = shownInstructionsEntry(props.read, written) ?? props.read;
+
   const draft = props.draft;
   const text = draft?.text ?? saved.text;
   const bytes = draft === undefined ? saved.bytes : instructionsByteLength(text);
-  const warnBytes = query.data?.warnBytes ?? INSTRUCTIONS_WARN_BYTES;
-  const oversized = bytes > warnBytes;
+  const oversized = bytes > props.warnBytes;
+  const overAntigravity = bytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES;
   const removes = draft !== undefined && text.trim() === "" && saved.text !== "";
   // A save from elsewhere refreshes the read; the edits stay and the choice is offered here.
   const changedElsewhere = conflict || (draft !== undefined && saved.updatedAt !== draft.base);
 
   const save = async (overwrite: boolean) => {
-    if (draft === undefined || saving) return;
+    if (draft === undefined || saving || !props.permitted) return;
     setSaving(true);
     setConflict(false);
-    const result = await write({
-      environmentId,
-      input: {
-        scope,
-        text: draft.text,
-        ...(overwrite ? {} : { expectedUpdatedAt: draft.base }),
-      },
-    });
+    const result = await props.onSave(draft.text, overwrite ? undefined : draft.base);
     setSaving(false);
     if (result._tag === "Success") {
-      setWritten({ entry: result.value.entry, over: read });
+      setWritten({ entry: result.value.entry, over: props.read });
       props.onDraft(undefined);
       return;
     }
@@ -282,21 +547,25 @@ function InstructionsEditor(props: {
       failure instanceof Error ? failure.message : gt`An error occurred.`,
     );
   };
+
   const reload = () => {
     setConflict(false);
     setWritten(null);
     props.onDraft(undefined);
-    query.refresh();
+    props.onRefresh();
   };
 
   return (
-    <SettingsSection title={props.target.title}>
+    <SettingsSection
+      title={props.title}
+      {...(props.subtitle === undefined ? {} : { footer: props.subtitle })}
+    >
       <View className="gap-3 px-4 py-3">
         <AppTextInput
-          accessibilityLabel={props.target.title}
+          accessibilityLabel={props.title}
           value={text}
           onChangeText={(next) => props.onDraft(editInstructionsDraft(saved, draft, next))}
-          editable={!saving}
+          editable={props.permitted && !saving}
           multiline
           scrollEnabled
           textAlignVertical="top"
@@ -308,7 +577,7 @@ function InstructionsEditor(props: {
           <Text
             className={cn(
               "min-w-0 flex-1 text-xs tabular-nums",
-              oversized ? "text-warning-foreground" : "text-foreground-muted",
+              oversized || overAntigravity ? "text-warning-foreground" : "text-foreground-muted",
             )}
           >
             {formatBytes(bytes, locale, m)}
@@ -329,14 +598,18 @@ function InstructionsEditor(props: {
             label={gt`Save`}
             tone="primary"
             size="compact"
-            disabled={draft === undefined || saving}
+            disabled={!props.permitted || draft === undefined || saving}
             loading={saving}
             onPress={() => void save(false)}
           />
         </View>
         {oversized ? (
           <Text className="text-xs leading-normal text-warning-foreground">
-            {gt`Instructions over ${{ limit: formatCapacity(warnBytes, locale, m) }} crowd the agent's context. They still save.`}
+            {gt`Instructions over ${{ limit: formatCapacity(props.warnBytes, locale, m) }} crowd the agent's context. They still save.`}
+          </Text>
+        ) : overAntigravity ? (
+          <Text className="text-xs leading-normal text-warning-foreground">
+            {gt`Instructions over ${{ limit: formatCapacity(ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES, locale, m) }} are truncated by Antigravity.`}
           </Text>
         ) : null}
         {removes ? (

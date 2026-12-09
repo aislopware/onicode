@@ -9,6 +9,7 @@ import {
   ANTIGRAVITY_PLUGIN_MARKER,
   antigravityCommandSkills,
   buildPluginView,
+  buildPluginViewWithDiagnostics,
   codexHookTrustHash,
   codexPluginHooksConfig,
   codexSessionPluginConfig,
@@ -157,6 +158,83 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
             yield* fs.readFileString(path.join(renamed, "skills/lint/SKILL.md")),
             "lint",
           );
+        }),
+    );
+
+    it.effect(
+      "filters incompatible native binaries inside bin/ only, keeps Rosetta x64 on darwin-arm64, and never touches prebuilds/",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, plugin } = yield* installedPlugin();
+          // Write a Mach-O x64 binary in bin/jq, a shell script in bin/run, and a Mach-O addon in prebuilds/.
+          const machOX64 = new Uint8Array(32);
+          const view = new DataView(machOX64.buffer);
+          view.setUint32(0, 0xcffaedfe, false);
+          view.setUint32(4, 0x01000007, true);
+
+          yield* fs.makeDirectory(path.join(plugin.root, "bin"), { recursive: true });
+          yield* fs.makeDirectory(path.join(plugin.root, "prebuilds", "darwin-x64"), {
+            recursive: true,
+          });
+          yield* fs.writeFile(path.join(plugin.root, "bin", "jq"), machOX64);
+          yield* fs.writeFileString(
+            path.join(plugin.root, "bin", "helper.sh"),
+            "#!/bin/sh\necho ok\n",
+          );
+          yield* fs.writeFile(
+            path.join(plugin.root, "prebuilds", "darwin-x64", "addon.node"),
+            machOX64,
+          );
+
+          const extended = {
+            ...plugin,
+            files: [
+              ...plugin.files,
+              "bin/helper.sh",
+              "bin/jq",
+              "prebuilds/darwin-x64/addon.node",
+            ].toSorted(),
+          };
+
+          // On linux-x64: Mach-O bin/jq is filtered out, script bin/helper.sh stays, prebuilds/*.node stays untouched!
+          const linuxView = yield* buildPluginViewWithDiagnostics({
+            plugin: extended,
+            driver: "claude",
+            disabledSkills: [],
+            host: { platform: "linux", arch: "x64" },
+          });
+          assert.isFalse(yield* fs.exists(path.join(linuxView.dir, "bin/jq")));
+          assert.isTrue(yield* fs.exists(path.join(linuxView.dir, "bin/helper.sh")));
+          assert.isTrue(
+            yield* fs.exists(path.join(linuxView.dir, "prebuilds/darwin-x64/addon.node")),
+          );
+          assert.deepStrictEqual(linuxView.binReport.filteredBins, ["bin/jq"]);
+
+          // On darwin-arm64: Mach-O x64 bin/jq is kept with a Rosetta warning!
+          const darwinView = yield* buildPluginViewWithDiagnostics({
+            plugin: extended,
+            driver: "claude",
+            disabledSkills: [],
+            host: { platform: "darwin", arch: "arm64" },
+          });
+          assert.isTrue(yield* fs.exists(path.join(darwinView.dir, "bin/jq")));
+          assert.deepStrictEqual(darwinView.binReport.rosettaBins, ["bin/jq"]);
+          assert.isAbove(darwinView.binReport.warnings.length, 0);
+          assert.notStrictEqual(linuxView.dir, darwinView.dir);
+
+          // When bin/ has ONLY incompatible native binaries, noCompatibleBinaries warning flag is set.
+          const binOnly = {
+            ...plugin,
+            files: [...plugin.files, "bin/jq"].toSorted(),
+          };
+          const incompatible = yield* buildPluginViewWithDiagnostics({
+            plugin: binOnly,
+            driver: "claude",
+            disabledSkills: [],
+            host: { platform: "linux", arch: "arm64" },
+          });
+          assert.isTrue(incompatible.binReport.noCompatibleBinaries);
+          assert.isAbove(incompatible.binReport.warnings.length, 0);
         }),
     );
   });

@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { DeviceHostId, SecretProviderId, UsageLimitSourceId } from "@onicode/contracts";
+import {
+  DeviceHostId,
+  McpServerName,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  UsageLimitSourceId,
+} from "@onicode/contracts";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
@@ -93,10 +100,14 @@ it.effect("reads a collected reference again once it is invalidated", () =>
             return current;
           }),
         ),
-      invalidate: (references) =>
+      invalidate: (target) =>
         Effect.sync(() => {
-          if (references === undefined) cache.clear();
-          else for (const reference of references) cache.delete(reference.reference);
+          if (target === undefined) cache.clear();
+          else if (Array.isArray(target)) {
+            for (const reference of target) cache.delete(reference.reference);
+          } else if (!("providerId" in target) || target.providerId === undefined) {
+            cache.clear();
+          }
         }),
     });
     const read = () => resolveSourceControlHostSecrets(resolver, hosts, "bitbucket");
@@ -143,6 +154,9 @@ it.effect("reads a collected reference again once it is invalidated", () =>
     cache.set("voice#key", "stale");
     cache.set("expo#token", "stale");
     cache.set("farm#token", "stale");
+    cache.set("antigravity#key", "stale");
+    cache.set("claude-env#key", "stale");
+    cache.set("mcp#header", "stale");
     assert.deepEqual((yield* read()).bitbucket, {
       email: "me@example.test",
       accessToken: "stale",
@@ -162,12 +176,44 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         textGenerators: {},
         easDeviceHosts,
         farmDeviceHosts,
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            config: { authMethod: "gemini-api-key", apiKey: source("antigravity#key") },
+          },
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              { name: "ANTHROPIC_API_KEY", value: source("claude-env#key"), sensitive: true },
+            ],
+          },
+        },
+        mcpServers: {
+          [McpServerName.make("linear")]: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              headers: [
+                {
+                  name: "Authorization",
+                  value: "",
+                  sensitive: true,
+                  secret: source("mcp#header"),
+                },
+              ],
+            },
+          },
+        },
       }),
     );
     assert.isFalse(cache.has("cliproxy#key"));
     assert.isFalse(cache.has("voice#key"));
     assert.isFalse(cache.has("expo#token"));
     assert.isFalse(cache.has("farm#token"));
+    assert.isFalse(cache.has("antigravity#key"));
+    assert.isFalse(cache.has("claude-env#key"));
+    assert.isFalse(cache.has("mcp#header"));
     assert.deepEqual((yield* read()).bitbucket, {
       email: "me@example.test",
       accessToken: "rotated",

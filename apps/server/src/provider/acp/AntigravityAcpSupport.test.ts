@@ -558,14 +558,19 @@ const makeAttachmentFixture = Effect.fn("AntigravityAcpSupportTest.makeAttachmen
 );
 
 it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
+  const validPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const validBmp = Buffer.from(
+    "Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAA////AA==",
+    "base64",
+  );
+
   it.effect("sends image bytes as native image content alongside the user prompt", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
-      const bytes = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY9kAAAAASUVORK5CYII=",
-        "base64",
-      );
-      yield* fixture.write(imageAttachment, bytes);
+      yield* fixture.write(imageAttachment, validPng);
       const prompt = yield* buildAntigravityPrompt({
         input: "  Explain this image.  ",
         attachments: [imageAttachment],
@@ -575,7 +580,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
 
       expect(prompt).toEqual([
         { type: "text", text: "Explain this image." },
-        { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
+        { type: "image", data: validPng.toString("base64"), mimeType: "image/png" },
       ]);
     }),
   );
@@ -583,10 +588,10 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const bmpBytes = Buffer.from("BM6\0\0\0", "latin1");
   it.effect.each([
-    { kind: "PNG", bytes: pngSignature, mimeType: "image/jpeg", sentAs: "image/png" },
-    { kind: "PNG", bytes: pngSignature, mimeType: "image/gif", sentAs: "image/png" },
-    { kind: "PNG", bytes: pngSignature, mimeType: "image/heic", sentAs: "image/png" },
-    { kind: "BMP", bytes: bmpBytes, mimeType: "image/bmp", sentAs: "image/bmp" },
+    { kind: "PNG", bytes: validPng, mimeType: "image/jpeg", sentAs: "image/png" },
+    { kind: "PNG", bytes: validPng, mimeType: "image/gif", sentAs: "image/png" },
+    { kind: "PNG", bytes: validPng, mimeType: "image/heic", sentAs: "image/png" },
+    { kind: "BMP", bytes: validBmp, mimeType: "image/bmp", sentAs: "image/bmp" },
   ])("sends $kind bytes declared $mimeType inline as $sentAs", ({ bytes, mimeType, sentAs }) =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
@@ -605,6 +610,33 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         mimeType: sentAs,
       });
     }),
+  );
+
+  it.effect(
+    "keeps truncated or corrupted image bytes path-only instead of sending them inline",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAttachmentFixture();
+        const truncatedPng = validPng.subarray(0, validPng.length - 12);
+        const upload = yield* fixture.write(imageAttachment, truncatedPng);
+        const input = `Inspect ${upload.filePath}`;
+        const prompt = yield* buildAntigravityPrompt({
+          input,
+          attachments: [imageAttachment],
+          resolveAttachmentPath: fixture.resolve,
+          promptCapabilities: { image: true, audio: true, embeddedContext: true },
+        });
+
+        expect(prompt).toHaveLength(2);
+        expect(prompt[0]).toEqual({
+          type: "text",
+          text: input,
+        });
+        expect(prompt[1]).toEqual({
+          type: "text",
+          text: expect.stringContaining("corrupted or truncated"),
+        });
+      }),
   );
 
   it.effect.each(["utf8", "utf16le", "utf16be"] as const)(

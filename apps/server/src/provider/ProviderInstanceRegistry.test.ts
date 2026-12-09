@@ -884,7 +884,9 @@ describe("ProviderInstanceRegistry secret environment", () => {
         ),
       invalidate: (references = []) =>
         Effect.sync(() => {
-          invalidated.push(references.map((reference) => reference.reference));
+          if (Array.isArray(references)) {
+            invalidated.push(references.map((reference) => reference.reference));
+          }
         }),
     });
     const configMap: ProviderInstanceConfigMap = {

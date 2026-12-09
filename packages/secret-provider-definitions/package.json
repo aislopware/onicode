@@ -12,6 +12,7 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
+    "@onicode/secret-provider-bitwarden": "workspace:*",
     "@onicode/secret-provider-core": "workspace:*",
     "@onicode/secret-provider-onepassword": "workspace:*"
   }

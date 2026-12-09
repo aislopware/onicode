@@ -1,7 +1,5 @@
 import {
   WS_METHODS,
-  type EnvironmentId,
-  type InstructionsReadInput,
   type MemoryNoteSummary,
   type MemoryNoteType,
   type MemoryNoteWriter,
@@ -13,7 +11,7 @@ import {
 import type { MemorySaved } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -42,16 +40,11 @@ export const offersMemoryTidy = (
 ): boolean => config?.environment.capabilities.memoryTidy === true;
 
 /**
- * Onicode's memory per environment: one query lists every scope's notes, one reads a note with its
- * revisions, and each change refreshes both, so Settings and the transcript's Undo agree.
+ * Onicode's memory per environment: read queries for Settings, Undo for transcript saves, and
+ * agent-driven tidying controls.
  */
 export function createMemoryEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
-  /** The instructions query a promote changes, so an open instructions editor shows the note. */
-  instructionsRead?: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: InstructionsReadInput;
-  }) => Atom.Atom<unknown>,
 ) {
   const scheduler = createAtomCommandScheduler();
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -62,34 +55,7 @@ export function createMemoryEnvironmentAtoms<R, E>(
     label: "environment-data:memory:note",
     tag: WS_METHODS.memoryRead,
   });
-  const refreshed = (
-    target: {
-      readonly environmentId: EnvironmentId;
-      readonly input: { readonly scope: MemoryScopeId; readonly name?: string | undefined };
-    },
-    registry: AtomRegistry.AtomRegistry,
-  ) =>
-    Effect.sync(() => {
-      registry.refresh(list({ environmentId: target.environmentId, input: {} }));
-      const { scope, name } = target.input;
-      if (name !== undefined) {
-        registry.refresh(note({ environmentId: target.environmentId, input: { scope, name } }));
-      }
-    });
-  const refreshNoteOnly = (
-    target: {
-      readonly environmentId: EnvironmentId;
-      readonly input: { readonly scope: MemoryScopeId; readonly name?: string | undefined };
-    },
-    registry: AtomRegistry.AtomRegistry,
-  ) =>
-    Effect.sync(() => {
-      const { scope, name } = target.input;
-      if (name !== undefined) {
-        registry.refresh(note({ environmentId: target.environmentId, input: { scope, name } }));
-      }
-    });
-  // One note's edits land in order, so an Undo cannot overtake the save it undoes.
+  // One note's undo operations land in order, so an Undo cannot overtake another for the same note.
   const serialPerNote = {
     mode: "serial" as const,
     key: ({
@@ -100,48 +66,24 @@ export function createMemoryEnvironmentAtoms<R, E>(
       readonly input: { readonly scope: string; readonly name?: string | undefined };
     }) => `${environmentId}\u0000${input.scope}\u0000${input.name ?? ""}`,
   };
-  const command = <const Tag extends MemoryMutationTag>(
-    tag: Tag,
-    label: string,
-    refreshListOnSettled = true,
-  ) =>
-    createEnvironmentRpcCommand(runtime, {
-      label: `environment-data:memory:${label}`,
-      tag,
-      scheduler,
-      concurrency: serialPerNote,
-      onSettled: refreshListOnSettled ? refreshed : refreshNoteOnly,
-    });
   return {
     list,
     note,
-    write: command(WS_METHODS.memoryWrite, "write"),
-    remove: command(WS_METHODS.memoryDelete, "delete"),
-    removeQuiet: command(WS_METHODS.memoryDelete, "delete-batch", false),
-    restore: command(WS_METHODS.memoryRestore, "restore"),
-    restoreQuiet: command(WS_METHODS.memoryRestore, "restore-batch", false),
-    undo: command(WS_METHODS.memoryUndo, "undo"),
-    purge: command(WS_METHODS.memoryPurge, "purge"),
-    confirm: command(WS_METHODS.memoryConfirm, "confirm"),
-    promote: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:memory:promote",
-      tag: WS_METHODS.memoryPromote,
+    undo: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:memory:undo",
+      tag: WS_METHODS.memoryUndo,
       scheduler,
       concurrency: serialPerNote,
       onSettled: (target, registry) =>
-        Effect.andThen(
-          refreshed(target, registry),
-          Effect.sync(() => {
-            if (instructionsRead === undefined) return;
-            const { environmentId, input } = target;
-            registry.refresh(instructionsRead({ environmentId, input: {} }));
-            if (input.projectId !== undefined) {
-              registry.refresh(
-                instructionsRead({ environmentId, input: { projectId: input.projectId } }),
-              );
-            }
-          }),
-        ),
+        Effect.sync(() => {
+          registry.refresh(list({ environmentId: target.environmentId, input: {} }));
+          registry.refresh(
+            note({
+              environmentId: target.environmentId,
+              input: { scope: target.input.scope, name: target.input.name },
+            }),
+          );
+        }),
     }),
     setConsolidation: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:memory:set-consolidation",
@@ -159,14 +101,6 @@ export function createMemoryEnvironmentAtoms<R, E>(
     }),
   };
 }
-
-type MemoryMutationTag =
-  | typeof WS_METHODS.memoryWrite
-  | typeof WS_METHODS.memoryDelete
-  | typeof WS_METHODS.memoryRestore
-  | typeof WS_METHODS.memoryUndo
-  | typeof WS_METHODS.memoryPurge
-  | typeof WS_METHODS.memoryConfirm;
 
 export function memoryNoteTypeLabel(type: MemoryNoteType, resolve: M = mFallback): string {
   switch (type) {
@@ -204,11 +138,11 @@ export function memoryScopeLabel(
 }
 
 /** Whether a note holds a user preference or correction (`user` or `feedback`). */
-export function isPreferenceMemoryType(type: MemoryNoteType): boolean {
+function isPreferenceMemoryType(type: MemoryNoteType): boolean {
   return type === "user" || type === "feedback";
 }
 
-/** Whether a repository scope points to a local folder without a Git remote. */
+/** Whether a repository scope points to a local folder without a resolved Git remote. */
 export function isLocalMemoryScope(scopeId: MemoryScopeId): boolean {
   return scopeId.startsWith("repo:local:");
 }
@@ -235,8 +169,6 @@ export interface MemoryScopeStats {
   readonly totalNotes: number;
   readonly preferenceCount: number;
   readonly factCount: number;
-  readonly confirmedCount: number;
-  readonly deletedCount: number;
   readonly bytes: number | null;
   readonly latestUpdatedAt: string | null;
   readonly indexBytes: number | null;
@@ -254,12 +186,10 @@ export function memoryScopeStats(scope: MemoryScopeSummary): MemoryScopeStats {
   const isLocal = isLocalMemoryScope(scope.scope);
   let preferenceCount = 0;
   let factCount = 0;
-  let confirmedCount = 0;
   let latest = "";
   for (const note of scope.notes) {
     if (isPreferenceMemoryType(note.type)) preferenceCount += 1;
     else factCount += 1;
-    if (note.confirmed === true) confirmedCount += 1;
     const at = noteTimestamp(note);
     if (at > latest) latest = at;
   }
@@ -271,8 +201,6 @@ export function memoryScopeStats(scope: MemoryScopeSummary): MemoryScopeStats {
     totalNotes: scope.notes.length,
     preferenceCount,
     factCount,
-    confirmedCount,
-    deletedCount: scope.deleted.length,
     bytes: memoryNotesTotalBytes(scope.notes),
     latestUpdatedAt: latest.length > 0 ? latest : null,
     indexBytes: typeof scope.indexBytes === "number" ? scope.indexBytes : null,
@@ -296,7 +224,6 @@ export interface MemoryOverviewPartition {
   readonly totalNotes: number;
   readonly totalPreferences: number;
   readonly totalFacts: number;
-  readonly totalDeleted: number;
   readonly totalBytes: number | null;
   readonly activeBytes: number | null;
   readonly otherNotes: number;
@@ -306,8 +233,8 @@ export interface MemoryOverviewPartition {
 
 /**
  * Splits scopes into Everywhere (global), Active projects (attached to an Onicode project), and
- * Other folders (stored scopes with no current project). Empty scopes without deleted notes or
- * nightly tidying stay hidden from the overview.
+ * Other folders (stored scopes with no current project). Empty scopes without nightly tidying stay
+ * hidden from the overview.
  */
 export function partitionMemoryScopes(
   scopes: ReadonlyArray<MemoryScopeSummary>,
@@ -318,7 +245,6 @@ export function partitionMemoryScopes(
   let totalNotes = 0;
   let totalPreferences = 0;
   let totalFacts = 0;
-  let totalDeleted = 0;
   let totalBytes = 0;
   let allTotalBytesKnown = true;
   let activeNotes = 0;
@@ -334,7 +260,7 @@ export function partitionMemoryScopes(
     if (stats.isGlobal) {
       global = stats;
     } else if (stats.isActive) {
-      if (stats.totalNotes > 0 || stats.deletedCount > 0 || stats.hasNightlyTidy) {
+      if (stats.totalNotes > 0 || stats.hasNightlyTidy) {
         active.push(stats);
         activeNotes += stats.totalNotes;
         if (stats.totalNotes > 0) {
@@ -344,7 +270,7 @@ export function partitionMemoryScopes(
       } else {
         continue;
       }
-    } else if (stats.totalNotes > 0 || stats.deletedCount > 0 || stats.hasNightlyTidy) {
+    } else if (stats.totalNotes > 0 || stats.hasNightlyTidy) {
       other.push(stats);
       otherNotes += stats.totalNotes;
       if (stats.totalNotes > 0) {
@@ -357,7 +283,6 @@ export function partitionMemoryScopes(
     totalNotes += stats.totalNotes;
     totalPreferences += stats.preferenceCount;
     totalFacts += stats.factCount;
-    totalDeleted += stats.deletedCount;
     if (stats.totalNotes > 0) {
       if (stats.bytes === null) allTotalBytesKnown = false;
       else totalBytes += stats.bytes;
@@ -374,7 +299,6 @@ export function partitionMemoryScopes(
     totalNotes,
     totalPreferences,
     totalFacts,
-    totalDeleted,
     totalBytes: totalNotes === 0 ? 0 : allTotalBytesKnown ? totalBytes : null,
     activeBytes: activeNotes === 0 ? 0 : allActiveBytesKnown ? activeBytes : null,
     otherNotes,
@@ -415,6 +339,7 @@ export function searchMemoryScopes(
   scopes: ReadonlyArray<MemoryScopeSummary>,
   rawQuery: string,
   resolve: M = mFallback,
+  options?: { readonly includeEmptyActive?: boolean },
 ): {
   readonly scopes: ReadonlyArray<MemoryScopeStats>;
   readonly notes: ReadonlyArray<MemorySearchNoteHit>;
@@ -424,16 +349,23 @@ export function searchMemoryScopes(
     .filter((token) => token.length > 0);
   if (tokens.length === 0) return { scopes: [], notes: [] };
   const matchesAll = (haystack: string) => tokens.every((token) => haystack.includes(token));
+  const includeEmptyActive = options?.includeEmptyActive === true;
   const matchedScopes: Array<MemoryScopeStats> = [];
   const matchedNotes: Array<MemorySearchNoteHit> = [];
   for (const scope of scopes) {
     const label = memoryScopeLabel(scope, resolve);
+    const everywhereLabel = scope.scope === "global" ? resolve(msg("Everywhere")) : "";
     const scopeHaystack = foldSearchText(
-      scope.scope === "global" ? `${label} Everywhere ${scope.scope}` : `${label} ${scope.scope}`,
+      scope.scope === "global"
+        ? `${label} ${everywhereLabel} Everywhere ${scope.scope}`
+        : `${label} ${scope.scope}`,
     );
     const stats = memoryScopeStats(scope);
     if (
-      (stats.isGlobal || stats.totalNotes > 0 || stats.deletedCount > 0 || stats.hasNightlyTidy) &&
+      (stats.isGlobal ||
+        stats.totalNotes > 0 ||
+        stats.hasNightlyTidy ||
+        (includeEmptyActive && stats.isActive)) &&
       matchesAll(scopeHaystack)
     ) {
       matchedScopes.push(stats);
@@ -441,7 +373,7 @@ export function searchMemoryScopes(
     for (const note of scope.notes) {
       const noteHaystack = foldSearchText(
         scope.scope === "global"
-          ? `${note.title} ${note.description} ${note.name} ${label} Everywhere`
+          ? `${note.title} ${note.description} ${note.name} ${label} ${everywhereLabel} Everywhere`
           : `${note.title} ${note.description} ${note.name} ${label}`,
       );
       if (matchesAll(noteHaystack)) {
@@ -460,23 +392,16 @@ export function searchMemoryScopes(
   return { scopes: matchedScopes, notes: matchedNotes };
 }
 
-/** Builds a targeted prompt for an agent thread to inspect and update a specific memory note. */
+/** Builds a pre-filled draft prompt referencing a memory note so the user can tell Onicode what to change. */
 export function buildAskOnicodeMemoryPrompt(input: {
   readonly scope: MemoryScopeSummary;
   readonly note: Pick<MemoryNoteSummary, "name" | "title">;
-  readonly instruction: string;
 }): string {
   const scopeChoice = input.scope.scope === "global" ? "global" : "project";
   const scopeText =
     input.scope.scope === "global" ? "global memory (All projects)" : input.scope.label;
-  const trimmed = input.instruction.trim();
-  return [
-    `Update the Onicode memory note \`${input.note.name}\` ("${input.note.title}") in ${scopeText} (\`scope: "${scopeChoice}"\`).`,
-    trimmed.length > 0
-      ? `User request: ${trimmed}`
-      : "Review whether this note is still accurate and update or delete it if needed.",
-    "Read the note with `oni.memory.read`, verify any factual claims against the workspace if needed, and apply the change with `oni.memory.update` or `oni.memory.delete`.",
-  ].join("\n\n");
+  // oxlint-disable-next-line onicode/no-untranslated-copy -- agent prompts stay English per docs/internals/14_i18n.md
+  return `Regarding Onicode memory note \`${input.note.name}\` ("${input.note.title}") in ${scopeText} (\`scope: "${scopeChoice}"\`):\n\n`;
 }
 
 /**

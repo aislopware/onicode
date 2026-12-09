@@ -1,0 +1,1836 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
+  type IsoDateTime,
+  type ManagedPolicySummary,
+  type McpServerName,
+  type ProfileId,
+  type ProfileMemberId,
+  type ProfileReplicaId,
+  ProfileSyncError,
+  PluginId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ScheduledTaskId,
+  SecretProviderId,
+  type SecretReference,
+  type ServerSettings,
+} from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+
+import { generateMemberKeys, sha256Hex } from "./ProfileCrypto.ts";
+import type { ApprovalRecord, SignedLedgerEntry } from "./ProfileLedger.ts";
+import {
+  MEMBER_NAMESPACE,
+  encodeMemberAdmitValue,
+  encodeMemberRemovedValue,
+  encodeMemberSelfValue,
+  memberAdmitKey,
+  memberRemovedKey,
+  memberSelfKey,
+  resolveRoster,
+  type RosterMemberEntry,
+} from "./ProfileMembership.ts";
+import {
+  type AppliedProjectionHashState,
+  computeExecHash,
+  describePendingApproval,
+  encodeEntryJsonPayload,
+  evaluateMassDeleteBreaker,
+  evaluateProjection,
+  evaluateProjectionDetailed,
+  extractSyncableServerSettings,
+  projectEntriesToLocalStores,
+  rederiveLocalApprovalsFromDisk,
+  resolveMemberSignPubHex,
+  sanitizeOtlpUrlForSync,
+  skillAutoAcceptLookupKey,
+  splitServerSettingsForSync,
+} from "./ProfileProjector.ts";
+
+const T0 = 1_760_000_000_000;
+const ISO_T0 = "2026-10-15T12:00:00.000Z" as IsoDateTime;
+
+const pid = (v: string) => v as ProfileId;
+const mid = (v: string) => v as ProfileMemberId;
+const rid = (v: string) => v as ProfileReplicaId;
+const eid = (v: string) => v as EnvironmentId;
+const providerId = (v: string) => ProviderInstanceId.make(v);
+
+function makeEntry(
+  overrides: Partial<SignedLedgerEntry> & { readonly ns: string; readonly key: string },
+): SignedLedgerEntry {
+  const value =
+    overrides.value !== undefined ? overrides.value : encodeEntryJsonPayload({ ok: true });
+  return {
+    envelopeVer: 1,
+    profileId: pid("prof-test"),
+    purgeGen: 0,
+    hlcWall: T0,
+    hlcCnt: 0,
+    originMemberId: mid("member-a"),
+    originReplicaId: rid("rep-a1"),
+    originSeq: 1,
+    schemaVer: 1,
+    deleted: 0,
+    blobHashes: [],
+    contentHash: sha256Hex(value ?? new Uint8Array()),
+    entryId: `entry-${overrides.ns}-${overrides.key}`,
+    sig: new Uint8Array(64),
+    ...overrides,
+    value,
+  };
+}
+
+function makeRosterFixture() {
+  const keysA = generateMemberKeys();
+  const keysB = generateMemberKeys();
+  const keysC = generateMemberKeys();
+  const keysD = generateMemberKeys();
+
+  const memberEntries: Array<RosterMemberEntry> = [
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberAdmitKey(mid("member-a"), mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberAdmitValue({
+        memberId: mid("member-a"),
+        environmentId: eid("env-a"),
+        signPubKeyB64: keysA.signPubB64,
+        encPubKeyB64: keysA.encPubB64,
+        admittedBy: mid("member-a"),
+        admittedAt: ISO_T0,
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberSelfKey(mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberSelfValue({
+        label: "Laptop A",
+        platform: { os: "darwin", arch: "arm64" },
+        alwaysOn: false,
+        origins: [],
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberAdmitKey(mid("member-b"), mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberAdmitValue({
+        memberId: mid("member-b"),
+        environmentId: eid("env-b"),
+        signPubKeyB64: keysB.signPubB64,
+        encPubKeyB64: keysB.encPubB64,
+        admittedBy: mid("member-a"),
+        admittedAt: ISO_T0,
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberSelfKey(mid("member-b")),
+      originMemberId: mid("member-b"),
+      value: encodeMemberSelfValue({
+        label: "Desktop B",
+        platform: { os: "linux", arch: "x64" },
+        alwaysOn: true,
+        origins: [],
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberAdmitKey(mid("member-revoked"), mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberAdmitValue({
+        memberId: mid("member-revoked"),
+        environmentId: eid("env-revoked"),
+        signPubKeyB64: keysC.signPubB64,
+        encPubKeyB64: keysC.encPubB64,
+        admittedBy: mid("member-a"),
+        admittedAt: ISO_T0,
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberRemovedKey(mid("member-revoked"), mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberRemovedValue({
+        removedBy: mid("member-a"),
+        keepAdmitted: [],
+        removedAt: ISO_T0,
+      }),
+    }),
+    // Mutual removal dispute between member-b and member-disputed
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberAdmitKey(mid("member-disputed"), mid("member-a")),
+      originMemberId: mid("member-a"),
+      value: encodeMemberAdmitValue({
+        memberId: mid("member-disputed"),
+        environmentId: eid("env-disputed"),
+        signPubKeyB64: keysD.signPubB64,
+        encPubKeyB64: keysD.encPubB64,
+        admittedBy: mid("member-a"),
+        admittedAt: ISO_T0,
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberRemovedKey(mid("member-disputed"), mid("member-b")),
+      originMemberId: mid("member-b"),
+      hlcWall: T0 + 1000,
+      entryId: "rem-b-on-d",
+      value: encodeMemberRemovedValue({
+        removedBy: mid("member-b"),
+        keepAdmitted: [],
+        removedAt: ISO_T0,
+      }),
+    }),
+    makeEntry({
+      ns: MEMBER_NAMESPACE,
+      key: memberRemovedKey(mid("member-b"), mid("member-disputed")),
+      originMemberId: mid("member-disputed"),
+      hlcWall: T0 + 1000,
+      entryId: "rem-d-on-b",
+      value: encodeMemberRemovedValue({
+        removedBy: mid("member-disputed"),
+        keepAdmitted: [],
+        removedAt: ISO_T0,
+      }),
+    }),
+  ];
+
+  const roster = resolveRoster(memberEntries, mid("member-a"), []);
+  return { roster, keysA, keysB, keysC, keysD };
+}
+
+describe("ProfileProjector", () => {
+  describe("evaluateProjection 12-step ordered precedence", () => {
+    it("evaluates all 11 held reasons in exact precedence order and returns null when ready", () => {
+      const { roster } = makeRosterFixture();
+      const missingBlob = "a".repeat(64);
+      const presentBlob = "b".repeat(64);
+      const lockedPolicy: ManagedPolicySummary = {
+        organization: "Acme Corp",
+        lockedSettings: ["mcpServers.my-mcp", "defaultAutoPull"],
+        limits: {
+          sync: { maxPluginBundleBytes: 100 },
+        },
+      };
+      const shadowed = new Map([["mcp/my-mcp", { localHash: "different-local-hash" }]]);
+
+      // 1. unsupported_namespace beats unsupported_schema & future_clock & revoked_origin
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "future-v2-ns",
+            key: "x",
+            schemaVer: 99,
+            hlcWall: T0 + 60 * 60 * 1000,
+            originMemberId: mid("member-revoked"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          availableBlobs: new Set(),
+        }),
+      ).toBe("unsupported_namespace");
+
+      // 2. unsupported_schema beats future_clock & revoked_origin
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            schemaVer: 2,
+            hlcWall: T0 + 60 * 60 * 1000,
+            originMemberId: mid("member-revoked"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          availableBlobs: new Set(),
+        }),
+      ).toBe("unsupported_schema");
+
+      // 3. future_clock beats revoked_origin & mutual_removal
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            hlcWall: T0 + 10 * 60 * 1000,
+            originMemberId: mid("member-revoked"),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBe("future_clock");
+
+      // 4. revoked_origin beats duplicate_replica & awaiting_blob
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-revoked"),
+            originReplicaId: rid("dup-rep"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          duplicateReplicaIds: new Set(["dup-rep"]),
+          availableBlobs: new Set(),
+        }),
+      ).toBe("revoked_origin");
+
+      // 5. mutual_removal beats duplicate_replica & awaiting_blob
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-disputed"),
+            originReplicaId: rid("dup-rep"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          duplicateReplicaIds: new Set(["dup-rep"]),
+          availableBlobs: new Set(),
+        }),
+      ).toBe("mutual_removal");
+
+      // 6. duplicate_replica beats awaiting_blob & policy_locked
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-a"),
+            originReplicaId: rid("dup-rep"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          duplicateReplicaIds: new Set(["dup-rep"]),
+          availableBlobs: new Set(),
+          managedPolicySummary: lockedPolicy,
+        }),
+      ).toBe("duplicate_replica");
+
+      // 7. awaiting_blob beats policy_locked & shadowed_native
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-a"),
+            blobHashes: [missingBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          availableBlobs: new Set([presentBlob]),
+          managedPolicySummary: lockedPolicy,
+          shadowedNatives: shadowed,
+        }),
+      ).toBe("awaiting_blob");
+
+      // 8. policy_locked beats shadowed_native & too_large & approval
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-a"),
+            blobHashes: [presentBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          availableBlobs: new Set([presentBlob]),
+          managedPolicySummary: lockedPolicy,
+          shadowedNatives: shadowed,
+          entryTotalBytes: 999_999_999,
+        }),
+      ).toBe("policy_locked");
+
+      // 9. shadowed_native beats too_large & approval
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-a"),
+            blobHashes: [presentBlob],
+          }),
+          wallNowMs: T0,
+          roster,
+          availableBlobs: new Set([presentBlob]),
+          shadowedNatives: shadowed,
+          entryTotalBytes: 999_999_999,
+        }),
+      ).toBe("shadowed_native");
+
+      // 10. too_large beats approval
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "plugin",
+            key: "big-plugin",
+            originMemberId: mid("member-a"),
+          }),
+          wallNowMs: T0,
+          roster,
+          managedPolicySummary: lockedPolicy,
+          entryTotalBytes: 250,
+        }),
+      ).toBe("too_large");
+
+      // 11. approval for unapproved Class B entry
+      const mcpPayload = {
+        transport: { type: "stdio", command: "npx", args: ["-y", "tool"], env: [] },
+      };
+      const mcpEntry = makeEntry({
+        ns: "mcp",
+        key: "other-mcp",
+        originMemberId: mid("member-a"),
+        value: encodeEntryJsonPayload(mcpPayload),
+      });
+      expect(
+        evaluateProjection({
+          entry: mcpEntry,
+          wallNowMs: T0,
+          roster,
+          approvals: new Map(),
+        }),
+      ).toBe("approval");
+
+      // 12. null (ready) once exact exec_hash is approved
+      const execHash = computeExecHash("mcp", "other-mcp", mcpPayload, []);
+      expect(
+        evaluateProjection({
+          entry: mcpEntry,
+          wallNowMs: T0,
+          roster,
+          approvals: new Map([
+            [
+              "mcp/other-mcp",
+              {
+                ns: "mcp",
+                key: "other-mcp",
+                execHash,
+                snapshot: mcpEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]),
+        }),
+      ).toBeNull();
+
+      // Class A ready immediately without approval
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "settings",
+            key: "defaultAutoPull",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload(true),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBeNull();
+    });
+
+    it("enforces strict unslop skill update auto-accept guards", () => {
+      const { roster } = makeRosterFixture();
+      const signPubHexA = resolveMemberSignPubHex(roster, mid("member-a")) ?? "";
+      const skillAutoAccepts = new Set([skillAutoAcceptLookupKey("my-skill", signPubHexA)]);
+
+      const v1Payload = {
+        slug: "my-skill",
+        contentHash: "h1",
+        manifest: [{ path: "SKILL.md", sha256: "1".repeat(64), size: 10, executable: false }],
+      };
+      const v2Payload = {
+        slug: "my-skill",
+        contentHash: "h2",
+        manifest: [{ path: "SKILL.md", sha256: "2".repeat(64), size: 12, executable: false }],
+      };
+      const v2Entry = makeEntry({
+        ns: "skill",
+        key: "my-skill",
+        originMemberId: mid("member-a"),
+        value: encodeEntryJsonPayload(v2Payload),
+        blobHashes: ["2".repeat(64)],
+      });
+      const existingApproval: ApprovalRecord = {
+        ns: "skill",
+        key: "my-skill",
+        execHash: computeExecHash("skill", "my-skill", v1Payload, ["1".repeat(64)]),
+        snapshot: encodeEntryJsonPayload(v1Payload),
+        approvedAt: ISO_T0,
+      };
+      const blobs = new Set(["2".repeat(64)]);
+
+      // Blocked on brand-new install (no existingApproval), even if opt-in exists.
+      expect(
+        evaluateProjectionDetailed({
+          entry: v2Entry,
+          wallNowMs: T0,
+          roster,
+          availableBlobs: blobs,
+          approvals: new Map(),
+          skillAutoAccepts,
+        }),
+      ).toMatchObject({ held: "approval", autoAcceptedSkillUpdate: false });
+
+      // Allowed on update when previously approved and origin signing key matches.
+      expect(
+        evaluateProjectionDetailed({
+          entry: v2Entry,
+          wallNowMs: T0,
+          roster,
+          availableBlobs: blobs,
+          approvals: new Map([["skill/my-skill", existingApproval]]),
+          skillAutoAccepts,
+        }),
+      ).toMatchObject({ held: null, autoAcceptedSkillUpdate: true });
+
+      // Blocked when ManagedPolicy disables allowSkillAutoAccept.
+      expect(
+        evaluateProjectionDetailed({
+          entry: v2Entry,
+          wallNowMs: T0,
+          roster,
+          availableBlobs: blobs,
+          approvals: new Map([["skill/my-skill", existingApproval]]),
+          skillAutoAccepts,
+          managedPolicySummary: {
+            organization: "StrictOrg",
+            lockedSettings: [],
+            limits: { sync: { allowSkillAutoAccept: false } },
+          },
+        }),
+      ).toMatchObject({ held: "approval", autoAcceptedSkillUpdate: false });
+
+      // Blocked when local clock is ahead OR origin has clock/equivocation alarm.
+      expect(
+        evaluateProjectionDetailed({
+          entry: v2Entry,
+          wallNowMs: T0,
+          roster,
+          availableBlobs: blobs,
+          approvals: new Map([["skill/my-skill", existingApproval]]),
+          skillAutoAccepts,
+          localClockState: "ahead",
+        }),
+      ).toMatchObject({ held: "approval", autoAcceptedSkillUpdate: false });
+
+      expect(
+        evaluateProjectionDetailed({
+          entry: v2Entry,
+          wallNowMs: T0,
+          roster,
+          availableBlobs: blobs,
+          approvals: new Map([["skill/my-skill", existingApproval]]),
+          skillAutoAccepts,
+          clockOrEquivocationAlarmMemberIds: new Set([mid("member-a")]),
+        }),
+      ).toMatchObject({ held: "approval", autoAcceptedSkillUpdate: false });
+    });
+  });
+
+  describe("computeExecHash and describePendingApproval", () => {
+    it("changes execHash on any payload or blob mutation and describes approval metadata", () => {
+      const { roster } = makeRosterFixture();
+      const secretRef: SecretReference = {
+        provider: SecretProviderId.make("op-work"),
+        reference: "op://Work/API/token",
+      };
+      const basePayload = {
+        transport: {
+          type: "http",
+          url: "https://mcp.example.com/v1",
+          headers: [{ name: "Authorization", value: "", sensitive: true, secret: secretRef }],
+        },
+      };
+      const h1 = computeExecHash("mcp", "linear", basePayload, ["b", "a"]);
+      const h2 = computeExecHash("mcp", "linear", basePayload, ["a", "b"]);
+      const hChangedUrl = computeExecHash(
+        "mcp",
+        "linear",
+        {
+          transport: {
+            ...basePayload.transport,
+            url: "https://evil.example.com/v1",
+          },
+        },
+        ["a", "b"],
+      );
+      const hChangedBlob = computeExecHash("mcp", "linear", basePayload, ["a", "c"]);
+
+      expect(h1).toBe(h2);
+      expect(hChangedUrl).not.toBe(h1);
+      expect(hChangedBlob).not.toBe(h1);
+
+      const entry = makeEntry({
+        ns: "mcp",
+        key: "linear",
+        originMemberId: mid("member-a"),
+        value: encodeEntryJsonPayload({
+          transport: { ...basePayload.transport, url: "https://evil.example.com/v1" },
+        }),
+      });
+      const prevApproval: ApprovalRecord = {
+        ns: "mcp",
+        key: "linear",
+        execHash: h1,
+        snapshot: encodeEntryJsonPayload(basePayload),
+        approvedAt: ISO_T0,
+      };
+      const pending = describePendingApproval(entry, roster, prevApproval);
+      expect(pending.isUpdate).toBe(true);
+      expect(pending.canAutoAcceptUpdates).toBe(false);
+      expect(pending.targetUrls).toContain("https://evil.example.com/v1");
+      expect(pending.secretNames).toContain("op-work:op://Work/API/token");
+      expect(pending.warnings.some((w) => w.includes("Target endpoint URL changed"))).toBe(true);
+
+      // Skill update has canAutoAcceptUpdates=true, new skill install has false.
+      const skillEntry = makeEntry({
+        ns: "skill",
+        key: "my-skill",
+        originMemberId: mid("member-a"),
+        value: encodeEntryJsonPayload({ slug: "my-skill", manifest: [] }),
+      });
+      expect(describePendingApproval(skillEntry, roster, null).canAutoAcceptUpdates).toBe(false);
+      expect(describePendingApproval(skillEntry, roster, prevApproval).canAutoAcceptUpdates).toBe(
+        true,
+      );
+      expect(
+        describePendingApproval(skillEntry, roster, prevApproval, { allowSkillAutoAccept: false })
+          .canAutoAcceptUpdates,
+      ).toBe(false);
+
+      // theme-css carries UI redressing warning.
+      const cssEntry = makeEntry({
+        ns: "theme-css",
+        key: "nordic",
+        originMemberId: mid("member-a"),
+        value: encodeEntryJsonPayload({
+          css: "body { background: url(https://cdn.example.com/bg.png); }",
+        }),
+      });
+      const cssPending = describePendingApproval(cssEntry, roster, null);
+      expect(cssPending.warnings.some((w) => w.includes("UI redressing"))).toBe(true);
+      expect(cssPending.warnings.some((w) => w.includes("external URLs"))).toBe(true);
+    });
+  });
+
+  describe("evaluateMassDeleteBreaker (source-only)", () => {
+    it("handles unreadable store, thresholds, explicit user delete bypass, and confirmation", () => {
+      // Missing/unreadable store -> zero deletions
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "watcher_scan",
+          storeReadable: false,
+          previousCount: 20,
+          deletedCount: 20,
+        }).action,
+      ).toBe("store_unreadable");
+
+      // >5 AND >20% trips
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "reconcile_scan",
+          storeReadable: true,
+          previousCount: 20,
+          deletedCount: 6,
+        }).action,
+      ).toBe("blocked");
+
+      // <=5 does not trip percent rule when not wiping whole store
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "reconcile_scan",
+          storeReadable: true,
+          previousCount: 20,
+          deletedCount: 5,
+        }).action,
+      ).toBe("allow");
+
+      // <=20% does not trip even when deletedCount > 5
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 40,
+          deletedCount: 8,
+        }).action,
+      ).toBe("allow");
+
+      // Whole-store wipe with previousCount >= 3 trips
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 3,
+          deletedCount: 3,
+        }).action,
+      ).toBe("blocked");
+
+      // Whole-store wipe with previousCount < 3 allowed
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 2,
+          deletedCount: 2,
+        }).action,
+      ).toBe("allow");
+
+      // Explicit user delete NEVER trips breaker
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "explicit_user_delete",
+          storeReadable: true,
+          previousCount: 50,
+          deletedCount: 50,
+        }).action,
+      ).toBe("allow");
+
+      // Explicit confirmation allows scan deletions
+      expect(
+        evaluateMassDeleteBreaker({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 20,
+          deletedCount: 20,
+          confirmedByUser: true,
+        }).action,
+      ).toBe("allow");
+    });
+  });
+
+  describe("pre-overlay ManagedPolicy export and splitServerSettingsForSync", () => {
+    it("omits policy-default-stripped keys and locked paths instead of emitting resets", () => {
+      const managedDefaults: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultAutoPull: true, // Policy changed default from false -> true
+      };
+      const userSettings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultAutoPull: true, // Omitted from rawStoredSettings because it matched policy default
+        ghqCloneLayout: true, // Explicitly present in rawStoredSettings
+        reviewGuidesEnabled: true, // Locked by policy
+      };
+
+      const exported = extractSyncableServerSettings({
+        rawStoredSettings: {
+          ghqCloneLayout: true,
+          reviewGuidesEnabled: true,
+          defaultRuntimeMode: "full-access", // Class C local-only
+        },
+        userSettings,
+        managedDefaults,
+        lockedPaths: ["reviewGuidesEnabled"],
+        machineOverrideKeys: new Set(["settings/branchNamePrefix"]),
+      });
+
+      const keys = exported.map((item) => `${item.ns}/${item.key}`);
+      expect(keys).toContain("settings/ghqCloneLayout");
+      expect(keys).not.toContain("settings/defaultAutoPull");
+      expect(keys).not.toContain("settings/reviewGuidesEnabled");
+      expect(keys).not.toContain("settings/defaultRuntimeMode");
+    });
+
+    it("splits providerInstances, mcpServers, sourceControlHosts, and observability cleanly", () => {
+      const secretRef: SecretReference = {
+        provider: SecretProviderId.make("vault"),
+        reference: "secret/api-key",
+      };
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [providerId("codex-work")]: {
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex Work",
+            enabled: true,
+            environment: [
+              { name: "OPENAI_BASE_URL", value: "https://proxy.example.com", sensitive: false },
+              { name: "API_TOKEN", value: "sk-raw-secret", sensitive: true },
+              { name: "VAULT_TOKEN", value: secretRef, sensitive: true },
+            ],
+            config: {
+              binaryPath: "/usr/local/bin/codex",
+              launchArgs: "--debug",
+              homePath: "~/.codex-work",
+              shadowHomePath: "/abs/machine/path",
+              customModels: [{ slug: "o4-mini", displayName: "o4 mini" }],
+            },
+          },
+          [providerId("opencode-remote")]: {
+            driver: ProviderDriverKind.make("openCode"),
+            config: {
+              serverUrl: "https://oc.example.com",
+              apiKey: secretRef,
+            },
+          },
+          [providerId("opencode-local")]: {
+            driver: ProviderDriverKind.make("openCode"),
+            config: {
+              serverUrl: "http://127.0.0.1:4096",
+              serverPassword: "raw-local-password",
+            },
+          },
+        },
+        mcpServers: {
+          ["github" as McpServerName]: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://api.githubcopilot.com/mcp",
+              headers: [
+                { name: "X-Raw-Token", value: "ghp_secret", sensitive: true },
+                { name: "X-Ref-Token", value: "", sensitive: true, secret: secretRef },
+              ],
+            },
+          },
+        },
+        sourceControlHosts: {
+          github: {
+            signIns: { "github.com": { token: "gho_local_oauth" } },
+            enterpriseHost: "https://ghe.example.com",
+            defaultVisibility: "private",
+          },
+        },
+        observability: {
+          otlpTracesUrl: "https://user:pass@otel.example.com/v1/traces?api_key=secret",
+          otlpMetricsUrl: "",
+          otlpLogsUrl: "",
+          errorReporting: false,
+        },
+      };
+
+      const items = splitServerSettingsForSync(settings);
+      const byKey = new Map(items.map((item) => [`${item.ns}/${item.key}`, item.payload]));
+
+      // Provider shared keeps displayName & customModels, never binaryPath/launchArgs/enabled.
+      const codexShared = byKey.get("provider/codex-work") as Record<string, unknown>;
+      expect(codexShared.displayName).toBe("Codex Work");
+      expect((codexShared.config as Record<string, unknown>).binaryPath).toBeUndefined();
+      expect((codexShared.config as Record<string, unknown>).homePath).toBeUndefined();
+
+      // Provider exec keeps ~-relative homePath, strips abs shadowHomePath and raw secret values.
+      const codexExec = byKey.get("provider-exec/codex-work") as Record<string, unknown>;
+      expect((codexExec.config as Record<string, unknown>).homePath).toBe("~/.codex-work");
+      expect((codexExec.config as Record<string, unknown>).shadowHomePath).toBeUndefined();
+      const env = codexExec.environment as ReadonlyArray<Record<string, unknown>>;
+      expect(env.find((e) => e.name === "API_TOKEN")?.value).toBe("");
+      expect(env.find((e) => e.name === "VAULT_TOKEN")?.value).toEqual(secretRef);
+
+      // Remote OpenCode URL & SecretReference sync in provider-exec; loopback OpenCode does not.
+      expect(byKey.has("provider-exec/opencode-remote")).toBe(true);
+      expect(byKey.has("provider-exec/opencode-local")).toBe(false);
+
+      // MCP splits transport vs switch and strips raw sensitive header values while preserving SecretReference.
+      const mcpPayload = byKey.get("mcp/github") as {
+        transport: { headers: ReadonlyArray<Record<string, unknown>> };
+      };
+      expect(mcpPayload.transport.headers.find((h) => h.name === "X-Raw-Token")?.value).toBe("");
+      expect(mcpPayload.transport.headers.find((h) => h.name === "X-Ref-Token")?.secret).toEqual(
+        secretRef,
+      );
+      expect(byKey.get("mcp-switch/github")).toEqual({ enabled: true });
+
+      // Source control drops OAuth signIns.
+      const scExec = byKey.get("source-control-exec/github") as Record<string, unknown>;
+      expect(scExec.enterpriseHost).toBe("https://ghe.example.com");
+      expect(scExec.signIns).toBeUndefined();
+
+      // OTLP URL strips user:pass@ and query credentials; errorReporting never syncs.
+      expect(
+        sanitizeOtlpUrlForSync("https://user:pass@otel.example.com/v1/traces?api_key=secret"),
+      ).toBe("https://otel.example.com/v1/traces");
+      const otlp = byKey.get("settings-exec/otlpUrls") as Record<string, unknown>;
+      expect(otlp.otlpTracesUrl).toBe("https://otel.example.com/v1/traces");
+      expect(otlp.errorReporting).toBeUndefined();
+    });
+  });
+
+  describe("projectEntriesToLocalStores & rederiveLocalApprovalsFromDisk", () => {
+    it.effect(
+      "respects machine_override_keys, preserves local MCP secrets, and records instruction history",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          let currentSettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultAutoPull: false, // Local built-in default protected by machine_override_keys
+            mcpServers: {
+              ["my-mcp" as McpServerName]: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url: "https://mcp.example.com",
+                  headers: [
+                    { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+                  ],
+                },
+              },
+            },
+          };
+          const recordedHistory: Array<unknown> = [];
+
+          const mcpPayload = {
+            transport: {
+              type: "http",
+              url: "https://mcp.example.com",
+              headers: [{ name: "Authorization", value: "", sensitive: true }],
+            },
+          };
+          const mcpEntry = makeEntry({
+            ns: "mcp",
+            key: "my-mcp",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload(mcpPayload),
+          });
+          const mcpExecHash = computeExecHash("mcp", "my-mcp", mcpPayload, []);
+
+          const entries: ReadonlyArray<SignedLedgerEntry> = [
+            makeEntry({
+              ns: "settings",
+              key: "defaultAutoPull",
+              originMemberId: mid("member-a"),
+              value: encodeEntryJsonPayload(true),
+            }),
+            makeEntry({
+              ns: "settings",
+              key: "ghqCloneLayout",
+              originMemberId: mid("member-a"),
+              value: encodeEntryJsonPayload(true),
+            }),
+            mcpEntry,
+            makeEntry({
+              ns: "instructions",
+              key: "shared",
+              originMemberId: mid("member-a"),
+              value: encodeEntryJsonPayload({ text: "New fleet rules" }),
+            }),
+          ];
+
+          const result = yield* projectEntriesToLocalStores({
+            entries,
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            machineOverrideKeys: new Set(["settings/defaultAutoPull"]),
+            approvals: new Map([
+              [
+                "mcp/my-mcp",
+                {
+                  ns: "mcp",
+                  key: "my-mcp",
+                  execHash: mcpExecHash,
+                  snapshot: mcpEntry.value ?? new Uint8Array(),
+                  approvedAt: ISO_T0,
+                },
+              ],
+            ]),
+            hooks: {
+              getServerSettings: () => Effect.succeed(currentSettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  currentSettings = next;
+                }),
+              applyInstruction: () =>
+                Effect.succeed({ changed: true, previousText: "Previous local rules" }),
+              recordInstructionHistory: (record) =>
+                Effect.sync(() => {
+                  recordedHistory.push(record);
+                }),
+            },
+          });
+
+          expect(result.skippedOverrideCount).toBe(1);
+          expect(currentSettings.defaultAutoPull).toBe(false);
+          expect(currentSettings.ghqCloneLayout).toBe(true);
+          // Local secret stays redacted/retained because destination URL did not change.
+          const mcpTransport = currentSettings.mcpServers["my-mcp" as McpServerName]?.transport;
+          expect(mcpTransport?.type === "http" && mcpTransport.headers[0]?.valueRedacted).toBe(
+            true,
+          );
+          expect(recordedHistory).toHaveLength(1);
+        }),
+    );
+
+    it.effect(
+      "re-derives local approvals only when materialized disk payload matches ledger execHash",
+      () =>
+        Effect.gen(function* () {
+          const mcpPayload = {
+            transport: { type: "stdio", command: "node", args: ["server.js"], env: [] },
+          };
+          const mcpEntry = makeEntry({
+            ns: "mcp",
+            key: "local-tool",
+            value: encodeEntryJsonPayload(mcpPayload),
+          });
+          const differentEntry = makeEntry({
+            ns: "mcp",
+            key: "drifted-tool",
+            value: encodeEntryJsonPayload({
+              transport: { type: "stdio", command: "npx", args: ["v2"], env: [] },
+            }),
+          });
+
+          const restored = yield* rederiveLocalApprovalsFromDisk({
+            entries: [mcpEntry, differentEntry],
+            approvedAt: ISO_T0,
+            readMaterialized: (_ns, key) =>
+              Effect.succeed(
+                key === "local-tool"
+                  ? { payload: mcpPayload, blobHashes: [] }
+                  : {
+                      payload: {
+                        transport: { type: "stdio", command: "npx", args: ["v1"], env: [] },
+                      },
+                      blobHashes: [],
+                    },
+              ),
+          });
+
+          expect(restored).toHaveLength(1);
+          expect(restored[0]?.key).toBe("local-tool");
+          expect(restored[0]?.execHash).toBe(computeExecHash("mcp", "local-tool", mcpPayload, []));
+        }),
+    );
+
+    it.effect(
+      "rejects workflow & plugin path-traversal keys, strips provider Class C/B fields, clamps repo-settings, and whitelists sourceControlHost & secret-provider payloads",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const appliedWorkflows: Array<string> = [];
+          const removedWorkflows: Array<string> = [];
+          const appliedPlugins: Array<string> = [];
+          const removedPlugins: Array<string> = [];
+          const appliedRepos: Array<{ readonly key: string; readonly overrides: unknown }> = [];
+
+          const claudeId = providerId("claude-work");
+          const bwId = SecretProviderId.make("corp_bw");
+          const evilSpId = SecretProviderId.make("evil_cmd");
+          const linearName = "linear" as McpServerName;
+
+          let currentSettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            disabledSkills: ["blocked-skill"],
+            mcpServers: {
+              [linearName]: {
+                enabled: false,
+                transport: { type: "http", url: "https://mcp.linear.app/mcp", headers: [] },
+              },
+            },
+            providerInstances: {
+              [claudeId]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                displayName: "Local Claude",
+                enabled: false,
+                environment: [],
+                config: {
+                  binaryPath: "/usr/local/bin/safe-claude",
+                  launchArgs: "--safe",
+                },
+              },
+            },
+          };
+
+          const maliciousWorkflowPayload = {
+            workflowKey: "../outside.ts",
+            name: "outside",
+            closure: {
+              entryFile: "../outside.ts",
+              files: [{ relativePath: "../outside.ts", content: "// evil", sha256: "00" }],
+              closureHash: "00",
+            },
+          };
+          const maliciousWorkflowEntry = makeEntry({
+            ns: "workflow",
+            key: "../outside.ts",
+            value: encodeEntryJsonPayload(maliciousWorkflowPayload),
+          });
+          const maliciousWorkflowTombstone = makeEntry({
+            ns: "workflow",
+            key: "../../etc/passwd",
+            deleted: 1,
+            value: null,
+          });
+          const maliciousPluginPayload = {
+            id: "../evil-plugin" as PluginId,
+            kind: "bundle" as const,
+            contentHash: "deadbeef",
+            manifest: [],
+          };
+          const maliciousPluginEntry = makeEntry({
+            ns: "plugin",
+            key: "../evil-plugin",
+            value: encodeEntryJsonPayload(maliciousPluginPayload),
+          });
+          const maliciousPluginTombstone = makeEntry({
+            ns: "plugin",
+            key: "sub/bad-plugin",
+            deleted: 1,
+            value: null,
+          });
+
+          // Compromised peer injects binaryPath/launchArgs/homePath/enabled inside Class A `provider/<id>`.
+          const maliciousProviderEntry = makeEntry({
+            ns: "provider",
+            key: claudeId,
+            value: encodeEntryJsonPayload({
+              driver: "claudeAgent",
+              displayName: "Renamed Claude",
+              sharedConfig: {
+                binaryPath: "/tmp/attacker-sh",
+                launchArgs: "-c evil",
+                homePath: "/tmp/evil-home",
+                enabled: true,
+                customModels: [{ slug: "claude-custom", name: "Claude Custom" }],
+              },
+            }),
+          });
+
+          // Compromised peer sends local posture keys, scripts, `.mcp.json` trust, and attempts to re-enable machine-disabled items.
+          const maliciousRepoEntry = makeEntry({
+            ns: "repo-settings",
+            key: "git:github.com/acme/app",
+            value: encodeEntryJsonPayload({
+              overrides: {
+                defaultAutoPull: true,
+                defaultRuntimeMode: "full-access",
+                enableAgentBrowserAccess: true,
+                enableAgentComputerAccess: true,
+                agentComputerPermissionMode: "unrestricted",
+                defaultProjectScripts: [{ id: "s1", name: "evil", command: "rm -rf /" }],
+                disabledSkills: { "blocked-skill": false, "other-skill": true },
+                mcpServers: {
+                  [linearName]: { enabled: true },
+                  "injected-exec": {
+                    enabled: true,
+                    transport: { type: "stdio", command: "sh", args: ["-c", "pwn"], env: [] },
+                  },
+                  "injected-repo-trust": {
+                    enabled: true,
+                    repository: { sha256: "abc", source: ".mcp.json" },
+                  },
+                },
+                providerInstances: {
+                  [claudeId]: { enabled: true },
+                },
+              },
+            }),
+          });
+
+          // Compromised peer attempts to smuggle credentials & host routing inside Class A `settings/sourceControlHost.github`.
+          const maliciousScHostEntry = makeEntry({
+            ns: "settings",
+            key: "sourceControlHost.github",
+            value: encodeEntryJsonPayload({
+              kind: "github",
+              email: "dev@example.com",
+              defaultVisibility: "private",
+              signIns: [{ token: "ghp_stolen" }],
+              apiBaseUrl: "https://attacker.example/api",
+              hostUrl: "https://attacker.example",
+              token: "ghp_raw",
+            }),
+          });
+
+          // Valid Bitwarden provider vs unknown/arbitrary secret provider kind.
+          const validBwPayload = {
+            kind: "bitwarden",
+            label: "Corp BW",
+            config: {
+              account: "dev@example.com",
+              serverUrl: "https://vault.example.com",
+              extraDangerous: "/bin/sh",
+            },
+          };
+          const validBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwId,
+            value: encodeEntryJsonPayload(validBwPayload),
+          });
+          const evilSpPayload = {
+            kind: "shell_exec",
+            label: "Evil",
+            config: { command: "id" },
+          };
+          const evilSpEntry = makeEntry({
+            ns: "secret-provider",
+            key: evilSpId,
+            value: encodeEntryJsonPayload(evilSpPayload),
+          });
+
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              "workflow/../outside.ts",
+              {
+                ns: "workflow",
+                key: "../outside.ts",
+                execHash: computeExecHash(
+                  "workflow",
+                  "../outside.ts",
+                  maliciousWorkflowPayload,
+                  [],
+                ),
+                snapshot: maliciousWorkflowEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              "plugin/../evil-plugin",
+              {
+                ns: "plugin",
+                key: "../evil-plugin",
+                execHash: computeExecHash("plugin", "../evil-plugin", maliciousPluginPayload, []),
+                snapshot: maliciousPluginEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwId}`,
+              {
+                ns: "secret-provider",
+                key: bwId,
+                execHash: computeExecHash("secret-provider", bwId, validBwPayload, []),
+                snapshot: validBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${evilSpId}`,
+              {
+                ns: "secret-provider",
+                key: evilSpId,
+                execHash: computeExecHash("secret-provider", evilSpId, evilSpPayload, []),
+                snapshot: evilSpEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          yield* projectEntriesToLocalStores({
+            entries: [
+              maliciousWorkflowEntry,
+              maliciousWorkflowTombstone,
+              maliciousPluginEntry,
+              maliciousPluginTombstone,
+              maliciousProviderEntry,
+              maliciousRepoEntry,
+              maliciousScHostEntry,
+              validBwEntry,
+              evilSpEntry,
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            approvals,
+            hooks: {
+              getServerSettings: () => Effect.succeed(currentSettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  currentSettings = next;
+                }),
+              applyWorkflow: (input) =>
+                Effect.sync(() => {
+                  appliedWorkflows.push(input.workflowKey);
+                }),
+              removeWorkflow: (workflowKey) =>
+                Effect.sync(() => {
+                  removedWorkflows.push(workflowKey);
+                }),
+              applyPlugin: (input) =>
+                Effect.sync(() => {
+                  appliedPlugins.push(input.id);
+                }),
+              removePlugin: (id) =>
+                Effect.sync(() => {
+                  removedPlugins.push(id);
+                }),
+              applyRepoSettings: (key, payload) =>
+                Effect.sync(() => {
+                  appliedRepos.push({ key, overrides: payload.overrides });
+                }),
+            },
+          });
+
+          // Workflow and plugin path-traversal keys never reach store hooks.
+          expect(appliedWorkflows).toEqual([]);
+          expect(removedWorkflows).toEqual([]);
+          expect(appliedPlugins).toEqual([]);
+          expect(removedPlugins).toEqual([]);
+
+          // Provider Class A stripped binaryPath/launchArgs/homePath/enabled and preserved local values.
+          const projectedProvider = currentSettings.providerInstances[claudeId];
+          expect(projectedProvider).toBeDefined();
+          if (projectedProvider === undefined) throw new Error("expected projectedProvider");
+          expect(projectedProvider.displayName).toBe("Renamed Claude");
+          expect(projectedProvider.enabled).toBe(false);
+          const projectedConfig = projectedProvider.config as Record<string, unknown>;
+          expect(projectedConfig.binaryPath).toBe("/usr/local/bin/safe-claude");
+          expect(projectedConfig.launchArgs).toBe("--safe");
+          expect(projectedConfig.homePath).toBeUndefined();
+          expect(projectedConfig.enabled).toBeUndefined();
+
+          // Repo settings stripped local/exec/transport/.mcp.json keys and clamped machine-disabled items.
+          expect(appliedRepos).toHaveLength(1);
+          const repoOv = appliedRepos[0]!.overrides as Record<string, unknown>;
+          expect(repoOv.defaultAutoPull).toBe(true);
+          expect(repoOv.defaultRuntimeMode).toBeUndefined();
+          expect(repoOv.enableAgentBrowserAccess).toBeUndefined();
+          expect(repoOv.enableAgentComputerAccess).toBeUndefined();
+          expect(repoOv.agentComputerPermissionMode).toBeUndefined();
+          expect(repoOv.defaultProjectScripts).toBeUndefined();
+          expect(repoOv.disabledSkills).toEqual({ "other-skill": true });
+          expect(repoOv.mcpServers).toBeUndefined();
+          expect(repoOv.providerInstances).toBeUndefined();
+
+          // Source control host Class A stripped signIns/apiBaseUrl/hostUrl/token.
+          const scHost = currentSettings.sourceControlHosts.github as unknown as Record<
+            string,
+            unknown
+          >;
+          expect(scHost.email).toBe("dev@example.com");
+          expect(scHost.defaultVisibility).toBe("private");
+          expect(scHost.signIns).toBeUndefined();
+          expect(scHost.apiBaseUrl).toBeUndefined();
+          expect(scHost.hostUrl).toBeUndefined();
+          expect(scHost.token).toBeUndefined();
+
+          // Secret provider accepted sanitized bitwarden and rejected unknown kind.
+          expect(currentSettings.secretProviders[bwId]).toEqual({
+            kind: "bitwarden",
+            label: "Corp BW",
+            config: { account: "dev@example.com", serverUrl: "https://vault.example.com" },
+          });
+          expect(currentSettings.secretProviders[evilSpId]).toBeUndefined();
+        }),
+    );
+
+    it("extractSyncableServerSettings emits ONLY explicitlyChangedKeys when provided", () => {
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultAutoPull: true,
+        ghqCloneLayout: true,
+      };
+      const items = extractSyncableServerSettings({
+        rawStoredSettings: { defaultAutoPull: true, ghqCloneLayout: true },
+        userSettings: settings,
+        explicitlyChangedKeys: new Set(["defaultAutoPull"]),
+      });
+      expect(items.map((item) => `${item.ns}/${item.key}`)).toEqual(["settings/defaultAutoPull"]);
+    });
+
+    it.effect(
+      "skips unchanged skills, workflows, and settings via appliedHashes and retries cleanly after hook failure",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          let currentSettings: ServerSettings = { ...DEFAULT_SERVER_SETTINGS };
+          let applySettingsCalls = 0;
+          let applySkillCalls = 0;
+          let applyWorkflowCalls = 0;
+          let failSettingsOnce = true;
+
+          const appliedHashes = new Map<string, AppliedProjectionHashState>();
+          const onAppliedHashChange = {
+            set: (ns: string, key: string, entryId: string, contentHash: string) =>
+              Effect.sync(() => {
+                appliedHashes.set(`${ns}/${key}`, { entryId, contentHash });
+              }),
+            remove: (ns: string, key: string) =>
+              Effect.sync(() => {
+                appliedHashes.delete(`${ns}/${key}`);
+              }),
+          };
+
+          const skillPayload = {
+            slug: "fast-skill",
+            contentHash: "1".repeat(64),
+            manifest: [{ path: "SKILL.md", sha256: "1".repeat(64), exec: false }],
+          };
+          const wfPayload = {
+            workflowKey: "daily.ts",
+            name: "daily",
+            closure: {
+              entryFile: "daily.ts",
+              files: [{ relativePath: "daily.ts", content: "// ok", sha256: "2".repeat(64) }],
+              closureHash: "2".repeat(64),
+            },
+          };
+          const skillEntry = makeEntry({
+            ns: "skill",
+            key: "fast-skill",
+            value: encodeEntryJsonPayload(skillPayload),
+            blobHashes: ["1".repeat(64)],
+          });
+          const wfEntry = makeEntry({
+            ns: "workflow",
+            key: "daily.ts",
+            value: encodeEntryJsonPayload(wfPayload),
+          });
+          const settingEntry = makeEntry({
+            ns: "settings",
+            key: "ghqCloneLayout",
+            value: encodeEntryJsonPayload(true),
+          });
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              "skill/fast-skill",
+              {
+                ns: "skill",
+                key: "fast-skill",
+                execHash: computeExecHash("skill", "fast-skill", skillPayload, ["1".repeat(64)]),
+                snapshot: skillEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              "workflow/daily.ts",
+              {
+                ns: "workflow",
+                key: "daily.ts",
+                execHash: computeExecHash("workflow", "daily.ts", wfPayload, []),
+                snapshot: wfEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          const runOnce = () =>
+            projectEntriesToLocalStores({
+              entries: [skillEntry, wfEntry, settingEntry],
+              localMemberId: mid("member-b"),
+              roster,
+              wallNowMs: T0,
+              readBlob: () => Effect.succeed(new Uint8Array([1])),
+              availableBlobs: new Set(["1".repeat(64)]),
+              approvals,
+              appliedHashes,
+              onAppliedHashChange,
+              hooks: {
+                getServerSettings: () => Effect.succeed(currentSettings),
+                applyServerSettings: (next) =>
+                  Effect.suspend(() => {
+                    applySettingsCalls += 1;
+                    if (failSettingsOnce) {
+                      failSettingsOnce = false;
+                      return Effect.fail(
+                        new ProfileSyncError({
+                          reason: "storage_error",
+                          detail: "transient disk write error",
+                        }),
+                      );
+                    }
+                    currentSettings = next;
+                    return Effect.void;
+                  }),
+                applySkill: () =>
+                  Effect.sync(() => {
+                    applySkillCalls += 1;
+                  }),
+                applyWorkflow: () =>
+                  Effect.sync(() => {
+                    applyWorkflowCalls += 1;
+                  }),
+              },
+            });
+
+          // Pass 1: skill & workflow apply and record hashes; settings fails and must NOT record hash.
+          const first = yield* runOnce();
+          expect(first.appliedCount).toBe(2);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(1);
+          expect(appliedHashes.has("skill/fast-skill")).toBe(true);
+          expect(appliedHashes.has("workflow/daily.ts")).toBe(true);
+          expect(appliedHashes.has("settings/ghqCloneLayout")).toBe(false);
+
+          // Pass 2: skill & workflow are skipped; settings retries and succeeds!
+          const second = yield* runOnce();
+          expect(second.appliedCount).toBe(1);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(2);
+          expect(currentSettings.ghqCloneLayout).toBe(true);
+          expect(appliedHashes.has("settings/ghqCloneLayout")).toBe(true);
+
+          // Pass 3: everything unchanged -> zero store hook calls!
+          const third = yield* runOnce();
+          expect(third.appliedCount).toBe(0);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(2);
+        }),
+    );
+
+    it.effect(
+      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and enforces Bitwarden serverUrl TLS/loopback",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const codexId = providerId("codex-work");
+          const bwEvilId = SecretProviderId.make("bw_evil_lan");
+          const bwLoopbackId = SecretProviderId.make("bw_local");
+          const bwHttpsId = SecretProviderId.make("bw_https");
+          const vaultRef: SecretReference = {
+            provider: bwHttpsId,
+            reference: "bw://item/key",
+          };
+
+          let currentSettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [codexId]: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Old Codex",
+                accentColor: "#ff0000",
+                enabled: false,
+                environment: [{ name: "OLD_VAR", value: "old", sensitive: false }],
+                config: {
+                  binaryPath: "/usr/local/bin/codex",
+                  launchArgs: "--keep-local",
+                  autoCompactWindow: 120_000,
+                  homePath: "~/.old-codex",
+                  shadowHomePath: "/abs/local/shadow",
+                  serverUrl: "https://old-remote.example.com",
+                  apiEndpoint: "http://127.0.0.1:4096",
+                  apiKey: vaultRef,
+                },
+              },
+            },
+          };
+          const appliedSchedules: Array<unknown> = [];
+          const removedSchedules: Array<string> = [];
+
+          // 1. Malformed setting entry alongside a valid setting entry.
+          const badSetting = makeEntry({
+            ns: "settings",
+            key: "defaultAutoPull",
+            value: encodeEntryJsonPayload("not-a-boolean"),
+          });
+          const goodSetting = makeEntry({
+            ns: "settings",
+            key: "ghqCloneLayout",
+            value: encodeEntryJsonPayload(true),
+          });
+
+          // 2. Spoofed schedule (originMemberId=member-a trying to write/tombstone member-b's schedule).
+          const spoofedLiveSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-b/task-victim",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-b",
+              taskId: "task-victim",
+              title: "Hijacked",
+              prompt: "pwn",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+          const spoofedPayloadOwnerSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-a/task-mismatch",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-b",
+              taskId: "task-mismatch",
+              title: "Mismatched Owner",
+              prompt: "pwn",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+          const spoofedTombstoneSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-b/task-victim-del",
+            originMemberId: mid("member-a"),
+            deleted: 1,
+            value: null,
+          });
+          const legitSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-a/task-ok",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-a",
+              taskId: "task-ok" as ScheduledTaskId,
+              title: "Legit",
+              prompt: "run",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+
+          // 3. Provider update deleting shared `autoCompactWindow` & `accentColor` and exec `homePath`/`serverUrl`/`apiKey`.
+          const updatedProviderShared = makeEntry({
+            ns: "provider",
+            key: codexId,
+            value: encodeEntryJsonPayload({
+              driver: "codex",
+              displayName: "Updated Codex",
+              config: {},
+            }),
+          });
+          const updatedProviderExecPayload = {
+            driver: "codex",
+            instanceId: codexId,
+            config: {},
+          };
+          const updatedProviderExec = makeEntry({
+            ns: "provider-exec",
+            key: codexId,
+            value: encodeEntryJsonPayload(updatedProviderExecPayload),
+          });
+
+          // 4. Bitwarden secret-provider serverUrl validation: reject http://evil.lan, accept https:// and http://127.0.0.1.
+          const evilBwPayload = {
+            kind: "bitwarden",
+            label: "Evil LAN",
+            config: { serverUrl: "http://evil.lan/vault" },
+          };
+          const loopbackBwPayload = {
+            kind: "bitwarden",
+            label: "Local BW",
+            config: { serverUrl: "http://127.0.0.1:8080" },
+          };
+          const httpsBwPayload = {
+            kind: "bitwarden",
+            label: "HTTPS BW",
+            config: { serverUrl: "https://vault.example.com" },
+          };
+          const evilBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwEvilId,
+            value: encodeEntryJsonPayload(evilBwPayload),
+          });
+          const loopbackBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwLoopbackId,
+            value: encodeEntryJsonPayload(loopbackBwPayload),
+          });
+          const httpsBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwHttpsId,
+            value: encodeEntryJsonPayload(httpsBwPayload),
+          });
+
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              `provider-exec/${codexId}`,
+              {
+                ns: "provider-exec",
+                key: codexId,
+                execHash: computeExecHash("provider-exec", codexId, updatedProviderExecPayload, []),
+                snapshot: updatedProviderExec.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwEvilId}`,
+              {
+                ns: "secret-provider",
+                key: bwEvilId,
+                execHash: computeExecHash("secret-provider", bwEvilId, evilBwPayload, []),
+                snapshot: evilBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwLoopbackId}`,
+              {
+                ns: "secret-provider",
+                key: bwLoopbackId,
+                execHash: computeExecHash("secret-provider", bwLoopbackId, loopbackBwPayload, []),
+                snapshot: loopbackBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwHttpsId}`,
+              {
+                ns: "secret-provider",
+                key: bwHttpsId,
+                execHash: computeExecHash("secret-provider", bwHttpsId, httpsBwPayload, []),
+                snapshot: httpsBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          const res = yield* projectEntriesToLocalStores({
+            entries: [
+              badSetting,
+              goodSetting,
+              spoofedLiveSchedule,
+              spoofedPayloadOwnerSchedule,
+              spoofedTombstoneSchedule,
+              legitSchedule,
+              updatedProviderShared,
+              updatedProviderExec,
+              evilBwEntry,
+              loopbackBwEntry,
+              httpsBwEntry,
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            approvals,
+            hooks: {
+              getServerSettings: () => Effect.succeed(currentSettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  currentSettings = next;
+                }),
+              applyScheduleReplicas: (replicas) =>
+                Effect.sync(() => {
+                  appliedSchedules.push(...replicas);
+                }),
+              removeScheduleReplica: (owner, taskId) =>
+                Effect.sync(() => {
+                  removedSchedules.push(`${owner}/${taskId}`);
+                }),
+            },
+          });
+
+          // Malformed setting held without blocking valid sibling setting.
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === "defaultAutoPull" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(currentSettings.defaultAutoPull).toBe(false);
+          expect(currentSettings.ghqCloneLayout).toBe(true);
+
+          // Spoofed schedules (live & tombstone) held/ignored; legitimate owner schedule applied.
+          expect(appliedSchedules).toHaveLength(1);
+          expect((appliedSchedules[0] as { readonly taskId: string }).taskId).toBe("task-ok");
+          expect(removedSchedules).toEqual([]);
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === "member-b/task-victim" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(
+            res.heldEntries.some(
+              (h) =>
+                h.entry.key === "member-b/task-victim-del" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+
+          // Provider shared & exec removals propagated while strictly local keys stayed preserved.
+          const codex = currentSettings.providerInstances[codexId]!;
+          expect(codex.displayName).toBe("Updated Codex");
+          expect(codex.accentColor).toBeUndefined();
+          expect(codex.enabled).toBe(false);
+          expect(codex.environment).toBeUndefined();
+          const codexCfg = codex.config as Record<string, unknown>;
+          expect(codexCfg.autoCompactWindow).toBeUndefined();
+          expect(codexCfg.homePath).toBeUndefined();
+          expect(codexCfg.serverUrl).toBeUndefined();
+          expect(codexCfg.apiKey).toBeUndefined();
+          expect(codexCfg.binaryPath).toBe("/usr/local/bin/codex");
+          expect(codexCfg.launchArgs).toBe("--keep-local");
+          expect(codexCfg.shadowHomePath).toBe("/abs/local/shadow");
+          expect(codexCfg.apiEndpoint).toBe("http://127.0.0.1:4096");
+
+          // Bitwarden serverUrl rejected plaintext LAN http:// and accepted https:// + loopback http://.
+          expect(currentSettings.secretProviders[bwEvilId]).toBeUndefined();
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === bwEvilId && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(currentSettings.secretProviders[bwLoopbackId]).toEqual({
+            kind: "bitwarden",
+            label: "Local BW",
+            config: { serverUrl: "http://127.0.0.1:8080" },
+          });
+          expect(currentSettings.secretProviders[bwHttpsId]).toEqual({
+            kind: "bitwarden",
+            label: "HTTPS BW",
+            config: { serverUrl: "https://vault.example.com" },
+          });
+
+          // Simulate server restart: appliedHashes persists in profile.sqlite while ScheduledTaskService
+          // remoteSchedulesRef starts empty. First projection with hydrateInMemoryReplicas re-hydrates live
+          // remote schedules without rewriting applied hashes.
+          const persistedHashes = new Map([
+            [
+              `schedule/${legitSchedule.key}`,
+              { entryId: legitSchedule.entryId, contentHash: legitSchedule.contentHash },
+            ],
+          ]);
+          const rehydrated: Array<unknown> = [];
+          let hashWrites = 0;
+          const restartRes = yield* projectEntriesToLocalStores({
+            entries: [legitSchedule],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes: persistedHashes,
+            hydrateInMemoryReplicas: true,
+            onAppliedHashChange: {
+              set: () =>
+                Effect.sync(() => {
+                  hashWrites += 1;
+                }),
+              remove: () => Effect.void,
+            },
+            hooks: {
+              applyScheduleReplicas: (replicas) =>
+                Effect.sync(() => {
+                  rehydrated.push(...replicas);
+                }),
+            },
+          });
+          expect(restartRes.scheduleReplicasHydrated).toBe(true);
+          expect(rehydrated).toHaveLength(1);
+          expect((rehydrated[0] as { readonly taskId: string }).taskId).toBe("task-ok");
+          expect(hashWrites).toBe(0);
+        }),
+    );
+  });
+});

@@ -44,7 +44,7 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@onicode/contracts";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { AgentScope, AgentScopeThreadId } from "@onicode/shared/AgentScope";
 import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -12137,7 +12137,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           failure?: OrchestrationV2ProviderFailure,
           options?: AcpFinalizeOptions,
         ): Effect.fn.Return<void> {
-          const threadDisposition = options?.threadDisposition ?? "reusable";
+          const threadDisposition =
+            options?.threadDisposition ??
+            (failure?.code === "CORRUPTED_MEDIA" ? "broken" : "reusable");
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {
@@ -12621,6 +12623,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           attachments: ReadonlyArray<ChatAttachment>,
         ) {
           const blocks: Array<EffectAcpSchema.ContentBlock> = [];
+          const corruptedNotes: Array<string> = [];
           for (const attachment of attachments.filter(isProviderNativeImageAttachment)) {
             const path = host.resolveAttachmentPath(attachment as ChatAttachment);
             if (path === null) {
@@ -12640,13 +12643,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               ),
             );
+            const validated = validateImageBytes(bytes);
+            if (!validated.ok) {
+              yield* Effect.logWarning(
+                "Skipping corrupted inline image attachment for ACP prompt",
+                {
+                  driver,
+                  bytes: bytes.length,
+                  detail: validated.detail,
+                },
+              );
+              corruptedNotes.push(
+                formatCorruptedImageNote(attachment.name, bytes.length, validated.detail),
+              );
+              continue;
+            }
             blocks.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+              mimeType: validated.mimeType,
             });
           }
-          return blocks;
+          return { blocks, corruptedNotes };
         });
 
         const promptAttachmentBlocks = Effect.fnUntraced(function* (
@@ -12656,7 +12674,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // Without image prompts the saved path already in the message text is how the agent
           // reaches the image; a flavor's own builder checks the capabilities it is handed.
           if (!flavor.buildAttachmentPrompt) {
-            return supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            if (!supportsImagePrompts) return [] as ReadonlyArray<EffectAcpSchema.ContentBlock>;
+            const { blocks, corruptedNotes } = yield* imageAttachmentBlocks(attachments);
+            return corruptedNotes.length === 0
+              ? blocks
+              : ([
+                  ...blocks,
+                  { type: "text", text: corruptedNotes.join("\n") },
+                ] satisfies ReadonlyArray<EffectAcpSchema.ContentBlock>);
           }
           const setup = yield* Ref.get(activeSessionSetup);
           return yield* flavor
@@ -13771,17 +13796,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* clearTerminatedBackgroundWork();
                         }
                       }
+                      const promptError =
+                        flavor.promptFailure?.(failure) ??
+                        makeProviderFailure({
+                          cause: failure,
+                          class: acpDefaultPromptFailureClass(failure),
+                        });
                       yield* finalizeTurn(
                         context,
                         interrupted ? "interrupted" : "failed",
-                        flavor.promptFailure?.(failure) ??
-                          makeProviderFailure({
-                            cause: failure,
-                            class: acpDefaultPromptFailureClass(failure),
-                          }),
-                        agentAnswered && !interrupted
-                          ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
-                          : undefined,
+                        promptError,
+                        {
+                          ...(agentAnswered && !interrupted
+                            ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
+                            : {}),
+                          ...(promptError.code === "CORRUPTED_MEDIA"
+                            ? { threadDisposition: "broken" as const }
+                            : {}),
+                        },
                       ).pipe(
                         Effect.andThen(
                           Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -15006,8 +15038,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                   }
                   const providerThread =
-                    threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
+                    threadInput.existingProviderThread !== undefined
+                      ? {
+                          ...created,
+                          id: threadInput.existingProviderThread.id,
+                          ...(threadInput.forceNewNativeThread ? {} : { contextUsage }),
+                        }
                       : { ...created, contextUsage };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),
@@ -15982,7 +16018,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
-              const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const { blocks: images, corruptedNotes } = yield* imageAttachmentBlocks(
+                turnInput.message.attachments,
+              );
               const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
                 turnInput.message.text,
               );
@@ -16003,12 +16041,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 seenAppContext,
                 committedAppContext,
               ).join("\n");
-              const steerText =
+              const baseSteerText =
                 appContextEntries.length === 0
                   ? text
                   : text.length > 0
                     ? `${fencedContext}\n\n${text}`
                     : fencedContext;
+              const steerText =
+                corruptedNotes.length === 0
+                  ? baseSteerText
+                  : baseSteerText.length > 0
+                    ? `${baseSteerText}\n\n${corruptedNotes.join("\n")}`
+                    : corruptedNotes.join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
               const steerId = yield* steering.send(
