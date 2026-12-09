@@ -7931,3 +7931,4 @@ a4509decf0	take	preserved Onicode xmlns/xmlns: attribute protection while adding
 24839dbcdf	take	preserved appContextDelivered alongside readLatestProviderTurnOrdinal
 3f3643b93e	skip	kept Onicode's Code Mode hub (#968): user MCP servers never enter ACP session mcpServers, so agy cannot duplicate them and filtering by profile name risks dropping Onicode's own computer stdio server
 f96b6608be	skip	kept Onicode's scheduled_session column (8142a65b309 / migration 131) in McpAppModelContext.ts: faster and simpler without correlated subquery or outer-column ORDER BY, already SQLite 3.51 safe
+05a6de799b	skip	kept Onicode's fflate synchronous-throw streaming in zipDirectory.ts / officeArchive.ts / boundedZip.ts (#501/#685): zero JSZip, throws immediately on limit breach
