@@ -52,7 +52,19 @@ export function useProjectClone(ref: ScopedProjectRef | null): ProjectCloneState
   return useAtomValue(ref === null ? EMPTY_CLONE_ATOM : projectCloneAtom(scopedProjectKey(ref)));
 }
 
-export function waitForHandoffClone(environmentId: EnvironmentId, projectId: ProjectId) {
+/** Start times of the clones the environment lists now, so a reused project's earlier attempt is not taken for a new one. */
+export function listedCloneStarts(environmentId: EnvironmentId): ReadonlySet<string> {
+  const result = appAtomRegistry.get(
+    sourceControlEnvironment.projectClones({ environmentId, input: {} }),
+  );
+  return new Set(AsyncResult.getOrElse(result, () => []).map((clone) => clone.startedAt));
+}
+
+export function waitForHandoffClone(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  earlierStarts: ReadonlySet<string> = new Set(),
+) {
   const atom = sourceControlEnvironment.projectClones({ environmentId, input: {} });
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     let unsubscribe: (() => void) | undefined;
@@ -68,6 +80,7 @@ export function waitForHandoffClone(environmentId: EnvironmentId, projectId: Pro
           ? result.value.find((candidate) => candidate.projectId === projectId)
           : undefined;
       if (clone?.phase === "running") return;
+      if (clone !== undefined && earlierStarts.has(clone.startedAt)) return;
       settled = true;
       unsubscribe?.();
       resolve(clone ?? null);

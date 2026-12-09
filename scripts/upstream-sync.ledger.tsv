@@ -7874,3 +7874,4 @@ db982ed7f4	take	Ported web/mobile subagents panel, inspector parity, and lineage
 196d6d57ce	take	Rebranded Onicode and onicode/pr-7/... in storageCleanup.{ts,test.ts}
 db6a4c8f88	take	Dropped mobile-nitro; rebranded @onicode/shared/path in classic RN IssueFilterSearchScreen.tsx
 f304b78764	take	Guarded altMenuTap against remoteKeyboard capture in DesktopWindow.ts and rebranded Onicode in docs/user/custom-frontends.md
+cb5a818c45	take	Ported web fix and adapted listedCloneStarts/earlierStarts into classic RN projectClones.{ts,test.ts} and AddProjectScreen.{tsx,test.ts} (dropped mobile-nitro)

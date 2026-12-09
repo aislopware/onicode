@@ -87,7 +87,7 @@ import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
-import { waitForHandoffClone } from "../../state/projectClones";
+import { listedCloneStarts, waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -1833,6 +1833,8 @@ export function AddProjectDestinationScreen(props: {
       return;
     }
     const title = inferProjectTitleFromPath(resolved.path);
+    // The server can reuse a project whose earlier clone is still listed when the reply arrives.
+    const earlierStarts = listedCloneStarts(environment.environmentId);
     const startResult = await startProjectClone({
       environmentId: environment.environmentId,
       input: {
@@ -1849,7 +1851,11 @@ export function AddProjectDestinationScreen(props: {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
       if (handoff) {
-        const clone = await waitForHandoffClone(environment.environmentId, projectId);
+        const clone = await waitForHandoffClone(
+          environment.environmentId,
+          projectId,
+          earlierStarts,
+        );
         if (clone?.phase === "done") {
           setClonedProject(projectId);
           await move(projectId);
