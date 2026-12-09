@@ -78,7 +78,7 @@ const transportKey = (transport: McpServerTransport) => {
   );
 };
 
-/** An OAuth client the user registered on Onicode's copy stays with it; agents' files have none. */
+/** An OAuth client the user registered on Onicode's copy stays with it over the agent file's. */
 const keepOAuth = (
   transport: McpServerTransport,
   current: McpServerTransport | undefined,
@@ -197,6 +197,27 @@ const make = Effect.gen(function* () {
         const transport = transportKey(server.transport);
         const hash = sha256Hex(transport);
         const previous = ledger.get(key);
+        // The client an entry names reaches a copy made before Onicode read it, once: a user who
+        // then removes it keeps it removed.
+        const oauthKey = `${key}\noauth`;
+        const agentOAuth =
+          server.transport.type === "http" && !ledger.has(oauthKey)
+            ? server.transport.oauth
+            : undefined;
+        const withAgentOAuth = <Config extends McpServerConfig | McpServerProjectOverride>(
+          current: Config,
+        ): Config | undefined =>
+          agentOAuth !== undefined &&
+          current.transport?.type === "http" &&
+          current.transport.oauth === undefined &&
+          transportKey(current.transport) === transport
+            ? { ...current, transport: { ...current.transport, oauth: agentOAuth } }
+            : undefined;
+        const agentOAuthSeen = () => {
+          if (agentOAuth === undefined) return;
+          ledger.set(oauthKey, "");
+          ledgerChanged = true;
+        };
         if (server.project === undefined) {
           if (previous === undefined) {
             ledger.set(key, hash);
@@ -235,6 +256,14 @@ const make = Effect.gen(function* () {
           // Switched off in some projects only: those projects get it off, each once.
           const name = saved.get(transport);
           if (name === undefined) continue;
+          const savedCopy = Object.hasOwn(environment, name)
+            ? environment[name]
+            : Object.hasOwn(settings.mcpServers, name)
+              ? settings.mcpServers[name]
+              : undefined;
+          const filled = savedCopy === undefined ? undefined : withAgentOAuth(savedCopy);
+          if (filled !== undefined) environment[name] = filled;
+          agentOAuthSeen();
           for (const folder of server.disabledIn ?? []) {
             const offKey = [file.path, folder, server.name, "off"].join("\n");
             if (ledger.has(offKey)) continue;
@@ -252,10 +281,22 @@ const make = Effect.gen(function* () {
           }
           continue;
         }
-        if (previous === hash) continue;
+        if (previous === hash && agentOAuth === undefined) continue;
         const project = yield* projectOf(server.project);
         if (Option.isNone(project)) {
           if (previous === undefined) countedOnce(key, file.driver, "no_project");
+          continue;
+        }
+        agentOAuthSeen();
+        if (previous === hash) {
+          const own = settings.projectSettingsOverrides[project.value.id]?.mcpServers ?? {};
+          const pending =
+            projectServers.get(project.value.id) ?? new Map<string, McpServerProjectOverride>();
+          for (const [name, copy] of [...Object.entries(own), ...pending]) {
+            const filled = withAgentOAuth(copy);
+            if (filled !== undefined) pending.set(name, filled);
+          }
+          if (pending.size > 0) projectServers.set(project.value.id, pending);
           continue;
         }
         ledger.set(key, hash);

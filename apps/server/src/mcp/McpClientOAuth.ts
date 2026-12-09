@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@onicode/shared/KeyedLock";
+import { pastedUrl } from "@onicode/shared/oauthCallback";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -151,32 +152,46 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
     );
   });
 
-/** A pasted address may lack its scheme. */
+/** A pasted address may lack its scheme; `localhost:3118/…` would otherwise parse as one. */
 function parsePasted(text: string): URL | undefined {
-  for (const candidate of [text.trim(), `http://${text.trim()}`]) {
-    if (URL.canParse(candidate)) return new URL(candidate);
+  try {
+    return pastedUrl(text);
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 /** Equal as identifiers: RFC 8414 and 9728 compare them exactly, a trailing slash aside. */
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
+
 /**
  * The resource a metadata document names covers the server's URL: the same origin, at or above
  * its path. Slack names its origin from the origin's document, as the MCP SDK accepts.
  */
 const coversResource = (named: string, url: URL) => {
-  if (!URL.canParse(named)) return false;
+  if (!URL.canParse(named) || named !== named.trim()) return false;
   const resource = new URL(named);
   const path = resource.pathname.replace(/\/$/, "");
   return (
     resource.origin === url.origin &&
     resource.search === "" &&
+    resource.hash === "" &&
+    resource.username === "" &&
+    resource.password === "" &&
     (url.pathname === path || url.pathname.startsWith(`${path}/`))
   );
 };
+
+/**
+ * Only the origin serves `/.well-known`, so only a document there may name a resource above the
+ * server's path; one elsewhere may be the path's own, which could claim its neighbours' tokens.
+ */
+const originsOwnDocument = (from: URL) =>
+  from.pathname === RESOURCE_METADATA_PATH ||
+  from.pathname.startsWith(`${RESOURCE_METADATA_PATH}/`);
 
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
@@ -402,13 +417,17 @@ const make = Effect.gen(function* () {
         return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
+      Effect.flatMap((url) => (url === undefined ? Effect.undefined : resourceDocument(url))),
     );
 
   const metadata = (url: string) =>
     send(HttpClientRequest.get(url)).pipe(
       Effect.map((response) => (response.status === 200 ? response.body : undefined)),
       Effect.orElseSucceed(() => undefined),
+    );
+  const resourceDocument = (from: URL) =>
+    metadata(from.toString()).pipe(
+      Effect.map((document) => (document === undefined ? undefined : { document, from })),
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
@@ -421,13 +440,23 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+    // The server's own documents first: a challenge outranks the origin's (MCP authorization).
+    const found =
+      (yield* resourceDocument(
+        new URL(`${resource.origin}${RESOURCE_METADATA_PATH}${resourcePath}`),
+      )) ??
+      (yield* challengedMetadata(resource)) ??
+      (resourcePath === ""
+        ? undefined
+        : yield* resourceDocument(new URL(`${resource.origin}${RESOURCE_METADATA_PATH}`)));
+    const protectedResource = found?.document;
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
-    if (named !== undefined && !coversResource(named, resource)) {
+    if (
+      named !== undefined &&
+      !sameIdentifier(named, url) &&
+      !(found !== undefined && originsOwnDocument(found.from) && coversResource(named, resource))
+    ) {
       discovered.set(url, { at: now, value: null });
       return null;
     }
@@ -585,10 +614,11 @@ const make = Effect.gen(function* () {
     // Nothing listens here: the user pastes back the address the browser was sent to. A client
     // registered with a fixed port is sent where Claude Code sends it, so one registration serves both.
     const callbackPort = configuredOAuth(server)?.callbackPort;
+    // Through `URL`, so port 80 reads as the pasted address will: `URL` drops a default port.
     const redirectUri =
       callbackPort === undefined
         ? `http://127.0.0.1:${yield* random.intBetween(20_000, 60_000)}/callback`
-        : `http://localhost:${callbackPort}/callback`;
+        : new URL(`http://localhost:${callbackPort}/callback`).href;
     const registered = configuredOAuth(server)?.clientId;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {

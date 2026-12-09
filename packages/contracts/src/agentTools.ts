@@ -218,7 +218,6 @@ export function mcpServerVariableRecord(
   return record;
 }
 
-/** What a row shows for a server: its command line or URL, never a secret. */
 /**
  * The client a Claude Code `.mcp.json` entry registered with its server's sign-in (`oauth.clientId`
  * and `callbackPort`); undefined without one. Its secret lives in Claude Code's keychain, not here.
@@ -241,6 +240,7 @@ export function claudeMcpOAuth(
   };
 }
 
+/** What a row shows for a server: its command line or URL, never a secret. */
 export function mcpServerTransportSummary(transport: McpServerTransport): string {
   return transport.type === "stdio"
     ? [transport.command, ...transport.args].join(" ")

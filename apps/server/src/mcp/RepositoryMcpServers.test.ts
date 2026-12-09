@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId } from "@onicode/contracts";
+import { McpServerName, ProjectId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -181,6 +181,23 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
       "mcp_hub.repository_trust approved agent",
       "mcp_hub.repository_trust untrusted user",
     ]);
+
+    // Trusted before Onicode kept an entry's OAuth client: the copy asks for one more review.
+    yield* writeMcpJson(root, {
+      docs: { type: "http", url: "https://docs.example.com/mcp", oauth: { clientId: "c" } },
+    });
+    const withClient = (yield* repository.list(projectId, root)).servers[0]!;
+    yield* save(projectId, McpServerName.make("docs"), {
+      enabled: true,
+      transport: { type: "http", url: "https://docs.example.com/mcp", headers: [] },
+      repository: { name: "docs", sha256: withClient.sha256 },
+    });
+    const review = (yield* repository.list(projectId, root)).servers[0]!;
+    assert.equal(review.state, "changed");
+    assert.equal(review.summary, "https://docs.example.com/mcp · OAuth client c");
+    assert.equal(review.trustedSummary, "https://docs.example.com/mcp");
+    yield* repository.trust({ projectId, name: "docs", sha256: withClient.sha256 }, root, save);
+    assert.equal((yield* repository.list(projectId, root)).servers[0]?.state, "trusted");
   }).pipe(
     Effect.scoped,
     Effect.provide(layer),

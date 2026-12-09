@@ -38,6 +38,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge" | "origin";
     /** No registration endpoint: clients are registered with it by hand. */
     readonly noRegistration?: boolean;
+    /** The resource its metadata names, from the server's base address. */
+    readonly resource?: (base: string) => string;
     /** Metadata past the size Onicode reads. */
     readonly oversizedMetadata?: boolean;
     /** The metadata promises an `iss` on every authorization response (RFC 9207). */
@@ -74,7 +76,8 @@ const oauthServer = (
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
-                resource: discovery === "origin" ? base : `${base}/mcp`,
+                resource:
+                  options.resource?.(base) ?? (discovery === "origin" ? base : `${base}/mcp`),
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
@@ -479,11 +482,49 @@ it.effect(
         "http://localhost:3118/callback",
       );
       assert.strictEqual(approved.searchParams.get("resource"), mock.base);
-      yield* oauth.complete(server, approve(approved.toString()).toString());
+      // An address bar can hide the scheme, which `localhost:` must not be read as.
+      yield* oauth.complete(server, approve(approved.toString()).toString().replace("http://", ""));
       assert.strictEqual(mock.tokenForms[0]?.get("redirect_uri"), "http://localhost:3118/callback");
       assert.strictEqual(mock.tokenForms[0]?.get("resource"), mock.base);
       assert.strictEqual(yield* oauth.status(server), "signedIn");
+      assert.strictEqual(yield* oauth.accessToken(server), "second");
+      assert.strictEqual(mock.tokenForms[1]?.get("resource"), mock.base);
     }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("takes no metadata naming a resource that doesn't cover the server's URL", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const elsewhere = [
+      (base: string) => `${base}/other`,
+      (base: string) => `${base}/mc`,
+      (base: string) => `${base}?tenant=a`,
+      (base: string) => base.replace(/:\d+$/, ":1"),
+      () => "https://example.com",
+    ];
+    for (const [index, resource] of elsewhere.entries()) {
+      const mock = yield* oauthServer({ resource });
+      const server: ResolvedMcpServer = {
+        name: `elsewhere-${index}`,
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      assert.strictEqual(yield* oauth.status(server), "noSignIn", resource(mock.base));
+    }
+    // A document a challenge names off `/.well-known` may be the path's own: it names only itself.
+    const challenged = yield* oauthServer({ discovery: "challenge", resource: (base) => base });
+    const above: ResolvedMcpServer = {
+      name: "above",
+      transport: { type: "http", url: challenged.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(above), "noSignIn");
+    // The server's own URL, a query and all, still names it.
+    const mock = yield* oauthServer({ resource: (base) => `${base}/mcp?v=2` });
+    const server: ResolvedMcpServer = {
+      name: "queried",
+      transport: { type: "http", url: `${mock.url}?v=2`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>
