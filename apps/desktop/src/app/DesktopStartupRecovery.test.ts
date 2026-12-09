@@ -45,6 +45,31 @@ describe("resolveStartupRecoveryOffer", () => {
       version: "0.1.2",
     });
   });
+
+  it("skips a version whose install is still within its apply grace window", () => {
+    expect(
+      resolveStartupRecoveryOffer(
+        updateState({
+          status: "downloaded",
+          availableVersion: "0.1.4",
+          downloadedVersion: "0.1.4",
+          pendingInstallVersion: "0.1.4",
+        }),
+        "0.1.2",
+      ),
+    ).toEqual({ _tag: "Reinstall", version: "0.1.2" });
+
+    expect(
+      resolveStartupRecoveryOffer(
+        updateState({
+          status: "available",
+          availableVersion: "0.1.5",
+          pendingInstallVersion: "0.1.4",
+        }),
+        "0.1.2",
+      ),
+    ).toEqual({ _tag: "Update", version: "0.1.5" });
+  });
 });
 
 it.effect.each([

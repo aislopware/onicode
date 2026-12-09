@@ -296,6 +296,8 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   notAppliedVersion?: string;
+  /** A recent install for this version is still within its apply grace window. */
+  pendingInstallVersion?: string;
   /** The app blocks until this update installs; `requiredReason` says why. */
   required?: boolean;
   /** `unsupported`: the feed's minimum version is above this one. `overdue`: the update waited too long. */
@@ -348,6 +350,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
   canRetry: Schema.Boolean,
   notAppliedVersion: Schema.optionalKey(Schema.String),
+  pendingInstallVersion: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
   requiredReason: Schema.optionalKey(Schema.Literals(["unsupported", "overdue"])),
   pendingSince: Schema.optionalKey(Schema.String),

@@ -382,6 +382,7 @@ export const make = Effect.gen(function* () {
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
+  const pendingInstallVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
   const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
@@ -407,12 +408,19 @@ export const make = Effect.gen(function* () {
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
-    Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => {
-        const nextState = f(state);
-        return setState(nextState).pipe(Effect.as(nextState));
-      }),
-    );
+    stateMutex
+      .withPermits(1)(
+        Ref.updateAndGet(updateStateRef, f).pipe(
+          Effect.tap((nextState) => PubSub.publish(stateChanges, nextState)),
+        ),
+      )
+      .pipe(Effect.tap(() => emitState));
+
+  const withoutPendingInstallVersion = (state: DesktopUpdateState): DesktopUpdateState => {
+    if (state.pendingInstallVersion === undefined) return state;
+    const { pendingInstallVersion: _pendingInstallVersion, ...rest } = state;
+    return rest;
+  };
 
   const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
     Effect.option,
@@ -790,23 +798,57 @@ export const make = Effect.gen(function* () {
     );
 
   const baseUpdateState = (disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.all([Ref.get(notAppliedVersionRef), Ref.get(pendingInstallVersionRef)]).pipe(
+      Effect.map(([notAppliedVersion, pendingInstallVersion]) => ({
         ...createBaseUpdateState(disabledReason, environment),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
         }),
+        ...Option.match(pendingInstallVersion, {
+          onNone: () => ({}),
+          onSome: (version) => ({ pendingInstallVersion: version }),
+        }),
       })),
     );
+
+  const waitForPendingInstall = Effect.fn("desktop.updates.waitForPendingInstall")(function* (
+    initialPendingMs: number,
+  ) {
+    let remainingMs = initialPendingMs;
+    while (remainingMs > 0) {
+      yield* Effect.sleep(Duration.millis(remainingMs));
+      const { version, pendingMs } = yield* readNotAppliedInstall;
+      if (Option.isNone(version)) {
+        yield* Ref.set(pendingInstallVersionRef, Option.none());
+        yield* updateState(withoutPendingInstallVersion);
+        return;
+      }
+      if (pendingMs > 0) {
+        yield* Ref.set(pendingInstallVersionRef, version);
+        yield* updateState((state) => ({ ...state, pendingInstallVersion: version.value }));
+        remainingMs = pendingMs;
+        continue;
+      }
+      yield* Ref.set(pendingInstallVersionRef, Option.none());
+      yield* flagNotAppliedInstall(version.value);
+      yield* updateState((state) => ({
+        ...withoutPendingInstallVersion(state),
+        notAppliedVersion: version.value,
+      }));
+      return;
+    }
+  });
 
   const resetInstallAction = Effect.all(
     [
       finishUpdateAction("install"),
       Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
+      Ref.set(pendingInstallVersionRef, Option.none()),
       removeUpdateInProgressMarker,
       removeInstallRecord,
+      updateState(withoutPendingInstallVersion),
     ],
     { discard: true },
   );
@@ -822,6 +864,7 @@ export const make = Effect.gen(function* () {
     if (!ownsRecovery) return;
 
     yield* Ref.set(desktopState.quitting, false);
+    yield* Ref.set(pendingInstallVersionRef, Option.none());
     yield* removeUpdateInProgressMarker;
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
@@ -833,7 +876,9 @@ export const make = Effect.gen(function* () {
         concurrency: "unbounded",
         discard: true,
       }).pipe(Effect.exit);
-      yield* updateState((current) => reduceDesktopUpdateStateOnInstallFailure(current, message));
+      yield* updateState((current) =>
+        reduceDesktopUpdateStateOnInstallFailure(withoutPendingInstallVersion(current), message),
+      );
       if (Exit.isFailure(restartExit)) {
         yield* logUpdaterError("Desktop update install recovery could not restart every backend.");
       }
@@ -1355,20 +1400,7 @@ export const make = Effect.gen(function* () {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);
         } else {
-          // Decide once the installer has had time to finish; it usually ends this process first.
-          yield* Effect.sleep(Duration.millis(notAppliedInstall.pendingMs)).pipe(
-            Effect.andThen(readNotAppliedInstall),
-            Effect.flatMap(({ version, pendingMs }) =>
-              Option.isNone(version) || pendingMs > 0
-                ? Effect.void
-                : flagNotAppliedInstall(version.value).pipe(
-                    Effect.andThen(
-                      updateState((state) => ({ ...state, notAppliedVersion: version.value })),
-                    ),
-                  ),
-            ),
-            Effect.forkScoped,
-          );
+          yield* Ref.set(pendingInstallVersionRef, notAppliedInstall.version);
         }
       }
 
@@ -1388,6 +1420,10 @@ export const make = Effect.gen(function* () {
       const disabledReason = yield* resolveDisabledReason;
       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
       yield* setState(yield* baseUpdateState(disabledReason));
+      if (Option.isSome(notAppliedInstall.version) && notAppliedInstall.pendingMs > 0) {
+        // Decide once the installer has had time to finish; it usually ends this process first.
+        yield* waitForPendingInstall(notAppliedInstall.pendingMs).pipe(Effect.forkScoped);
+      }
       if (Option.isSome(disabledReason)) {
         return;
       }

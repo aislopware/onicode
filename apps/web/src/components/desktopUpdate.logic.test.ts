@@ -3,6 +3,7 @@ import type { DesktopUpdateState } from "@onicode/contracts";
 
 import {
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateCardTitle,
   getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdatePromptVersion,
   getDesktopUpdateActionError,
@@ -180,6 +181,23 @@ describe("desktop update restart prompt", () => {
       expected: null,
     },
     {
+      name: "a version still within its apply grace window",
+      state: { ...downloaded, pendingInstallVersion: "1.1.0" },
+      snooze: null,
+      expected: null,
+    },
+    {
+      name: "a newer version than the pending install",
+      state: {
+        ...downloaded,
+        availableVersion: "1.2.0",
+        downloadedVersion: "1.2.0",
+        pendingInstallVersion: "1.1.0",
+      },
+      snooze: null,
+      expected: "1.2.0",
+    },
+    {
       name: "a required update",
       state: { ...downloaded, required: true },
       snooze: null,
@@ -250,6 +268,16 @@ describe("required desktop update", () => {
       expected: { phase: "failed", version: "1.1.0", retry: "install" },
     },
     {
+      name: "a version still within its apply grace window",
+      state: {
+        ...required,
+        status: "downloaded",
+        downloadedVersion: "1.1.0",
+        pendingInstallVersion: "1.1.0",
+      },
+      expected: { phase: "ready", version: "1.1.0" },
+    },
+    {
       name: "a failed check",
       state: { ...required, status: "error", errorContext: "check", message: "offline" },
       expected: { phase: "failed", version: "1.1.0", retry: "check" },
@@ -309,10 +337,36 @@ describe("desktop update while the user is away", () => {
       busy: false,
       expected: null,
     },
+    {
+      name: "a version still within its apply grace window",
+      state: { ...away, pendingInstallVersion: "1.1.0" },
+      busy: false,
+      expected: null,
+    },
+    {
+      name: "a newer version than the pending install",
+      state: {
+        ...away,
+        availableVersion: "1.2.0",
+        downloadedVersion: "1.2.0",
+        pendingInstallVersion: "1.1.0",
+      },
+      busy: false,
+      expected: "1.2.0",
+    },
     // The required dialog restarts it on its own countdown.
     { name: "a required update", state: { ...away, required: true }, busy: false, expected: null },
   ] as const)("installs $expected for $name", ({ state, busy, expected }) => {
     expect(getDesktopUpdateAwayInstallVersion(state, busy)).toBe(expected);
+  });
+
+  it("does not report a pending install as failed in tooltip or card title", () => {
+    const pending: DesktopUpdateState = {
+      ...away,
+      pendingInstallVersion: "1.1.0",
+    };
+    expect(getDesktopUpdateButtonTooltip(pending)).not.toContain("did not apply");
+    expect(getDesktopUpdateCardTitle(pending)).toBe("Update ready to install");
   });
 
   it.each([

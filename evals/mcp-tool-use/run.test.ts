@@ -14,6 +14,7 @@ import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
   EnvironmentId,
+  orchestratorMcpQuestionBlocksSend,
   PreviewAutomationUnavailableError,
   RUN_CODE_NOTE_LINE,
   ThreadId,
@@ -1839,6 +1840,110 @@ it.effect(
       assert.isTrue(mocked.is_error);
       assert.include(String(mocked.content), "rate limit");
     }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("refuses oni_thread_send and oni_thread_send_attachments while a question is live", () =>
+  Effect.gen(function* () {
+    const askingThreadId = "44444444-4444-4444-8444-444444444444";
+    const requestId = "request-store-db";
+    const tools = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+    });
+    const sample = makeSample(
+      {
+        ...childCase,
+        setup: {
+          role: "top",
+          world: {
+            pendingQuestions: {
+              [askingThreadId]: {
+                title: "Store migration",
+                brief: "Migrate the store.",
+                requestId,
+                questions: [
+                  {
+                    id: "database",
+                    header: "Database",
+                    question: "Which database?",
+                    options: [{ label: "Postgres", description: "Shared DB" }],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      tools,
+    );
+    for (const name of ["oni_thread_send", "oni_thread_send_attachments", "oni_pending_request"]) {
+      sample.tools.push({ name: `mcp__onicode__${name}` });
+    }
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      runner: "api",
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const call = (id: string, name: string, input: Record<string, unknown>) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id,
+        name: `mcp__onicode__${name}`,
+        input,
+      });
+    const expectedRefusal = orchestratorMcpQuestionBlocksSend(askingThreadId, [requestId]);
+    const attachmentInput = {
+      threadId: askingThreadId,
+      message: "Use Postgres.",
+      attachments: [
+        {
+          type: "file",
+          id: "att-1",
+          name: "schema.sql",
+          mimeType: "text/plain",
+          sizeBytes: 128,
+        },
+      ],
+    };
+
+    const blockedSend = yield* call("s1", "oni_thread_send", {
+      threadId: askingThreadId,
+      message: "Use Postgres.",
+    });
+    assert.isTrue(blockedSend.is_error);
+    assert.equal(String(blockedSend.content), expectedRefusal);
+
+    const blockedAttachments = yield* call("a1", "oni_thread_send_attachments", attachmentInput);
+    assert.isTrue(blockedAttachments.is_error);
+    assert.equal(String(blockedAttachments.content), expectedRefusal);
+
+    const queuedSend = yield* call("q1", "oni_thread_send", {
+      threadId: askingThreadId,
+      message: "Also update README after.",
+      mode: "queue",
+    });
+    assert.isNotTrue(queuedSend.is_error);
+
+    const answered = yield* call("r1", "oni_pending_request", {
+      action: "respond",
+      threadId: askingThreadId,
+      requestId,
+      answers: { database: "Postgres" },
+    });
+    assert.isNotTrue(answered.is_error);
+
+    const unblockedSend = yield* call("s2", "oni_thread_send", {
+      threadId: askingThreadId,
+      message: "Keep going.",
+    });
+    assert.isNotTrue(unblockedSend.is_error);
+
+    const unblockedAttachments = yield* call("a2", "oni_thread_send_attachments", attachmentInput);
+    assert.isNotTrue(unblockedAttachments.is_error);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
 it.effect("gives a driver world obu's own tools and answers them as the panel does", () =>

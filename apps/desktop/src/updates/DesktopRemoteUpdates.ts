@@ -19,6 +19,7 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
   nextRemoteDesktopUpdateStep,
   offersNotAppliedVersion,
+  offersPendingInstallVersion,
   normalizeRemoteUpdateReason,
   type RemoteDesktopUpdateAttempts,
 } from "./remoteUpdateFlow.ts";
@@ -233,9 +234,10 @@ export const listen: Effect.Effect<
               attempts = { ...attempts, checks: attempts.checks + 1 };
               yield* updates.check("remote-update").pipe(
                 Effect.flatMap((result) => {
-                  // A feed still offering the failed version emits no state change to step on.
+                  // A feed still offering the failed or pending version emits no state change to step on.
                   if (result.checked) {
-                    return offersNotAppliedVersion(result.state)
+                    return offersNotAppliedVersion(result.state) ||
+                      offersPendingInstallVersion(result.state)
                       ? Queue.offer(retries, result.state).pipe(Effect.asVoid)
                       : Effect.void;
                   }

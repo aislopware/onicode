@@ -556,7 +556,10 @@ function SidebarUpdateControl() {
   };
   // Restarting by itself is only safe when running threads pick up again afterwards.
   const restartsRequiredUpdate =
-    requiredUpdate?.phase === "ready" && continuesThreads && !isActionPending;
+    requiredUpdate?.phase === "ready" &&
+    continuesThreads &&
+    !isActionPending &&
+    state?.pendingInstallVersion !== requiredUpdate.version;
   const requiredDialog = (
     <RequiredUpdateDialog
       view={requiredSkipped && requiredUpdate?.phase === "failed" ? null : requiredUpdate}

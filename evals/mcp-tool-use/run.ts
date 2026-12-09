@@ -3489,6 +3489,20 @@ export const oniDefault = (
         delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
       };
     }
+    case "oni_thread_send_attachments": {
+      if (
+        sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] === undefined
+      ) {
+        const tool = ONI_TOOLS_BY_NAME.get(name);
+        return tool === undefined ? null : emptyResultOf(tool);
+      }
+      return {
+        threadId: input.threadId,
+        messageId: "message-1",
+        runId: "run-1",
+        status: "running",
+      };
+    }
     case "oni_pending_request": {
       const question = pendingQuestion(sample, input.threadId);
       if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
@@ -4547,11 +4561,12 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
   // The orchestrator's refusal of an agent's steer into a turn blocked on a live question.
   const asking = pendingQuestion(sample, input.threadId);
   if (
-    name === "oni_thread_send" &&
     asking !== undefined &&
-    (input.mode === undefined || input.mode === "auto" || input.mode === "steer") &&
-    input.freshContext !== true &&
-    input.outputSchema === undefined
+    (name === "oni_thread_send_attachments" ||
+      (name === "oni_thread_send" &&
+        (input.mode === undefined || input.mode === "auto" || input.mode === "steer") &&
+        input.freshContext !== true &&
+        input.outputSchema === undefined))
   ) {
     return Contracts.orchestratorMcpQuestionBlocksSend(valueText(input.threadId), [
       asking.requestId,
