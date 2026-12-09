@@ -7822,3 +7822,4 @@ bd209b237b	take	clean port
 1b130c22d2	take	clean port
 fb92eae9aa	take	rebranded T3.workflow to Onicode.workflow in WorkflowRuntime.test.ts
 dc31290b8d	take	resolved import conflict in AssistantCitationCommentEditor.tsx (kept isImeKeyDown alongside assistantCitationCommentChanged); +2 web i18n keys across all 11 locales
+7afb7e0143	skip	removed apps/marketing/, removed .github/scripts/vercel-deployment-output.test.cjs, and absent Vercel marketing deploy job in .github/workflows/release.yml
