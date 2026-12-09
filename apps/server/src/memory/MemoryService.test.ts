@@ -7,6 +7,7 @@ import {
   InstructionsError,
   type MemoryError,
   ProviderInstanceId,
+  RunId,
   type ScheduledTaskUpsertInput,
   MemoryScopeId,
   ProjectId,
@@ -25,6 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
 import { MemoryProjects } from "./MemoryProjects.ts";
@@ -814,5 +817,75 @@ describe("MemoryService", () => {
           );
         }),
       ),
+  );
+
+  it.effect("reports note byte sizes, index stats, and runs on-demand tidy", () =>
+    withMemory(() =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        yield* memory.write({
+          scope: repo,
+          type: "feedback",
+          title: "Prefer bunx",
+          description: "Use bunx instead of npx for one-off CLIs",
+          body: "Bun is installed globally.",
+        });
+        const listed = yield* memory.list;
+        const entry = listed.scopes.find((candidate) => candidate.scope === repo);
+        assert.isDefined(entry);
+        assert.isAbove(entry.notes[0]?.sizeBytes ?? 0, 0);
+        assert.isAbove(entry.indexBytes ?? 0, 0);
+        assert.strictEqual(entry.indexOmitted, 0);
+
+        const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+        const settings = Layer.mock(ServerSettingsService)({
+          getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: model }),
+        });
+        const launchedPrompts: Array<string> = [];
+        const tidyRunId = RunId.make("tidy-run-1");
+        let activeRunId: RunId | null = tidyRunId;
+        const launcher = Layer.mock(ThreadLaunchService)({
+          launch: (input) =>
+            Effect.sync(() => {
+              launchedPrompts.push(input.initialMessage?.text ?? "");
+              return {
+                threadId: ThreadId.make("tidy-1"),
+                projection: { thread: { latestRunId: tidyRunId }, runs: [{ id: tidyRunId }] },
+              } as never;
+            }),
+        });
+        const projections = Layer.mock(ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed({ activeRunId } as never),
+        });
+        const tidyLayers = Layer.mergeAll(settings, launcher, projections);
+        const result = yield* memory.tidy({ projectId }).pipe(Effect.provide(tidyLayers));
+        assert.deepStrictEqual(result, { scope: repo, threadId: ThreadId.make("tidy-1") });
+        assert.strictEqual(launchedPrompts.length, 1);
+        assert.include(launchedPrompts[0] ?? "", "Consolidate this repository's Onicode memory.");
+
+        // Concurrent tidy while the launched run is active fails with conflict.
+        const conflict = yield* memory
+          .tidy({ projectId })
+          .pipe(Effect.provide(tidyLayers), Effect.flip);
+        assert.strictEqual(conflict.code, "conflict");
+
+        // The tidy turn cannot change global notes, only its own repository's notes.
+        const globalRefused = yield* memory
+          .agentSave(agent({ threadId: ThreadId.make("tidy-1"), turnKey: `tidy-1:${tidyRunId}` }), {
+            ...note({ name: "global-touch" }),
+            scope: "global",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(globalRefused.code, "refused");
+
+        // A later turn in the same thread reverts to normal scope rules.
+        activeRunId = null;
+        const laterTurn = yield* memory.agentSave(
+          agent({ threadId: ThreadId.make("tidy-1"), turnKey: "tidy-1:later-run" }),
+          { ...note({ name: "global-touch" }), scope: "global" },
+        );
+        assert.strictEqual(laterTurn.scope, GLOBAL_SCOPE);
+      }),
+    ),
   );
 });

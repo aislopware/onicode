@@ -10834,6 +10834,7 @@
   "880d3e6e7ff86899": "Endereço da página que o navegador abriu",
   "e52585cdfcf317cf": "Concluir login",
   "03f491b712fb39ed": "Não foi possível desfazer o salvamento na memória",
+  "68ffae44a05d622b": "Abrir memória salva em Ajustes",
   "92f054f38fa2f11d": "Desfazer salvamento na memória",
   "eb2762ced90b31fa": "Desfeito",
   "f510356291976f4f": "Desfazer",
@@ -18348,46 +18349,355 @@
   "8c58981aef178b97": "Antes de uma restauração",
   "935d7f5eefbe0952": "Antes de uma importação",
   "4d833dde8892fc5e": "Antes de ser confirmada",
-  "3a3ae2f4f40d974f": "Não foi possível carregar a memória",
-  "d3b85641a996d7ab": ["Abrir nota excluída ", ["title"]],
-  "02af1840fb9dcf29": ["Abrir nota ", ["title"]],
-  "62f2db47f10293ca": "Organizar a memória toda noite",
   "8aee23987f89a680": "Nova nota",
+  "73e52fdcf58d33cc": ["Histórico · ", ["title"]],
+  "109e1e57a230ca20": "Não foi possível abrir um tópico para atualizar esta nota",
+  "74625896611f4db0": "Abra primeiro um projeto neste ambiente para que o Onicode possa editar esta nota.",
+  "9c963087a14a2aad": "Não foi possível abrir um novo tópico.",
+  "2f2ea701220e5166": ["Atualizada ", ["time"]],
+  "7db550208d444509": "Pedir ao Onicode para atualizar esta nota",
+  "996f761029e8de18": "Peça ao Onicode para atualizar, verificar ou esquecer esta nota…",
+  "752d62d5ec57bd05": "Mais ações da nota",
+  "297f415036fbc412": "Histórico",
+  "f00d7aef855de9f8": [["title"], " (arquivado)"],
+  "d4d03aab85351445": "Não foi possível restaurar a versão.",
   "4885dce2603b73f5": [
     "Ela entra nas instruções de ",
     ["project"],
     ", que todas as threads de lá seguem, e sai da memória."
   ],
   "75de69a1c43caf92": ["Excluir ", ["title"], " para sempre?"],
-  "a9a2220a7676e90e": "Nenhum ambiente conectado",
-  "2e22fea5e4c74f16": "Conecte um ambiente para ver as notas que os agentes dele salvaram.",
-  "511b55e2fad87d1d": "A memória precisa de um servidor mais novo",
-  "258eef79490398d5": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
-  "a363437c94a97dae": "Os agentes salvam aqui notas que as threads seguintes veem, em qualquer provedor. As notas da memória do Claude Code e do Codex são copiadas para cá, e a memória própria deles fica desativada nas threads do Onicode.",
-  "90567527ce7fbc9e": "Armazenado em",
-  "e807fee27e5cd426": "Nova nota",
-  "9c8054771608b879": "Nenhuma nota ainda",
-  "efa663ebbd38bdfd": "Os agentes adicionam notas conforme aprendem suas preferências e este código.",
+  "68196abfc18026cb": "Preferência",
+  "6bb82148b1197bac": "Fato",
   "d6c8fad26b565faa": "Excluída",
-  "115c69de3202f664": "Abrir",
+  "50038baf6f214358": "Esta nota não tem conteúdo além da descrição resumida.",
+  "60bf6caa4302c829": "Pedir ao Onicode",
   "9b0060a7582bddfe": "Confirmada",
-  "15b1f19d9811729d": "Organizar a memória toda noite",
-  "f5a8f0b8f2297b72": "Uma tarefa agendada às 4:00 mescla notas duplicadas e corrige ou descarta as desatualizadas, usando o modelo padrão do projeto.",
+  "7611dd11b9c280aa": "Parece certo",
+  "191733cdbbea0571": "Mais",
+  "faf37da55b06d0e8": "Mover para instruções…",
+  "4f87a0ed0dc2aa9c": "Editar manualmente",
+  "46a657fe52944e57": "Excluir nota",
+  "4fc630d6b2bf647f": "Restaurar",
+  "1634284963571239": "Histórico",
+  "e6c1109fa39e2f8d": "Excluir para sempre",
+  "ef6a0cc9208d15dc": "Visualizando",
+  "5f6f945bcbdb9943": "Inspecionar",
+  "d4fe0fc14ecc247e": "Voltar à nota",
+  "040c4ff1f68297da": "Restaurar esta versão",
   "3ac8ed47fe50bd34": "Título",
   "35dfd187a3f73c68": "Tipo",
   "6c95f544aeab1b7c": "A linha que toda thread vê no seu índice de memória.",
   "16062ac4bcd9ab9e": "Nota",
-  "1634284963571239": "Histórico",
-  "4fc630d6b2bf647f": "Restaurar",
-  "aba29e77e52bca46": "Excluir",
-  "9f339ffdddca80ac": "Remover confirmação",
   "4e3fc0fd5484575f": "Adicionar nota",
-  "672e5e7b00d63e8d": "Mover para instruções",
   "17f2f29bd6264a1d": "Mover para instruções?",
   "1f3e43c9417b9fff": "Ela entra nas instruções deste ambiente, que todas as threads de todos os projetos seguem, e sai da memória.",
   "80d58a3fd4e4212a": "Projeto",
-  "e6c1109fa39e2f8d": "Excluir para sempre",
+  "672e5e7b00d63e8d": "Mover para instruções",
   "1914cc84f43d91eb": "A nota e todas as versões anteriores dela serão removidas. Isso não pode ser desfeito.",
+  "3a3ae2f4f40d974f": "Não foi possível carregar a memória",
+  "f8394ba539158d3c": ["“", ["title"], "” excluída"],
+  "5ae6f8418341bf7d": "Você ainda pode restaurá-la em Excluídas recentemente.",
+  "43706c14eeb1bb77": ["Não foi possível restaurar \"", ["title"], "\""],
+  "cfda9bd75efbf07a": "Toda a memória",
+  "73c5f9b210c8aef2": "Pasta e ações de memória",
+  "1d5257cdb4a5c923": "Caminho da pasta copiado",
+  "c4119dc5135ee61b": "Pesquisar escopos ou notas",
+  "30ace1d1f40a393f": "Pesquisar repositórios ou notas…",
+  "7396d44bd1e6a2d7": "Limpar pesquisa",
+  "7678fa3ca3724a17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "nota",
+        "other": "notas"
+      }
+    ]
+  ],
+  "d5ebfe1149c7bea8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "preferência",
+        "other": "preferências"
+      }
+    ]
+  ],
+  "55b2f0454a3e94a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "repositório ativo",
+        "other": "repositórios ativos"
+      }
+    ]
+  ],
+  "db54cc84af3c4999": "Repositórios ativos",
+  "62884fe59e2efa2d": [
+    "Sem projeto ativo · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " pasta"],
+        "other": [["folders"], " pastas"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " nota"],
+        "other": [["notes"], " notas"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "9ffeb007807ddab6": [
+    "Sem projeto ativo · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " pasta"],
+        "other": [["folders"], " pastas"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " nota"],
+        "other": [["notes"], " notas"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Compartilhada em todos os projetos",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferência"],
+        "other": [["preferences"], " preferências"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fato"],
+        "other": [["facts"], " fatos"]
+      }
+    ]
+  ],
+  "3a1479134548dc43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota excluída"],
+        "other": [["count"], " notas excluídas"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Ainda sem notas",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota não cabe no índice do turno (ainda pesquisável)"],
+        "other": [["count"], " notas não cabem no índice do turno (ainda pesquisáveis)"]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Organização noturna ativada",
+  "63ef8658a24c37c4": "Repositórios correspondentes",
+  "2468f5bc4c19fe12": "Notas correspondentes",
+  "5ec2b576c38f7e47": ["Mostrar todas as ", ["count"], " notas correspondentes"],
+  "850be5871b726e45": "Em todo lugar",
+  "f013408af7f516d5": "Não foi possível atualizar a organização noturna.",
+  "e6c9590ac9bcc8ac": "Não foi possível iniciar a organização.",
+  "b377294f316c50e5": "Não foi possível iniciar um tópico de organização agora.",
+  "6b3c7f2a60e9a7c9": ["Organizando memória de ", ["scope"]],
+  "71002213f8e6514a": "Um agente está verificando duplicatas e fatos desatualizados.",
+  "8d310750adabab46": ["Notas de ", ["scope"], " movidas para Excluídas recentemente"],
+  "849c07cacbd0e917": "Algumas notas não puderam ser excluídas",
+  "9ab79d71105f1bb5": ["Notas excluídas restauradas para ", ["scope"]],
+  "0dd74b6dda3b10c6": "Não foi possível restaurar algumas notas",
+  "f98007e42777dbf7": [
+    "Todas as noites às ",
+    ["time"],
+    " · Última execução falhou (",
+    ["when"],
+    ")"
+  ],
+  "434f071a189211a9": ["Todas as noites às ", ["time"], " · Última organização ", ["when"]],
+  "78afa524b77b918d": ["Agendado diariamente às ", ["time"], " no modelo padrão do projeto."],
+  "c006e221e02b6479": "Mescla notas duplicadas e corrige ou remove fatos desatualizados no modelo padrão do projeto.",
+  "465a122f05c99e26": "Mais ações do repositório",
+  "62f2db47f10293ca": "Organizar a memória toda noite",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota não cabe no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda acessível pela busca). Execute Organizar agora para mesclar duplicatas."
+        ],
+        "other": [
+          ["omitted"],
+          " notas não cabem no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda acessíveis pela busca). Execute Organizar agora para mesclar duplicatas."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota não cabe no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda acessível pela busca)."
+        ],
+        "other": [
+          ["omitted"],
+          " notas não cabem no índice do turno (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", ainda acessíveis pela busca)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " nota não cabe no índice do turno (ainda acessível pela busca). Execute Organizar agora para mesclar duplicatas."
+        ],
+        "other": [
+          ["omitted"],
+          " notas não cabem no índice do turno (ainda acessíveis pela busca). Execute Organizar agora para mesclar duplicatas."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [["omitted"], " nota não cabe no índice do turno (ainda acessível pela busca)."],
+        "other": [["omitted"], " notas não cabem no índice do turno (ainda acessíveis pela busca)."]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filtrar notas neste repositório",
+  "53e8ddc846f5b8d0": "Filtrar notas…",
+  "c71af6bb89783277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
+      }
+    ]
+  ],
+  "ebcf9e0f8ec593eb": ["Esquecer todas as notas em ", ["scope"], "?"],
+  "1f19cb77c8202193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Esta nota vai para Excluídas recentemente, onde você ainda pode restaurá-la ou excluí-la permanentemente.",
+        "other": [
+          "Todas as ",
+          ["count"],
+          " notas vão para Excluídas recentemente, onde você ainda pode restaurá-las ou excluí-las permanentemente."
+        ]
+      }
+    ]
+  ],
+  "a9a2220a7676e90e": "Nenhum ambiente conectado",
+  "2e22fea5e4c74f16": "Conecte um ambiente para ver as notas que os agentes dele salvaram.",
+  "511b55e2fad87d1d": "A memória precisa de um servidor mais novo",
+  "258eef79490398d5": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
+  "1d9f5ac433c74f87": "Notas que o Onicode lembra entre tópicos e provedores. Abra um repositório para revisar ou pedir ao Onicode para atualizar.",
+  "d14524394068bdfd": "Adicionar nota global manualmente",
+  "6793bd16fe9e2283": "Ocultar pasta de armazenamento",
+  "c243b92be2863705": "Mostrar pasta de armazenamento",
+  "46f41f7c79b36bc7": "Copiar caminho da pasta",
+  "0cf736e2dba720db": "organização noturna ativa",
+  "7245d8521ab7822d": "excluídas",
+  "90567527ce7fbc9e": "Armazenado em",
+  "ffd3cdd328e21c9d": "Copiar",
+  "33b1f00f6d37788e": "Ainda não há notas de repositórios",
+  "2ccc1f1c4a6c3644": "Os agentes adicionam notas à medida que aprendem suas preferências e repositórios.",
+  "c5083991a9051fa7": "Em todo lugar",
+  "9eda62107551fc6d": "Todos os projetos",
+  "a8d78bdbfe6e44d1": "Pasta local",
+  "8204875f905524ef": "Nenhuma memória correspondente",
+  "838f58d9d0334a60": "Tente outra palavra-chave, nome de projeto ou preferência.",
+  "7547c9860749fed4": "Adicionar nota manualmente",
+  "d0afcce21027a499": "Copiar caminho da pasta de memória",
+  "c3868273e7661879": "Esquecer todas as notas da pasta…",
+  "c55120a680cd85a2": "Sem projeto ativo",
+  "9c006fd1364b8929": "Organização automática",
+  "bba1e3a22505b87f": "Iniciando…",
+  "5dc9a57b98e848bc": "Organizar agora",
+  "f1d3e7f7f7ee0abd": "Índice cheio",
+  "1594e99201ab43a1": "Preferências",
+  "df599d5d28354057": "Fatos",
+  "b898d2a7a7b71856": "Nenhuma nota corresponde ao filtro",
+  "fb79b3edec0422cc": "Nenhuma preferência salva aqui ainda",
+  "387a53e67477bb46": "Nenhum fato salvo aqui ainda",
+  "10cb28cd1c3312d2": "Limpe o filtro ou troque de aba.",
+  "360052ddc40fbe71": "Preferências registram como você quer que os agentes trabalhem e correções feitas.",
+  "f8b7ba317f93870c": "Fatos registram detalhes e referências do repositório que os agentes conferem quando necessário.",
+  "7a8ec4ce7cf50dc7": "Excluídas recentemente",
+  "3492c705b7857371": "Restaurar tudo",
+  "8cadc2eb228de841": "Esquecendo…",
+  "96eefd49e6c18b38": "Esquecer todas as notas",
   "cf6dd5eb5d624b4b": "Microfones, preferido primeiro",
   "77ed3a8ee4c895f3": ["Mover ", ["name"], " para cima"],
   "efea9381e4240de0": ["Mover ", ["name"], " para baixo"],
@@ -19523,7 +19833,6 @@
   "b1c1013f48732aec": ["Forneça esta URL a um agente que possa acessar este ambiente: ", ["url"]],
   "579a261154e2db62": "Copiar URL do MCP",
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
-  "ffd3cdd328e21c9d": "Copiar",
   "903d91cbbe864b52": "Nenhum ambiente remoto salvo",
   "942ef46648d0a37b": "Clique em “Adicionar ambiente” para parear outro ambiente.",
   "b7ea7dfbb8ca647c": "Do",
@@ -20379,6 +20688,7 @@
   "16404f8cc944920b": "Ver SKILL.md",
   "101db0f3cd98abd8": "Verificar atualização",
   "59208fb471d35a57": "Copiar para o Onicode",
+  "aba29e77e52bca46": "Excluir",
   "2c0ec330ab40ba9f": "Revise o que muda. Nada muda até você aplicar.",
   "19d4b890532a5103": "Adicionado",
   "234071c48c049844": "Removido",
@@ -22775,6 +23085,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Limite de $0",
+  "be6c0490c4588049": "Agrupado",
   "809a44f7d19a7a67": "Gerenciar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
@@ -23241,6 +23552,7 @@
   "e5f0a740f34abf81": "abrir execução",
   "b64bad46b0393fcc": "ler a execução",
   "8779da9f65deb1b4": "filtrar",
+  "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23560,16 +23872,6 @@
     " não estão no diff carregado."
   ],
   "400e883fd0e1a9b6": "Abrir em Código",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nota"],
-        "other": [["count"], " notas"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notas desta parada",
   "21f01eabc7b5096e": "Tour de revisão",
   "16d94435a8c5fa70": [
@@ -23629,6 +23931,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "be6c0490c4588049": "Agrupado"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

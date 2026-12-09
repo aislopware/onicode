@@ -275,6 +275,7 @@ export const memoryActions = counter(
       "purge",
       "confirm",
       "promote",
+      "tidy",
       "import",
     ],
     outcome: ["ok", "hit", "empty", "failed"],

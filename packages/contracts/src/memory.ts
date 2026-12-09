@@ -52,6 +52,10 @@ export const MemoryNoteSummary = Schema.Struct({
   updatedAt: Schema.optional(IsoDateTime),
   /** The user confirmed the note, which lets it be promoted into instructions. */
   confirmed: Schema.optional(Schema.Boolean),
+  /** UTF-8 byte size of the note's text content (title, description and body). */
+  sizeBytes: Schema.optional(Schema.Number),
+  /** Latest restorable revision id for a deleted note summary. */
+  latestRevisionId: Schema.optional(TrimmedNonEmptyString),
 });
 export type MemoryNoteSummary = typeof MemoryNoteSummary.Type;
 
@@ -91,6 +95,10 @@ export const MemoryScopeSummary = Schema.Struct({
   /** Projects here in this repository; absent for the global scope. */
   projectIds: Schema.optional(Schema.Array(ProjectId)),
   consolidationTaskId: Schema.optional(ScheduledTaskId),
+  /** UTF-8 bytes the scope's turn index uses, against `MEMORY_INDEX_MAX_BYTES`. */
+  indexBytes: Schema.optional(Schema.Number),
+  /** Notes left out of the turn index because it reached its byte or line cap. */
+  indexOmitted: Schema.optional(Schema.Number),
 });
 export type MemoryScopeSummary = typeof MemoryScopeSummary.Type;
 
@@ -203,6 +211,19 @@ export const MemorySetConsolidationResult = Schema.Struct({
   scheduledTaskId: Schema.NullOr(ScheduledTaskId),
 });
 export type MemorySetConsolidationResult = typeof MemorySetConsolidationResult.Type;
+
+export const MemoryTidyInput = Schema.Struct({
+  projectId: ProjectId,
+  /** The model the run uses; omitted: the project's default model. */
+  modelSelection: Schema.optional(ModelSelection),
+});
+export type MemoryTidyInput = typeof MemoryTidyInput.Type;
+
+export const MemoryTidyResult = Schema.Struct({
+  scope: MemoryScopeId,
+  threadId: Schema.NullOr(ThreadId),
+});
+export type MemoryTidyResult = typeof MemoryTidyResult.Type;
 
 export const MemoryErrorCode = Schema.Literals([
   "not_found",
