@@ -27,11 +27,13 @@ const fixture = (
   upstream?: DeviceHost.DeviceHostReady["upstream"],
   stream?: ReadableStream<Uint8Array>,
   invalidated?: Promise<void>,
+  endsDevices = false,
 ) => {
   let finalized = 0;
   const requests: string[] = [];
   const screenshots: Array<Parameters<DeviceService.DeviceService["Service"]["screenshot"]>[0]> =
     [];
+  const reconciliations: Array<{ hostId: string; deviceId: string }> = [];
   const headers: Array<Readonly<Record<string, string>>> = [];
   const unexpectedOperation = Effect.die("Unexpected device operation");
   const client = HttpClient.make((request, _url, signal) =>
@@ -82,11 +84,17 @@ const fixture = (
                 attach: () => unexpectedOperation,
                 shutdown: () => unexpectedOperation,
                 screenshot: () => unexpectedOperation,
+                ...(endsDevices ? { endsDevices: true } : {}),
               },
               run: () => unexpectedOperation,
               helpers: { serveSimAxSettings: null, serveSimCli: null },
               ...(upstream ? { upstream } : {}),
             }),
+          reconcileEndedDevices: (hostId, deviceId) =>
+            Effect.sync(() => {
+              reconciliations.push({ hostId, deviceId });
+            }),
+          retryHost: () => Effect.die("retryHost must not be called from media route miss"),
           screenshot: (input) =>
             Effect.sync(() => {
               screenshots.push(input);
@@ -115,7 +123,14 @@ const fixture = (
     { disableLogger: true },
   );
   disposers.push(dispose);
-  return { handler, requests, screenshots, headers, finalized: () => finalized };
+  return {
+    handler,
+    requests,
+    screenshots,
+    reconciliations,
+    headers,
+    finalized: () => finalized,
+  };
 };
 
 describe("device hub proxy", () => {
@@ -261,6 +276,44 @@ describe("device hub proxy", () => {
     );
     expect(unrouted.status).toBe(404);
     expect(requests).toHaveLength(1);
+  });
+
+  it("reconciles ended-device hosts asynchronously with the requested device id without calling retryHost", async () => {
+    const { handler, reconciliations } = fixture(
+      [AuthOrchestrationReadScope],
+      false,
+      undefined,
+      () => Effect.succeed(null),
+      undefined,
+      undefined,
+      true,
+    );
+    const avccMiss = await handler(
+      new Request(
+        "http://onicode.test/api/device-hub/vendor/serve-sim/helper/lease%201/stream.avcc?hostId=farm-1",
+      ),
+    );
+    expect(avccMiss.status).toBe(404);
+    const queryMiss = await handler(
+      new Request(
+        "http://onicode.test/api/device-hub/vendor/serve-emu/api?device=eas-2&hostId=eas",
+      ),
+    );
+    expect(queryMiss.status).toBe(404);
+    const malformed = await handler(
+      new Request(
+        "http://onicode.test/api/device-hub/vendor/serve-sim/helper/%E0%A4%A/stream.avcc?hostId=farm-1",
+      ),
+    );
+    expect(malformed.status).toBe(404);
+    const deviceless = await handler(
+      new Request("http://onicode.test/api/device-hub/vendor/serve-sim/api?hostId=farm-1"),
+    );
+    expect(deviceless.status).toBe(404);
+    expect(reconciliations).toEqual([
+      { hostId: "farm-1", deviceId: "lease 1" },
+      { hostId: "eas", deviceId: "eas-2" },
+    ]);
   });
 
   it("never forwards the vendor shell endpoint", async () => {

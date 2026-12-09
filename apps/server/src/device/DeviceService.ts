@@ -60,6 +60,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -260,6 +261,10 @@ export class DeviceService extends Context.Service<
     readonly updateTool: (tool: "hub" | "agent") => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly inspect: Effect.Effect<DeviceServiceState>;
     readonly retryHost: (hostId: DeviceHostId) => Effect.Effect<DeviceServiceState, DeviceError>;
+    readonly reconcileEndedDevices: (
+      hostId: DeviceHostId,
+      deviceId: DeviceId,
+    ) => Effect.Effect<void>;
     readonly open: (
       input: DeviceOpenInput,
       context?: DeviceHost.DeviceOpenContext,
@@ -372,6 +377,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ),
   installTool?: (tool: "hub" | "agent") => Effect.Effect<unknown, DeviceError>,
   launchers?: AgentDeviceLaunchers,
+  backgroundScope?: Scope.Scope,
 ) {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
@@ -820,6 +826,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       { concurrency: 4 },
     );
     return (yield* SynchronizedRef.get(stateRef)).state;
+  });
+
+  const reconcileScope = backgroundScope ?? (yield* Scope.make());
+  const reconcileFibers = yield* FiberMap.make<DeviceHostId>().pipe(Scope.provide(reconcileScope));
+
+  const reconcileEndedDevices: DeviceService["Service"]["reconcileEndedDevices"] = Effect.fn(
+    "DeviceService.reconcileEndedDevices",
+  )(function* (hostId, deviceId) {
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    if (
+      !state.sessions.some((session) => session.hostId === hostId && session.deviceId === deviceId)
+    ) {
+      return;
+    }
+    const ready = yield* currentReadiness(hostId);
+    if (!ready?.devices.endsDevices) return;
+    yield* refresh(ready).pipe(
+      Effect.asVoid,
+      Effect.ignore,
+      FiberMap.run(reconcileFibers, hostId, { onlyIfMissing: true }),
+    );
   });
 
   const retryHost: DeviceService["Service"]["retryHost"] = Effect.fn("DeviceService.retryHost")(
@@ -1541,6 +1568,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         );
       }),
       retryHost,
+      reconcileEndedDevices,
       inspect,
       easAccount: Effect.fn("DeviceService.easAccount")(function () {
         return Effect.fail(
@@ -1886,6 +1914,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     launchers,
+    scope,
   );
   const hostContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.make>>>();
