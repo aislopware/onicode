@@ -13808,6 +13808,79 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("skips resumed child registration when reading stored turn ordinals fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "codex-existing-child-ordinal-read-failed";
+        const rootEnd = resumeSubagentTranscript.entries.findIndex(
+          (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
+        );
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId: RESUME_NATIVE_THREAD,
+                nativeTurnId: RESUME_NATIVE_TURN,
+                prompt: RESUME_PROMPT,
+              }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    item: {
+                      type: "subAgentActivity",
+                      id: "call-codex-followup-after-restart",
+                      kind: "interacted",
+                      agentThreadId: RESUME_CHILD_THREAD,
+                      agentPath: "/root/resume_agent",
+                    },
+                    threadId: RESUME_NATIVE_THREAD,
+                    turnId: RESUME_NATIVE_TURN,
+                    completedAtMs: 1782622460000,
+                  },
+                },
+              },
+              childTurnStarted(RESUME_CHILD_TURN_2),
+              childTurnCompleted(RESUME_CHILD_TURN_2),
+              resumeSubagentTranscript.entries[rootEnd]!,
+            ],
+          }),
+        );
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-ordinal-read-failed"),
+            text: RESUME_PROMPT,
+          }),
+          readLatestProviderTurnOrdinal: () => Effect.undefined,
+        });
+        yield* TestClock.adjust("100 millis");
+        yield* harness.awaitTerminal(1);
+
+        assert.isFalse(harness.events.some((event) => event.type === "app_thread.created"));
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" && event.threadId !== harness.threadId,
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     ["pendingInit", "pending"],
     ["shutdown", "cancelled"],

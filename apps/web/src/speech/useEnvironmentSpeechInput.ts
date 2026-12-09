@@ -582,6 +582,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return {
         stop: () => (session?.ownerKey === owner ? session.stop() : Promise.resolve()),
         cancel: () => {
+          if (latestRef.current.input.ownerKey === owner) startRequestRef.current += 1;
           if (session?.ownerKey === owner) session.cancel();
         },
       };

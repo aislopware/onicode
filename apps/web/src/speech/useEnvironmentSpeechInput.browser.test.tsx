@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   prepared: new Map<string, unknown>(),
   primaryEnvironmentId: "primary-env",
   statusRequests: [] as string[],
+  statusGate: null as (() => Promise<void>) | null,
   statusUnavailable: false,
   statusTier: "accelerated" as "cpu" | "accelerated",
   modelState: "ready" as "ready" | "missing-model",
@@ -125,8 +126,13 @@ vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@onicode/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       mocks.statusRequests.push(prepared.environmentId);
+      const gate = mocks.statusGate;
+      if (gate) {
+        mocks.statusGate = null;
+        await gate();
+      }
       if (mocks.statusUnavailable) throw new Error("Temporarily offline");
       return {
         supported: true,
@@ -239,6 +245,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.canDictate = new Set(mocks.voiceCapable);
   mocks.prepared.clear();
   mocks.statusRequests = [];
+  mocks.statusGate = null;
   mocks.statusUnavailable = false;
   mocks.modelState = "ready";
   mocks.statusTier = "accelerated";
@@ -488,6 +495,34 @@ it("ends a bound recording after the editor switches to another thread", async (
   await act(() => recording.stop());
   await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
   expect(mocks.committed).not.toHaveBeenCalled();
+});
+
+it("invalidates a pending missing-model probe when cancelling its bound handle", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  await using _screen = await render(<Probe ownerKey="thread-a" persistent />);
+  await vi.waitFor(() =>
+    expect(mocks.voice.status).toMatchObject({ supported: true, state: "missing-model" }),
+  );
+
+  let releaseProbe = () => {};
+  mocks.statusGate = () =>
+    new Promise<void>((resolve) => {
+      releaseProbe = () => {
+        mocks.modelState = "ready";
+        resolve();
+      };
+    });
+  const recording = mocks.voice.bindRecording();
+  const starting = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.statusGate).toBeNull());
+
+  recording.cancel();
+  releaseProbe();
+  await act(() => starting);
+
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.voice.state.phase).toBe("idle");
 });
 
 it("stores the words of a draft retired before its editor re-renders", async () => {

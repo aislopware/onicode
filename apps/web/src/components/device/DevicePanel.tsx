@@ -56,6 +56,22 @@ import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPane
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
 
+// Marks synchronous picker replacement so another concurrent open in the same host does not treat it as dismissal.
+let replacingPickerHostKey: string | null = null;
+
+function openDeviceFromPicker(
+  hostKey: string,
+  threadRef: ScopedThreadRef,
+  target: Parameters<ReturnType<typeof useRightPanelStore.getState>["openDevice"]>[1],
+) {
+  replacingPickerHostKey = hostKey;
+  try {
+    useRightPanelStore.getState().openDevice(threadRef, target);
+  } finally {
+    replacingPickerHostKey = null;
+  }
+}
+
 export function DevicePanel(props: {
   readonly mode: PreviewPanelMode;
   readonly threadRef: ScopedThreadRef;
@@ -144,11 +160,18 @@ export function DevicePanel(props: {
     });
     // Closing the picker while the device boots keeps its tab closed, even if it is reopened.
     const hostRef = rightPanelHostRef(props.threadRef);
+    const hostKey = `${hostRef.environmentId}\0${hostRef.threadId}`;
     let pickerClosed = false;
+    let pickerReplaced = false;
     const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
+      if (replacingPickerHostKey === hostKey) {
+        pickerReplaced = true;
+        return;
+      }
       const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
       const pickerShown =
-        panel.isOpen && panel.surfaces.some((surface) => surface.id === props.surface.id);
+        panel.isOpen &&
+        (pickerReplaced || panel.surfaces.some((surface) => surface.id === props.surface.id));
       if (!pickerShown) pickerClosed = true;
     });
     const result = await open({
@@ -167,7 +190,7 @@ export function DevicePanel(props: {
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
-        useRightPanelStore.getState().openDevice(props.threadRef, {
+        openDeviceFromPicker(hostKey, props.threadRef, {
           hostId: result.value.hostId,
           deviceId: result.value.deviceId,
           platform: device.platform,

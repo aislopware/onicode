@@ -589,7 +589,7 @@ export const layer: Layer.Layer<
               Effect.logWarning("Failed to read stored provider turn ordinals.", {
                 threadId: turn.threadId,
                 cause,
-              }).pipe(Effect.as(0)),
+              }).pipe(Effect.as(undefined)),
             ),
           ),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),

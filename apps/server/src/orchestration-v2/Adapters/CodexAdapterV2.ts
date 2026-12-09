@@ -4444,6 +4444,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   providerThreadId: providerThread.id,
                 }) ?? Effect.succeed(0)
               );
+              if (latest === undefined) return;
               yield* Ref.update(nextProviderTurnOrdinals, (current) =>
                 new Map(current).set(
                   String(providerThread.id),

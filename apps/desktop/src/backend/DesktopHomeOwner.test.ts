@@ -193,4 +193,36 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
       }).pipe(Effect.scoped),
     ),
   );
+
+  it.effect("returns true when the ownership lock frees during a reclaim past the deadline", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const testClock = yield* TestClock.testClockWith(Effect.succeed);
+        const lock = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
+        lock.exec("BEGIN EXCLUSIVE;");
+        let closed = false;
+        const closeLock = () => {
+          if (!closed) {
+            closed = true;
+            lock.close();
+          }
+        };
+        yield* Effect.addFinalizer(() => Effect.sync(closeLock));
+
+        // While reclaim inspects the runtime file, the lock frees and time passes the deadline.
+        const available = yield* DesktopHomeOwner.awaitHomeAvailable().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (file, encoding) =>
+              Effect.sync(closeLock).pipe(
+                Effect.andThen(testClock.adjust("1 minute")),
+                Effect.andThen(fs.readFileString(file, encoding)),
+              ),
+          }),
+        );
+        assert.isTrue(available);
+      }).pipe(Effect.scoped),
+    ),
+  );
 });
