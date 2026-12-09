@@ -7904,3 +7904,4 @@ ef51aa19a4	take	fix(web): reopening voice setup shows the active model download 
 537a51308f	take	kept Onicode's blocked/late-success guard in projectFaviconCache.ts while adopting upstream InvalidStateError reconnect/retry + test
 18480362ed	take	fix(web): Command Palette shortcuts honor the draftThreadRoute condition (#51781)
 e00a84d1d7	take	fix(web): New Local shortcuts conditioned on draftThreadRoute work from a draft (#51780)
+58fad7a4a9	skip	kept Onicode's readScopedProjectGroups in chatRouteCommands.ts: identical behavior, short-circuits resolveSidebarProjectScopeKeys when boringSidebarEnabled, already unit-tested
