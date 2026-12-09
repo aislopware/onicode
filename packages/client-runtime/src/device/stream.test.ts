@@ -762,11 +762,18 @@ describe("WebRTC device streams", () => {
     const cancelHeld = new Promise<void>((resolve) => {
       resolveCancel = resolve;
     });
-    const staleBody = {
-      cancel: vi.fn(() => cancelHeld),
-    } as unknown as ReadableStream<Uint8Array>;
+    const onCancel = vi.fn(() => cancelHeld);
     fetch
-      .mockImplementationOnce(() => Promise.resolve({ status: 404, ok: false, body: staleBody }))
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              cancel: onCancel,
+            }),
+            { status: 404 },
+          ),
+        ),
+      )
       .mockImplementationOnce((_url: string, init: RequestInit) =>
         Promise.resolve(
           new Response(
@@ -784,7 +791,7 @@ describe("WebRTC device streams", () => {
 
     client.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(staleBody.cancel).toHaveBeenCalledOnce();
+    expect(onCancel).toHaveBeenCalledOnce();
 
     // Restart while the stale 404's body cancel is still pending.
     client.stop();
