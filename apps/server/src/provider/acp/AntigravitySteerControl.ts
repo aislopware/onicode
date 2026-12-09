@@ -812,6 +812,12 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
     }
 
     const background = yield* input.getBackgroundState;
+    if (background.hasPendingUserRequest === true) {
+      yield* FeatureMetrics.count(FeatureMetrics.antigravitySteerNow, {
+        outcome: "deferred_waiting",
+      });
+      return;
+    }
     const action = selectAntigravitySteerNowAction({
       steps,
       stepOffset,
@@ -861,14 +867,18 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
               ...(partialDelete ? { skipCancel: true } : {}),
               // Untraced: runs inside AntigravitySteerControl.steerNow's span.
               confirmBeforeCancel: Effect.fnUntraced(function* () {
-                const latestBg = yield* input.getBackgroundState;
-                if (latestBg.hasBackgroundWork) return false;
                 const latestSteps = yield* fetchAntigravityTrajectorySteps(
                   port,
                   input.sessionId,
                   stepOffset,
                 );
                 if (latestSteps === undefined) return false;
+                // Read adapter background + open user-request state after the HTTP fetch so an
+                // intervening permission card or detached task prevents session/cancel.
+                const latestBg = yield* input.getBackgroundState;
+                if (latestBg.hasBackgroundWork || latestBg.hasPendingUserRequest === true) {
+                  return false;
+                }
                 const latestAction = selectAntigravitySteerNowAction({
                   steps: latestSteps,
                   stepOffset,
@@ -909,7 +919,7 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
       }
       case "noop": {
         yield* FeatureMetrics.count(FeatureMetrics.antigravitySteerNow, {
-          outcome: "already_delivered",
+          outcome: "unavailable",
         });
         return;
       }

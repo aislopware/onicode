@@ -2269,6 +2269,7 @@ export interface AcpPromptSteerDeliveryWatcher {
 
 export interface AcpSteerNowBackgroundSnapshot {
   readonly hasBackgroundWork: boolean;
+  readonly hasPendingUserRequest?: boolean;
   readonly backgroundToolCallIds: ReadonlySet<string>;
   readonly subagentToolCallIds: ReadonlySet<string>;
 }
@@ -5277,13 +5278,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : context.tools.get(completingToolCallId);
           const isForegroundToolUpdate =
             updatedTool === undefined ? true : isForegroundToolState(context, updatedTool);
+          const hasPendingSteers = context.pendingPromptSteers.length > 0;
+          const needsOpenForegroundTools =
+            hasPendingSteers &&
+            (completingToolCallId !== undefined ||
+              (context.preSteerBoundaryPassed &&
+                context.completedPreSteerReply === null &&
+                (update.sessionUpdate === "agent_thought_chunk" ||
+                  update.sessionUpdate === "agent_message_chunk" ||
+                  update.sessionUpdate === "agent_thought" ||
+                  update.sessionUpdate === "agent_message")));
           const action = boundary.onSessionUpdate({
             notification,
             ingestsOutput: acpRootSessionUpdateIngestsOutput(notification),
-            hasPendingSteers: context.pendingPromptSteers.length > 0,
+            hasPendingSteers,
             hasCompletedPreSteerReply: context.completedPreSteerReply !== null,
             hasCompletedPreSteerBoundary: context.preSteerBoundaryPassed,
-            hasOpenForegroundTools: hasOpenForegroundTools(context, completingToolCallId),
+            hasOpenForegroundTools: needsOpenForegroundTools
+              ? hasOpenForegroundTools(context, completingToolCallId)
+              : false,
             isForegroundToolUpdate,
             isKnownToolCall,
           });
@@ -14569,9 +14582,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context === undefined
                         ? Effect.void
                         : Effect.gen(function* () {
-                            const readBackgroundSnapshot = (
+                            // Untraced: called inside AcpAdapterV2.sendSteerNow's span.
+                            const readBackgroundSnapshot = Effect.fnUntraced(function* (
                               turn: ActiveAcpTurn,
-                            ): AcpSteerNowBackgroundSnapshot => {
+                            ): Effect.fn.Return<AcpSteerNowBackgroundSnapshot> {
                               const backgroundToolCallIds = new Set<string>(
                                 turn.unawaitedToolCallIds,
                               );
@@ -14586,18 +14600,73 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   backgroundToolCallIds.add(toolCallId);
                                 }
                               }
+                              let hasDetachedBackgroundWork = false;
+                              for (const [taskId, detachedTurn] of yield* Ref.get(
+                                detachedBackgroundCommands,
+                              )) {
+                                if (detachedTurn.nativeThreadId !== turn.nativeThreadId) continue;
+                                const toolCallId =
+                                  detachedTurn.toolCallIdsByBackgroundTaskId.get(taskId);
+                                const tool =
+                                  toolCallId === undefined
+                                    ? undefined
+                                    : detachedTurn.tools.get(toolCallId);
+                                const status =
+                                  tool === undefined ? undefined : toolStatus(tool.status);
+                                if (status === "pending" || status === "running") {
+                                  hasDetachedBackgroundWork = true;
+                                  if (toolCallId !== undefined) {
+                                    backgroundToolCallIds.add(toolCallId);
+                                  }
+                                }
+                              }
+                              for (const [toolCallId, detachedTurn] of yield* Ref.get(
+                                detachedUnawaitedTools,
+                              )) {
+                                if (detachedTurn.nativeThreadId !== turn.nativeThreadId) continue;
+                                const tool = detachedTurn.tools.get(toolCallId);
+                                const status =
+                                  tool === undefined ? undefined : toolStatus(tool.status);
+                                if (status === "pending" || status === "running") {
+                                  hasDetachedBackgroundWork = true;
+                                  backgroundToolCallIds.add(toolCallId);
+                                }
+                              }
                               const subagentToolCallIds = new Set<string>(turn.subagents.keys());
+                              const carryover = yield* Ref.get(carryoverSubagents);
+                              let hasCarryoverSubagentWork = false;
+                              if (
+                                carryover !== null &&
+                                carryover.sessionId === turn.nativeThreadId
+                              ) {
+                                for (const subagent of carryover.subagents) {
+                                  if (acpSubagentHasPendingBackgroundWork(subagent)) {
+                                    hasCarryoverSubagentWork = true;
+                                    const nativeId = subagent.task.nativeTaskRef?.nativeId;
+                                    if (nativeId !== undefined && nativeId !== null) {
+                                      subagentToolCallIds.add(nativeId);
+                                    }
+                                  }
+                                }
+                              }
+                              const hasPendingUserRequest = [
+                                ...(yield* Ref.get(pendingRuntimeRequests)).values(),
+                              ].some((pending) => pending.sessionId === turn.nativeThreadId);
                               const hasBackgroundWork =
                                 hasSurvivingBackgroundWork(turn) ||
+                                hasDetachedBackgroundWork ||
+                                hasCarryoverSubagentWork ||
+                                (yield* Ref.get(runningBackgroundTaskIds)).size > 0 ||
                                 (flavor.wakeOnDetachedRequest === true && agentRequests.size > 0) ||
                                 turn.awaitingBackgroundHydration.size > 0 ||
                                 turn.pendingInjectedReport.size > 0;
                               return {
                                 hasBackgroundWork,
+                                hasPendingUserRequest,
                                 backgroundToolCallIds,
                                 subagentToolCallIds,
                               };
-                            };
+                            });
 
                             const getBackgroundState: Effect.Effect<AcpSteerNowBackgroundSnapshot> =
                               runRuntimeCallbackAtGeneration(
@@ -14607,15 +14676,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   return current === null
                                     ? {
                                         hasBackgroundWork: false,
+                                        hasPendingUserRequest: false,
                                         backgroundToolCallIds: new Set<string>(),
                                         subagentToolCallIds: new Set<string>(),
                                       }
-                                    : readBackgroundSnapshot(current);
+                                    : yield* readBackgroundSnapshot(current);
                                 }),
                               ).pipe(
                                 Effect.map((result) =>
                                   Option.getOrElse(result, () => ({
                                     hasBackgroundWork: false,
+                                    hasPendingUserRequest: false,
                                     backgroundToolCallIds: new Set<string>(),
                                     subagentToolCallIds: new Set<string>(),
                                   })),
@@ -15052,11 +15123,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       generation,
                                       Effect.gen(function* () {
                                         if (current.finalized || current.interrupted) {
-                                          return undefined;
+                                          return { _tag: "Unavailable" as const };
                                         }
                                         const settledNow = yield* Deferred.isDone(
                                           current.promptWireSettled,
                                         );
+                                        if (!settledNow) {
+                                          const latestBg = yield* readBackgroundSnapshot(current);
+                                          if (
+                                            latestBg.hasBackgroundWork ||
+                                            latestBg.hasPendingUserRequest === true
+                                          ) {
+                                            return { _tag: "Defer" as const };
+                                          }
+                                        }
                                         current.steerNowCancelling = true;
                                         current.steerNowCancelledUpToSequence = Math.max(
                                           current.steerNowCancelledUpToSequence,
@@ -15068,11 +15148,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                         if (!settledNow) {
                                           yield* closeTextStreams(current, "interrupted");
                                         }
-                                        return { preCancelWireSettled, settledNow };
+                                        return {
+                                          _tag: "Proceed" as const,
+                                          preCancelWireSettled,
+                                          settledNow,
+                                        };
                                       }),
                                     );
                                     const preparedValue = Option.getOrUndefined(prepared);
-                                    if (preparedValue === undefined) return "unavailable";
+                                    if (
+                                      preparedValue === undefined ||
+                                      preparedValue._tag === "Unavailable"
+                                    ) {
+                                      return "unavailable";
+                                    }
+                                    if (preparedValue._tag === "Defer") {
+                                      yield* requeueWithoutCancel;
+                                      return "deferred_background";
+                                    }
 
                                     if (!preparedValue.settledNow) {
                                       yield* runtime.cancel.pipe(
@@ -15085,6 +15178,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                         Deferred.await(preparedValue.preCancelWireSettled),
                                         Deferred.await(current.completed),
                                       ).pipe(Effect.timeoutOption("5 seconds"), Effect.ignore);
+                                    }
+
+                                    const wireSettled =
+                                      preparedValue.settledNow ||
+                                      (yield* Deferred.isDone(preparedValue.preCancelWireSettled));
+                                    if (current.finalized || current.interrupted) {
+                                      if (
+                                        current.interrupted &&
+                                        !current.finalized &&
+                                        wireSettled
+                                      ) {
+                                        yield* runRuntimeCallbackAtGeneration(
+                                          generation,
+                                          Effect.gen(function* () {
+                                            if (current.interrupted && !current.finalized) {
+                                              yield* finalizeTurn(current, "interrupted");
+                                            }
+                                          }),
+                                        );
+                                      }
+                                      return "unavailable";
+                                    }
+                                    if (!wireSettled) {
+                                      // Cancel was not confirmed on the wire: re-queue deleted steers
+                                      // as a mid-turn steer instead of racing a fresh plain prompt.
+                                      yield* launchCombinedResend(current, toResend, {
+                                        asMidTurnSteer: true,
+                                      });
+                                      return "unavailable";
                                     }
 
                                     yield* launchCombinedResend(current, toResend, {
