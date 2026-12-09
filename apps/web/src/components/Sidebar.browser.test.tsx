@@ -1162,3 +1162,73 @@ describe("sidebar thread card layout", () => {
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
 });
+
+describe("sidebar thread group collapse", () => {
+  // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
+  it("collapses a group in Snoozed without collapsing it in Active", async () => {
+    using stack = new DisposableStack();
+    for (const key of ["onicode:sidebar:collapsed-groups", "onicode:sidebar:snoozed-expanded"]) {
+      const previous = window.localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null
+          ? window.localStorage.removeItem(key)
+          : window.localStorage.setItem(key, previous),
+      );
+    }
+    window.localStorage.removeItem("onicode:sidebar:collapsed-groups");
+    window.localStorage.setItem("onicode:sidebar:snoozed-expanded", "true");
+
+    const proj = project("onicode");
+    const group = { id: "shared-group", name: "Shared Group" };
+    const thread = (id: string, snoozed: boolean) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+        ...(snoozed
+          ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
+          : {}),
+      });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("active-1", false),
+      thread("active-2", false),
+      thread("snoozed-1", true),
+      thread("snoozed-2", true),
+    ]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const heading = (section: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:${section}:shared-group"]`,
+      )!;
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
