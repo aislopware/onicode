@@ -12,6 +12,10 @@ export interface DeviceStreamConfiguration {
   readonly deviceId: string;
   /** See `DeviceStreamTarget.serveSimOnly`. */
   readonly serveSimOnly?: boolean;
+  /** See `DeviceStreamTarget.allowMjpeg`. */
+  readonly allowMjpeg?: boolean;
+  /** See `DeviceStreamTarget.preferMjpeg`. */
+  readonly preferMjpeg?: boolean;
   readonly colors: {
     readonly background: string;
     readonly foreground: string;
@@ -24,6 +28,7 @@ export interface DeviceStreamConfiguration {
   readonly labels: {
     readonly screen: string;
     readonly reconnectingControls: string;
+    readonly viewOnlyControls?: string;
   };
 }
 
@@ -31,12 +36,12 @@ export function deviceStreamBaseUrl(
   viewerPlatform: PlatformOSType,
   devicePlatform: DevicePlatform,
   httpBase: string,
+  preferMjpeg?: boolean,
 ) {
   if (viewerPlatform !== "android") return "file:///";
-  // Android targets stream through WebCodecs, which needs a secure context. iOS targets
-  // stream an MJPEG image from the environment, which a synthetic https document blocks as
-  // mixed content on plain-http environments even with mixedContentMode="always".
-  if (devicePlatform === "android") return "https://localhost/";
+  // Android targets stream through WebCodecs, which needs a secure context, unless MJPEG is
+  // preferred: a synthetic https document blocks plain-http MJPEG images as mixed content.
+  if (devicePlatform === "android" && !preferMjpeg) return "https://localhost/";
   return `${new URL(httpBase).origin}/`;
 }
 

@@ -118,6 +118,22 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["provider", "part"],
     "categorical_bar",
   ),
+  widget(
+    "Device Farm leases",
+    FeatureMetrics.deviceFarmLeases,
+    ["action", "outcome", "platform"],
+    "categorical_bar",
+  ),
+  widget("Device Farm lease acquire time", FeatureMetrics.deviceFarmLeaseAcquireMs, [
+    "platform",
+    "outcome",
+  ]),
+  widget(
+    "Device Farm identity checks",
+    FeatureMetrics.deviceFarmIdentityChecks,
+    ["outcome", "source"],
+    "bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

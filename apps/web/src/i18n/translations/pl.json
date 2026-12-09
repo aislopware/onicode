@@ -4369,6 +4369,7 @@
   ],
   "4db44b94b0c2ae1c": "Strumień urządzenia zwrócił nieprawidłową odpowiedź. Ponawianie…",
   "4097734a0f6ae3b6": "Przełączanie na WebRTC.",
+  "24dc0ea028dda407": "Strumień tylko do podglądu (bezpośredni dotyk niedostępny)",
   "725e0b814b03df29": "Sterowanie symulatorem jest niedostępne",
   "e76a38e390ab5ba8": "zakończono",
   "4f334daae8d6f5fd": "Ta przeglądarka nie może odbierać strumienia WebRTC tego urządzenia.",
@@ -13796,7 +13797,7 @@
   "ec276002288a2245": "Przechwytywanie zrzutu ekranu",
   "c19d0973a245b148": "Zapisz zrzut ekranu",
   "2f0da542d4c7e9dc": "Więcej akcji urządzenia",
-  "b84fcf0d52765fd5": "Oddaj urządzenie do puli",
+  "c265e208f32e68e4": "Zwróć urządzenie do farmy",
   "0dcdd0840deb51ab": "Wyłącz urządzenie",
   "20ca5cb3825b5d89": "Widok 3D",
   "9fb0b1b5ec96a578": "Widok płaski",
@@ -13832,6 +13833,7 @@
   "6da5b0ba7637ae19": "Krok 2 z 2: podłącz wideo",
   "dd52aea15db9ef48": "Urządzenia",
   "5416332145a621cd": "Otwieranie urządzenia…",
+  "4692a3ec60846947": "Wypożyczanie urządzenia…",
   "aaab386121a03a5d": "Uruchamianie urządzenia…",
   "cce1a74db19ce7ce": "Instalowanie obsługi urządzeń…",
   "48810c8dab78b33a": "Wyszukiwanie urządzeń…",
@@ -13842,8 +13844,11 @@
   "e24d919461c4febd": "Symulatory iOS",
   "64d6b4cc5c1ce06f": "Emulatory Android",
   "7a4354c674940f5d": "Fizyczne",
+  "3c74580fecbdbcf1": "Wypożyczone",
   "a61dc7b731090016": "Uruchomione",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["Zatrzymaj ", ["name"]],
+  "7353d63b523584f8": "Zwróć do farmy",
   "933754876d6ccd32": "Zatrzymaj",
   "b7fc3c8b11777d62": ["Otwórz ", ["name"]],
   "c85769280573010d": ["Uruchom ", ["name"]],
@@ -13933,6 +13938,7 @@
   "3f4816ce10ab1b3d": "Ekran symulatora iOS",
   "c800cb87b7a3067d": "Ekran emulatora Android",
   "92c853549ed35b31": "Pokaż telefon 3D",
+  "05d615e4f0b119d8": "Strumień tylko do podglądu",
   "7eb3083321307c22": ["Wejście rozłączone (", ["detail"], "), ponowne łączenie…"],
   "5225ad17156cd5c7": "Wejście rozłączone, ponowne łączenie…",
   "2b998f08a74ca924": "Strumień nie powiódł się.",
@@ -18734,8 +18740,8 @@
   "05e7a14f18a2bd72": "Host urządzenia nie został zapisany",
   "59b2ca74daa522a1": "Host Expo nie został usunięty wszędzie",
   "a99a4d9b381db58c": "Host Expo nie został zapisany wszędzie",
-  "45a0bc211c695e67": "Host Simlock nie został zapisany wszędzie",
-  "45d907abe3f0b2b6": "Host Simlock nie został usunięty wszędzie",
+  "77b8e85cdf10d2ec": "Hub Device Farm nie został wszędzie zapisany",
+  "0f1354b61019ba7b": "Hub Device Farm nie został wszędzie usunięty",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -18770,7 +18776,7 @@
   "f5b66c481aa3e4df": "Edytuj",
   "3b20ef0670ae4b0b": "Komputer przez SSH",
   "121ccffacb6b8c6d": "Symulatory Expo",
-  "130b55a1410a8030": "Pula Simlock (alfa)",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "API schowka jest niedostępne podczas kopiowania Trace ID.",
   "03820481d442c134": "Nie udało się skopiować Trace ID do schowka.",
   "72a07b3f7c9cb16d": "Proces potomny",
@@ -19298,6 +19304,79 @@
   "16a02f1df86aba14": "Uruchom ponownie serwer, aby zastosować.",
   "a9689fc24312a847": "Wysyłaj raporty błędów z tego serwera",
   "fef2638aa5e797f4": "Pokaż pełny błąd",
+  "3fcff879b557d0fb": "Dodaj hub Device Farm",
+  "46bf4e4c65f1b019": "Edytuj hub Device Farm",
+  "cf27ae3516cf71ff": "Każde wybrane środowisko wypożycza fizyczne i wirtualne urządzenia z Twojego huba Device Farm i zwraca je po zamknięciu.",
+  "347da5d8620720af": "Wypożyczaj fizyczne telefony, wirtualne iPhone'y, symulatory i emulatory z huba Device Farm.",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "Stałe wypożyczenia",
+  "f0cf373bf3d844a2": "Zatrzymuj urządzenia wirtualne przy zwrocie",
+  "0ea3475049a7110f": "Slim (szybszy)",
+  "dbb9037afdecdce9": "Pełny",
+  "884e8ccb9b7453fb": "Urządzenia naraz",
+  "39c1d8fd019489ba": "Minuty dzierżawy",
+  "e1a59b90ae78e2cc": "Aktywne dzierżawy są odnawiane do limitu czasu, a następnie wracają do farmy.",
+  "d6f99a6cf0ad7e88": "Aktywne dzierżawy są odnawiane do limitu czasu, a następnie wracają do farmy. Zapisanie uruchamia ponownie tego hosta i zwraca jego aktywne dzierżawy.",
+  "47690dd20fdb87b9": "Token Bearer",
+  "55363a990cf1489a": "Wyczyść token Bearer",
+  "bda942ef8fb9cf5b": "Device Farm (lokalny)",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "konfiguracja CLI farm",
+  "9d18445e8eedc288": "lokalny demon",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "Wykryte huby na tym komputerze",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "Stałe wypożyczenia",
+  "041479af219d9723": "Preferuj ponowne wypożyczanie tego samego urządzenia między sesjami, gdy jest dostępne.",
+  "224426ebe4580d08": "Zatrzymuj urządzenia wirtualne przy zwrocie",
+  "e382c135cbeb16ec": "Wyłącza symulatory, emulatory i wirtualne iPhone’y po zwrocie do farmy.",
+  "682d95b5ce5709a7": "Uruchamianie symulatora iOS",
+  "53d0d2eb53b5bb6e": "Slim pomija ciężkie demony Apple dla szybszego uruchamiania.",
+  "2dcc4ad24d2f0989": "Zapisz hub",
+  "203c4fb54f6c1e72": "Sprawdzanie huba…",
   "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
   "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
   "6a328224de0502b9": "domyślna",
@@ -19628,7 +19707,6 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "1fdf38562bbcf86e": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze Claude lub Codex. Tab ją wpisuje. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Wymaga Codex 0.165+. Wątki Claude aktualizują się po restarcie.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
-  "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "830cf538cac08412": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego Onicode, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "bff0033ea41eb38e": [
@@ -19640,24 +19718,6 @@
       "c": "Połączenia"
     },
     ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
-  ],
-  "82004c0aac571692": [
-    "Pozwól panelowi urządzeń dzierżawić symulatory i emulatory z Twojej własnej",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    " ",
-    "puli, dodanej w",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Urządzenia"
-    },
-    ". Wersja alfa, która może się zmienić lub zepsuć. Onicode nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
@@ -21900,68 +21960,6 @@
   "fa7abddc6635a0c7": "Podgląd",
   "25432b92f63341de": "Losuj",
   "819b8358f449c6c2": "Wysokość wiersza",
-  "c29d5f2a4c4e6870": "Dodaj hosta Simlock",
-  "7e36fa960692e061": "Edytuj hosta Simlock",
-  "f605747d4ffbc063": "Serwer każdego wybranego środowiska dzierżawi urządzenia z Twojej bramy Simlock na własny token agenta i zwalnia je po ich zamknięciu.",
-  "7f192f48583b5dd5": "Serwer tego środowiska dzierżawi urządzenia z Twojej bramy Simlock i zwalnia je po ich zamknięciu.",
-  "911b93b1f5237e0a": ["Token agenta · ", ["label"]],
-  "497919553714c876": "Token agenta",
-  "884e8ccb9b7453fb": "Urządzenia naraz",
-  "39c1d8fd019489ba": "Minuty dzierżawy",
-  "52b2b7d96f633199": "Dzierżawa kończy się po podanych minutach, nawet podczas użytkowania.",
-  "42da61ecf8b5e15a": "Dzierżawa kończy się po podanych minutach, nawet podczas użytkowania. Zapisanie restartuje tego hosta, co zwalnia jego urządzenia.",
-  "4ec0de91eee41e29": ["Użycie tokenu agent-urządzenia tego komputera (", ["signedInAs"], ")."],
-  "589fd089a068b764": ["Zaakceptowano jako ", ["signedInAs"], "."],
-  "b4490fea03b670c8": "Wyczyść token agenta",
-  "5e2462b7cffbb1ec": "Adres URL bramy",
-  "421783b2de6419f4": [
-    "Dzierżawi, steruje i streamuje urządzenia. Utwórz po jednym na środowisko za pomocą",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", albo zostaw puste, aby dodać później. Pusty token używa",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " gdy jego",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " jest tą bramą."
-  ],
-  "74f3dd9df612bf6b": [
-    "Dzierżawi, steruje i streamuje urządzenia. Utwórz jeden za pomocą",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", albo zostaw puste, aby dodać później. Pusty token używa",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " gdy jego",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " jest tą bramą."
-  ],
   "012a5a7b66463e2b": ["Umiejętności · ", ["checkout"]],
   "8dd675da1d7b9b38": ["Nie udało się przełączyć ", ["skill"]],
   "d6779d9dc800ccc9": ["Nie udało się otworzyć ", ["skill"]],
@@ -23453,6 +23451,19 @@
     ["idleMinutes"],
     " min bezczynności"
   ],
+  "31ae6ccffc84dfe6": "Nadaj hostowi nazwę.",
+  "3a21d6abe8aa081d": "Wpisz adres źródłowy huba, np. https://devicefarm.ts.example.dev.",
+  "95cd621651262be3": "Utrzymuj limity w podanych zakresach.",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "Tylko odczyt",
   "9240bd2df689ab30": "Odczytuje projekty i wątki. Nie może uruchamiać, wysyłać wiadomości ani niczego zmieniać.",
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
@@ -23608,8 +23619,6 @@
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
   "7e4e0b984dd8e00d": "beta tab autouzupełnianie przewiduj następną wiadomość claude codex tekst widmo",
-  "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
-  "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
   "7980d0b2268783f3": "wyślij mikrofon audio dyktowanie cel mowa głos stt transkrypcja środowisko maszyna zgoda prywatność chmura OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
@@ -23706,7 +23715,7 @@
   "b2a66cb56f7b7182": "wtyczki zainstaluj zaktualizuj odinstaluj usuń wyłącz włącz przejrzyj git repozytorium folder",
   "7bab5af0ad34610c": "importuj wtyczki claude code codex cursor antigravity marketplace umiejętności hooki polecenia",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
-  "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
+  "3fc930e30c321e08": "urządzenie hosty ssh zdalny mac mini klucz połączenie eas expo chmura device farm hub tailscale vphone pula wypożyczenie lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
   "6acc981c55b72099": "zezwól symulator emulator ios android sterowanie narzędzia sesje",
   "d619bbb1d51bb16b": "Używanie urządzeń",
@@ -23768,45 +23777,6 @@
   "9a4d81660c8f61be": "konsoliduj scal duplikaty nieaktualne notatki zaplanowane zadanie",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
   "bdf0ae3b21ae39bf": "przywróć otwórz ponownie usunięte historia projekty",
-  "848e3a957d60d93d": "Nadaj hostowi etykietę.",
-  "86b5603ea9b67297": "Podaj origin bramy, na przykład https://gateway.example.ts.net:4700.",
-  "95cd621651262be3": "Utrzymuj limity w podanych zakresach.",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Jednocześnie do ",
-          ["count"],
-          " urządzeń, każde zwalniane po ",
-          ["minutes"],
-          " min"
-        ],
-        "many": [
-          "Jednocześnie do ",
-          ["count"],
-          " urządzeń, każde zwalniane po ",
-          ["minutes"],
-          " min"
-        ],
-        "one": [
-          "Jednocześnie do ",
-          ["count"],
-          " urządzenia, każde zwalniane po ",
-          ["minutes"],
-          " min"
-        ],
-        "other": [
-          "Jednocześnie do ",
-          ["count"],
-          " urządzeń, każde zwalniane po ",
-          ["minutes"],
-          " min"
-        ]
-      }
-    ]
-  ],
   "1591611d81463719": "To połączenie nie może testować hostów urządzeń.",
   "abf442f5d96ccc55": "Nie udało się zapisać akcji projektu",
   "6e3ed65e6d847101": "Brak dostępnej maszyny albo zapisywana jest inna zmiana akcji.",

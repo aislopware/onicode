@@ -4347,7 +4347,8 @@ export const layerWsRpc = (
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
-        [WS_METHODS.deviceSimlockIdentity]: (input) => deviceService.simlockIdentity(input),
+        [WS_METHODS.deviceFarmIdentity]: (input) => deviceService.farmIdentity(input),
+        [WS_METHODS.deviceFarmDiscover]: () => deviceService.farmDiscover,
         [WS_METHODS.deviceList]: (input) =>
           input.inspectOnly && !input.updateTool
             ? deviceService.inspect

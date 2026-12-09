@@ -26,7 +26,11 @@ export interface DeviceStreamState {
   readonly screen: DeviceScreenSize | null;
   readonly mjpegUrl: string | null;
   readonly mjpegGeneration: number;
-  readonly input: { readonly connected: boolean; readonly detail?: string };
+  readonly input: {
+    readonly connected: boolean;
+    readonly detail?: string;
+    readonly unavailable?: boolean;
+  };
   readonly duoControl: DuoControlState;
   readonly phoneUnavailable: boolean;
 }
@@ -51,6 +55,10 @@ export interface DeviceStreamKey {
   readonly access: DeviceHubAccess;
   /** See `DeviceStreamTarget.serveSimOnly`. */
   readonly serveSimOnly: boolean;
+  /** See `DeviceStreamTarget.allowMjpeg`. */
+  readonly allowMjpeg?: boolean;
+  /** See `DeviceStreamTarget.preferMjpeg`. */
+  readonly preferMjpeg?: boolean;
   /** Each mounted view owns its own client: one canvas cannot be in two places. */
   readonly viewId: string;
 }
@@ -90,6 +98,8 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         deviceId: key.deviceId,
         access: key.access,
         serveSimOnly: key.serveSimOnly,
+        ...(key.allowMjpeg ? { allowMjpeg: true } : {}),
+        ...(key.preferMjpeg ? { preferMjpeg: true } : {}),
       },
       createCanvasFrameSink(canvas, () => frameListener?.()),
       {
@@ -109,8 +119,14 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         onMjpegFallback: (mjpegUrl) =>
           update({ mjpegUrl, mjpegGeneration: state.mjpegGeneration + 1 }),
         onCanvasVideo: () => update({ mjpegUrl: null }),
-        onInputConnected: (connected, detail) =>
-          update({ input: { connected, ...(detail ? { detail } : {}) } }),
+        onInputConnected: (connected, detail, unavailable) =>
+          update({
+            input: {
+              connected,
+              ...(detail ? { detail } : {}),
+              ...(unavailable ? { unavailable: true } : {}),
+            },
+          }),
       },
       // Details stay marked so the view shows them in the current language.
       keepMarked,

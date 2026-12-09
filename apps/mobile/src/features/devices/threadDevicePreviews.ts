@@ -9,12 +9,16 @@ export function threadDevicePreviews(state: DeviceServiceState | null, threadId:
         (device) => device.hostId === session.hostId && device.id === session.deviceId,
       );
       const host = state?.hosts.find((host) => host.id === session.hostId);
+      const isFarm = host?.kind === "farm";
       return {
         key: JSON.stringify([session.hostId, session.deviceId]),
         session,
         name: device?.name ?? (session.platform === "ios" ? "iOS Simulator" : "Android Emulator"),
         description: [device?.version, host?.label].filter(Boolean).join(" · "),
-        serveSimOnly: host?.kind === "simlock",
+        serveSimOnly: isFarm,
+        allowMjpeg: isFarm && device?.farm?.mjpeg !== false,
+        preferMjpeg: isFarm && device?.farm?.stream === false && device?.farm?.mjpeg === true,
+        isFarm,
         physical: device?.physical === true,
       };
     });

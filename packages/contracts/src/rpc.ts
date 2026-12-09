@@ -438,9 +438,10 @@ import {
   DeviceEasAccount,
   DeviceEasAccountError,
   DeviceEasAccountInput,
-  DeviceSimlockIdentity,
-  DeviceSimlockIdentityError,
-  DeviceSimlockIdentityInput,
+  DeviceFarmDiscoverResult,
+  DeviceFarmIdentity,
+  DeviceFarmIdentityError,
+  DeviceFarmIdentityInput,
   DeviceHostSummary,
   DeviceOpenInput,
   DeviceServiceState,
@@ -718,7 +719,8 @@ export const WS_METHODS = {
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
   deviceEasAccount: "device.easAccount",
-  deviceSimlockIdentity: "device.simlockIdentity",
+  deviceFarmIdentity: "device.farmIdentity",
+  deviceFarmDiscover: "device.farmDiscover",
   deviceOpen: "device.open",
   deviceClose: "device.close",
   deviceShutdown: "device.shutdown",
@@ -2605,10 +2607,16 @@ const WsDeviceEasAccountRpc = Rpc.make(WS_METHODS.deviceEasAccount, {
   error: Schema.Union([DeviceEasAccountError, EnvironmentAuthorizationError]),
 });
 
-const WsDeviceSimlockIdentityRpc = Rpc.make(WS_METHODS.deviceSimlockIdentity, {
-  payload: DeviceSimlockIdentityInput,
-  success: DeviceSimlockIdentity,
-  error: Schema.Union([DeviceSimlockIdentityError, EnvironmentAuthorizationError]),
+const WsDeviceFarmIdentityRpc = Rpc.make(WS_METHODS.deviceFarmIdentity, {
+  payload: DeviceFarmIdentityInput,
+  success: DeviceFarmIdentity,
+  error: Schema.Union([DeviceFarmIdentityError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceFarmDiscoverRpc = Rpc.make(WS_METHODS.deviceFarmDiscover, {
+  payload: Schema.Struct({}),
+  success: DeviceFarmDiscoverResult,
+  error: Schema.Union([DeviceFarmIdentityError, EnvironmentAuthorizationError]),
 });
 
 const WsDeviceListRpc = Rpc.make(WS_METHODS.deviceList, {
@@ -3434,7 +3442,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,
-  WsDeviceSimlockIdentityRpc,
+  WsDeviceFarmIdentityRpc,
+  WsDeviceFarmDiscoverRpc,
   WsDeviceOpenRpc,
   WsDeviceCloseRpc,
   WsDeviceShutdownRpc,

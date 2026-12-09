@@ -4326,6 +4326,7 @@
   ],
   "4db44b94b0c2ae1c": "Strumień urządzenia zwrócił nieprawidłową odpowiedź. Ponawianie…",
   "4097734a0f6ae3b6": "Przełączanie na WebRTC.",
+  "24dc0ea028dda407": "Strumień tylko do podglądu (bezpośredni dotyk niedostępny)",
   "725e0b814b03df29": "Wejście symulatora jest niedostępne",
   "e76a38e390ab5ba8": "zakończone",
   "4f334daae8d6f5fd": "Ta przeglądarka nie potrafi odbierać strumienia WebRTC urządzenia.",
@@ -9361,6 +9362,8 @@
   "6af40c294f45bbbf": "Zamykanie…",
   "2e57eead6fb9d7d4": "Zamknij urządzenie",
   "ce68469097bce7d0": "Pozostawia je uruchomione",
+  "e1af8b822948a3ba": "Zwracanie…",
+  "c265e208f32e68e4": "Zwróć urządzenie do farmy",
   "f11aaf8b1318f67b": "Wyłączanie…",
   "dfa0d3a94067ed36": "Wyłącz urządzenie",
   "d948c6a9bac81569": "Wyłącz wszystkie urządzenia",
@@ -9392,6 +9395,7 @@
   "3f4816ce10ab1b3d": "Ekran symulatora iOS",
   "c800cb87b7a3067d": "Ekran emulatora Android",
   "bd48fb912123a530": "Ponowne łączenie sterowania urządzeniem…",
+  "05d615e4f0b119d8": "Strumień tylko do podglądu",
   "b5c28e90096df9f5": "Łączenie z urządzeniem…",
   "3d82cd0e788330e4": [
     [

@@ -7,6 +7,7 @@ import type {
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
+  ThreadId,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -79,9 +80,10 @@ export interface AgentDeviceEndpoint {
 
 export type HostDevice = Omit<DeviceSummary, "hostId">;
 
-/** Where a device is being opened from, for hosts whose devices depend on the project. */
+/** Where a device is being opened from, for hosts whose devices depend on the project or thread. */
 export interface DeviceOpenContext {
   readonly workspaceRoot?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
 }
 
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;

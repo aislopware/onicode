@@ -43,7 +43,7 @@ it.effect("preserves binary frames and the hub's close code through the real soc
       socket.send(Uint8Array.of(0x83));
       socket.on("message", (data, binary) => {
         socket.send(data, { binary });
-        // Simlock ends a device lease this way; the client stops retrying on 4001.
+        // Device Farm ends a lease this way; the client stops retrying on 4001.
         if (Array.from(data as Buffer).join() === "3,2") socket.close(4001, "lease expired");
       });
     });
@@ -279,7 +279,7 @@ it.live("closes an upstream socket that is still connecting without an unhandled
     );
     const address = hub.address();
     if (typeof address !== "object" || !address) throw new Error("Missing hub port");
-    // Handshake headers, as Simlock's routes send, select the `ws` package over the global WebSocket.
+    // Handshake headers, as Device Farm's routes send, select the `ws` package over the global WebSocket.
     const upstream = yield* Socket.makeWebSocket(`ws://127.0.0.1:${address.port}`, {
       headers: { authorization: "Bearer test" },
     }).pipe(Effect.provide(DeviceHubProxy.upstreamWebSocketConstructor));

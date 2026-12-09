@@ -141,7 +141,7 @@ export function DevicePreviewScreen({
   });
 
   const shutDownDevice = async () => {
-    if (!preview || preview.physical || pendingAction) return;
+    if (!preview || (preview.physical && !preview.isFarm) || pendingAction) return;
     setPendingAction("shutdown");
     const result = await shutdown({
       environmentId,
@@ -287,12 +287,18 @@ export function DevicePreviewScreen({
       disabled: !preview || pendingAction !== null,
       onPress: () => void closeDevice(),
     },
-    ...(preview?.physical
+    ...(preview?.physical && !preview.isFarm
       ? []
       : [
           {
             id: "shutdown",
-            title: pendingAction === "shutdown" ? gt`Shutting down…` : gt`Shut down device`,
+            title: preview?.isFarm
+              ? pendingAction === "shutdown"
+                ? gt`Returning…`
+                : gt`Return device to farm`
+              : pendingAction === "shutdown"
+                ? gt`Shutting down…`
+                : gt`Shut down device`,
             icon: "power",
             disabled: !preview || pendingAction !== null,
             onPress: () => void shutDownDevice(),
@@ -475,6 +481,8 @@ function OpenDevicePreview({
       platform={session.platform}
       deviceId={session.deviceId}
       serveSimOnly={preview.serveSimOnly}
+      allowMjpeg={preview.allowMjpeg}
+      preferMjpeg={preview.preferMjpeg}
       colors={{
         background: themeVariables["--color-sheet-solid"],
         foreground: themeVariables["--color-foreground"],

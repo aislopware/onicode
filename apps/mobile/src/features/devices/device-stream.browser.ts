@@ -147,8 +147,11 @@ export function start(configuration: DeviceStreamConfiguration) {
         canvas.style.display = "";
       },
       onUnauthorized: unauthorized,
-      onInputConnected: (connected) => {
+      onInputConnected: (connected, _detail, unavailable) => {
         inputConnected = connected;
+        inputStatus.textContent = unavailable
+          ? (configuration.labels.viewOnlyControls ?? configuration.labels.reconnectingControls)
+          : configuration.labels.reconnectingControls;
         inputStatus.style.display = streaming && !connected ? "block" : "none";
         post({ type: "input", connected });
       },

@@ -325,7 +325,9 @@ export function DevicePanel(props: {
                 (pendingDevice
                   ? pendingDevice.booted
                     ? gt`Opening device…`
-                    : gt`Starting device…`
+                    : state.hosts.find((host) => host.id === pendingDevice.hostId)?.kind === "farm"
+                      ? gt`Leasing device…`
+                      : gt`Starting device…`
                   : state.hostStatus === "installing"
                     ? (state.hostStatusDetail ?? gt`Installing device support…`)
                     : gt`Finding devices…`)
@@ -377,18 +379,23 @@ export function DevicePanel(props: {
                         </div>
                         <DiscoveryList>
                           {group.devices.map((device) => {
-                            // The host says something only when there is more than one, and a
-                            // stopped device is the ordinary case. The host goes last, so a long
-                            // label truncates before Physical, which says the device is not wiped.
+                            const host = state.hosts.find(
+                              (candidate) => candidate.id === device.hostId,
+                            );
+                            const isFarm = host?.kind === "farm";
                             const details = [
                               device.version,
+                              device.farm?.driver === "vphone" ? "vphone" : undefined,
                               device.physical
                                 ? gt({ context: "physical device, not a simulator" })`Physical`
                                 : undefined,
-                              device.booted ? gt({ context: "device state" })`Running` : undefined,
-                              state.hosts.length > 1
-                                ? state.hosts.find((host) => host.id === device.hostId)?.label
+                              device.booted
+                                ? isFarm
+                                  ? gt({ context: "device state" })`Leased`
+                                  : gt({ context: "device state" })`Running`
                                 : undefined,
+                              device.farm?.agentId,
+                              state.hosts.length > 1 ? host?.label : undefined,
                             ]
                               .filter((part) => part !== undefined)
                               .join(" · ");
@@ -397,7 +404,7 @@ export function DevicePanel(props: {
                                 key={deviceKey(device)}
                                 disabled={pendingDeviceKey !== null || isStopping(device)}
                                 trailing={
-                                  device.booted && !device.physical ? (
+                                  device.booted && (!device.physical || isFarm) ? (
                                     <Tooltip>
                                       <TooltipTrigger
                                         render={
@@ -408,7 +415,11 @@ export function DevicePanel(props: {
                                               isStopping(device) ||
                                               pendingDeviceKey === deviceKey(device)
                                             }
-                                            aria-label={gt`Stop ${{ name: device.name }}`}
+                                            aria-label={
+                                              isFarm
+                                                ? gt`Return ${{ name: device.name }} to farm`
+                                                : gt`Stop ${{ name: device.name }}`
+                                            }
                                             onClick={() => void stopDevices([device])}
                                           />
                                         }
@@ -416,7 +427,13 @@ export function DevicePanel(props: {
                                         {isStopping(device) ? <Spinner size="xs" /> : <Square />}
                                       </TooltipTrigger>
                                       <TooltipPopup>
-                                        {gt({ context: "verb, powers off a running device" })`Stop`}
+                                        {isFarm
+                                          ? gt({
+                                              context: "verb, returns a leased farm device",
+                                            })`Return to farm`
+                                          : gt({
+                                              context: "verb, powers off a running device",
+                                            })`Stop`}
                                       </TooltipPopup>
                                     </Tooltip>
                                   ) : null

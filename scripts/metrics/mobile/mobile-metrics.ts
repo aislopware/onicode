@@ -2,7 +2,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalJsonInEffect:off - leases go through mobile-behavior's Promise-based pool helpers.
 /**
  * Measures the mobile app like client-metrics measures the web one: thread switches, tabs, a pull
- * request, typing and scrolling on a Simlock iOS simulator, through mobile:behavior's server,
+ * request, typing and scrolling on a Device Farm iOS simulator, through mobile:behavior's server,
  * Metro and probe. See docs/internals/16_performance-regressions.md#mobile-switch-metrics.
  */
 import * as NodeFSP from "node:fs/promises";
@@ -519,7 +519,7 @@ const measureFlags = {
     Flag.optional,
   ),
   device: Flag.String("device").pipe(
-    Flag.withDescription("Simlock iOS model to lease; compare only runs on one model."),
+    Flag.withDescription("Device Farm iOS model to lease; compare only runs on one model."),
     Flag.withDefault("iPhone 18 Pro"),
   ),
   rounds: Flag.Int("rounds").pipe(
@@ -627,7 +627,7 @@ const runCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Use an attached device or lease an iOS simulator from Simlock, seed a server (replayed threads, a 40-file branch with a PR on a fake GitHub), open a checkout's dev client and measure each case.",
+    "Use an attached device or lease an iOS simulator from Device Farm, seed a server (replayed threads, a 40-file branch with a PR on a fake GitHub), open a checkout's dev client and measure each case.",
   ),
 );
 
@@ -779,7 +779,7 @@ const summaryCommand = Command.make(
 
 const command = Command.make("mobile-metrics").pipe(
   Command.withDescription(
-    `Measure the iOS app on a Simlock simulator with mobile:behavior's server, Metro and behavior probe. Needs SIMLOCK_AGENT_DEVICE_URL and AGENT_DEVICE_DAEMON_AUTH_TOKEN.
+    `Measure the iOS app on a Device Farm simulator with mobile:behavior's server, Metro and behavior probe. Needs FARM_HUB (and optionally FARM_TOKEN if not using Tailscale WhoIs).
 
 Cases (real taps, swipes and typing through agent-device):
   switch-short, switch-long   Tap a Home row: tap to the frame showing the thread's rows.

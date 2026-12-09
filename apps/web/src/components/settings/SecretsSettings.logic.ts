@@ -2,11 +2,11 @@ import {
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   EasDeviceHostConfig,
+  FarmDeviceHostConfig,
   isSecretReference,
   secretReferencesInSettings,
   type ServerConfig,
   type ServerSettings,
-  SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
 } from "@onicode/contracts";
@@ -26,7 +26,7 @@ type SecretUseSettings = Pick<
   | "usageLimitSources"
   | "textGenerators"
   | "easDeviceHosts"
-  | "simlockDeviceHosts"
+  | "farmDeviceHosts"
   | "cloudSpeechCredentials"
 >;
 
@@ -112,8 +112,8 @@ export function secretProviderUses(
     ...settings.easDeviceHosts.flatMap((host) =>
       uses({ settingsSchema: EasDeviceHostConfig }, `eas:${host.id}`, host.label, host),
     ),
-    ...settings.simlockDeviceHosts.flatMap((host) =>
-      uses({ settingsSchema: SimlockDeviceHostConfig }, `simlock:${host.id}`, host.label, host),
+    ...settings.farmDeviceHosts.flatMap((host) =>
+      uses({ settingsSchema: FarmDeviceHostConfig }, `farm:${host.id}`, host.label, host),
     ),
     ...CloudSpeechProvider.literals.flatMap((provider) => {
       const credential = settings.cloudSpeechCredentials[provider];

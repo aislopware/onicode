@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off - host-side lease bookkeeping.
-/** Simlock leases for mobile:behavior and mobile:metrics: one agent-device config, leases kept alive. */
+/** Device Farm leases for mobile:behavior and mobile:metrics: one agent-device config, leases kept alive. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,27 +10,50 @@ import type { Pose } from "../mobile-e2e/poses.ts";
 
 export interface PoolAccess {
   readonly pool: Pool;
+  /** Hub origin matching `pool.agentDeviceUrl`, used for lease renewal. */
+  readonly hubUrl: string;
   /** The agent-device config file a run's `--device-config` names. */
   readonly config: string;
   readonly stateDir: string;
-  readonly token: string;
+  readonly token: string | undefined;
   readonly close: () => Promise<void>;
 }
 
+const resolveFarmUrls = (): { readonly agentDeviceUrl: string; readonly hubUrl: string } | null => {
+  const explicit = NodeProcess.env.AGENT_DEVICE_DAEMON_BASE_URL?.trim();
+  if (explicit) {
+    const agentDeviceUrl = explicit.replace(/\/+$/, "");
+    return {
+      agentDeviceUrl,
+      hubUrl: agentDeviceUrl.replace(/\/v1\/(?:leases\/[^/]+\/)?agent-device\/?$/, ""),
+    };
+  }
+  const hubUrl = NodeProcess.env.FARM_HUB?.trim().replace(/\/+$/, "");
+  return hubUrl ? { agentDeviceUrl: `${hubUrl}/v1/agent-device`, hubUrl } : null;
+};
+
 /** Writes the pool's agent-device config; `close` removes it. `workspace` must already exist. */
 export async function openPool(repoRoot: string, workspace: string): Promise<PoolAccess> {
-  const agentDeviceUrl = NodeProcess.env.SIMLOCK_AGENT_DEVICE_URL;
-  const token = NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
-  if (!agentDeviceUrl || !token)
+  const resolved = resolveFarmUrls();
+  const token =
+    NodeProcess.env.FARM_TOKEN?.trim() ||
+    NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN?.trim() ||
+    undefined;
+  if (!resolved)
     throw new Error(
-      "Set SIMLOCK_AGENT_DEVICE_URL (<gateway>/v1/agent-device) and AGENT_DEVICE_DAEMON_AUTH_TOKEN (a Simlock agent token) to run on the device pool.",
+      "Set FARM_HUB (or AGENT_DEVICE_DAEMON_BASE_URL) and optionally FARM_TOKEN to run on Device Farm.",
     );
+  const { agentDeviceUrl, hubUrl } = resolved;
   const rootDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-mobile-pool-"));
   const config = NodePath.join(rootDir, "agent-device.json");
   const stateDir = NodePath.join(rootDir, "agent-device");
   await NodeFSP.writeFile(
     config,
-    JSON.stringify({ daemonBaseUrl: agentDeviceUrl, daemonAuthToken: token, stateDir }),
+    JSON.stringify({
+      daemonBaseUrl: agentDeviceUrl,
+      ...(token ? { daemonAuthToken: token } : {}),
+      stateDir,
+    }),
     { mode: 0o600 },
   );
   const real = await NodeFSP.realpath(workspace);
@@ -45,6 +68,7 @@ export async function openPool(repoRoot: string, workspace: string): Promise<Poo
       workspace: real,
       env: { ...NodeProcess.env, AGENT_DEVICE_CONFIG: config, PWD: real },
     },
+    hubUrl,
     config,
     stateDir,
     token,
@@ -78,7 +102,7 @@ export async function leaseAndInstall(
 
 /** Keeps a lease alive while cases run: they go minutes without an agent-device call. */
 export function renewWhileRunning(access: PoolAccess, session: string) {
-  const gateway = access.pool.agentDeviceUrl.replace(/\/v1\/agent-device\/?$/, "");
+  const gateway = access.hubUrl;
   const timer = setInterval(() => {
     const record = NodePath.join(access.stateDir, "remote-connections", `${session}.json`);
     void NodeFSP.readFile(record, "utf8")
@@ -86,7 +110,7 @@ export function renewWhileRunning(access: PoolAccess, session: string) {
       .then((leaseId) =>
         fetch(`${gateway}/v1/leases/${encodeURIComponent(leaseId)}/renew`, {
           method: "POST",
-          headers: { authorization: `Bearer ${access.token}` },
+          headers: access.token ? { authorization: `Bearer ${access.token}` } : {},
         }),
       )
       .catch(() => undefined);

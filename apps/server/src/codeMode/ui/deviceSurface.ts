@@ -371,7 +371,7 @@ interface DeviceDetail {
 interface DeviceOn { deviceId?: string; hostId?: string }
 /** Opt-in: wait for the UI to go quiet after the gesture. */
 interface Settle { settle?: boolean; settleQuietMs?: number; timeoutMs?: number }
-interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; version: string; booted: boolean; physical: boolean }
+interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; version: string; booted: boolean; physical: boolean; farm?: { deviceId?: string; driver?: string; agentId?: string; model?: string; state?: string; leaseId?: string; leaseExpiresAt?: string; agentDevice?: boolean; stream?: boolean; mjpeg?: boolean; screenshot?: boolean } }
 
 interface Screen {
   screenshot(): Promise<ImageRef>;

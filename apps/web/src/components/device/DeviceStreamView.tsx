@@ -96,8 +96,12 @@ export function DeviceStreamView(props: {
   readonly axOverlay?: boolean;
   /** Lets a parent read this view's own stream state, such as its screen size. */
   readonly viewId?: string;
-  /** The host serves only serve-sim's stream and input socket (Simlock). */
+  /** The host serves serve-sim's AVCC/MJPEG stream and input socket (Device Farm). */
   readonly serveSimOnly?: boolean;
+  /** See `DeviceStreamTarget.allowMjpeg`. */
+  readonly allowMjpeg?: boolean;
+  /** See `DeviceStreamTarget.preferMjpeg`. */
+  readonly preferMjpeg?: boolean;
 }) {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
@@ -127,6 +131,8 @@ export function DeviceStreamView(props: {
           deviceId: props.deviceId,
           access,
           serveSimOnly: props.serveSimOnly === true,
+          ...(props.allowMjpeg ? { allowMjpeg: true } : {}),
+          ...(props.preferMjpeg ? { preferMjpeg: true } : {}),
           viewId,
         })
       : NO_SESSION_ATOM,
@@ -286,7 +292,7 @@ export function DeviceStreamView(props: {
             streaming: status === "streaming",
             phoneUnavailableReason,
             foldingControls:
-              props.platform === "android" && access ? (
+              props.platform === "android" && access && !props.serveSimOnly ? (
                 <DeviceAndroidFoldControls
                   key={`${props.hostId}:${props.deviceId}`}
                   access={access}
@@ -485,9 +491,11 @@ export function DeviceStreamView(props: {
         {status === "streaming" && !inputState.connected ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
-              {inputState.detail
-                ? gt`Input disconnected (${{ detail: resolveMarkedString(inputState.detail, messages) }}), reconnecting…`
-                : gt`Input disconnected, reconnecting…`}
+              {inputState.unavailable
+                ? gt`View-only stream`
+                : inputState.detail
+                  ? gt`Input disconnected (${{ detail: resolveMarkedString(inputState.detail, messages) }}), reconnecting…`
+                  : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
         ) : null}

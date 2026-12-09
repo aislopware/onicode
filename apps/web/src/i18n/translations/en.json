@@ -3477,6 +3477,7 @@
   "6c7e6fd60f51a829": ["Device stream offer failed (", ["status"], "). Retrying…"],
   "4db44b94b0c2ae1c": "Device stream returned an invalid answer. Retrying…",
   "4097734a0f6ae3b6": "Switching to WebRTC.",
+  "24dc0ea028dda407": "View-only stream (direct touch input unavailable)",
   "725e0b814b03df29": "Simulator input is unavailable",
   "e76a38e390ab5ba8": "ended",
   "4f334daae8d6f5fd": "This browser cannot receive the device's WebRTC stream.",
@@ -12386,7 +12387,7 @@
   "ec276002288a2245": "Capturing screenshot",
   "c19d0973a245b148": "Save screenshot",
   "2f0da542d4c7e9dc": "More device actions",
-  "b84fcf0d52765fd5": "Return device to the pool",
+  "c265e208f32e68e4": "Return device to farm",
   "0dcdd0840deb51ab": "Power off device",
   "20ca5cb3825b5d89": "3D view",
   "9fb0b1b5ec96a578": "Flat view",
@@ -12422,6 +12423,7 @@
   "6da5b0ba7637ae19": "Step 2 of 2: connect video",
   "dd52aea15db9ef48": "Devices",
   "5416332145a621cd": "Opening device…",
+  "4692a3ec60846947": "Leasing device…",
   "aaab386121a03a5d": "Starting device…",
   "cce1a74db19ce7ce": "Installing device support…",
   "48810c8dab78b33a": "Finding devices…",
@@ -12432,8 +12434,11 @@
   "e24d919461c4febd": "iOS Simulators",
   "64d6b4cc5c1ce06f": "Android Emulators",
   "7a4354c674940f5d": "Physical",
+  "3c74580fecbdbcf1": "Leased",
   "a61dc7b731090016": "Running",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["Stop ", ["name"]],
+  "7353d63b523584f8": "Return to farm",
   "933754876d6ccd32": "Stop",
   "b7fc3c8b11777d62": ["Open ", ["name"]],
   "c85769280573010d": ["Start ", ["name"]],
@@ -12519,6 +12524,7 @@
   "3f4816ce10ab1b3d": "iOS Simulator screen",
   "c800cb87b7a3067d": "Android Emulator screen",
   "92c853549ed35b31": "Show 3D phone",
+  "05d615e4f0b119d8": "View-only stream",
   "7eb3083321307c22": ["Input disconnected (", ["detail"], "), reconnecting…"],
   "5225ad17156cd5c7": "Input disconnected, reconnecting…",
   "2b998f08a74ca924": "Stream failed.",
@@ -16978,8 +16984,8 @@
   "05e7a14f18a2bd72": "Device host not saved",
   "59b2ca74daa522a1": "Expo host not removed everywhere",
   "a99a4d9b381db58c": "Expo host not saved everywhere",
-  "45a0bc211c695e67": "Simlock host not saved everywhere",
-  "45d907abe3f0b2b6": "Simlock host not removed everywhere",
+  "77b8e85cdf10d2ec": "Device Farm hub not saved everywhere",
+  "0f1354b61019ba7b": "Device Farm hub not removed everywhere",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -17012,7 +17018,7 @@
   "f5b66c481aa3e4df": "Edit",
   "3b20ef0670ae4b0b": "Machine over SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
-  "130b55a1410a8030": "Simlock pool (alpha)",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "Clipboard API is unavailable while copying trace ID.",
   "03820481d442c134": "Failed to copy trace ID to the clipboard.",
   "72a07b3f7c9cb16d": "Subprocess",
@@ -17502,6 +17508,79 @@
   "16a02f1df86aba14": "Restart the server to apply.",
   "a9689fc24312a847": "Send error reports from this server",
   "fef2638aa5e797f4": "Show full error",
+  "3fcff879b557d0fb": "Add Device Farm hub",
+  "46bf4e4c65f1b019": "Edit Device Farm hub",
+  "cf27ae3516cf71ff": "Each selected environment leases physical and virtual devices from your Device Farm hub and returns them when closed.",
+  "347da5d8620720af": "Lease physical phones, virtual iPhones, simulators, and emulators from your Device Farm hub.",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "Sticky leases",
+  "f0cf373bf3d844a2": "Stop virtual devices on return",
+  "0ea3475049a7110f": "Slim (faster)",
+  "dbb9037afdecdce9": "Full",
+  "884e8ccb9b7453fb": "Devices at once",
+  "39c1d8fd019489ba": "Lease minutes",
+  "e1a59b90ae78e2cc": "Active leases renew up to the lease limit and then return to the farm.",
+  "d6f99a6cf0ad7e88": "Active leases renew up to the lease limit and then return to the farm. Saving restarts this host, which returns its active leases.",
+  "47690dd20fdb87b9": "Bearer token",
+  "55363a990cf1489a": "Clear bearer token",
+  "bda942ef8fb9cf5b": "Device Farm (local)",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "farm CLI config",
+  "9d18445e8eedc288": "local daemon",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "Detected hubs on this machine",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "Sticky leases",
+  "041479af219d9723": "Prefer re-leasing the same device across sessions when available.",
+  "224426ebe4580d08": "Stop virtual devices on return",
+  "e382c135cbeb16ec": "Shut down simulators, emulators, and virtual iPhones when returned to the farm.",
+  "682d95b5ce5709a7": "iOS simulator boot",
+  "53d0d2eb53b5bb6e": "Slim skips heavy Apple daemons for faster boot.",
+  "2dcc4ad24d2f0989": "Save hub",
+  "203c4fb54f6c1e72": "Checking hub…",
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
   "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
   "6a328224de0502b9": "default",
@@ -17830,7 +17909,6 @@
   "bb45f1f3e73b1a88": "Mixed",
   "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
-  "a9a30551ce8c448f": "Simlock device hosts",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "bff0033ea41eb38e": [
@@ -17842,24 +17920,6 @@
       "c": "Connections"
     },
     ". While off, nothing new starts over a link; running tasks finish."
-  ],
-  "82004c0aac571692": [
-    "Let the Device panel lease simulators and emulators from your own",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    " ",
-    "pool, added in",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Devices"
-    },
-    ". An alpha that may change or break. Onicode never installs Simlock."
   ],
   "3836976622328d61": "What agents here may do there",
   "b20c269e7ad96f42": "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
@@ -20057,68 +20117,6 @@
   "fa7abddc6635a0c7": "Preview",
   "25432b92f63341de": "Randomize",
   "819b8358f449c6c2": "Row height",
-  "c29d5f2a4c4e6870": "Add Simlock host",
-  "7e36fa960692e061": "Edit Simlock host",
-  "f605747d4ffbc063": "Each selected environment's server leases devices from your Simlock gateway with its own agent token, and releases them when they close.",
-  "7f192f48583b5dd5": "The environment's server leases devices from your Simlock gateway and releases them when they close.",
-  "911b93b1f5237e0a": ["Agent token · ", ["label"]],
-  "497919553714c876": "Agent token",
-  "884e8ccb9b7453fb": "Devices at once",
-  "39c1d8fd019489ba": "Lease minutes",
-  "52b2b7d96f633199": "A lease ends after the lease minutes even while in use.",
-  "42da61ecf8b5e15a": "A lease ends after the lease minutes even while in use. Saving restarts this host, which releases its devices.",
-  "4ec0de91eee41e29": ["Using this machine's agent-device token (", ["signedInAs"], ")."],
-  "589fd089a068b764": ["Accepted as ", ["signedInAs"], "."],
-  "b4490fea03b670c8": "Clear agent token",
-  "5e2462b7cffbb1ec": "Gateway URL",
-  "421783b2de6419f4": [
-    "Leases, drives, and streams devices. Create one per environment with",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", or leave it blank to add it later. A blank token uses the machine's",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " when its",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " is this gateway."
-  ],
-  "74f3dd9df612bf6b": [
-    "Leases, drives, and streams devices. Create one with",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", or leave it blank to add it later. A blank token uses the machine's",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " when its",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " is this gateway."
-  ],
   "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
   "8dd675da1d7b9b38": ["Couldn't switch ", ["skill"]],
   "d6779d9dc800ccc9": ["Couldn't open ", ["skill"]],
@@ -21524,6 +21522,19 @@
     ["idleMinutes"],
     " idle min"
   ],
+  "31ae6ccffc84dfe6": "Give the host a name.",
+  "3a21d6abe8aa081d": "Enter the hub's origin, such as https://devicefarm.ts.example.dev.",
+  "95cd621651262be3": "Keep the limits within the ranges shown.",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "Read only",
   "9240bd2df689ab30": "Read projects and threads. Cannot start, message or change anything.",
   "d0e96f3fe761fab8": "Custom API endpoint",
@@ -21679,8 +21690,6 @@
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
-  "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
-  "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
@@ -21777,7 +21786,7 @@
   "b2a66cb56f7b7182": "plugins install update uninstall remove disable enable review git repository folder",
   "7bab5af0ad34610c": "import plugins claude code codex cursor antigravity marketplace skills hooks commands",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
-  "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
+  "3fc930e30c321e08": "device hosts ssh remote mac mini identity key connection eas expo cloud device farm hub tailscale vphone pool lease local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
   "6acc981c55b72099": "allow simulator emulator ios android drive tools sessions",
   "d619bbb1d51bb16b": "Use devices",
@@ -21839,25 +21848,6 @@
   "9a4d81660c8f61be": "consolidate merge duplicate stale notes scheduled task",
   "3ef2f40a87c9dfca": "Archived threads",
   "bdf0ae3b21ae39bf": "restore reopen deleted history projects",
-  "848e3a957d60d93d": "Give the host a label.",
-  "86b5603ea9b67297": "Enter the gateway's origin, such as https://gateway.example.ts.net:4700.",
-  "95cd621651262be3": "Keep the limits within the ranges shown.",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Up to ", ["count"], " device at once, each released after ", ["minutes"], " min"],
-        "other": [
-          "Up to ",
-          ["count"],
-          " devices at once, each released after ",
-          ["minutes"],
-          " min"
-        ]
-      }
-    ]
-  ],
   "1591611d81463719": "This connection cannot test device hosts.",
   "abf442f5d96ccc55": "Failed to save project actions",
   "6e3ed65e6d847101": "No available machine, or another action change is saving.",

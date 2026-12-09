@@ -263,6 +263,7 @@ function recoveryFixture(
   platform: "ios" | "android" = "ios",
   preferMjpeg = true,
   serveSimOnly = false,
+  allowMjpeg = false,
 ) {
   vi.useFakeTimers();
   const sockets: Socket[] = [];
@@ -341,6 +342,7 @@ function recoveryFixture(
       platform,
       preferMjpeg,
       serveSimOnly,
+      allowMjpeg,
       deviceId: "test-device",
       access: {
         httpBase: "https://test/api/device-hub",
@@ -398,14 +400,14 @@ describe("shared device stream readiness and recovery", () => {
     );
     client.start();
     await vi.advanceTimersByTimeAsync(0);
-    // No MJPEG priming: Simlock serves only the AVCC stream and the input socket.
+    // No MJPEG priming: Device Farm serves AVCC/MJPEG and the input socket directly.
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.avcc",
     ]);
     expect(sockets.map((socket) => socket.url)).toEqual([
       "wss://test/api/device-hub/vendor/serve-sim/helper/ws?device=test-device",
     ]);
-    // Simlock adds meta (5), keep-alive (6), and lease-end (7) frames to serve-sim's envelopes.
+    // Device Farm adds meta (5), keep-alive (6), and lease-end (7) frames to serve-sim's envelopes.
     videoBodies[0]!.enqueue(
       new Uint8Array([
         ...envelope(5, [0x7b, 0x7d]),
@@ -426,7 +428,7 @@ describe("shared device stream readiness and recovery", () => {
         ...new TextEncoder().encode('{"width":1080,"height":2400,"orientation":"portrait"}'),
       ]).buffer,
     });
-    expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined);
+    expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined, false);
     client.sendTouch("begin", 0.25, 0.5);
     client.pressButton("back");
     const sent = input.send.mock.calls.map(([payload]) => {
@@ -437,6 +439,65 @@ describe("shared device stream readiness and recovery", () => {
       [0x03, { type: "begin", x: 0.25, y: 0.5 }],
       [0x04, { button: "back" }],
     ]);
+    client.stop();
+  });
+
+  it("streams an MJPEG-only Device Farm iOS device, infers screen dimensions over 1x1 placeholder, and marks view-only input", async () => {
+    const { client, events, fetch, sockets, image, imageReady } = recoveryFixture(
+      "ios",
+      true,
+      true,
+      true,
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(events.onMjpegFallback).toHaveBeenCalledWith(
+      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
+    );
+    const input = sockets[0]!;
+    input.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+    input.onmessage?.({
+      data: new Uint8Array([
+        0x82,
+        ...new TextEncoder().encode(
+          '{"width":1,"height":1,"orientation":"portrait","inputUnavailable":true}',
+        ),
+      ]).buffer,
+    });
+    expect(events.onInputConnected).toHaveBeenLastCalledWith(
+      false,
+      "View-only stream (direct touch input unavailable)",
+      true,
+    );
+    imageReady();
+    expect(events.onScreen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 400, height: 800, orientation: "portrait" }),
+    );
+    expect(image.src).toBe(
+      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
+    );
+    client.stop();
+  });
+
+  it("sniffs PNG vs JPEG seed frames in AVCC streams", async () => {
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (blob: Blob) => {
+        blobs.push(blob);
+        return { width: 390, height: 844, close: vi.fn() };
+      }),
+    );
+    const { client, events, videoBodies } = recoveryFixture("ios", false, true, true);
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    videoBodies[0]!.enqueue(new Uint8Array(envelope(4, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blobs[0]?.type).toBe("image/png");
+    expect(events.onScreen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 390, height: 844 }),
+    );
     client.stop();
   });
 });
@@ -662,6 +723,36 @@ describe("WebRTC device streams", () => {
     expect(peers).toHaveLength(attempts + 1);
     expect(events.onMjpegFallback).toHaveBeenCalledOnce();
     expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
+    client.stop();
+  });
+
+  it("falls back to MJPEG when AVCC decoder configuration fails on a serve-sim-only Android farm device and updates landscape placeholder orientation", async () => {
+    const { client, events, videoBodies, Decoder, image } = recoveryFixture(
+      "android",
+      false,
+      true,
+      true,
+    );
+    Decoder.isConfigSupported.mockResolvedValue({ supported: false });
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    videoBodies[0]!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0, 0x1f])));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onMjpegFallback).toHaveBeenCalledWith(
+      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.mjpeg",
+    );
+    expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
+    // Landscape MJPEG frame replaces a 1x1 portrait placeholder with landscape orientation.
+    image.naturalWidth = 1200;
+    image.naturalHeight = 600;
+    image.dispatchEvent(new Event("load"));
+    expect(events.onScreen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        width: 1200,
+        height: 600,
+        orientation: "landscape_left",
+      }),
+    );
     client.stop();
   });
 });

@@ -3041,6 +3041,7 @@
   "6c7e6fd60f51a829": ["设备流协商失败（", ["status"], "）。正在重试…"],
   "4db44b94b0c2ae1c": "设备画面返回了无效应答，正在重试…",
   "4097734a0f6ae3b6": "正在切换到 WebRTC。",
+  "24dc0ea028dda407": "仅查看流（不支持直接触控输入）",
   "725e0b814b03df29": "模拟器输入不可用",
   "e76a38e390ab5ba8": "已结束",
   "4f334daae8d6f5fd": "此浏览器无法接收该设备的 WebRTC 画面。",
@@ -11587,7 +11588,7 @@
   "ec276002288a2245": "正在截屏",
   "c19d0973a245b148": "保存截图",
   "2f0da542d4c7e9dc": "更多设备操作",
-  "b84fcf0d52765fd5": "将设备归还到设备池",
+  "c265e208f32e68e4": "将设备归还至设备池",
   "0dcdd0840deb51ab": "关闭设备电源",
   "20ca5cb3825b5d89": "3D 视图",
   "9fb0b1b5ec96a578": "平面视图",
@@ -11623,6 +11624,7 @@
   "6da5b0ba7637ae19": "第 2 步，共 2 步：连接画面",
   "dd52aea15db9ef48": "设备",
   "5416332145a621cd": "正在打开设备…",
+  "4692a3ec60846947": "正在租用设备…",
   "aaab386121a03a5d": "正在启动设备…",
   "cce1a74db19ce7ce": "正在安装设备支持…",
   "48810c8dab78b33a": "正在查找设备…",
@@ -11633,8 +11635,11 @@
   "e24d919461c4febd": "iOS 模拟器",
   "64d6b4cc5c1ce06f": "Android 模拟器",
   "7a4354c674940f5d": "实体",
+  "3c74580fecbdbcf1": "已租用",
   "a61dc7b731090016": "运行中",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["停止 ", ["name"]],
+  "7353d63b523584f8": "归还至设备池",
   "933754876d6ccd32": "停止",
   "b7fc3c8b11777d62": ["打开 ", ["name"]],
   "c85769280573010d": ["启动 ", ["name"]],
@@ -11709,6 +11714,7 @@
   "3f4816ce10ab1b3d": "iOS 模拟器屏幕",
   "c800cb87b7a3067d": "Android 模拟器屏幕",
   "92c853549ed35b31": "显示 3D 手机",
+  "05d615e4f0b119d8": "仅查看流",
   "7eb3083321307c22": ["输入已断开（", ["detail"], "），正在重新连接…"],
   "5225ad17156cd5c7": "输入已断开，正在重新连接…",
   "2b998f08a74ca924": "画面传输失败。",
@@ -15926,8 +15932,8 @@
   "05e7a14f18a2bd72": "未保存设备主机",
   "59b2ca74daa522a1": "未能从所有位置移除 Expo 主机",
   "a99a4d9b381db58c": "未能保存到所有 Expo 主机位置",
-  "45a0bc211c695e67": "未能在所有环境保存 Simlock 主机",
-  "45d907abe3f0b2b6": "未能从所有环境移除 Simlock 主机",
+  "77b8e85cdf10d2ec": "未能将 Device Farm 中心保存到所有环境",
+  "0f1354b61019ba7b": "未能从所有环境移除 Device Farm 中心",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -15959,7 +15965,7 @@
   "f5b66c481aa3e4df": "编辑",
   "3b20ef0670ae4b0b": "通过 SSH 连接的机器",
   "121ccffacb6b8c6d": "Expo 模拟器",
-  "130b55a1410a8030": "Simlock 池（早期测试）",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "复制追踪 ID 时剪贴板 API 不可用。",
   "03820481d442c134": "无法将追踪 ID 复制到剪贴板。",
   "72a07b3f7c9cb16d": "子进程",
@@ -16410,6 +16416,79 @@
   "16a02f1df86aba14": "重启服务器以生效。",
   "a9689fc24312a847": "从此服务器发送错误报告",
   "fef2638aa5e797f4": "显示完整错误",
+  "3fcff879b557d0fb": "添加 Device Farm 中心",
+  "46bf4e4c65f1b019": "编辑 Device Farm 中心",
+  "cf27ae3516cf71ff": "每个所选环境都会从你的 Device Farm 中心租用物理和虚拟设备，并在关闭时归还。",
+  "347da5d8620720af": "从你的 Device Farm 中心租用真机、虚拟 iPhone、模拟器和仿真器。",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "固定租用",
+  "f0cf373bf3d844a2": "归还时停止虚拟设备",
+  "0ea3475049a7110f": "精简（更快）",
+  "dbb9037afdecdce9": "完整",
+  "884e8ccb9b7453fb": "同时租用的设备数",
+  "39c1d8fd019489ba": "租用时长（分钟）",
+  "e1a59b90ae78e2cc": "活跃租约会自动续期至时长上限，到期后归还给设备池。",
+  "d6f99a6cf0ad7e88": "活跃租约会自动续期至时长上限，到期后归还给设备池。保存会重启此主机并归还其活跃租约。",
+  "47690dd20fdb87b9": "Bearer 令牌",
+  "55363a990cf1489a": "清除 Bearer 令牌",
+  "bda942ef8fb9cf5b": "Device Farm（本地）",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "farm CLI 配置",
+  "9d18445e8eedc288": "本地守护进程",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "在此机器上检测到的中心",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "固定租用",
+  "041479af219d9723": "在可用时优先在会话间重新租用同一台设备。",
+  "224426ebe4580d08": "归还时停止虚拟设备",
+  "e382c135cbeb16ec": "将模拟器、仿真器和虚拟 iPhone 归还给设备池时自动关机。",
+  "682d95b5ce5709a7": "iOS 模拟器启动模式",
+  "53d0d2eb53b5bb6e": "精简模式跳过较重的 Apple 守护进程以加快启动。",
+  "2dcc4ad24d2f0989": "保存中心",
+  "203c4fb54f6c1e72": "正在检查中心…",
   "66900542779613c5": ["“", ["font"], "”不是等宽字体"],
   "dda62607690bac8e": "代码和终端需要等宽字体，已保留当前字体。",
   "6a328224de0502b9": "默认",
@@ -16737,7 +16816,6 @@
   "bb45f1f3e73b1a88": "各不相同",
   "1fdf38562bbcf86e": "Claude 或 Codex 完成一轮回复后，在空输入框中预测下一条消息。按 Tab 使用它。每次预测都会在你的套餐上产生一次额外的缓存请求。需要 Codex 0.165+。Claude 会话在重启后更新。",
   "ab8c13ed56c1c28b": "建议下一条提示词",
-  "a9a30551ce8c448f": "Simlock 设备主机",
   "830cf538cac08412": "在 Mac 上，从缓存在 Onicode 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "eaa192350a5a77de": "快速创建工作树",
   "bff0033ea41eb38e": [
@@ -16749,24 +16827,6 @@
       "c": "连接"
     },
     "中关联它们。关闭时，不会通过关联启动新任务；正在运行的任务会继续完成。"
-  ],
-  "82004c0aac571692": [
-    "让设备面板从你自己的",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    " ",
-    "池租用模拟器，该池在",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "设备"
-    },
-    "中添加。此为 alpha 功能，可能会变更或失效。Onicode 从不安装 Simlock。"
   ],
   "3836976622328d61": "这里的智能体在另一环境中的权限",
   "b20c269e7ad96f42": "智能体在另一环境中的权限不会高于它在这里的运行模式。未授予完全访问权限时，它只能更改通过此连接启动的会话，不能更改该机器自身的会话、项目或设置。",
@@ -18895,72 +18955,6 @@
   "fa7abddc6635a0c7": "预览",
   "25432b92f63341de": "随机",
   "819b8358f449c6c2": "行高",
-  "c29d5f2a4c4e6870": "添加 Simlock 主机",
-  "7e36fa960692e061": "编辑 Simlock 主机",
-  "f605747d4ffbc063": "每个选中环境的服务器使用自己的智能体 token，从你的 Simlock 网关租用设备，并在关闭设备时释放。",
-  "7f192f48583b5dd5": "环境的服务器从你的 Simlock 网关租用设备，并在关闭设备时释放。",
-  "911b93b1f5237e0a": ["智能体 token · ", ["label"]],
-  "497919553714c876": "智能体 token",
-  "884e8ccb9b7453fb": "同时租用的设备数",
-  "39c1d8fd019489ba": "租用时长（分钟）",
-  "52b2b7d96f633199": "达到租用时长后，设备即使仍在使用也会结束租用。",
-  "42da61ecf8b5e15a": "达到租用分钟数后，即使仍在使用，租用也会结束。保存会重启此主机并释放其设备。",
-  "4ec0de91eee41e29": ["正在使用此机器的 agent-device token（", ["signedInAs"], "）。"],
-  "589fd089a068b764": ["已接受，身份为 ", ["signedInAs"], "。"],
-  "b4490fea03b670c8": "清空智能体 token",
-  "5e2462b7cffbb1ec": "网关 URL",
-  "421783b2de6419f4": [
-    "用于租用、操控设备并传输画面。请使用",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    " ",
-    "为每个环境创建一个，或留空稍后添加。留空时，将使用机器的",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    "（前提是其",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " ",
-    "指向此网关）。"
-  ],
-  "74f3dd9df612bf6b": [
-    "用于租用、操控设备并传输画面。请使用",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    " ",
-    "创建一个，或留空稍后添加。留空时，将使用机器的",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    "（前提是其",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " ",
-    "指向此网关）。"
-  ],
   "012a5a7b66463e2b": ["技能 · ", ["checkout"]],
   "8dd675da1d7b9b38": ["无法切换 ", ["skill"]],
   "d6779d9dc800ccc9": ["无法打开 ", ["skill"]],
@@ -20330,6 +20324,19 @@
     ["idleMinutes"],
     " 分钟后停止"
   ],
+  "31ae6ccffc84dfe6": "请为主机输入名称。",
+  "3a21d6abe8aa081d": "请输入中心地址，例如 https://devicefarm.ts.example.dev。",
+  "95cd621651262be3": "请将限制设在显示的范围内。",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "只读",
   "9240bd2df689ab30": "读取项目和会话，不能启动会话、发送消息或进行任何更改。",
   "d0e96f3fe761fab8": "自定义 API 端点",
@@ -20485,8 +20492,6 @@
   "250a9fc4b7e8bbda": "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "测试版 tab 自动补全 预测 下一条消息 claude codex 幽灵文本",
-  "6c09c8eca7fa5da8": "Simlock 设备主机（早期测试）",
-  "f64cfb78d6194173": "测试版 alpha simlock callstack 模拟器 ios android 池 租用 网关",
   "53893f6abff70b43": "测试版 快速工作树检出 克隆 apfs 写时复制 缓存 macos 速度",
   "7980d0b2268783f3": "发送 麦克风 音频 听写 目标 语音 stt 转写 环境 机器 授权 隐私 云 OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
@@ -20583,7 +20588,7 @@
   "b2a66cb56f7b7182": "插件 安装 更新 卸载 移除 停用 启用 审查 git 仓库 文件夹",
   "7bab5af0ad34610c": "导入 插件 claude code codex cursor antigravity 市场 技能 钩子 命令",
   "9218dce2812c9f0d": "允许 禁用 启用 打开 操控 预览 工具 智能体会话 项目 覆盖",
-  "81aca3de1b2118ca": "设备 主机 ssh 远程 mac mini 身份 密钥 连接 eas expo 云 simlock 池 网关 本地 模拟器",
+  "3fc930e30c321e08": "设备 主机 ssh 远程 mac mini 密钥 连接 eas expo 云端 device farm 中心 tailscale vphone 设备池 租用 本地 模拟器",
   "13af20be1cca2a7e": "允许智能体使用设备",
   "6acc981c55b72099": "允许 模拟器 ios android 操控 工具 智能体会话",
   "d619bbb1d51bb16b": "使用设备",
@@ -20645,18 +20650,6 @@
   "9a4d81660c8f61be": "整合 合并 重复 过时 笔记 定时任务",
   "3ef2f40a87c9dfca": "已归档会话",
   "bdf0ae3b21ae39bf": "恢复 重新打开 已删除 历史 项目",
-  "848e3a957d60d93d": "请填写主机名称。",
-  "86b5603ea9b67297": "请输入网关源地址，例如 https://gateway.example.ts.net:4700。",
-  "95cd621651262be3": "请将限制设在显示的范围内。",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["最多同时 ", ["count"], " 台设备，每台在 ", ["minutes"], " 分钟后释放"]
-      }
-    ]
-  ],
   "1591611d81463719": "此连接无法测试设备主机。",
   "abf442f5d96ccc55": "项目操作保存失败",
   "6e3ed65e6d847101": "没有可用的机器，或另一处操作改动正在保存。",

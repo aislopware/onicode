@@ -199,7 +199,6 @@
   "src/components/settings/SettingsFontPreviews.browser.test.tsx": 2.4,
   "src/components/settings/SettingsSidebarNav.composition.browser.test.tsx": 1.9,
   "src/components/settings/SidebarRowLayoutRow.browser.test.tsx": 2.8,
-  "src/components/settings/SimlockDeviceHostEditor.browser.test.tsx": 0.6,
   "src/components/settings/SourceControlAccountSettings.browser.test.tsx": 1.0,
   "src/components/settings/SourceControlWritingSettings.browser.test.tsx": 0.5,
   "src/components/settings/StorageSettings.browser.test.tsx": 7.4,

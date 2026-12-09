@@ -3553,6 +3553,7 @@
   ],
   "4db44b94b0c2ae1c": "Der Gerätestream hat eine ungültige Antwort zurückgegeben. Neuer Versuch…",
   "4097734a0f6ae3b6": "Wechsel zu WebRTC.",
+  "24dc0ea028dda407": "Nur-Ansicht-Stream (direkte Toucheingabe nicht verfügbar)",
   "725e0b814b03df29": "Simulatoreingabe ist nicht verfügbar",
   "e76a38e390ab5ba8": "beendet",
   "4f334daae8d6f5fd": "Dieser Browser kann den WebRTC-Stream des Geräts nicht empfangen.",
@@ -8342,6 +8343,8 @@
   "6af40c294f45bbbf": "Wird geschlossen…",
   "2e57eead6fb9d7d4": "Gerät schließen",
   "ce68469097bce7d0": "Es läuft weiter",
+  "e1af8b822948a3ba": "Wird zurückgegeben…",
+  "c265e208f32e68e4": "Gerät an Farm zurückgeben",
   "f11aaf8b1318f67b": "Wird heruntergefahren…",
   "dfa0d3a94067ed36": "Gerät herunterfahren",
   "d948c6a9bac81569": "Alle Geräte herunterfahren",
@@ -8371,6 +8374,7 @@
   "3f4816ce10ab1b3d": "Bildschirm des iOS-Simulators",
   "c800cb87b7a3067d": "Bildschirm des Android-Emulators",
   "bd48fb912123a530": "Gerätesteuerung wird neu verbunden…",
+  "05d615e4f0b119d8": "Nur-Ansicht-Stream",
   "b5c28e90096df9f5": "Verbindung zum Gerät wird hergestellt…",
   "3d82cd0e788330e4": [
     [

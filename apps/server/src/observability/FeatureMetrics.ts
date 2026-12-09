@@ -349,6 +349,37 @@ export const contextBytes = distribution(
   { provider: PROVIDER_KINDS, part: CONTEXT_PARTS },
 );
 
+export const deviceFarmLeases = counter(
+  "device_farm.lease",
+  "Device Farm lease lifecycle events.",
+  {
+    action: ["acquire", "renew", "release", "ended", "screenshot"],
+    outcome: ["ok", "failed", "expired", "limit_reached", "cancelled"],
+    platform: ["ios", "android"],
+    physical: "boolean",
+  },
+);
+
+export const deviceFarmLeaseAcquireMs = distribution(
+  "device_farm.lease.acquire_ms",
+  "millisecond",
+  "Time to acquire and prepare a Device Farm lease.",
+  {
+    platform: ["ios", "android"],
+    physical: "boolean",
+    outcome: ["ok", "failed"],
+  },
+);
+
+export const deviceFarmIdentityChecks = counter(
+  "device_farm.identity",
+  "Device Farm hub identity checks from Settings.",
+  {
+    outcome: ["ok", "failed"],
+    source: ["entered", "settings", "env", "config", "local", "none"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -376,6 +407,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   nativeMcpImports,
   repositoryMcpTrust,
   contextBytes,
+  deviceFarmLeases,
+  deviceFarmLeaseAcquireMs,
+  deviceFarmIdentityChecks,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

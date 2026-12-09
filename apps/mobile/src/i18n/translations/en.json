@@ -3477,6 +3477,7 @@
   "6c7e6fd60f51a829": ["Device stream offer failed (", ["status"], "). Retrying…"],
   "4db44b94b0c2ae1c": "Device stream returned an invalid answer. Retrying…",
   "4097734a0f6ae3b6": "Switching to WebRTC.",
+  "24dc0ea028dda407": "View-only stream (direct touch input unavailable)",
   "725e0b814b03df29": "Simulator input is unavailable",
   "e76a38e390ab5ba8": "ended",
   "4f334daae8d6f5fd": "This browser cannot receive the device's WebRTC stream.",
@@ -8171,6 +8172,8 @@
   "6af40c294f45bbbf": "Closing…",
   "2e57eead6fb9d7d4": "Close device",
   "ce68469097bce7d0": "Keeps it running",
+  "e1af8b822948a3ba": "Returning…",
+  "c265e208f32e68e4": "Return device to farm",
   "f11aaf8b1318f67b": "Shutting down…",
   "dfa0d3a94067ed36": "Shut down device",
   "d948c6a9bac81569": "Shut down all devices",
@@ -8200,6 +8203,7 @@
   "3f4816ce10ab1b3d": "iOS Simulator screen",
   "c800cb87b7a3067d": "Android Emulator screen",
   "bd48fb912123a530": "Reconnecting device controls…",
+  "05d615e4f0b119d8": "View-only stream",
   "b5c28e90096df9f5": "Connecting to device…",
   "3d82cd0e788330e4": [
     [
