@@ -1195,6 +1195,55 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
+  it.effect(
+    "forces a local status read on steady-state idle polls without waiting 4 idle polls",
+    () => {
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+      };
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const subscribed = yield* Deferred.make<void>();
+        const dirtyPublished = yield* Deferred.make<void>();
+        yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+            if (event._tag === "localUpdated" && event.local.hasWorkingTreeChanges) {
+              return Deferred.succeed(dirtyPublished, undefined);
+            }
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(subscribed);
+
+        // Reach steady-state 5-minute idle backoff (polls on ticks 1, 2, 4, 8, 16).
+        for (let index = 0; index < 16; index++) {
+          yield* TestClock.adjust("30 seconds");
+        }
+
+        // External edit moves no ref; the very next backed-off poll (10 ticks = 5 min) must still
+        // force a local read and resume normal polling once the change publishes.
+        state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
+        for (let index = 0; index < 10; index++) {
+          yield* TestClock.adjust("30 seconds");
+        }
+        assert.isTrue(yield* Deferred.isDone(dirtyPublished));
+
+        const beforeResumeTick = state.remoteStatusCalls;
+        yield* TestClock.adjust("30 seconds");
+        assert.isAbove(state.remoteStatusCalls, beforeResumeTick);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    },
+  );
+
   it.effect("marks background poll spans routine but not an explicit refresh", () => {
     const routineReads: Array<boolean> = [];
     const state: Parameters<typeof layerTestFor>[0] = {

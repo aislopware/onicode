@@ -1213,7 +1213,7 @@ export const make = Effect.gen(function* () {
     const consecutiveFailuresRef = yield* Ref.make(0);
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
     const inputsAtLocalReadRef = yield* Ref.make<string | null>(null);
-    const pollsRef = yield* Ref.make(0);
+    const ticksSinceForcedLocalRef = yield* Ref.make(POLLS_PER_FORCED_LOCAL_READ - 1);
     // `ticks` counts intervals since the last poll; `activity` is pollerActivity when it ended.
     const idleRef = yield* Ref.make({ streak: 0, ticks: 0, activity: 0 });
     const activity = { changes: 0 };
@@ -1227,6 +1227,9 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
+      const ticksSinceForcedLocal = yield* Ref.updateAndGet(ticksSinceForcedLocalRef, (count) =>
+        Math.min(count + 1, POLLS_PER_FORCED_LOCAL_READ),
+      );
       const idle = yield* Ref.updateAndGet(idleRef, (state) => ({
         ...state,
         ticks: state.ticks + 1,
@@ -1261,8 +1264,10 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
-      const polls = yield* Ref.getAndUpdate(pollsRef, (count) => count + 1);
-      if (polls % POLLS_PER_FORCED_LOCAL_READ === 0) yield* Ref.set(inputsAtLocalReadRef, null);
+      if (ticksSinceForcedLocal >= POLLS_PER_FORCED_LOCAL_READ) {
+        yield* Ref.set(inputsAtLocalReadRef, null);
+        yield* Ref.set(ticksSinceForcedLocalRef, 0);
+      }
       const exit = yield* refreshRemoteStatus(cwd, {
         refreshUpstream: !Duration.isZero(configuredInterval),
         policyCwds: [...demandCwds.keys()],
