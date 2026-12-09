@@ -2222,7 +2222,7 @@ describe("Android boot and stream readiness", () => {
 describe("agentBinding", () => {
   const deviceId = DeviceId.make("44444444-4444-4444-4444-444444444444");
   const otherDeviceId = DeviceId.make("55555555-5555-5555-5555-555555555555");
-  const agentHost = (kind: "local" | "ssh" | "eas" | "simlock") => {
+  const agentHost = (kind: "local" | "ssh" | "eas" | "farm") => {
     const http = HttpClient.make((request) =>
       Effect.sync(() =>
         new URL(request.url).pathname === "/api/devices"
@@ -2267,12 +2267,12 @@ describe("agentBinding", () => {
                   installDirectory: "/work/eas",
                 }),
             }
-          : kind === "simlock"
+          : kind === "farm"
             ? {
                 ...operations,
                 agentEndpoint: () =>
                   Effect.succeed({
-                    baseUrl: "http://gateway.test",
+                    baseUrl: "http://farm.test/v1/leases/lease-1/agent-device",
                     token: "lease-token",
                     agentDeviceId: null,
                     session: "lease-session",
@@ -2328,7 +2328,7 @@ describe("agentBinding", () => {
     return host;
   };
   const makeService = Effect.fn("test.agentBindingService")(function* (
-    kind: "local" | "ssh" | "eas" | "simlock",
+    kind: "local" | "ssh" | "eas" | "farm",
     withLaunchers: boolean,
   ) {
     const released: string[] = [];
@@ -2386,8 +2386,11 @@ describe("agentBinding", () => {
       shared: false,
     },
     {
-      kind: "simlock",
-      endpoint: { baseUrl: "http://gateway.test", token: "lease-token" },
+      kind: "farm",
+      endpoint: {
+        baseUrl: "http://farm.test/v1/leases/lease-1/agent-device",
+        token: "lease-token",
+      },
       agentDeviceId: null,
       shared: true,
     },
@@ -2463,9 +2466,9 @@ describe("agentBinding", () => {
     }).pipe(Effect.provide(agentSettings)),
   );
 
-  it.effect("keys a simlock binding by the thread's session, never reported as a claim", () =>
+  it.effect("keys a farm binding by the thread's session, never reported as a claim", () =>
     Effect.gen(function* () {
-      const { service, released } = yield* makeService("simlock", true);
+      const { service, released } = yield* makeService("farm", true);
       const [a, b, c] = [
         ThreadId.make("lease-a"),
         ThreadId.make("lease-b"),

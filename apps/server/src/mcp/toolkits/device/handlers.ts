@@ -36,25 +36,16 @@ function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
   command = "agent-device",
-  host?:
-    | { readonly kind: "eas" }
-    | { readonly kind: "simlock"; readonly installDirectory?: string },
+  host?: { readonly kind: "eas" } | { readonly kind: "farm" },
 ): string {
   const executable = shellWord(command);
   const target = targetArgs.map(shellWord).join(" ");
   const run = (args: string) => [executable, args, target].filter(Boolean).join(" ");
   const platformNotes =
-    host?.kind === "simlock"
-      ? [
-          device.physical
-            ? "This is a real device leased from a Simlock pool (alpha in Onicode). It is not wiped when the lease ends: Simlock removes apps that were not on it when it was enrolled (on an iPhone, not App Store or TestFlight apps) and leaves all other data, including keychain items, so call device_close with shutdown: true when you are done."
-            : "This device is leased from a Simlock pool (alpha in Onicode). The lease returns it to the pool, wiped, when it ends, so call device_close with shutdown: true when you are done. It starts with no apps installed.",
-          host.installDirectory
-            ? `agent-device accepts install for this lease only when run from ${host.installDirectory}.`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
+    host?.kind === "farm"
+      ? device.physical
+        ? "This is a physical device leased from a Device Farm hub. Call device_close with shutdown: true when you are done to return it to the pool."
+        : "This virtual device is leased from a Device Farm hub. Call device_close with shutdown: true when you are done to return it to the pool."
       : host?.kind === "eas"
         ? "This is an Expo Simulators session in the cloud. It bills the Expo account per minute until it stops, so call device_close with shutdown: true when you are done. It starts with no apps installed: install-from-source <url> installs a build from a URL (iOS needs a .tar.gz containing a .app), and install uploads one from this machine."
         : device.platform === "ios"
@@ -227,7 +218,12 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
-  return candidates.find((device) => device.booted) ?? candidates[0]!;
+  return (
+    candidates.find((device) => device.booted && device.farm?.agentDevice !== false) ??
+    candidates.find((device) => device.farm?.agentDevice !== false) ??
+    candidates.find((device) => device.booted) ??
+    candidates[0]!
+  );
 });
 
 /**
@@ -335,6 +331,14 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
+      // Fail before leasing when a Device Farm device's agent does not expose agent-device.
+      if (target.farm?.agentDevice === false) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Agent automation (agent-device) is not enabled on this device's farm agent. Pick another device or open it in the Device panel to view it directly.",
+        });
+      }
+      const freshlyLeasedFarm = target.farm !== undefined && !target.booted;
       const session = yield* devices
         .open(
           {
@@ -367,7 +371,15 @@ const handlers = {
         deviceId: session.deviceId,
       };
       const holders = yield* settleClaims(opened);
-      const agent = yield* devices.agentTarget(opened);
+      const agent = yield* devices
+        .agentTarget(opened)
+        .pipe(
+          Effect.tapError(() =>
+            freshlyLeasedFarm
+              ? devices.close({ ...opened, shutdown: true }).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        );
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
       const targetArgs = [
         ...(agent.agentDeviceId === null
@@ -398,11 +410,8 @@ const handlers = {
             device,
             [],
             command,
-            hostKind === "simlock"
-              ? {
-                  kind: "simlock",
-                  ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
-                }
+            hostKind === "farm"
+              ? { kind: "farm" }
               : hostKind === "eas"
                 ? { kind: "eas" }
                 : undefined,

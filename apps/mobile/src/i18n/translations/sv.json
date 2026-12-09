@@ -3532,6 +3532,7 @@
   ],
   "4db44b94b0c2ae1c": "Enhetsströmmen returnerade ett ogiltigt svar. Försöker igen…",
   "4097734a0f6ae3b6": "Växlar till WebRTC.",
+  "24dc0ea028dda407": "Skrivskyddad ström (direkt pekinmatning inte tillgänglig)",
   "725e0b814b03df29": "Simulatorinmatning är inte tillgänglig",
   "e76a38e390ab5ba8": "avslutat",
   "4f334daae8d6f5fd": "Den här webbläsaren kan inte ta emot enhetens WebRTC-ström.",
@@ -8261,6 +8262,8 @@
   "6af40c294f45bbbf": "Stänger…",
   "2e57eead6fb9d7d4": "Stäng enheten",
   "ce68469097bce7d0": "Den fortsätter köras",
+  "e1af8b822948a3ba": "Lämnar tillbaka…",
+  "c265e208f32e68e4": "Lämna tillbaka enhet till farmen",
   "f11aaf8b1318f67b": "Stänger av…",
   "dfa0d3a94067ed36": "Stäng av enheten",
   "d948c6a9bac81569": "Stäng av alla enheter",
@@ -8290,6 +8293,7 @@
   "3f4816ce10ab1b3d": "iOS-simulatorns skärm",
   "c800cb87b7a3067d": "Android-emulatorns skärm",
   "bd48fb912123a530": "Ansluter enhetsstyrningen igen…",
+  "05d615e4f0b119d8": "Endast visning",
   "b5c28e90096df9f5": "Ansluter till enheten…",
   "3d82cd0e788330e4": [
     [

@@ -174,13 +174,18 @@ export const deviceEasAccountCheck = createEnvironmentRpcQueryAtomFamily(connect
   idleTtlMs: 0,
 });
 
-/** Who a Simlock token is, checked as the host editor's URL and token fields change. */
-export const deviceSimlockIdentityCheck = createEnvironmentRpcQueryAtomFamily(
-  connectionAtomRuntime,
-  {
-    label: "environment-data:device:simlock-identity-check",
-    tag: WS_METHODS.deviceSimlockIdentity,
-    staleTimeMs: 0,
-    idleTtlMs: 0,
-  },
-);
+/** Checks Device Farm hub identity, version, fleet counts, and lease limits. */
+export const deviceFarmIdentityCheck = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:device:farm-identity-check",
+  tag: WS_METHODS.deviceFarmIdentity,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+});
+
+/** Discovers Device Farm hubs configured on an environment (env, farm CLI config, local daemon). */
+export const deviceFarmDiscoverQuery = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:device:farm-discover",
+  tag: WS_METHODS.deviceFarmDiscover,
+  staleTimeMs: 10_000,
+  idleTtlMs: 30_000,
+});

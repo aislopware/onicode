@@ -50,10 +50,13 @@ export function DeviceStreamWebView({
     platform: props.platform,
     deviceId: props.deviceId,
     ...(props.serveSimOnly ? { serveSimOnly: true } : {}),
+    ...(props.allowMjpeg ? { allowMjpeg: true } : {}),
+    ...(props.preferMjpeg ? { preferMjpeg: true } : {}),
     colors: props.colors,
     labels: {
       screen: props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
       reconnectingControls: gt`Reconnecting device controls…`,
+      viewOnlyControls: gt`View-only stream`,
     },
   } satisfies DeviceStreamConfiguration);
   return (
@@ -61,7 +64,12 @@ export function DeviceStreamWebView({
       key={`${attempt}:${configuration}`}
       ref={ref}
       configuration={configuration}
-      baseUrl={deviceStreamBaseUrl(Platform.OS, props.platform, props.access.httpBase)}
+      baseUrl={deviceStreamBaseUrl(
+        Platform.OS,
+        props.platform,
+        props.access.httpBase,
+        props.preferMjpeg,
+      )}
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
       onInputConnected={props.onInputConnected}

@@ -3552,6 +3552,7 @@
   ],
   "4db44b94b0c2ae1c": "Le flux de l’appareil a renvoyé une réponse non valide. Nouvelle tentative…",
   "4097734a0f6ae3b6": "Passage à WebRTC.",
+  "24dc0ea028dda407": "Flux en lecture seule (saisie tactile directe indisponible)",
   "725e0b814b03df29": "La saisie sur le simulateur est indisponible",
   "e76a38e390ab5ba8": "terminé",
   "4f334daae8d6f5fd": "Ce navigateur ne peut pas recevoir le flux WebRTC de l’appareil.",
@@ -12634,7 +12635,7 @@
   "ec276002288a2245": "Capture d’écran en cours",
   "c19d0973a245b148": "Enregistrer la capture d’écran",
   "2f0da542d4c7e9dc": "Plus d’actions sur l’appareil",
-  "b84fcf0d52765fd5": "Rendre l’appareil au pool",
+  "c265e208f32e68e4": "Rendre l'appareil à la ferme",
   "0dcdd0840deb51ab": "Éteindre l’appareil",
   "20ca5cb3825b5d89": "Vue 3D",
   "9fb0b1b5ec96a578": "Vue à plat",
@@ -12670,6 +12671,7 @@
   "6da5b0ba7637ae19": "Étape 2 sur 2 : connecter la vidéo",
   "dd52aea15db9ef48": "Appareils",
   "5416332145a621cd": "Ouverture de l’appareil…",
+  "4692a3ec60846947": "Location de l'appareil…",
   "aaab386121a03a5d": "Démarrage de l’appareil…",
   "cce1a74db19ce7ce": "Installation de la prise en charge des appareils…",
   "48810c8dab78b33a": "Recherche des appareils…",
@@ -12680,8 +12682,11 @@
   "e24d919461c4febd": "Simulateurs iOS",
   "64d6b4cc5c1ce06f": "Émulateurs Android",
   "7a4354c674940f5d": "Physique",
+  "3c74580fecbdbcf1": "Loué",
   "a61dc7b731090016": "En cours",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["Arrêter ", ["name"]],
+  "7353d63b523584f8": "Rendre à la ferme",
   "933754876d6ccd32": "Arrêter",
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "c85769280573010d": ["Démarrer ", ["name"]],
@@ -12774,6 +12779,7 @@
   "3f4816ce10ab1b3d": "Écran du simulateur iOS",
   "c800cb87b7a3067d": "Écran de l’émulateur Android",
   "92c853549ed35b31": "Afficher le téléphone en 3D",
+  "05d615e4f0b119d8": "Flux en lecture seule",
   "7eb3083321307c22": ["Saisie déconnectée (", ["detail"], "), reconnexion…"],
   "5225ad17156cd5c7": "Saisie déconnectée, reconnexion…",
   "2b998f08a74ca924": "Échec du flux.",
@@ -17237,8 +17243,8 @@
   "05e7a14f18a2bd72": "Hôte d’appareils non enregistré",
   "59b2ca74daa522a1": "Hôte Expo non supprimé partout",
   "a99a4d9b381db58c": "Hôte Expo non enregistré partout",
-  "45a0bc211c695e67": "Hôte Simlock non enregistré partout",
-  "45d907abe3f0b2b6": "Hôte Simlock non supprimé partout",
+  "77b8e85cdf10d2ec": "Hub Device Farm non enregistré partout",
+  "0f1354b61019ba7b": "Hub Device Farm non supprimé partout",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -17271,7 +17277,7 @@
   "f5b66c481aa3e4df": "Modifier",
   "3b20ef0670ae4b0b": "Machine via SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
-  "130b55a1410a8030": "Pool Simlock (alpha)",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "L’API Presse-papiers n’est pas disponible pour copier l’ID de trace.",
   "03820481d442c134": "Impossible de copier l’ID de trace dans le presse-papiers.",
   "72a07b3f7c9cb16d": "Sous-processus",
@@ -17764,6 +17770,79 @@
   "16a02f1df86aba14": "Redémarrez le serveur pour appliquer.",
   "a9689fc24312a847": "Envoyer les rapports d’erreurs de ce serveur",
   "fef2638aa5e797f4": "Afficher l’erreur complète",
+  "3fcff879b557d0fb": "Ajouter un hub Device Farm",
+  "46bf4e4c65f1b019": "Modifier le hub Device Farm",
+  "cf27ae3516cf71ff": "Chaque environnement sélectionné loue des appareils physiques et virtuels depuis votre hub Device Farm et les restitue à la fermeture.",
+  "347da5d8620720af": "Louez des téléphones physiques, iPhones virtuels, simulateurs et émulateurs depuis votre hub Device Farm.",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "Locations persistantes",
+  "f0cf373bf3d844a2": "Arrêter les appareils virtuels au retour",
+  "0ea3475049a7110f": "Slim (plus rapide)",
+  "dbb9037afdecdce9": "Complet",
+  "884e8ccb9b7453fb": "Appareils simultanés",
+  "39c1d8fd019489ba": "Minutes de location",
+  "e1a59b90ae78e2cc": "Les baux actifs sont renouvelés jusqu’à la limite de durée, puis rendus à la ferme.",
+  "d6f99a6cf0ad7e88": "Les baux actifs sont renouvelés jusqu’à la limite de durée, puis rendus à la ferme. L’enregistrement redémarre cet hôte et rend ses baux actifs.",
+  "47690dd20fdb87b9": "Jeton Bearer",
+  "55363a990cf1489a": "Effacer le jeton Bearer",
+  "bda942ef8fb9cf5b": "Device Farm (local)",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "config CLI farm",
+  "9d18445e8eedc288": "démon local",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "Hubs détectés sur cette machine",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "Locations persistantes",
+  "041479af219d9723": "Préférer relouer le même appareil entre les sessions lorsqu'il est disponible.",
+  "224426ebe4580d08": "Arrêter les appareils virtuels au retour",
+  "e382c135cbeb16ec": "Éteint les simulateurs, émulateurs et iPhones virtuels lorsqu’ils sont rendus à la ferme.",
+  "682d95b5ce5709a7": "Démarrage du simulateur iOS",
+  "53d0d2eb53b5bb6e": "Slim ignore les démons Apple lourds pour un démarrage plus rapide.",
+  "2dcc4ad24d2f0989": "Enregistrer le hub",
+  "203c4fb54f6c1e72": "Vérification du hub…",
   "66900542779613c5": ["« ", ["font"], " » n’est pas à chasse fixe"],
   "dda62607690bac8e": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
   "6a328224de0502b9": "par défaut",
@@ -18092,7 +18171,6 @@
   "bb45f1f3e73b1a88": "Mixte",
   "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
-  "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "bff0033ea41eb38e": [
@@ -18104,25 +18182,6 @@
       "c": "Connexions"
     },
     ". Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent."
-  ],
-  "82004c0aac571692": [
-    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    ",",
-    " ",
-    "ajouté dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Appareils"
-    },
-    ". Une version alpha susceptible de changer ou de casser. Onicode n’installe jamais Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
@@ -20351,68 +20410,6 @@
   "fa7abddc6635a0c7": "Aperçu",
   "25432b92f63341de": "Aléatoire",
   "819b8358f449c6c2": "Hauteur des lignes",
-  "c29d5f2a4c4e6870": "Ajouter un hôte Simlock",
-  "7e36fa960692e061": "Modifier l’hôte Simlock",
-  "f605747d4ffbc063": "Le serveur de chaque environnement sélectionné loue des appareils à votre passerelle Simlock avec son propre jeton d’agent, et les libère à leur fermeture.",
-  "7f192f48583b5dd5": "Le serveur de l’environnement loue des appareils à votre passerelle Simlock et les libère à leur fermeture.",
-  "911b93b1f5237e0a": ["Jeton d’agent · ", ["label"]],
-  "497919553714c876": "Jeton d’agent",
-  "884e8ccb9b7453fb": "Appareils simultanés",
-  "39c1d8fd019489ba": "Minutes de location",
-  "52b2b7d96f633199": "Une location se termine après le nombre de minutes de location, même en cours d’utilisation.",
-  "42da61ecf8b5e15a": "Une location se termine après le nombre de minutes de location, même en cours d’utilisation. L’enregistrement redémarre cet hôte, ce qui libère ses appareils.",
-  "4ec0de91eee41e29": ["Utilise le jeton agent-device de cette machine (", ["signedInAs"], ")."],
-  "589fd089a068b764": ["Accepté en tant que ", ["signedInAs"], "."],
-  "b4490fea03b670c8": "Effacer le jeton d’agent",
-  "5e2462b7cffbb1ec": "URL de la passerelle",
-  "421783b2de6419f4": [
-    "Loue, pilote et diffuse les appareils. Créez-en un par environnement avec",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", ou laissez vide pour l’ajouter plus tard. Un jeton vide utilise la variable",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " de la machine quand sa variable",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " pointe vers cette passerelle."
-  ],
-  "74f3dd9df612bf6b": [
-    "Loue, pilote et diffuse les appareils. Créez-en un avec",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", ou laissez vide pour l’ajouter plus tard. Un jeton vide utilise la variable",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " de la machine quand sa variable",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " pointe vers cette passerelle."
-  ],
   "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
   "8dd675da1d7b9b38": ["Impossible de basculer ", ["skill"]],
   "d6779d9dc800ccc9": ["Impossible d'ouvrir ", ["skill"]],
@@ -21864,6 +21861,19 @@
     ["idleMinutes"],
     " min d’inactivité"
   ],
+  "31ae6ccffc84dfe6": "Donnez un nom à l'hôte.",
+  "3a21d6abe8aa081d": "Saisissez l'origine du hub, par exemple https://devicefarm.ts.example.dev.",
+  "95cd621651262be3": "Gardez les limites dans les plages indiquées.",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "Lecture seule",
   "9240bd2df689ab30": "Lire les projets et les fils. Ne peut rien démarrer, envoyer ni modifier.",
   "d0e96f3fe761fab8": "API personnalisée",
@@ -22019,8 +22029,6 @@
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "bêta tab autocomplétion prédire prochain message claude codex texte fantôme",
-  "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
-  "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
   "7980d0b2268783f3": "envoyer microphone audio dictée destination parole voix stt transcription environnement machine consentement confidentialité cloud OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
@@ -22117,7 +22125,7 @@
   "b2a66cb56f7b7182": "plugins installer mettre à jour désinstaller supprimer désactiver activer vérifier git dépôt dossier",
   "7bab5af0ad34610c": "importer plugins claude code codex cursor antigravity marketplace skills hooks commandes",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
-  "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
+  "3fc930e30c321e08": "appareil hôtes ssh distant mac mini clé connexion eas expo cloud device farm hub tailscale vphone pool location simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
   "6acc981c55b72099": "autoriser simulateur émulateur ios android piloter outils sessions",
   "d619bbb1d51bb16b": "Utiliser les appareils",
@@ -22179,25 +22187,6 @@
   "9a4d81660c8f61be": "consolider fusionner doublons obsolètes notes tâche planifiée",
   "3ef2f40a87c9dfca": "Fils archivés",
   "bdf0ae3b21ae39bf": "restaurer rouvrir supprimés historique projets",
-  "848e3a957d60d93d": "Donnez un libellé à l’hôte.",
-  "86b5603ea9b67297": "Saisissez l’origine de la passerelle, comme https://gateway.example.ts.net:4700.",
-  "95cd621651262be3": "Gardez les limites dans les plages indiquées.",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Jusqu’à ", ["count"], " appareil à la fois, libéré après ", ["minutes"], " min"],
-        "other": [
-          "Jusqu’à ",
-          ["count"],
-          " appareils à la fois, chacun libéré après ",
-          ["minutes"],
-          " min"
-        ]
-      }
-    ]
-  ],
   "1591611d81463719": "Cette connexion ne peut pas tester les hôtes d’appareils.",
   "abf442f5d96ccc55": "Échec de l’enregistrement des actions du projet",
   "6e3ed65e6d847101": "Aucune machine disponible, ou une autre modification d’action est en cours d’enregistrement.",

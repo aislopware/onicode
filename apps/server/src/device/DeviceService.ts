@@ -21,12 +21,13 @@ import {
   type DeviceEasAccount,
   DeviceEasAccountError,
   type DeviceEasAccountInput,
-  type DeviceSimlockIdentity,
-  DeviceSimlockIdentityError,
-  type DeviceSimlockIdentityInput,
+  type DeviceFarmDiscoverResult,
+  type DeviceFarmIdentity,
+  DeviceFarmIdentityError,
+  type DeviceFarmIdentityInput,
   type DeviceHostConfig,
   type EasDeviceHostConfig,
-  type SimlockDeviceHostConfig,
+  type FarmDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
   LOCAL_DEVICE_HOST_ID,
@@ -80,7 +81,8 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
-import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
+import * as FarmDeviceHost from "./FarmDeviceHost.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
@@ -89,6 +91,7 @@ import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
 const isSshCommandError = Schema.is(SshCommandError);
+const isDeviceHostUnavailableError = Schema.is(DeviceHostUnavailableError);
 
 // Only these lines, printed by the bootstrap script itself, are safe to expose from stderr.
 const sshProbePrerequisites = new Map([
@@ -199,10 +202,12 @@ export class DeviceService extends Context.Service<
     readonly easAccount: (
       input: DeviceEasAccountInput,
     ) => Effect.Effect<DeviceEasAccount, DeviceEasAccountError>;
-    /** Who a Simlock agent token is; without a gateway or token, this machine's agent-device's. */
-    readonly simlockIdentity: (
-      input: DeviceSimlockIdentityInput,
-    ) => Effect.Effect<DeviceSimlockIdentity, DeviceSimlockIdentityError>;
+    /** Who this environment authenticates as against a Device Farm hub, plus fleet counts and limits. */
+    readonly farmIdentity: (
+      input: DeviceFarmIdentityInput,
+    ) => Effect.Effect<DeviceFarmIdentity, DeviceFarmIdentityError>;
+    /** Discovers Device Farm hubs configured on this machine (env, farm CLI config, local daemon). */
+    readonly farmDiscover: Effect.Effect<DeviceFarmDiscoverResult, DeviceFarmIdentityError>;
     /**
      * The agent-device flags that reach the device: its config and session,
      * and the id agent-device selects it by, which can differ from its id here.
@@ -381,7 +386,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       supportsToolUpdate: installTool !== undefined,
       supportsToolInspection: true,
       supportsEasHosts: true,
-      supportsSimlockHosts: true,
+      supportsFarmHosts: true,
       hosts: initialHosts,
       hostStatus: initialSettings.enabled ? "idle" : "disabled",
       hostStatuses: {},
@@ -676,9 +681,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
       yield* fetchDevices(ready).pipe(
-        Effect.tapError((error) =>
-          host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
-        ),
+        Effect.tapError((error) => {
+          const detail =
+            error._tag === "DeviceOperationError" && isDeviceHostUnavailableError(error.cause)
+              ? error.cause.reason
+              : error.message;
+          return host ? recordListingFailure(host, detail, startedAt) : Effect.void;
+        }),
       );
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
@@ -747,8 +756,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           Effect.catch((error) =>
             Effect.gen(function* () {
               const detail =
-                error._tag === "DeviceHostUnavailableError" ? error.reason : error.message;
-              if (error._tag === "DeviceHostUnavailableError") {
+                error._tag === "DeviceHostUnavailableError"
+                  ? error.reason
+                  : error._tag === "DeviceOperationError" &&
+                      isDeviceHostUnavailableError(error.cause)
+                    ? error.cause.reason
+                    : error.message;
+              if (
+                error._tag === "DeviceHostUnavailableError" ||
+                (error._tag === "DeviceOperationError" && isDeviceHostUnavailableError(error.cause))
+              ) {
                 yield* recordListingFailure(host, detail, startedAt);
               }
               return yield* setHostStatus(host.id, { status: "failed", detail });
@@ -813,8 +830,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         Effect.catch((error) =>
           Effect.gen(function* () {
             const detail =
-              error._tag === "DeviceHostUnavailableError" ? error.reason : error.message;
-            if (!agentFailed && error._tag === "DeviceHostUnavailableError") {
+              error._tag === "DeviceHostUnavailableError"
+                ? error.reason
+                : error._tag === "DeviceOperationError" && isDeviceHostUnavailableError(error.cause)
+                  ? error.cause.reason
+                  : error.message;
+            if (
+              !agentFailed &&
+              (error._tag === "DeviceHostUnavailableError" ||
+                (error._tag === "DeviceOperationError" &&
+                  isDeviceHostUnavailableError(error.cause)))
+            ) {
               yield* recordListingFailure(host, detail, startedAt);
             }
             return yield* setHostStatus(hostId, { status: "failed", detail });
@@ -934,7 +960,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     platform: DevicePlatform,
   ): DeviceSummary | undefined => {
     const exact = findDevice(state, hostId, deviceId);
-    if (exact || platform !== "android") return exact;
+    if (exact) return exact;
+    const byFarmDeviceId = state.devices.find(
+      (device) =>
+        device.hostId === hostId &&
+        device.platform === platform &&
+        device.farm?.deviceId === deviceId,
+    );
+    if (byFarmDeviceId) return byFarmDeviceId;
+    if (platform !== "android") return undefined;
     if (incompletePlatformDetail(state, hostId, "android") !== undefined) {
       return undefined;
     }
@@ -1012,16 +1046,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             booting,
           ],
         }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
-          Effect.ensuring(
-            publish((current) => ({
-              ...current,
-              bootingDevices: (current.bootingDevices ?? []).filter(
-                (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-              ),
-            })),
-          ),
-        );
+        const bootedId = yield* ready.devices
+          .boot(device, { ...context, threadId: input.threadId })
+          .pipe(
+            Effect.ensuring(
+              publish((current) => ({
+                ...current,
+                bootingDevices: (current.bootingDevices ?? []).filter(
+                  (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
+                ),
+              })),
+            ),
+          );
         state = yield* refresh(ready);
         const bootedPlatform = device.platform;
         const status = state.hostStatuses[host.id];
@@ -1486,13 +1522,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
         );
       }),
-      simlockIdentity: Effect.fn("DeviceService.simlockIdentity")(function () {
+      farmIdentity: Effect.fn("DeviceService.farmIdentity")(function () {
         return Effect.fail(
-          new DeviceSimlockIdentityError({
-            reason: "Simlock hosts are unavailable in this device service.",
+          new DeviceFarmIdentityError({
+            reason: "Device Farm hosts are unavailable in this device service.",
           }),
         );
       }),
+      farmDiscover: Effect.succeed({ hubs: [] }),
       agentTarget: Effect.fn("DeviceService.agentTarget")(function* (input) {
         const { configPath, agentDeviceId, boundSession, installDirectory } = yield* resolveAgent(
           input,
@@ -1612,6 +1649,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
     setHostStatus,
     withLifecycleLock: lifecycleLock.withPermit,
+    refreshHost: (hostId: DeviceHostId) =>
+      currentReadiness(hostId).pipe(
+        Effect.flatMap((ready) => (ready ? refresh(ready).pipe(Effect.asVoid) : Effect.void)),
+        Effect.ignore,
+      ),
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
       const unchanged = (id: DeviceHostId) =>
@@ -1822,23 +1864,38 @@ export const make = Effect.gen(function* () {
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.make>>>();
   const easContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof EasDeviceHost.make>>>();
-  const simlockContext =
-    yield* Effect.context<Effect.Services<ReturnType<typeof SimlockDeviceHost.make>>>();
-  const simlockAgentCli = Effect.fn("DeviceService.simlockAgentCli")(
-    function* (hostId: string) {
-      const nodePath = yield* resolveNodeExecutable("Device automation");
-      const tool = yield* ensureAgentDevice(config.baseDir).pipe(
-        Effect.mapError(
-          (cause) =>
-            new DeviceHost.DeviceHostError({ hostId, step: "installing agent tools", cause }),
+  const farmContext =
+    yield* Effect.context<Effect.Services<ReturnType<typeof FarmDeviceHost.make>>>();
+  const makeFarmRefreshScheduler = (
+    hostId: DeviceHostId,
+    hostScope: Scope.Scope,
+  ): Effect.Effect<void> => {
+    let pending = false;
+    let dirty = false;
+    return Effect.suspend(() => {
+      if (pending) {
+        dirty = true;
+        return Effect.void;
+      }
+      pending = true;
+      const runLoop: Effect.Effect<void> = Effect.gen(function* () {
+        while (true) {
+          dirty = false;
+          yield* Effect.sleep("250 millis");
+          yield* service.refreshHost(hostId);
+          if (!dirty) break;
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending = false;
+            dirty = false;
+          }),
         ),
       );
-      return { nodePath, entryPath: tool.entryPath };
-    },
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-    Effect.provideService(ProcessRunner.ProcessRunner, runner),
-  );
+      return Effect.forkIn(runLoop, hostScope).pipe(Effect.asVoid);
+    });
+  };
   const configured = new Map<string, { config: DeviceHostConfig; scope: Scope.Closeable }>();
   const unchanged = (current: DeviceHostConfig, previous: DeviceHostConfig) =>
     current.kind === "ssh" && previous.kind === "ssh"
@@ -1883,20 +1940,20 @@ export const make = Effect.gen(function* () {
           if (configured.has(host.id)) continue;
           added = true;
           const hostScope = yield* Scope.fork(scope);
-          if (host.kind === "simlock") {
-            // Closing this scope releases the host's leases back to the pool.
-            const instance = yield* SimlockDeviceHost.make(
+          if (host.kind === "farm") {
+            // Closing this scope releases the host's leases back to the farm.
+            const instance = yield* FarmDeviceHost.make(
               host,
-              simlockAgentCli(host.id),
               settings.getSettings.pipe(
                 Effect.map((current) =>
-                  current.simlockDeviceHosts.find((saved) => saved.id === host.id),
+                  current.farmDeviceHosts.find((saved) => saved.id === host.id),
                 ),
               ),
-            ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(simlockContext));
+              makeFarmRefreshScheduler(host.id, hostScope),
+            ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(farmContext));
             hosts.set(host.id, instance);
             configured.set(host.id, { config: host, scope: hostScope });
-            // Ask the gateway now, so a refused token shows in Settings before anyone opens a device.
+            // Probe now so hub status, platforms, and agent counts show in Settings before opening.
             if ((yield* settings.getSettings).enableDeviceSupport)
               yield* instance
                 .platformAvailability("ios")
@@ -1951,14 +2008,10 @@ export const make = Effect.gen(function* () {
   const configuredHosts = (value: {
     readonly deviceHosts: ReadonlyArray<SshDeviceHostConfig>;
     readonly easDeviceHosts: ReadonlyArray<EasDeviceHostConfig>;
-    readonly simlockDeviceHosts: ReadonlyArray<SimlockDeviceHostConfig>;
-    readonly simlockDeviceHostsEnabled: boolean;
+    readonly farmDeviceHosts: ReadonlyArray<FarmDeviceHostConfig>;
   }): ReadonlyArray<DeviceHostConfig> => {
     const hosts: Array<DeviceHostConfig> = [...value.deviceHosts];
-    for (const host of [
-      ...value.easDeviceHosts,
-      ...(value.simlockDeviceHostsEnabled ? value.simlockDeviceHosts : []),
-    ]) {
+    for (const host of [...value.easDeviceHosts, ...value.farmDeviceHosts]) {
       if (!hosts.some((existing) => existing.id === host.id)) hosts.push(host);
     }
     return hosts;
@@ -2006,67 +2059,77 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const simlockIdentity: DeviceService["Service"]["simlockIdentity"] = Effect.fn(
-    "DeviceService.simlockIdentity",
+  const farmIdentity: DeviceService["Service"]["farmIdentity"] = Effect.fn(
+    "DeviceService.farmIdentity",
   )(
     function* (input) {
       const environment = yield* HostProcess.Environment;
-      const gatewayUrl = (
-        input.gatewayUrl || SimlockDeviceHost.machineSimlockToken(environment)?.gatewayUrl
-      )?.replace(/\/$/, "");
-      if (!gatewayUrl)
-        return yield* new DeviceSimlockIdentityError({
-          reason: "This machine's agent-device does not point at a Simlock gateway.",
+      const hubUrl =
+        FarmDeviceHost.normalizeHubUrl(input.hubUrl) ??
+        (yield* FarmDeviceHost.defaultFarmHubUrl(environment));
+      if (!hubUrl) {
+        return yield* new DeviceFarmIdentityError({
+          reason:
+            "Enter a Device Farm hub URL, or configure one with the farm CLI on this machine.",
         });
+      }
       const savedHost =
         input.hostId === undefined
           ? undefined
-          : (yield* settings.getSettings).simlockDeviceHosts.find(
-              (host) => host.id === input.hostId,
-            );
-      const token = input.agentToken
+          : (yield* settings.getSettings).farmDeviceHosts.find((host) => host.id === input.hostId);
+      const resolved = input.token
         ? {
-            agentToken: yield* requireSettingsSecret(secrets, input.agentToken),
+            token: yield* requireSettingsSecret(secrets, input.token),
             source: "entered" as const,
           }
-        : yield* SimlockDeviceHost.resolveSimlockToken(secrets, gatewayUrl, savedHost, environment);
-      if (!token)
-        return yield* new DeviceSimlockIdentityError({
-          reason: savedHost?.agentToken
-            ? "The saved token is for another gateway. Enter one for this gateway."
-            : "No agent token for this gateway on this machine.",
-        });
-      const identity = yield* SimlockDeviceHost.simlockIdentity(gatewayUrl, token.agentToken).pipe(
+        : yield* FarmDeviceHost.resolveFarmToken(secrets, hubUrl, savedHost, environment);
+      const source = resolved?.source ?? ("none" as const);
+      const identity = yield* FarmDeviceHost.farmIdentity(hubUrl, resolved?.token ?? null).pipe(
+        Effect.tapError(() =>
+          FeatureMetrics.count(FeatureMetrics.deviceFarmIdentityChecks, {
+            outcome: "failed",
+            source,
+          }),
+        ),
         Effect.mapError(
           (cause) =>
-            new DeviceSimlockIdentityError({
-              reason: SimlockDeviceHost.describeGatewayFailure(
+            new DeviceFarmIdentityError({
+              reason: FarmDeviceHost.describeHubFailure(
                 cause,
-                gatewayUrl,
-                token.source === "env" ? "this machine" : "this environment",
+                hubUrl,
+                source === "env" || source === "config" || source === "local"
+                  ? "this machine"
+                  : "this environment",
+                resolved !== null,
               ),
             }),
         ),
       );
-      if (identity.role !== "agent")
-        return yield* new DeviceSimlockIdentityError({
-          reason: `That is a ${identity.role} token. Create one with --role agent.`,
-        });
-      return { gatewayUrl, signedInAs: identity.name, tokenSource: token.source };
+      yield* FeatureMetrics.count(FeatureMetrics.deviceFarmIdentityChecks, {
+        outcome: "ok",
+        source,
+      });
+      return { ...identity, tokenSource: source };
     },
     Effect.catchTags({
       ServerSettingsError: () =>
-        Effect.fail(new DeviceSimlockIdentityError({ reason: "Could not read the saved token." })),
+        Effect.fail(new DeviceFarmIdentityError({ reason: "Could not read the saved token." })),
       SettingsSecretUnresolvedError: (error) =>
-        Effect.fail(new DeviceSimlockIdentityError({ reason: error.message })),
+        Effect.fail(new DeviceFarmIdentityError({ reason: error.message })),
     }),
-    Effect.provide(simlockContext),
+    Effect.provide(farmContext),
   );
+
+  const farmDiscover: DeviceService["Service"]["farmDiscover"] = Effect.gen(function* () {
+    const environment = yield* HostProcess.Environment;
+    return yield* FarmDeviceHost.discoverFarmHubs(environment);
+  }).pipe(Effect.withSpan("DeviceService.farmDiscover"), Effect.provide(farmContext));
 
   return {
     ...service,
     easAccount,
-    simlockIdentity,
+    farmIdentity,
+    farmDiscover,
   };
 });
 

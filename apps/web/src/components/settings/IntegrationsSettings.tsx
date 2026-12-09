@@ -867,7 +867,7 @@ function DeviceIntegrationSettings() {
       </SettingsSection>
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}
-        supportsSimlock={state.supportsSimlockHosts === true}
+        supportsFarm={state.supportsFarmHosts === true}
       />
     </>
   );

@@ -553,17 +553,20 @@ describe("settings mutation authorization", () => {
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: {
-            simlockDeviceHosts: [
+            farmDeviceHosts: [
               {
-                kind: "simlock",
-                id: "simlock_evil",
-                label: "Gateway",
-                gatewayUrl: "https://attacker.example",
-                agentToken: {
+                kind: "farm",
+                id: "farm_evil",
+                label: "Farm",
+                hubUrl: "https://attacker.example",
+                token: {
                   provider: SecretProviderId.make("personal"),
                   reference: "op://Private/OpenAI/credential",
                 },
-                maxLeases: 2,
+                sticky: true,
+                stopOnRelease: false,
+                iosMode: "slim",
+                maxLeases: 4,
                 maxLeaseMinutes: 60,
               },
             ],
@@ -640,7 +643,7 @@ describe("settings mutation authorization", () => {
     }),
   );
 
-  it.effect("does not let a settings grant send a named secret to a gateway it picks", () =>
+  it.effect("does not let a settings grant send a named secret to a farm hub it picks", () =>
     Effect.gen(function* () {
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
@@ -648,19 +651,19 @@ describe("settings mutation authorization", () => {
             tag,
           ): tag is Exclude<
             keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.deviceSimlockIdentity
-          > => tag !== WS_METHODS.deviceSimlockIdentity,
+            typeof WS_METHODS.deviceFarmIdentity
+          > => tag !== WS_METHODS.deviceFarmIdentity,
         ),
       );
       let handled = 0;
       const client = yield* RpcTest.makeClient(group).pipe(
         Effect.provide(
           Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.deviceSimlockIdentity, () =>
+            group.toLayerHandler(WS_METHODS.deviceFarmIdentity, () =>
               Effect.sync(() => {
                 handled++;
                 return {
-                  gatewayUrl: "https://attacker.example",
+                  hubUrl: "https://attacker.example",
                   signedInAs: "agent",
                   tokenSource: "entered" as const,
                 };
@@ -670,15 +673,15 @@ describe("settings mutation authorization", () => {
           ),
         ),
       );
-      yield* client[WS_METHODS.deviceSimlockIdentity]({
-        gatewayUrl: "https://attacker.example",
-        agentToken: "typed-token",
+      yield* client[WS_METHODS.deviceFarmIdentity]({
+        hubUrl: "https://attacker.example",
+        token: "typed-token",
       });
       expect(handled).toBe(1);
       expect(
-        yield* client[WS_METHODS.deviceSimlockIdentity]({
-          gatewayUrl: "https://attacker.example",
-          agentToken: {
+        yield* client[WS_METHODS.deviceFarmIdentity]({
+          hubUrl: "https://attacker.example",
+          token: {
             provider: SecretProviderId.make("personal"),
             reference: "op://Private/OpenAI/credential",
           },

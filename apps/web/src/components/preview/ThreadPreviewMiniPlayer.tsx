@@ -313,7 +313,13 @@ function DeviceMiniPlayer({
             deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
             visible
             viewId={viewId}
-            serveSimOnly={host?.kind === "simlock"}
+            serveSimOnly={host?.kind === "farm"}
+            allowMjpeg={host?.kind === "farm" && device?.farm?.mjpeg !== false}
+            preferMjpeg={
+              host?.kind === "farm" &&
+              device?.farm?.stream === false &&
+              device?.farm?.mjpeg === true
+            }
           />
         </div>
       )}

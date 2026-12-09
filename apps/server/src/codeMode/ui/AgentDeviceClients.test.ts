@@ -110,17 +110,17 @@ const rejectToken =
       : { ok: true, data: {} };
 
 describe("AgentDeviceClients", () => {
-  it.effect("pins the device on a per-thread session and leaves a simlock lease unpinned", () => {
+  it.effect("pins the device on a per-thread session and leaves a farm lease unpinned", () => {
     const h = harness([binding()]);
     return Effect.gen(function* () {
       yield* home();
       h.bindings.splice(
         0,
         1,
-        binding({ agentDeviceId: null, session: "lease-7", hostKind: "simlock" }),
+        binding({ agentDeviceId: null, session: "lease-7", hostKind: "farm" }),
       );
       yield* home("t2");
-      const [[local, localContext], [simlock]] = h.requests as [
+      const [[local, localContext], [farm]] = h.requests as [
         Parameters<AgentDeviceDaemonTransport>,
         Parameters<AgentDeviceDaemonTransport>,
       ];
@@ -130,9 +130,9 @@ describe("AgentDeviceClients", () => {
       });
       expect(local.meta).toMatchObject({ cwd: "/work", devicePin: { selector: { udid: "U1" } } });
       expect(localContext).toMatchObject({ authToken: "token-1", daemonLifecycle: "attach" });
-      expect(simlock.session).toBe("lease-7");
-      expect(simlock.meta).not.toHaveProperty("devicePin");
-      expect(simlock.flags).not.toHaveProperty("udid");
+      expect(farm.session).toBe("lease-7");
+      expect(farm.meta).not.toHaveProperty("devicePin");
+      expect(farm.flags).not.toHaveProperty("udid");
     }).pipe(Effect.provide(layer(h)));
   });
 

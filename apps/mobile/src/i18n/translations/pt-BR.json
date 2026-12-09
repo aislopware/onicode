@@ -3529,6 +3529,7 @@
   ],
   "4db44b94b0c2ae1c": "O stream do dispositivo retornou uma resposta inválida. Tentando novamente…",
   "4097734a0f6ae3b6": "Mudando para WebRTC.",
+  "24dc0ea028dda407": "Transmissão somente visualização (toque direto indisponível)",
   "725e0b814b03df29": "A entrada do simulador não está disponível",
   "e76a38e390ab5ba8": "encerrada",
   "4f334daae8d6f5fd": "Este navegador não consegue receber o stream WebRTC do dispositivo.",
@@ -8299,6 +8300,8 @@
   "6af40c294f45bbbf": "Fechando…",
   "2e57eead6fb9d7d4": "Fechar dispositivo",
   "ce68469097bce7d0": "Ele continua ligado",
+  "e1af8b822948a3ba": "Devolvendo…",
+  "c265e208f32e68e4": "Devolver dispositivo à farm",
   "f11aaf8b1318f67b": "Desligando…",
   "dfa0d3a94067ed36": "Desligar dispositivo",
   "d948c6a9bac81569": "Desligar todos os dispositivos",
@@ -8328,6 +8331,7 @@
   "3f4816ce10ab1b3d": "Tela do iOS Simulator",
   "c800cb87b7a3067d": "Tela do Android Emulator",
   "bd48fb912123a530": "Reconectando os controles do dispositivo…",
+  "05d615e4f0b119d8": "Transmissão somente visualização",
   "b5c28e90096df9f5": "Conectando ao dispositivo…",
   "3d82cd0e788330e4": [
     [

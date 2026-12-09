@@ -117,9 +117,23 @@ export function createDeviceEnvironmentAtoms<R, E>(
   };
 }
 
-/** The devices Stop all powers off: running simulators and emulators, never a physical device. */
-export function stoppableDevices(state: Pick<DeviceServiceState, "devices"> | null) {
-  return (state?.devices ?? []).filter((device) => device.booted && !device.physical);
+/**
+ * The devices Stop all ends: running simulators and emulators, plus any active Device Farm lease
+ * (returning leased physical farm phones without powering off local USB devices).
+ */
+export function stoppableDevices(
+  state:
+    | (Pick<DeviceServiceState, "devices"> & {
+        readonly hosts?: DeviceServiceState["hosts"] | undefined;
+      })
+    | null,
+) {
+  const farmHostIds = new Set(
+    (state?.hosts ?? []).filter((host) => host.kind === "farm").map((host) => host.id),
+  );
+  return (state?.devices ?? []).filter(
+    (device) => device.booted && (!device.physical || farmHostIds.has(device.hostId)),
+  );
 }
 
 export function deviceToolVersionLabels(

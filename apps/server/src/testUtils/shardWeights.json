@@ -65,7 +65,7 @@
   "src/device/EasDeviceHost.test.ts": 1.9,
   "src/device/ExpoApi.test.ts": 0.6,
   "src/device/LocalDeviceHost.test.ts": 2,
-  "src/device/SimlockDeviceHost.test.ts": 1.5,
+  "src/device/FarmDeviceHost.test.ts": 1.5,
   "src/device/SshDeviceHost.test.ts": 0.5,
   "src/device/deviceToolMaintenance.test.ts": 1.4,
   "src/device/easProjectId.test.ts": 0.6,

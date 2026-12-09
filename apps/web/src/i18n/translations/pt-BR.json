@@ -3529,6 +3529,7 @@
   ],
   "4db44b94b0c2ae1c": "O stream do dispositivo retornou uma resposta inválida. Tentando novamente…",
   "4097734a0f6ae3b6": "Mudando para WebRTC.",
+  "24dc0ea028dda407": "Transmissão somente visualização (toque direto indisponível)",
   "725e0b814b03df29": "A entrada do simulador não está disponível",
   "e76a38e390ab5ba8": "encerrada",
   "4f334daae8d6f5fd": "Este navegador não consegue receber o stream WebRTC do dispositivo.",
@@ -12594,7 +12595,7 @@
   "ec276002288a2245": "Fazendo captura de tela",
   "c19d0973a245b148": "Salvar captura de tela",
   "2f0da542d4c7e9dc": "Mais ações do dispositivo",
-  "b84fcf0d52765fd5": "Devolver o dispositivo ao pool",
+  "c265e208f32e68e4": "Devolver dispositivo à farm",
   "0dcdd0840deb51ab": "Desligar o dispositivo",
   "20ca5cb3825b5d89": "Visualização 3D",
   "9fb0b1b5ec96a578": "Visualização plana",
@@ -12630,6 +12631,7 @@
   "6da5b0ba7637ae19": "Etapa 2 de 2: conectar o vídeo",
   "dd52aea15db9ef48": "Dispositivos",
   "5416332145a621cd": "Abrindo o dispositivo…",
+  "4692a3ec60846947": "Alugando dispositivo…",
   "aaab386121a03a5d": "Iniciando o dispositivo…",
   "cce1a74db19ce7ce": "Instalando o suporte a dispositivos…",
   "48810c8dab78b33a": "Procurando dispositivos…",
@@ -12640,8 +12642,11 @@
   "e24d919461c4febd": "Simuladores iOS",
   "64d6b4cc5c1ce06f": "Emuladores Android",
   "7a4354c674940f5d": "Físico",
+  "3c74580fecbdbcf1": "Alugado",
   "a61dc7b731090016": "Em execução",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["Parar ", ["name"]],
+  "7353d63b523584f8": "Devolver à farm",
   "933754876d6ccd32": "Parar",
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "c85769280573010d": ["Iniciar ", ["name"]],
@@ -12728,6 +12733,7 @@
   "3f4816ce10ab1b3d": "Tela do iOS Simulator",
   "c800cb87b7a3067d": "Tela do Android Emulator",
   "92c853549ed35b31": "Mostrar celular 3D",
+  "05d615e4f0b119d8": "Transmissão somente visualização",
   "7eb3083321307c22": ["Entrada desconectada (", ["detail"], "), reconectando…"],
   "5225ad17156cd5c7": "Entrada desconectada, reconectando…",
   "2b998f08a74ca924": "Falha no stream.",
@@ -17196,8 +17202,8 @@
   "05e7a14f18a2bd72": "Host de dispositivos não salvo",
   "59b2ca74daa522a1": "Host Expo não removido de todos os ambientes",
   "a99a4d9b381db58c": "Host Expo não salvo em todos os ambientes",
-  "45a0bc211c695e67": "Host Simlock não salvo em todos os ambientes",
-  "45d907abe3f0b2b6": "Host Simlock não removido de todos os ambientes",
+  "77b8e85cdf10d2ec": "Hub Device Farm não salvo em todos os ambientes",
+  "0f1354b61019ba7b": "Hub Device Farm não removido em todos os ambientes",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -17230,7 +17236,7 @@
   "f5b66c481aa3e4df": "Editar",
   "3b20ef0670ae4b0b": "Máquina via SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
-  "130b55a1410a8030": "Pool do Simlock (alfa)",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "A API da área de transferência não está disponível ao copiar o ID de rastreamento.",
   "03820481d442c134": "Falha ao copiar o ID de rastreamento para a área de transferência.",
   "72a07b3f7c9cb16d": "Subprocesso",
@@ -17719,6 +17725,79 @@
   "16a02f1df86aba14": "Reinicie o servidor para aplicar.",
   "a9689fc24312a847": "Enviar relatórios de erros deste servidor",
   "fef2638aa5e797f4": "Mostrar erro completo",
+  "3fcff879b557d0fb": "Adicionar hub Device Farm",
+  "46bf4e4c65f1b019": "Editar hub Device Farm",
+  "cf27ae3516cf71ff": "Cada ambiente selecionado reserva dispositivos físicos e virtuais do seu hub Device Farm e os devolve ao fechar.",
+  "347da5d8620720af": "Reserve celulares físicos, iPhones virtuais, simuladores e emuladores do seu hub Device Farm.",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "Reservas fixas",
+  "f0cf373bf3d844a2": "Parar dispositivos virtuais ao devolver",
+  "0ea3475049a7110f": "Slim (mais rápido)",
+  "dbb9037afdecdce9": "Completo",
+  "884e8ccb9b7453fb": "Dispositivos simultâneos",
+  "39c1d8fd019489ba": "Minutos de reserva",
+  "e1a59b90ae78e2cc": "As concessões ativas são renovadas até o limite de tempo e depois devolvidas à farm.",
+  "d6f99a6cf0ad7e88": "As concessões ativas são renovadas até o limite de tempo e depois devolvidas à farm. Salvar reinicia este host e devolve suas concessões ativas.",
+  "47690dd20fdb87b9": "Token Bearer",
+  "55363a990cf1489a": "Limpar token Bearer",
+  "bda942ef8fb9cf5b": "Device Farm (local)",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "configuração da CLI farm",
+  "9d18445e8eedc288": "daemon local",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "Hubs detectados nesta máquina",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "Reservas fixas",
+  "041479af219d9723": "Preferir reservar o mesmo dispositivo entre sessões quando disponível.",
+  "224426ebe4580d08": "Parar dispositivos virtuais ao devolver",
+  "e382c135cbeb16ec": "Desliga simuladores, emuladores e iPhones virtuais quando devolvidos à farm.",
+  "682d95b5ce5709a7": "Inicialização do simulador iOS",
+  "53d0d2eb53b5bb6e": "Slim ignora daemons pesados da Apple para inicializar mais rápido.",
+  "2dcc4ad24d2f0989": "Salvar hub",
+  "203c4fb54f6c1e72": "Verificando hub…",
   "66900542779613c5": ["\"", ["font"], "\" não é monoespaçada"],
   "dda62607690bac8e": "O código e o terminal precisam de uma fonte de largura fixa, então a fonte atual foi mantida.",
   "6a328224de0502b9": "padrão",
@@ -18047,7 +18126,6 @@
   "bb45f1f3e73b1a88": "Misto",
   "1fdf38562bbcf86e": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
-  "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "830cf538cac08412": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Onicode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "bff0033ea41eb38e": [
@@ -18059,25 +18137,6 @@
       "c": "Conexões"
     },
     ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
-  ],
-  "82004c0aac571692": [
-    "Permite que o painel Dispositivo reserve simuladores e emuladores do seu próprio pool",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    ",",
-    " ",
-    "adicionado em",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Dispositivos"
-    },
-    ". Recurso alfa que pode mudar ou quebrar. O Onicode nunca instala o Simlock."
   ],
   "3836976622328d61": "O que os agentes daqui podem fazer lá",
   "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
@@ -20284,68 +20343,6 @@
   "fa7abddc6635a0c7": "Pré-visualização",
   "25432b92f63341de": "Aleatório",
   "819b8358f449c6c2": "Altura da linha",
-  "c29d5f2a4c4e6870": "Adicionar host Simlock",
-  "7e36fa960692e061": "Editar host Simlock",
-  "f605747d4ffbc063": "O servidor de cada ambiente selecionado reserva dispositivos do seu gateway Simlock com o próprio token de agente e os libera quando são fechados.",
-  "7f192f48583b5dd5": "O servidor do ambiente reserva dispositivos do seu gateway Simlock e os libera quando são fechados.",
-  "911b93b1f5237e0a": ["Token de agente · ", ["label"]],
-  "497919553714c876": "Token de agente",
-  "884e8ccb9b7453fb": "Dispositivos simultâneos",
-  "39c1d8fd019489ba": "Minutos de reserva",
-  "52b2b7d96f633199": "Uma reserva termina após os minutos de reserva, mesmo em uso.",
-  "42da61ecf8b5e15a": "Uma reserva termina após os minutos de reserva, mesmo em uso. Salvar reinicia este host, o que libera os dispositivos dele.",
-  "4ec0de91eee41e29": ["Usando o token agent-device desta máquina (", ["signedInAs"], ")."],
-  "589fd089a068b764": ["Aceito como ", ["signedInAs"], "."],
-  "b4490fea03b670c8": "Limpar token de agente",
-  "5e2462b7cffbb1ec": "URL do gateway",
-  "421783b2de6419f4": [
-    "Reserva, controla e transmite dispositivos. Crie um por ambiente com",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    " ou deixe em branco para adicionar depois. Um token em branco usa o",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " da máquina quando o",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " dela é este gateway."
-  ],
-  "74f3dd9df612bf6b": [
-    "Reserva, controla e transmite dispositivos. Crie um com",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    " ou deixe em branco para adicionar depois. Um token em branco usa o",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " da máquina quando o",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " dela é este gateway."
-  ],
   "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
   "8dd675da1d7b9b38": ["Não foi possível alternar ", ["skill"]],
   "d6779d9dc800ccc9": ["Não foi possível abrir ", ["skill"]],
@@ -21779,6 +21776,19 @@
     ["idleMinutes"],
     " min de inatividade"
   ],
+  "31ae6ccffc84dfe6": "Dê um nome ao host.",
+  "3a21d6abe8aa081d": "Informe a origem do hub, como https://devicefarm.ts.example.dev.",
+  "95cd621651262be3": "Mantenha os limites dentro dos intervalos mostrados.",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "Somente leitura",
   "9240bd2df689ab30": "Lê projetos e threads. Não pode iniciar, enviar mensagens nem alterar nada.",
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
@@ -21934,8 +21944,6 @@
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
-  "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
-  "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
@@ -22032,7 +22040,7 @@
   "b2a66cb56f7b7182": "plugins instalar atualizar desinstalar remover desativar ativar revisar git repositório pasta",
   "7bab5af0ad34610c": "importar plugins claude code codex cursor antigravity marketplace skills hooks comandos",
   "9218dce2812c9f0d": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
-  "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
+  "3fc930e30c321e08": "dispositivo hosts ssh remoto mac mini chave conexão eas expo nuvem device farm hub tailscale vphone pool reserva simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",
   "6acc981c55b72099": "permitir simulador emulador ios android controlar ferramentas sessões",
   "d619bbb1d51bb16b": "Usar dispositivos",
@@ -22094,25 +22102,6 @@
   "9a4d81660c8f61be": "consolidar mesclar duplicadas desatualizadas notas tarefa agendada",
   "3ef2f40a87c9dfca": "Threads arquivadas",
   "bdf0ae3b21ae39bf": "restaurar reabrir excluídos histórico projetos",
-  "848e3a957d60d93d": "Dê um rótulo ao host.",
-  "86b5603ea9b67297": "Informe a origem do gateway, como https://gateway.example.ts.net:4700.",
-  "95cd621651262be3": "Mantenha os limites dentro dos intervalos mostrados.",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Até ", ["count"], " dispositivo simultâneo, liberado após ", ["minutes"], " min"],
-        "other": [
-          "Até ",
-          ["count"],
-          " dispositivos simultâneos, cada um liberado após ",
-          ["minutes"],
-          " min"
-        ]
-      }
-    ]
-  ],
   "1591611d81463719": "Esta conexão não pode testar hosts de dispositivos.",
   "abf442f5d96ccc55": "Falha ao salvar as ações do projeto",
   "6e3ed65e6d847101": "Nenhuma máquina disponível, ou outra alteração de ações está sendo salva.",

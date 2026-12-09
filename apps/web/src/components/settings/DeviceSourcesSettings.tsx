@@ -13,8 +13,8 @@ import {
   type DeviceServiceState,
   type EasDeviceHostConfig,
   type EnvironmentId,
+  type FarmDeviceHostConfig,
   type ServerSettingsPatch,
-  type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@onicode/contracts";
 import { ChevronDownIcon, MoreVerticalIcon as MoreVertical, PlusIcon } from "~/icons";
@@ -56,14 +56,14 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
-import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
+import { FarmDeviceHostEditor } from "./FarmDeviceHostEditor";
 import {
-  newSimlockDeviceHost,
-  planSimlockDeviceHostSave,
-  simlockLeaseLimits,
-  updateSimlockDeviceHosts,
-  type SimlockTokenEntry,
-} from "./simlockDeviceHostsSettings.logic";
+  farmLeaseLimits,
+  newFarmDeviceHost,
+  planFarmDeviceHostSave,
+  updateFarmDeviceHosts,
+  type FarmTokenEntry,
+} from "./farmDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
@@ -102,8 +102,8 @@ interface SourceRow {
   readonly description: ReactNode;
   readonly environments: ReadonlyArray<SourceEnvironment>;
   /**
-   * One machine or account every environment reaches the same way (an SSH host, Expo, a Simlock
-   * pool), so its platforms are the same for all of them. Local simulators differ per machine.
+   * One machine or account every environment reaches the same way (an SSH host, Expo, a Device Farm
+   * hub), so its platforms are the same for all of them. Local simulators differ per machine.
    */
   readonly shared: boolean;
   readonly actions?: ReactNode;
@@ -124,7 +124,7 @@ type Editing =
       /** Where the editor checks the Expo account: an environment that holds the host. */
       readonly environmentId: EnvironmentId;
     }
-  | { readonly kind: "simlock"; readonly host: SimlockDeviceHostConfig; readonly isNew: boolean };
+  | { readonly kind: "farm"; readonly host: FarmDeviceHostConfig; readonly isNew: boolean };
 
 /** What a configured host is doing on one environment, when it is not simply working. */
 function hostStatus(
@@ -169,7 +169,7 @@ const hostPlatforms = (state: DeviceServiceState | undefined, hostId: string) =>
  */
 export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
-  readonly supportsSimlock: boolean;
+  readonly supportsFarm: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -200,7 +200,6 @@ export function DeviceSourcesSettings(props: {
   });
   // Environments with devices off are left out: the switch above already says so.
   const active = members.filter((member) => member.settings?.enableDeviceSupport);
-  const simlockEnabled = members.some((member) => member.settings?.simlockDeviceHostsEnabled);
   // Like every scoped setting, a change reaches the connected environments and skips the rest.
   const disabled = projectScope || busy || members.length === 0;
 
@@ -300,35 +299,35 @@ export function DeviceSourcesSettings(props: {
     if (saved) setEditing(null);
   };
 
-  const simlockEnvironments = members.map((member) => ({
+  const farmEnvironments = members.map((member) => ({
     environmentId: member.environmentId,
     label: member.label,
-    hosts: member.settings?.simlockDeviceHosts ?? [],
+    hosts: member.settings?.farmDeviceHosts ?? [],
   }));
-  const saveSimlock = async (
-    host: SimlockDeviceHostConfig,
-    tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
+  const saveFarm = async (
+    host: FarmDeviceHostConfig,
+    tokens: ReadonlyMap<EnvironmentId, FarmTokenEntry>,
   ) => {
-    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens);
+    const plan = planFarmDeviceHostSave(farmEnvironments, host, tokens);
     if ("problem" in plan) return;
     const saved = await write(
       plan.patches.map((patch) => ({
         environmentId: patch.environmentId,
-        patch: { simlockDeviceHosts: patch.hosts },
+        patch: { farmDeviceHosts: patch.hosts },
       })),
-      gt`Simlock host not saved everywhere`,
+      gt`Device Farm hub not saved everywhere`,
     );
     if (saved) setEditing(null);
   };
-  const removeSimlock = (host: SimlockDeviceHostConfig) =>
+  const removeFarm = (host: FarmDeviceHostConfig) =>
     void write(
-      simlockEnvironments
+      farmEnvironments
         .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
+          patch: { farmDeviceHosts: updateFarmDeviceHosts(environment.hosts, host, true) },
         })),
-      gt`Simlock host not removed everywhere`,
+      gt`Device Farm hub not removed everywhere`,
     );
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
@@ -535,35 +534,58 @@ export function DeviceSourcesSettings(props: {
     }
   }
 
-  if (props.supportsSimlock && simlockEnabled) {
-    const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
-    for (const environment of simlockEnvironments)
+  if (props.supportsFarm) {
+    const farmHosts = new Map<string, FarmDeviceHostConfig>();
+    for (const environment of farmEnvironments)
       for (const host of environment.hosts)
-        if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
-    for (const host of simlockHosts.values()) {
-      const edit = () => setEditing({ kind: "simlock", host, isNew: false });
+        if (!farmHosts.has(host.id)) farmHosts.set(host.id, host);
+    for (const host of farmHosts.values()) {
+      const edit = () => setEditing({ kind: "farm", host, isNew: false });
+      const liveSummary = active
+        .map((member) => member.state?.hosts.find((candidate) => candidate.id === host.id))
+        .find((candidate) => candidate?.kind === "farm");
+      const agentSummary =
+        liveSummary?.kind === "farm" && liveSummary.agents && liveSummary.agents.length > 0
+          ? gt`${plural({ count: liveSummary.agents.length }, { one: part`${{ count: liveSummary.agents.length }} agent`, other: part`${{ count: liveSummary.agents.length }} agents` })}`
+          : undefined;
+      const description = [
+        host.hubUrl.replace(/^https?:\/\//, "").replace(/\/+$/, ""),
+        agentSummary,
+        farmLeaseLimits(host, m),
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ");
       rows.push({
-        key: `simlock:${host.id}`,
+        key: `farm:${host.id}`,
         shared: true,
         title: host.label,
-        kind: "Simlock",
-        description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${simlockLeaseLimits(host, m)}`,
+        kind: "Device Farm",
+        description,
         environments: active.map((member) => {
-          const held = (member.settings?.simlockDeviceHosts ?? []).find(
+          const held = (member.settings?.farmDeviceHosts ?? []).find(
             (candidate) => candidate.id === host.id,
           );
           if (!held)
             return { environmentId: member.environmentId, label: member.label, added: false };
+          const status = hostStatus(member.state, host.id, m);
           return {
             environmentId: member.environmentId,
             label: member.label,
             added: true,
             platforms: hostPlatforms(member.state, host.id),
-            // A blank token can still resolve to the machine's own, so the host's answer decides.
-            status: hostStatus(member.state, host.id, m),
+            status:
+              status?.tone === "error" && member.state?.supportsHostRetry
+                ? {
+                    ...status,
+                    action: {
+                      label: gt`Retry`,
+                      run: () => retry(member.environmentId, host.id),
+                    },
+                  }
+                : status,
           };
         }),
-        actions: rowActions(edit, () => removeSimlock(host)),
+        actions: rowActions(edit, () => removeFarm(host)),
       });
     }
   }
@@ -603,13 +625,13 @@ export function DeviceSourcesSettings(props: {
             <T>Expo Simulators</T>
           </MenuItem>
         ) : null}
-        {props.supportsSimlock && simlockEnabled ? (
+        {props.supportsFarm ? (
           <MenuItem
             onClick={() =>
-              setEditing({ kind: "simlock", host: newSimlockDeviceHost(randomUUID()), isNew: true })
+              setEditing({ kind: "farm", host: newFarmDeviceHost(randomUUID()), isNew: true })
             }
           >
-            <T>Simlock pool (alpha)</T>
+            <T>Device Farm</T>
           </MenuItem>
         ) : null}
       </MenuPopup>
@@ -641,14 +663,14 @@ export function DeviceSourcesSettings(props: {
           onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
           onClose={() => setEditing(null)}
         />
-      ) : editing?.kind === "simlock" ? (
-        <SimlockDeviceHostEditor
+      ) : editing?.kind === "farm" ? (
+        <FarmDeviceHostEditor
           key={editing.host.id}
           host={editing.host}
           isNew={editing.isNew}
-          environments={simlockEnvironments}
+          environments={farmEnvironments}
           busy={busy}
-          onSave={(host, tokens) => void saveSimlock(host, tokens)}
+          onSave={(host, tokens) => void saveFarm(host, tokens)}
           onClose={() => setEditing(null)}
         />
       ) : null}

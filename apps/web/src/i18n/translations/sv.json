@@ -3532,6 +3532,7 @@
   ],
   "4db44b94b0c2ae1c": "Enhetsströmmen returnerade ett ogiltigt svar. Försöker igen…",
   "4097734a0f6ae3b6": "Växlar till WebRTC.",
+  "24dc0ea028dda407": "Skrivskyddad ström (direkt pekinmatning inte tillgänglig)",
   "725e0b814b03df29": "Simulatorinmatning är inte tillgänglig",
   "e76a38e390ab5ba8": "avslutat",
   "4f334daae8d6f5fd": "Den här webbläsaren kan inte ta emot enhetens WebRTC-ström.",
@@ -12520,7 +12521,7 @@
   "ec276002288a2245": "Tar skärmbild",
   "c19d0973a245b148": "Spara skärmbild",
   "2f0da542d4c7e9dc": "Fler enhetsåtgärder",
-  "b84fcf0d52765fd5": "Lämna tillbaka enheten till poolen",
+  "c265e208f32e68e4": "Lämna tillbaka enhet till farmen",
   "0dcdd0840deb51ab": "Stäng av enheten",
   "20ca5cb3825b5d89": "3D-vy",
   "9fb0b1b5ec96a578": "Platt vy",
@@ -12556,6 +12557,7 @@
   "6da5b0ba7637ae19": "Steg 2 av 2: anslut video",
   "dd52aea15db9ef48": "Enheter",
   "5416332145a621cd": "Öppnar enhet…",
+  "4692a3ec60846947": "Lånar enhet…",
   "aaab386121a03a5d": "Startar enhet…",
   "cce1a74db19ce7ce": "Installerar enhetsstöd…",
   "48810c8dab78b33a": "Hittar enheter…",
@@ -12566,8 +12568,11 @@
   "e24d919461c4febd": "iOS-simulatorer",
   "64d6b4cc5c1ce06f": "Android-emulatorer",
   "7a4354c674940f5d": "Fysisk",
+  "3c74580fecbdbcf1": "Utlånad",
   "a61dc7b731090016": "Körs",
+  "23178b1e3aedd3bb": ["Return ", ["name"], " to farm"],
   "32906eedaf3f26c6": ["Stoppa ", ["name"]],
+  "7353d63b523584f8": "Lämna tillbaka till farmen",
   "933754876d6ccd32": "Stoppa",
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
   "c85769280573010d": ["Starta ", ["name"]],
@@ -12654,6 +12659,7 @@
   "3f4816ce10ab1b3d": "iOS-simulatorns skärm",
   "c800cb87b7a3067d": "Android-emulatorns skärm",
   "92c853549ed35b31": "Visa 3D-telefon",
+  "05d615e4f0b119d8": "Endast visning",
   "7eb3083321307c22": ["Inmatningen kopplades från (", ["detail"], "), återansluter…"],
   "5225ad17156cd5c7": "Inmatningen kopplades från, återansluter…",
   "2b998f08a74ca924": "Strömmen misslyckades.",
@@ -17091,8 +17097,8 @@
   "05e7a14f18a2bd72": "Enhetsvärden sparades inte",
   "59b2ca74daa522a1": "Expo-värden togs inte bort överallt",
   "a99a4d9b381db58c": "Expo-värden sparades inte överallt",
-  "45a0bc211c695e67": "Simlock-värden sparades inte överallt",
-  "45d907abe3f0b2b6": "Simlock-värden togs inte bort överallt",
+  "77b8e85cdf10d2ec": "Device Farm-hubben sparades inte överallt",
+  "0f1354b61019ba7b": "Device Farm-hubben togs inte bort överallt",
   "bbc8c49a486ca959": [
     [
       "count",
@@ -17125,7 +17131,7 @@
   "f5b66c481aa3e4df": "Redigera",
   "3b20ef0670ae4b0b": "Dator via SSH",
   "121ccffacb6b8c6d": "Expo-simulatorer",
-  "130b55a1410a8030": "Simlock-pool (alfa)",
+  "210d28a432850f69": "Device Farm",
   "1936a63ac805b25d": "Urklipps-API:t är inte tillgängligt vid kopiering av spårnings-ID:t.",
   "03820481d442c134": "Kunde inte kopiera spårnings-ID:t till urklipp.",
   "72a07b3f7c9cb16d": "Underprocess",
@@ -17609,6 +17615,79 @@
   "16a02f1df86aba14": "Starta om servern för att tillämpa.",
   "a9689fc24312a847": "Skicka felrapporter från den här servern",
   "fef2638aa5e797f4": "Visa hela felet",
+  "3fcff879b557d0fb": "Lägg till Device Farm-hubb",
+  "46bf4e4c65f1b019": "Redigera Device Farm-hubb",
+  "cf27ae3516cf71ff": "Varje vald miljö lånar fysiska och virtuella enheter från din Device Farm-hubb och lämnar tillbaka dem när de stängs.",
+  "347da5d8620720af": "Låna fysiska telefoner, virtuella iPhones, simulatorer och emulatorer från din Device Farm-hubb.",
+  "2b9bd921242b5600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ]
+  ],
+  "68a2957c7f7d5ba1": ["Bearer token (optional) · ", ["label"]],
+  "df6d4b7ef17a888e": "Klibbiga lån",
+  "f0cf373bf3d844a2": "Stoppa virtuella enheter vid återlämning",
+  "0ea3475049a7110f": "Slim (snabbare)",
+  "dbb9037afdecdce9": "Fullständig",
+  "884e8ccb9b7453fb": "Samtidiga enheter",
+  "39c1d8fd019489ba": "Hyrminuter",
+  "e1a59b90ae78e2cc": "Aktiva lån förnyas upp till tidsgränsen och återlämnas sedan till farmen.",
+  "d6f99a6cf0ad7e88": "Aktiva lån förnyas upp till tidsgränsen och återlämnas sedan till farmen. Att spara startar om värden och återlämnar dess aktiva lån.",
+  "47690dd20fdb87b9": "Bearer-token",
+  "55363a990cf1489a": "Rensa bearer-token",
+  "bda942ef8fb9cf5b": "Device Farm (lokal)",
+  "a6282a52e47cd56d": ["Connected as ", ["principal"], " (", ["role"], ")"],
+  "da5635636d63c36d": ["Connected as ", ["principal"]],
+  "007d26c387de49aa": "Tailscale WhoIs",
+  "08db1214bcc16b81": "farm CLI-konfiguration",
+  "9d18445e8eedc288": "lokal daemon",
+  "22528f97c7d1bd0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device online"],
+        "other": [["count"], " devices online"]
+      }
+    ]
+  ],
+  "2e14d35f158fa83f": "Upptäckta hubbar på den här datorn",
+  "69ac96dd5bd18530": [
+    "Leave blank when authenticating over Tailscale WhoIs or using the machine's",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "farm"
+    },
+    " CLI config (",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "~/.config/farm/config.toml"
+    },
+    " or",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "FARM_TOKEN"
+    },
+    ")."
+  ],
+  "3a37f830ea7b0820": "Klibbiga lån",
+  "041479af219d9723": "Föredra att låna samma enhet mellan sessioner när den är tillgänglig.",
+  "224426ebe4580d08": "Stoppa virtuella enheter vid återlämning",
+  "e382c135cbeb16ec": "Stänger av simulatorer, emulatorer och virtuella iPhones när de återlämnas till farmen.",
+  "682d95b5ce5709a7": "Start av iOS-simulator",
+  "53d0d2eb53b5bb6e": "Slim hoppar över tunga Apple-daemoner för snabbare start.",
+  "2dcc4ad24d2f0989": "Spara hubb",
+  "203c4fb54f6c1e72": "Kontrollerar hubb…",
   "66900542779613c5": ["”", ["font"], "” är inte ett teckensnitt med fast bredd"],
   "dda62607690bac8e": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
   "6a328224de0502b9": "standard",
@@ -17937,7 +18016,6 @@
   "bb45f1f3e73b1a88": "Blandat",
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
-  "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "bff0033ea41eb38e": [
@@ -17949,24 +18027,6 @@
       "c": "Anslutningar"
     },
     ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
-  ],
-  "82004c0aac571692": [
-    "Låt enhetspanelen hyra simulatorer och emulatorer från din egen",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Simlock"
-    },
-    "-",
-    "pool, tillagd under",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "Enheter"
-    },
-    ". En alfaversion som kan ändras eller sluta fungera. Onicode installerar aldrig Simlock."
   ],
   "3836976622328d61": "Vad agenter här får göra där",
   "b20c269e7ad96f42": "En agent får aldrig mer åtkomst där än sitt eget läge här. Utan full åtkomst kan den bara ändra trådar som den här länken startade, inte den datorns egna trådar, projekt eller inställningar.",
@@ -20160,68 +20220,6 @@
   "fa7abddc6635a0c7": "Förhandsvisning",
   "25432b92f63341de": "Slumpa",
   "819b8358f449c6c2": "Radhöjd",
-  "c29d5f2a4c4e6870": "Lägg till Simlock-värd",
-  "7e36fa960692e061": "Redigera Simlock-värd",
-  "f605747d4ffbc063": "Varje vald miljös server hyr enheter från din Simlock-gateway med sin egen agenttoken och släpper dem när de stängs.",
-  "7f192f48583b5dd5": "Miljöns server hyr enheter från din Simlock-gateway och släpper dem när de stängs.",
-  "911b93b1f5237e0a": ["Agenttoken · ", ["label"]],
-  "497919553714c876": "Agenttoken",
-  "884e8ccb9b7453fb": "Samtidiga enheter",
-  "39c1d8fd019489ba": "Hyrminuter",
-  "52b2b7d96f633199": "En hyra upphör efter hyrminuterna även om enheten används.",
-  "42da61ecf8b5e15a": "En hyra upphör efter hyrminuterna även om enheten används. När du sparar startas värden om, vilket släpper dess enheter.",
-  "4ec0de91eee41e29": ["Använder den här datorns agent-device-token (", ["signedInAs"], ")."],
-  "589fd089a068b764": ["Godkänd som ", ["signedInAs"], "."],
-  "b4490fea03b670c8": "Rensa agenttoken",
-  "5e2462b7cffbb1ec": "Gateway-URL",
-  "421783b2de6419f4": [
-    "Hyr, styr och strömmar enheter. Skapa en per miljö med",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", eller lämna tomt för att lägga till den senare. En tom token använder datorns",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " när dess",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " är den här gatewayen."
-  ],
-  "74f3dd9df612bf6b": [
-    "Hyr, styr och strömmar enheter. Skapa en med",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "simlock --gateway token create --role agent"
-    },
-    ", eller lämna tomt för att lägga till den senare. En tom token använder datorns",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "AGENT_DEVICE_DAEMON_AUTH_TOKEN"
-    },
-    " när dess",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "AGENT_DEVICE_DAEMON_BASE_URL"
-    },
-    " är den här gatewayen."
-  ],
   "012a5a7b66463e2b": ["Färdigheter · ", ["checkout"]],
   "8dd675da1d7b9b38": ["Kunde inte växla ", ["skill"]],
   "d6779d9dc800ccc9": ["Kunde inte öppna ", ["skill"]],
@@ -21661,6 +21659,19 @@
     ["idleMinutes"],
     " inaktiva min"
   ],
+  "31ae6ccffc84dfe6": "Ge värden ett namn.",
+  "3a21d6abe8aa081d": "Ange hubbens ursprung, till exempel https://devicefarm.ts.example.dev.",
+  "95cd621651262be3": "Håll gränserna inom de visade intervallen.",
+  "c260426e2f63fde9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Up to ", ["count"], " device at once, ", ["minutes"], " min"],
+        "other": ["Up to ", ["count"], " devices at once, ", ["minutes"], " min"]
+      }
+    ]
+  ],
   "cbb0ab0547a749c5": "Endast läsning",
   "9240bd2df689ab30": "Läs projekt och trådar. Kan inte starta, skicka meddelanden eller ändra något.",
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
@@ -21816,8 +21827,6 @@
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
-  "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
-  "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
@@ -21914,7 +21923,7 @@
   "b2a66cb56f7b7182": "plugins installera uppdatera avinstallera ta bort inaktivera aktivera granska git repo mapp",
   "7bab5af0ad34610c": "importera plugins claude code codex cursor antigravity marketplace färdigheter hooks kommandon",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
-  "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
+  "3fc930e30c321e08": "enhet värdar ssh fjärr mac mini nyckel anslutning eas expo moln device farm hubb tailscale vphone pool lån lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",
   "6acc981c55b72099": "tillåt simulator emulator ios android styr verktyg sessioner",
   "d619bbb1d51bb16b": "Använd enheter",
@@ -21976,31 +21985,6 @@
   "9a4d81660c8f61be": "konsolidera slå ihop dubbletter inaktuella anteckningar schemalagd uppgift",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "bdf0ae3b21ae39bf": "återställ öppna igen borttagen historik projekt",
-  "848e3a957d60d93d": "Ge värden en etikett.",
-  "86b5603ea9b67297": "Ange gatewayens ursprung, till exempel https://gateway.example.ts.net:4700.",
-  "95cd621651262be3": "Håll gränserna inom de visade intervallen.",
-  "af80860428ffb6be": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Upp till ",
-          ["count"],
-          " enhet samtidigt, var och en släpps efter ",
-          ["minutes"],
-          " min"
-        ],
-        "other": [
-          "Upp till ",
-          ["count"],
-          " enheter samtidigt, var och en släpps efter ",
-          ["minutes"],
-          " min"
-        ]
-      }
-    ]
-  ],
   "1591611d81463719": "Den här anslutningen kan inte testa enhetsvärdar.",
   "abf442f5d96ccc55": "Kunde inte spara projektåtgärder",
   "6e3ed65e6d847101": "Ingen tillgänglig dator, eller en annan åtgärdsändring håller på att sparas.",

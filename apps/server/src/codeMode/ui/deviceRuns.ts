@@ -363,6 +363,14 @@ export const makeRuns = Effect.gen(function* () {
           "Agent device access needs device support, agent access and a simulator platform on this host.",
           { reason: "device_unreachable" },
         );
+      // Fail before leasing when a Device Farm device's agent does not expose agent-device.
+      if (target.farm?.agentDevice === false)
+        return yield* oniError(
+          "unavailable",
+          "Agent automation (agent-device) is not enabled on this device's farm agent. Pick another device or open it in the Device panel to view it directly.",
+          { reason: "device_unreachable" },
+        );
+      const freshlyLeasedFarm = target.farm !== undefined && !target.booted;
       const session = yield* devices
         .open(
           {
@@ -385,7 +393,20 @@ export const makeRuns = Effect.gen(function* () {
         Effect.provideService(HubExecControl, execs),
         Effect.mapError(deviceFailure),
       );
-      yield* onDevice(ctx, session, clients.binding(targetOf(ctx, session)));
+      yield* onDevice(ctx, session, clients.binding(targetOf(ctx, session))).pipe(
+        Effect.tapError(() =>
+          freshlyLeasedFarm
+            ? devices
+                .close({
+                  threadId: ctx.threadId,
+                  hostId: session.hostId,
+                  deviceId: session.deviceId,
+                  shutdown: true,
+                })
+                .pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      );
       const after = yield* devices.state;
       return {
         device:

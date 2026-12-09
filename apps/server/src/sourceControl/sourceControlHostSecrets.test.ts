@@ -125,21 +125,24 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         accessToken: source("expo#token"),
       },
     ];
-    const simlockDeviceHosts = [
+    const farmDeviceHosts = [
       {
-        kind: "simlock" as const,
+        kind: "farm" as const,
         id: DeviceHostId.make("pool"),
         label: "Pool",
-        gatewayUrl: "https://simlock.test:4700",
-        agentToken: source("simlock#token"),
-        maxLeases: 2,
+        hubUrl: "https://farm.test",
+        token: source("farm#token"),
+        sticky: true,
+        stopOnRelease: false,
+        iosMode: "slim" as const,
+        maxLeases: 4,
         maxLeaseMinutes: 60,
       },
     ];
     cache.set("cliproxy#key", "stale");
     cache.set("voice#key", "stale");
     cache.set("expo#token", "stale");
-    cache.set("simlock#token", "stale");
+    cache.set("farm#token", "stale");
     assert.deepEqual((yield* read()).bitbucket, {
       email: "me@example.test",
       accessToken: "stale",
@@ -158,13 +161,13 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         usageLimitSources,
         textGenerators: {},
         easDeviceHosts,
-        simlockDeviceHosts,
+        farmDeviceHosts,
       }),
     );
     assert.isFalse(cache.has("cliproxy#key"));
     assert.isFalse(cache.has("voice#key"));
     assert.isFalse(cache.has("expo#token"));
-    assert.isFalse(cache.has("simlock#token"));
+    assert.isFalse(cache.has("farm#token"));
     assert.deepEqual((yield* read()).bitbucket, {
       email: "me@example.test",
       accessToken: "rotated",
