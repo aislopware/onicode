@@ -596,6 +596,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("enforces single-use redemption for profile-pipe WebSocket tickets", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const exchanged = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          ["orchestration:read", "access:write"],
+          requestMetadata,
+        );
+        const session = yield* sessions.verify(exchanged.access_token);
+
+        const upgradePipe = (ticket: string) =>
+          serverAuth.authenticateWebSocketUpgrade(
+            {
+              method: "GET",
+              url: `/profile-sync/pipe?peerMemberId=member-b&wsTicket=${ticket}`,
+              headers: { host: "192.168.1.50:3773" },
+            } as never,
+            "profile-pipe",
+          );
+
+        const pipeTicket1 = yield* serverAuth.issueWebSocketTicket(session, {
+          use: "profile-pipe",
+        });
+        const firstUse = yield* upgradePipe(Redacted.value(pipeTicket1.ticket));
+        expect(firstUse.sessionId).toBe(session.sessionId);
+
+        // Replaying the same profile-pipe ticket must fail with ServerAuthInvalidCredentialError (401).
+        const replay = yield* Effect.flip(upgradePipe(Redacted.value(pipeTicket1.ticket)));
+        expect(replay._tag).toBe("ServerAuthInvalidCredentialError");
+
+        // A newly minted profile-pipe ticket (after clock ticks) succeeds once, then rejects replay.
+        yield* TestClock.adjust("1 second");
+        const pipeTicket2 = yield* serverAuth.issueWebSocketTicket(session, {
+          use: "profile-pipe",
+        });
+        const secondTicketFirstUse = yield* upgradePipe(Redacted.value(pipeTicket2.ticket));
+        expect(secondTicketFirstUse.sessionId).toBe(session.sessionId);
+        const secondTicketReplay = yield* Effect.flip(
+          upgradePipe(Redacted.value(pipeTicket2.ticket)),
+        );
+        expect(secondTicketReplay._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
     it.effect("reports session_revoked and session_expired without leaking forged tokens", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

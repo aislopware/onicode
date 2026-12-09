@@ -175,6 +175,12 @@ A few settings need care:
     "browserCookieImport": false,
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
+    "sync": {
+      "enabled": true,
+      "allowRelay": false,
+      "allowSkillAutoAccept": false,
+      "maxPluginBundleBytes": 10485760
+    },
     "providers": {
       "allowedDrivers": ["claudeAgent", "codex"],
       "instances": {
@@ -231,9 +237,9 @@ this machine, and the two local kinds differ only in how Onicode was started. On
 desktop app, keep `desktop` in the list, or the app cannot start.
 
 Without `remote`, the server listens only on a loopback address, creates no pairing links, signs
-out devices that paired earlier, keeps [public access](./remote-access.md#public-access) off, and
-refuses [outside agents](./outside-agents.md). It does not start with a host other than a loopback
-address or `localhost`. A [background service](./background-service.md) installed before
+out devices that paired earlier, keeps [public access](./remote-access.md#public-access) and
+[Synced machines](./synced-machines.md) off, and refuses [outside agents](./outside-agents.md). It
+does not start with a host other than a loopback address or `localhost`. A [background service](./background-service.md) installed before
 `ONICODE_LAN` existed keeps private-network access, so without `remote` it refuses to start.
 Run `onicode up --no-lan` when its `service.env` sets no `ONICODE_HOST`, or set
 `ONICODE_HOST=127.0.0.1` in `service.env`, then run `onicode service restart`. The desktop app starts
@@ -266,6 +272,26 @@ so restart Onicode after that.
   `onicode.json` declares, whether or not a user approved them. Such a project gets no new worktree
   threads; existing thread folders are restored as plain checkouts and removed without the
   project's `remove` command.
+
+### Synced machines
+
+`sync` restricts [Synced machines](./synced-machines.md) on the machine:
+
+- `enabled`: set to `false` to disable cross-environment profile sync completely on the host (and
+  disable blind sync pipes in the desktop app). Omitting `remote` from [`clients`](#clients) also
+  disables sync.
+- `allowRelay`: set to `false` to forbid Folder and S3-compatible offline relays while still
+  allowing direct sync when `enabled` is not `false`.
+- `allowSkillAutoAccept`: set to `false` to disable the local per-origin auto-accept opt-in for
+  updates to synced skills, so every skill update requires manual approval.
+- `maxPluginBundleBytes`: integer cap (1 to 104,857,600 bytes) on the size of synced local or
+  native-imported plugin bundles shared or accepted by this host.
+
+> [!IMPORTANT]
+> **Minimum version required:** Onicode rejects unknown keys in a managed policy file and refuses to
+> start when it encounters a limit it cannot enforce. Upgrade all managed servers to a version that
+> supports `limits.sync` before adding `sync` to your managed policy, and validate the file with
+> `onicode policy check`.
 
 ### Providers
 

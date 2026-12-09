@@ -79,6 +79,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
+import { SyncToolkit } from "./toolkits/sync/tools.ts";
+import * as SyncHandlers from "./toolkits/sync/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1434,6 +1436,8 @@ export const layerEnvironmentToolkit = toolkitRegistration(
 
 const layerSkillsToolkit = toolkitRegistration(SkillsToolkit, SkillsHandlers.layer);
 
+const layerSyncToolkit = toolkitRegistration(SyncToolkit, SyncHandlers.layer);
+
 const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
@@ -1508,6 +1512,7 @@ export const layerTools = Layer.mergeAll(
   layerProjectRegistration,
   layerEnvironmentToolkit,
   layerSkillsToolkit,
+  layerSyncToolkit,
   layerThemeToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,

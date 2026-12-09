@@ -15,7 +15,10 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts";
-import { supportsSharedSettingsSync } from "@onicode/client-runtime/state/shared-settings";
+import {
+  filterLegacySharedSettingsTargets,
+  supportsSharedSettingsSync,
+} from "@onicode/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import {
@@ -23,6 +26,7 @@ import {
   mobilePreferencesAtom,
   saveMobilePreferences,
 } from "../../state/preferences";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
@@ -113,6 +117,13 @@ export function AutoSettleSettingsRows(props: {
   const projectMembers = projectSelected
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
+  const profileSyncIds = selectedTargets
+    .filter((target) => offersProfileSync(target.serverConfig))
+    .map((target) => target.environmentId);
+  const rawProfileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
+  );
+  const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
   const displayTargets = resolveMobileSettingsTargets(
     selectedTargets.filter(supportsSharedSettingsSync),
     projectMembers,
@@ -130,6 +141,17 @@ export function AutoSettleSettingsRows(props: {
     return null;
   }
 
+  const legacySyncEnvironmentIds = new Set(
+    filterLegacySharedSettingsTargets(
+      selectedTargets,
+      reference.environment,
+      profileIdByEnvironment,
+    ).map((target) => target.environmentId),
+  );
+  const legacySyncTargets = displayTargets.filter(
+    (target) => projectSelected || legacySyncEnvironmentIds.has(target.environment.environmentId),
+  );
+
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
@@ -141,14 +163,18 @@ export function AutoSettleSettingsRows(props: {
     {
       environmentId: reference.environment.environmentId,
       projectId: reference.projectId,
+      serverConfig: reference.environment.serverConfig,
       settings: referenceSettings,
     },
-    displayTargets.map((target) => ({
+    legacySyncTargets.map((target) => ({
       environmentId: target.environment.environmentId,
       projectId: target.projectId,
       label: target.environment.label,
+      serverConfig: target.environment.serverConfig,
       settings: target.settings,
     })),
+    profileIdByEnvironment,
+    { projectSelected },
   );
 
   const disabled = !canWriteSettings || props.pending;

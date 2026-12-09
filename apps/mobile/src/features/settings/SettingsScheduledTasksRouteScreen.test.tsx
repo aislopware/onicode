@@ -163,6 +163,12 @@ vi.mock("../../state/server", () => ({
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
 }));
+vi.mock("../../state/profileSync", () => ({
+  offersProfileSync: () => false,
+  profileSyncEnvironment: {
+    remoteSchedules: () => Atom.make(() => AsyncResult.success({ schedules: [] })),
+  },
+}));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: mocks.tasks, threads: [] } }),
 }));

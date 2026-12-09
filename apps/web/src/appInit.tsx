@@ -41,6 +41,8 @@ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
+import { startClientPrefsSync } from "./state/clientPrefsSync";
+import { startProfileSyncTransportCoordinator } from "./state/profileSyncTransportCoordinator";
 import { startDesktopAppActivationReceiver } from "./desktopAppActivation";
 import {
   getClientSettings,
@@ -282,6 +284,8 @@ export function startAppServices(): AppRouter {
   startDocumentBackgroundSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
+  startClientPrefsSync();
+  startProfileSyncTransportCoordinator();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   startElectronBrowserHost();

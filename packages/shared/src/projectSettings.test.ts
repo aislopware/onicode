@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  McpServerName,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -8,7 +9,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
+  extractPromotableRepoOverrides,
   hasProjectSettingsOverrides,
+  mergeProjectDisabledSkills,
+  mergeProjectMcpServers,
+  MODEL_SELECTION_SETTING_KEYS,
+  resolveAvailableModelSelection,
+  resolveClampedProjectProviderInstanceEnabled,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
@@ -392,5 +399,200 @@ describe("resolveWorktreeCleanup", () => {
       resolveWorktreeCleanup(applyServerSettingsPatch(edited, { worktreeCleanup: null }), null)
         .worktreeAfterDays,
     ).toBe(8);
+  });
+});
+
+describe("sharedRepoOverrides clamping, model fallbacks, and promotion", () => {
+  it("clamps Shared Repo providerInstances enabled=true against This Machine disabled=false", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const codex = ProviderInstanceId.make("codex");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      providerInstances: {
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: false },
+        [codex]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    });
+    const sharedRepo = {
+      providerInstances: {
+        [claude]: { enabled: true },
+        [codex]: { enabled: false },
+      },
+    };
+    expect(
+      resolveClampedProjectProviderInstanceEnabled(settings, projectId, claude, sharedRepo),
+    ).toBe(false);
+    expect(
+      resolveClampedProjectProviderInstanceEnabled(settings, projectId, codex, sharedRepo),
+    ).toBe(false);
+    const withLocalCheckout = applyServerSettingsPatch(settings, {
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [claude]: { enabled: true } } },
+      },
+    });
+    expect(
+      resolveClampedProjectProviderInstanceEnabled(
+        withLocalCheckout,
+        projectId,
+        claude,
+        sharedRepo,
+      ),
+    ).toBe(true);
+  });
+
+  it("clamps Shared Repo disabledSkills and MCP switches against This Machine while letting This Checkout win", () => {
+    const linear = McpServerName.make("linear");
+    const docs = McpServerName.make("docs");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      disabledSkills: ["dangerous-skill", "shared-off-skill"],
+      mcpServers: {
+        [linear]: {
+          enabled: false,
+          transport: { type: "http", url: "https://mcp.linear.app", headers: [] },
+        },
+        [docs]: {
+          enabled: true,
+          transport: { type: "http", url: "https://mcp.docs.dev", headers: [] },
+        },
+      },
+    });
+    const sharedRepo = {
+      disabledSkills: { "dangerous-skill": false, "shared-off-skill": false, "repo-off": true },
+      mcpServers: { [linear]: { enabled: true }, [docs]: { enabled: false } },
+      defaultRuntimeMode: "full-access" as const,
+      enableAgentComputerAccess: true,
+      defaultAutoPull: true,
+    };
+
+    const resolved = resolveProjectSettings(settings, projectId, null, undefined, {
+      sharedRepoOverrides: sharedRepo,
+      machineDisabledSkills: new Set(["dangerous-skill"]),
+      machineDisabledMcpServers: new Set([linear]),
+    });
+
+    expect(resolved.settings.disabledSkills).toEqual(["dangerous-skill", "repo-off"]);
+    expect(resolved.settings.mcpServers[linear]?.enabled).toBe(false);
+    expect(resolved.settings.mcpServers[docs]?.enabled).toBe(false);
+    expect(resolved.settings.defaultAutoPull).toBe(true);
+    expect(resolved.syncSources?.defaultAutoPull).toBe("shared-repo");
+    // Local-only host-posture keys in sharedRepo are ignored.
+    expect(resolved.settings.defaultRuntimeMode).toBe(settings.defaultRuntimeMode);
+    expect(resolved.settings.enableAgentComputerAccess).toBe(false);
+
+    // Local checkout override CAN re-enable machine-disabled skill and MCP server.
+    const withCheckout = applyServerSettingsPatch(settings, {
+      projectSettingsOverrides: {
+        [projectId]: {
+          disabledSkills: { "dangerous-skill": false },
+          mcpServers: { [linear]: { enabled: true } },
+        },
+      },
+    });
+    const checkoutResolved = resolveProjectSettings(withCheckout, projectId, null, undefined, {
+      sharedRepoOverrides: sharedRepo,
+      machineDisabledSkills: new Set(["dangerous-skill"]),
+      machineDisabledMcpServers: new Set([linear]),
+    });
+    expect(checkoutResolved.settings.disabledSkills).toEqual(["repo-off"]);
+    expect(checkoutResolved.settings.mcpServers[linear]?.enabled).toBe(true);
+  });
+
+  it("supports direct clamping helpers for skills and MCP servers", () => {
+    expect(
+      mergeProjectDisabledSkills(
+        ["alpha", "beta"],
+        { alpha: false, beta: false },
+        { clampedDisabled: new Set(["alpha"]) },
+      ),
+    ).toEqual(["alpha"]);
+    const s = McpServerName.make("srv");
+    const env = {
+      [s]: {
+        enabled: false,
+        transport: { type: "http" as const, url: "https://example.com", headers: [] },
+      },
+    };
+    expect(
+      mergeProjectMcpServers(env, { [s]: { enabled: true } }, { clampedDisabled: true })[s]
+        ?.enabled,
+    ).toBe(false);
+  });
+
+  it("falls back gracefully with unavailableReason for all 6 model selection fields", () => {
+    const missing = createModelSelection(ProviderInstanceId.make("claudeTeam"), "claude-opus-4-6");
+    for (const key of MODEL_SELECTION_SETTING_KEYS) {
+      const result = resolveAvailableModelSelection({
+        key,
+        selection: missing,
+        settings: DEFAULT_SERVER_SETTINGS,
+        projectId,
+      });
+      expect(result.unavailableReason).toContain("claudeTeam");
+      if (key === "textGenerationModelSelection") {
+        expect(result.effective).not.toBeNull();
+        expect(result.effective?.instanceId).not.toBe(missing.instanceId);
+      } else {
+        expect(result.effective).toBeNull();
+      }
+    }
+  });
+
+  it("extractPromotableRepoOverrides strictly excludes 6 local keys and .mcp.json repository entries", () => {
+    const trusted = McpServerName.make("repo-mcp");
+    const sharedSwitch = McpServerName.make("linear");
+    const customHttp = McpServerName.make("custom-http");
+    const overrides = {
+      [projectId]: {
+        worktreeCleanup: { mode: "off" as const },
+        defaultRuntimeMode: "full-access" as const,
+        enableAgentBrowserAccess: false,
+        enableAgentBrowserUse: false,
+        enableAgentDeviceAccess: true,
+        enableAgentComputerAccess: true,
+        defaultAutoPull: true,
+        branchNamePrefix: "feat/",
+        disabledSkills: { "skill-a": true, "skill-only-1": true },
+        mcpServers: {
+          [trusted]: {
+            enabled: true,
+            transport: { type: "stdio" as const, command: "node", args: ["./mcp.js"], env: [] },
+            repository: { name: "repo-mcp", sha256: "abc123" },
+          },
+          [sharedSwitch]: { enabled: false },
+          [customHttp]: {
+            enabled: true,
+            transport: { type: "http" as const, url: "https://mcp.example.com", headers: [] },
+          },
+        },
+      },
+      [otherProjectId]: {
+        defaultAutoPull: true,
+        branchNamePrefix: "fix/",
+        disabledSkills: { "skill-a": true },
+        mcpServers: {
+          [sharedSwitch]: { enabled: false },
+          [customHttp]: {
+            enabled: true,
+            transport: { type: "http" as const, url: "https://mcp.example.com", headers: [] },
+          },
+        },
+      },
+    };
+    const extracted = extractPromotableRepoOverrides(overrides);
+    expect(extracted.promoted.worktreeCleanup).toBeUndefined();
+    expect(extracted.promoted.defaultRuntimeMode).toBeUndefined();
+    expect(extracted.promoted.enableAgentBrowserAccess).toBeUndefined();
+    expect(extracted.promoted.enableAgentBrowserUse).toBeUndefined();
+    expect(extracted.promoted.enableAgentDeviceAccess).toBeUndefined();
+    expect(extracted.promoted.enableAgentComputerAccess).toBeUndefined();
+    expect(extracted.promoted.mcpServers?.[trusted]).toBeUndefined();
+    expect(extracted.promotedShared.defaultAutoPull).toBe(true);
+    expect(extracted.promotedShared.disabledSkills).toEqual({ "skill-a": true });
+    expect(extracted.promotedShared.mcpServers).toEqual({ [sharedSwitch]: { enabled: false } });
+    expect(extracted.promotedExec.mcpServers?.[customHttp]).toBeDefined();
+    expect(extracted.promoted.branchNamePrefix).toBeUndefined();
+    expect(extracted.remainingByProjectId[projectId]?.mcpServers?.[trusted]).toBeDefined();
+    expect(extracted.remainingByProjectId[projectId]?.defaultRuntimeMode).toBe("full-access");
+    expect(extracted.remainingByProjectId[projectId]?.branchNamePrefix).toBe("feat/");
+    expect(extracted.remainingByProjectId[otherProjectId]?.branchNamePrefix).toBe("fix/");
   });
 });

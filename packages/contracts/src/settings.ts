@@ -5,6 +5,7 @@ import {
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   AuthProvidersManageScope,
+  AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
 import * as Effect from "effect/Effect";
@@ -728,10 +729,17 @@ declare module "effect/Schema" {
       readonly settingsSecret?: boolean | undefined;
       /** Set by `SettingsSecretValue`: the credential may name a secret provider reference. */
       readonly settingsSecretReference?: boolean | undefined;
+      /** Cross-environment profile sync classification for provider driver settings fields. */
+      readonly profileSyncRule?: "shared" | "approval" | "local" | undefined;
       readonly providerSettingsForm?: ProviderSettingsFormAnnotation | undefined;
       readonly providerSettingsFormSchema?: ProviderSettingsFormSchemaAnnotation | undefined;
     }
   }
+}
+
+export function profileSyncRuleOf(schema: Schema.Top): "shared" | "approval" | "local" | undefined {
+  const annotations = Schema.resolveAnnotationsKey(schema) ?? Schema.resolveAnnotations(schema);
+  return annotations?.profileSyncRule;
 }
 
 export function secretSetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
@@ -769,16 +777,17 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
 export const CodexSettings = makeProviderSettingsSchema(
   {
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
     ),
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
     ),
     binaryPath: makeBinaryPathSetting("codex").pipe(
       Schema.annotateKey({
         title: "Binary path",
         description: "Path to the Codex binary used by this instance.",
+        profileSyncRule: "local",
         providerSettingsForm: { placeholder: "codex", clearWhenEmpty: "omit" },
       }),
     ),
@@ -787,6 +796,7 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "CODEX_HOME path",
         description: "Custom Codex home and config directory.",
+        profileSyncRule: "approval",
         providerSettingsForm: {
           placeholder: "~/.codex",
           clearWhenEmpty: "omit",
@@ -799,6 +809,7 @@ export const CodexSettings = makeProviderSettingsSchema(
         title: "Shadow home path",
         description:
           "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
+        profileSyncRule: "approval",
         providerSettingsForm: {
           placeholder: "~/.codex-onicode/personal",
           clearWhenEmpty: "omit",
@@ -810,11 +821,12 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Additional CLI arguments passed to codex app-server on session start.",
+        profileSyncRule: "local",
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "shared", providerSettingsForm: { hidden: true } }),
     ),
   },
   {
@@ -849,12 +861,13 @@ export const ClaudeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
     ),
     binaryPath: makeBinaryPathSetting("claude").pipe(
       Schema.annotateKey({
         title: "Binary path",
         description: "Path to the Claude binary used by this instance.",
+        profileSyncRule: "local",
         providerSettingsForm: { placeholder: "claude", clearWhenEmpty: "omit" },
       }),
     ),
@@ -864,18 +877,20 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         title: "CLAUDE_CONFIG_DIR path",
         description:
           "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
+        profileSyncRule: "approval",
         providerSettingsForm: { placeholder: "~/.claude", clearWhenEmpty: "omit" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "shared", providerSettingsForm: { hidden: true } }),
     ),
     launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Additional CLI arguments passed on session start.",
+        profileSyncRule: "local",
         providerSettingsForm: {
           placeholder: "e.g. --chrome",
           clearWhenEmpty: "omit",
@@ -889,6 +904,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Auto-compact after",
         description: "Compact after at least 100,000 tokens. Leave empty to use Claude's default.",
+        profileSyncRule: "shared",
         providerSettingsForm: {
           placeholder: "e.g. 300000",
           clearWhenEmpty: "omit",
@@ -901,6 +917,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         title: "Compact idle threads",
         description:
           "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+        profileSyncRule: "shared",
         providerSettingsForm: {
           control: "select",
           options: INSTANCE_IDLE_COMPACTION_MODES,
@@ -934,7 +951,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "local", providerSettingsForm: { hidden: true } }),
     ),
     authMethod: AntigravityAuthMethod.pipe(
       Schema.withDecodingDefault(Effect.succeed("oauth-personal" as const)),
@@ -942,6 +959,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         title: "Sign-in method",
         description:
           "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+        profileSyncRule: "shared",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,
@@ -955,6 +973,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "API key",
         description: "Gemini or Vertex AI express key. Stored separately on the host.",
+        profileSyncRule: "approval",
         providerSettingsForm: {
           control: "password",
           placeholder: "Optional",
@@ -969,6 +988,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         title: "GCP project",
         description:
           "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
+        profileSyncRule: "shared",
         providerSettingsForm: {
           placeholder: "my-project-id",
           clearWhenEmpty: "omit",
@@ -981,6 +1001,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "GCP location",
         description: "Region for Gemini Enterprise or Agent Platform.",
+        profileSyncRule: "shared",
         providerSettingsForm: {
           placeholder: "us-central1",
           clearWhenEmpty: "omit",
@@ -993,12 +1014,13 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Binary path",
         description: "Custom ACP executable. Leave empty to select automatically.",
+        profileSyncRule: "local",
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      Schema.annotateKey({ profileSyncRule: "shared", providerSettingsForm: { hidden: true } }),
     ),
   },
   { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
@@ -2458,6 +2480,7 @@ export function requiredScopesForServerSettingsPatch(
 ): ReadonlyArray<AuthEnvironmentScope> {
   let changesProviders = false;
   let changesSettings = false;
+  let changesTerminal = false;
   // Who may sign in is access management, not a preference.
   let changesAccess = patch.tailnetSignIn !== undefined;
   for (const [key, value] of Object.entries(patch)) {
@@ -2470,15 +2493,40 @@ export function requiredScopesForServerSettingsPatch(
     ) {
       changesAccess = true;
     } else if (
+      // Driving desktop apps or the user's own browser grants host-level control.
+      key === "enableAgentComputerAccess" ||
+      key === "agentComputerPermissionMode" ||
+      key === "enableAgentBrowserUse" ||
+      key === "agentBrowserUseTarget"
+    ) {
+      changesTerminal = true;
+    } else if (
       key === "providers" ||
       key === "providerInstances" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command Onicode runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "enableAgentDeviceAccess" ||
+      key === "deviceHosts" ||
+      key === "easDeviceHosts" ||
+      key === "farmDeviceHosts" ||
+      key === "sourceControlHosts"
     ) {
       changesProviders = true;
+    } else if (key === "observability" && typeof value === "object" && value !== null) {
+      const obs = value as Partial<ObservabilitySettings>;
+      if (
+        obs.otlpTracesUrl !== undefined ||
+        obs.otlpMetricsUrl !== undefined ||
+        obs.otlpLogsUrl !== undefined
+      ) {
+        changesProviders = true;
+      }
+      if (obs.errorReporting !== undefined) {
+        changesSettings = true;
+      }
     } else {
       changesSettings = true;
     }
@@ -2502,10 +2550,26 @@ export function requiredScopesForServerSettingsPatch(
   ) {
     changesProviders = true;
   }
+  // Project-level computer or browser-use overrides also expand host control.
+  const togglesHostControl = (entry: Partial<ProjectSettingsOverrides> | null | undefined) =>
+    entry?.enableAgentComputerAccess !== undefined || entry?.enableAgentBrowserUse !== undefined;
+  const togglesDeviceControl = (entry: Partial<ProjectSettingsOverrides> | null | undefined) =>
+    entry?.enableAgentDeviceAccess !== undefined;
+  for (const entry of Object.values(patch.projectSettingsOverrides ?? {})) {
+    if (togglesHostControl(entry)) changesTerminal = true;
+    if (togglesDeviceControl(entry)) changesProviders = true;
+  }
+  for (const keys of Object.values(patch.projectSettingsOverrideKeys ?? {})) {
+    if (togglesHostControl(keys.set)) changesTerminal = true;
+    if (togglesDeviceControl(keys.set)) changesProviders = true;
+  }
   return [
-    ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
+    ...(changesSettings || (!changesProviders && !changesAccess && !changesTerminal)
+      ? [AuthSettingsWriteScope]
+      : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
+    ...(changesTerminal ? [AuthTerminalOperateScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
   ];

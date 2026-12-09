@@ -508,22 +508,22 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
   const index = [
     `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (a missing package installs on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.`,
     "",
-    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below plus \`core.d.ts\` and \`index.d.ts\`.`,
+    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with return types: \`${dir}\`, per namespace plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
     "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail, with a path to the full text.",
     "",
-    "`image(pathOrBytesOrImageRef)` shows you a PNG, JPEG or WebP; screenshots arrive as `ImageRef`.",
+    "`image(pathOrBytesOrImageRef)` shows PNG/JPEG/WebP; screenshots arrive as `ImageRef`.",
     "",
-    "`background: true` answers `[running · <execId> · background]` at once; the result arrives as a new message when the script ends, within 6 hours. A foreground script still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP server's question to the user, moves there the same way: `[running · <execId> · detached]`, with its calls so far.",
+    "`background: true` answers `[running · <execId> · background]` at once; the result arrives as a new message when the script ends, within 6 hours. A foreground script still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP question, moves there the same way: `[running · <execId> · detached]`, with its calls so far.",
     "",
-    "The user approves a script as a whole, like a shell command; inside it, only ops whose typings mention a card, and MCP servers asking for input, ask the user.",
+    "The user approves a script as a whole, like a shell command; inside it, only card-prompting ops and MCP input prompts ask the user.",
     "",
     "A tool name in a note or result means its op (`task_status` for a result: `oni.tasks.acknowledge`); a direct tool such as `request_secret` has no op.",
     "",
     ...namespaceLines(files),
     ...surfaceLines(),
     ...(UI_SURFACES.length > 0
-      ? ["UI surfaces also have locators and `expect`, typed in `<surface>.d.ts` and `ui.d.ts`."]
+      ? ["UI surfaces also expose locators and `expect` (`<surface>.d.ts`, `ui.d.ts`)."]
       : []),
   ].join("\n");
   return index.length <= CODE_MODE_INDEX_MAX_CHARS

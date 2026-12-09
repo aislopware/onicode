@@ -3032,6 +3032,86 @@
       }
     ]
   ],
+  "033159567264632a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Comprobó el estado de sincronización del perfil ", ["count"], " vez"],
+        "other": ["Comprobó el estado de sincronización del perfil ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "150e3d650cc90b88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó comprobar el estado de sincronización del perfil ", ["count"], " vez"],
+        "other": ["Intentó comprobar el estado de sincronización del perfil ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "817fe797609c4e7b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listó máquinas sincronizadas ", ["count"], " vez"],
+        "other": ["Listó máquinas sincronizadas ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "d4b981154cc4a5cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó listar máquinas sincronizadas ", ["count"], " vez"],
+        "other": ["Intentó listar máquinas sincronizadas ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "fb82024956605f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listó aprobaciones de sincronización pendientes ", ["count"], " vez"],
+        "other": ["Listó aprobaciones de sincronización pendientes ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "0f54d9597bfa6e84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó listar aprobaciones de sincronización pendientes ", ["count"], " vez"],
+        "other": ["Intentó listar aprobaciones de sincronización pendientes ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "e2908cd48cd4c266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reconcilió la sincronización del perfil ", ["count"], " vez"],
+        "other": ["Reconcilió la sincronización del perfil ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "0c6d253efeb5dc2d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó reconciliar la sincronización del perfil ", ["count"], " vez"],
+        "other": ["Intentó reconciliar la sincronización del perfil ", ["count"], " veces"]
+      }
+    ]
+  ],
   "854c0437cca7a6c7": [
     ["provider"],
     " tiene una versión más reciente. Usa «Buscar actualización» para revisarla."
@@ -6486,6 +6566,62 @@
       }
     ]
   ],
+  "c4fab0cabdc00ccf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leyó el estado de sincronización del perfil",
+        "declined": "Se rechazó leer el estado de sincronización del perfil",
+        "failed": "No se pudo leer el estado de sincronización del perfil",
+        "inProgress": "Leyendo el estado de sincronización del perfil",
+        "other": "Leyendo el estado de sincronización del perfil",
+        "stopped": "Se dejó de leer el estado de sincronización del perfil"
+      }
+    ]
+  ],
+  "f1a46415b396134e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó máquinas sincronizadas",
+        "declined": "Se rechazó listar máquinas sincronizadas",
+        "failed": "No se pudieron listar las máquinas sincronizadas",
+        "inProgress": "Listando máquinas sincronizadas",
+        "other": "Listando máquinas sincronizadas",
+        "stopped": "Se dejó de listar máquinas sincronizadas"
+      }
+    ]
+  ],
+  "683bea689efb1182": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó aprobaciones de sincronización pendientes",
+        "declined": "Se rechazó listar aprobaciones de sincronización pendientes",
+        "failed": "No se pudieron listar las aprobaciones de sincronización pendientes",
+        "inProgress": "Listando aprobaciones de sincronización pendientes",
+        "other": "Listando aprobaciones de sincronización pendientes",
+        "stopped": "Se dejó de listar aprobaciones de sincronización pendientes"
+      }
+    ]
+  ],
+  "755b356364752faf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Reconcilió la sincronización del perfil",
+        "declined": "Se rechazó reconciliar la sincronización del perfil",
+        "failed": "No se pudo reconciliar la sincronización del perfil",
+        "inProgress": "Reconciliando la sincronización del perfil",
+        "other": "Reconciliando la sincronización del perfil",
+        "stopped": "Se dejó de reconciliar la sincronización del perfil"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Falló la compactación del contexto",
   "e6f8df86f9a695b1": "Se detuvo la compactación del contexto",
   "9993eae2878cea04": "Compactando el contexto",
@@ -7637,6 +7773,19 @@
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
   "534ca1f3a56c84db": "Abrir ajustes",
+  "e6dd551661925f09": [["profile"], " · ", ["peers"], " conectados"],
+  "6417f116a1e36ea4": "Gestiona las máquinas sincronizadas y los ajustes del perfil",
+  "0126f4b43b8300da": "Sincronización: Estado",
+  "1dcd675544052ac0": "Sincronización: Revisar elementos pendientes",
+  "aa33443b402f4a14": [["count"], " pendientes en máquinas sincronizadas"],
+  "3d7cf9d70bd292ce": "Todos los elementos sincronizados están al día",
+  "75cfc3529f099332": "Sincronización: Sincronizar ahora",
+  "39b9db024e9c3a05": "Reconcilia los ajustes y el estado entre las máquinas sincronizadas",
+  "fea7dd34429c34d9": ["Se sincronizaron ", ["synced"], " máquina(s); ", ["failed"], " con error"],
+  "9562196975e939eb": ["Se sincronizaron ", ["synced"], " máquina(s)"],
+  "e734566ccbc0c9a8": "Ningún entorno conectado tiene permiso para sincronizar",
+  "0ff7d83efee6a7af": "Sincronización: Exportar copia cifrada",
+  "c343e223f8c59540": "Exporta una copia de seguridad .oniprofile.enc cifrada con frase de contraseña",
   "13eb562e24f559b2": "Usar Onicode en otra app (MCP)",
   "ee94db73600adc9a": "Informar de un error",
   "61baf378ec5ec79b": "Desfijar proyecto",
@@ -8281,12 +8430,24 @@
     },
     " no se encuentra después de instalarlo, añade la carpeta bin global de npm a tu PATH."
   ],
-  "9df697d5f989cd8f": "Este proyecto",
-  "78500714446f375d": "Solo los hilos de este proyecto las reciben, después de las instrucciones para todos los proyectos.",
-  "207af5d8c4904224": "Todos los agentes de este entorno las reciben.",
   "d4b3fe97dd0501a8": "Instrucciones",
   "39c570115eb5207a": "Todos los agentes las leen al inicio de cada conversación. Las instrucciones de un proyecto solo se aplican a sus hilos.",
   "39e696dc33641184": "Abrir en Ajustes",
+  "9c4a80be44de520e": "No se pudieron guardar las instrucciones compartidas",
+  "c0fb996ab31881cf": "Se movieron secciones a Todas mis máquinas, pero no se pudo recortar Esta máquina",
+  "b0646578d11ae56f": "Se movieron las secciones seleccionadas a Todas mis máquinas",
+  "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
+  "63a08e5a2ad6d1e2": [
+    "Las instrucciones combinadas superan ",
+    ["limit"],
+    ". Las instrucciones largas llenan el contexto del agente y aumentan el costo de los prompts."
+  ],
+  "1c2e7b927fa53996": [
+    "Las instrucciones combinadas superan ",
+    ["limit"],
+    " (Antigravity trunca las instrucciones a partir de 24 KB)."
+  ],
+  "79354833247451f7": ["Este checkout · ", ["checkout"]],
   "65ab45fb2398cc8e": "Por ejemplo: Responde en español. Ejecuta las pruebas antes de dar un cambio por terminado.",
   "25d403274b6e8ce8": [
     "Superan los ",
@@ -8302,6 +8463,24 @@
   "41a4266bb89b19d4": "El servidor de este entorno no guarda instrucciones. Actualiza Onicode en él para usarlas.",
   "b216bd06475d1aab": "Esta conexión no tiene permiso para gestionar proveedores en este entorno, que es lo que requieren las instrucciones.",
   "5a0125dd9241cdec": "Cargando…",
+  "102985f84c91b989": "Tamaño combinado de instrucciones",
+  "060aab2334a0911a": "Todas mis máquinas",
+  "e68de9b4916dd6d9": "Este repo, todas las máquinas",
+  "d604007f246333c4": "Se sincroniza en cada máquina de tu perfil de sincronización. Guarda aquí preferencias, estilo de código y guías independientes de la máquina.",
+  "655dc007ec1f3b00": [
+    "Se sincroniza para cada checkout vinculado de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en tus máquinas."
+  ],
+  "e78e1ce0d507edd7": "Se sincroniza para cada checkout vinculado de este repositorio en tus máquinas.",
+  "b29e1856c4aab31f": "Esta máquina",
+  "34be81617eb04967": "Este checkout",
+  "97f61136ca2e29e0": "Permanece local en esta máquina. Útil para herramientas, rutas o notas específicas del host.",
+  "3d2ddfa7e539f657": "Se aplica solo a este checkout local, después de las instrucciones compartidas del repositorio y de la máquina.",
+  "fb45411a1af4e183": "Compartir secciones…",
   "160021de94ea8b62": "Cambiadas en otro lugar",
   "7e3060b27cf30b35": "Estas instrucciones se guardaron desde otra ventana o por un agente después de que las abrieras.",
   "fb4c6375ea9bde2a": "Cargar la versión guardada",
@@ -8781,6 +8960,23 @@
   "bbcecf4812943489": "Actualizar",
   "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
   "048a22fa4de22f96": "Actualiza la app de escritorio en esa máquina para actualizar este servidor.",
+  "8b78e8fb13d395e4": "Sección sin título",
+  "c99dada618af798a": "Introducción",
+  "e30ea3a67b2af286": ["Específico de la máquina: ", ["markers"]],
+  "d016468aeddc1f00": "(vacío)",
+  "00e6389e6909c28c": "Compartir secciones en todas las máquinas",
+  "371b6eb2175c4eef": "Elige qué secciones de Esta máquina mover a Todas mis máquinas. Las secciones que mencionan nombres de host, IPs, SSH o rutas locales se desmarcan automáticamente para permanecer en esta máquina.",
+  "d6685ccf644fa41a": "Esta máquina todavía no tiene instrucciones para dividir.",
+  "2dd06268afc28655": "Resultado: Todas mis máquinas",
+  "2a2087cdbc6898d8": "Resultado: Esta máquina",
+  "aeb991b434b914b0": [
+    "Mover ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sección(es) a Todas mis máquinas"
+  ],
   "8df5e79b235d946a": ["Regenerando… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
   "0dd9c50df357f591": ["Marcar como no leídos (", ["count"], ")"],
@@ -10499,7 +10695,6 @@
   "7a69052b947a709b": "Terminar entrada de voz",
   "f2b995a78c426a3c": ["Prompts en el stash: ", ["count"], ". Abrir stash."],
   "fdef2f64c0315320": "Stash",
-  "d016468aeddc1f00": "(vacío)",
   "2554f7aab4b81424": [
     [
       "count",
@@ -11977,7 +12172,6 @@
   "79c3a186139f8c86": "Modo rápido activado",
   "a772b49a38a3db40": "¿Qué salió mal?",
   "8fe3f3096de558ef": "Aquí el agente lee los registros y el código fuente de Onicode, y pregunta antes de aplicar una corrección o publicar nada.",
-  "b29e1856c4aab31f": "Esta máquina",
   "275a97b4af3c6482": "Copiar comando, para una terminal",
   "e7588632064e0364": "Copiado",
   "b5d49146d29126c6": [
@@ -14096,6 +14290,121 @@
   "02256f26e92f2669": "El nombre de host del certificado no coincide",
   "2e5bc6ed57b6d15a": "El certificado caducó o aún no es válido",
   "b876ee71d05a685c": "Demasiadas redirecciones",
+  "0d8575616776bfe0": ["Requiere atención en ", ["machine"]],
+  "a49ecbc88f576902": "Error al aprobar",
+  "c92065f33747a216": ["No se pudo aprobar en ", ["machines"], "."],
+  "88c743d69aa49a84": [
+    "Se aprobó ",
+    ["item"],
+    ", pero no se pudo activar la aceptación automática"
+  ],
+  "309d1de2759e0bd7": [
+    "Las futuras actualizaciones seguirán pidiendo aprobación en ",
+    ["machine"],
+    "."
+  ],
+  "153a3bb44d9159b0": ["Se aprobó ", ["item"]],
+  "5ed4f2e368bfdc7f": ["No se pudo rechazar ", ["item"]],
+  "391cc5883531ef3c": [
+    "Aceptar automáticamente futuras actualizaciones de ",
+    ["skill"],
+    " desde ",
+    ["machine"]
+  ],
+  "d6eea1a5945ca34b": [
+    "Permite que cualquier proceso con acceso de escritura a la carpeta de skills de ",
+    ["machine"],
+    " actualice automáticamente instrucciones y comandos para los agentes en esta máquina."
+  ],
+  "1807e48efa766811": "No se pudo descartar la entrada con fecha futura",
+  "ca5537756af4abb3": "No se pudo registrar la decisión del conflicto",
+  "b97da25b3e52663e": "No se pudo actualizar el vínculo del repositorio",
+  "1af3c2c1cba7638d": "No se pudieron reanudar los disparadores de flujos de trabajo",
+  "ea0e4ba9fe677696": ["Se activa en ", ["remaining"]],
+  "970fc456c50aa21e": ["Se revocó la aceptación automática para ", ["skill"]],
+  "452fd89bfdeb4c12": ["No se pudo revocar la aceptación automática de ", ["skill"]],
+  "34583d6e6e45ae54": ["Se revirtió ", ["skill"]],
+  "271e5fa1963eb710": ["No se pudo revertir ", ["skill"]],
+  "e6f607d60a1aeeb5": ["Actualizaciones recientes de skills en ", ["machine"]],
+  "0157f2ca0b063755": "Skill",
+  "4eb369bdc08b8895": "Plugin",
+  "4bbcf45a5431af18": "Servidor MCP",
+  "9c650aa890966bf0": "Runtime del proveedor",
+  "493391792f9ad836": "CSS del tema",
+  "c7d4087c68708029": "Ajuste ejecutable",
+  "d0677b546c962bd9": "Scripts de repo / MCP",
+  "7730463d403b8486": "Relay de sincronización",
+  "d5e1ea1351765b80": "Proveedor de secretos",
+  "7949e3e9b0d3ddc1": "Generador de texto",
+  "e7d3f0c6fd5464a4": "Fuente de límite de uso",
+  "c37913ff6c4b61f8": "Host de control de versiones",
+  "735542d8d73db394": "Todo está al día",
+  "0a9cb552b65d8cda": "No hay elementos sincronizados esperando aprobación ni acción local en tus máquinas conectadas.",
+  "6b1da89bf7daab6e": "Actualizar",
+  "2769ade1e5eccf30": "Nuevo",
+  "ec08cb4df58d9df2": "Ocultar vista previa",
+  "484d97f538ffc171": "Inspeccionar diff",
+  "c35385e6f2b58fda": "Endpoints:",
+  "aeb0a734d702bd28": "Secretos referenciados:",
+  "3a4ae74b772db71e": "Revisar advertencias",
+  "0b7a9c643c67ef4b": [
+    "Requiere permisos: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d6ba972c07d1dd73": "Activar también en:",
+  "b8cdfff5c128f754": "Rechazar",
+  "a10df7112f643dc8": [
+    "Aprobar en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " máquinas"
+  ],
+  "f1e5c1be1ac92361": "Aprobar",
+  "9c4a42da5f79c407": "Si migraste desde una máquina antigua ya retirada, abre Máquinas sincronizadas para confirmar la migración. Si ambas copias están activas (clon de VM), abandona el perfil en el clon y vuelve a inscribirlo como una máquina independiente.",
+  "a3835a35bb409547": "Conservar miembro",
+  "6301b695c9c21505": "Eliminar miembro",
+  "7748b3971f82656b": "Abrir Secretos",
+  "8085e25620a80902": [
+    "Iniciar sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a386f569a8e36b73": "Inspeccionar plugins",
+  "acdcf4c495bbdee0": "Revisar instrucciones",
+  "0ada1db07f111bc0": "Mantener aislado",
+  "e321d312eb7386a8": "Aplicar",
+  "c9030e703a03c895": "Abrir Máquinas sincronizadas",
+  "4357d7635680c7fb": "Abrir flujos de trabajo",
+  "750a24b00f08b7b5": "Reanudar disparadores",
+  "90d172466274a50d": "Actualizaciones recientes de skills",
+  "b3576ada75d19ec0": "Revocar aceptación automática",
+  "7193ce455921f6a8": "Revertir",
+  "02b90d6452c5c476": "El remoto del repositorio cambió",
+  "c8ab84777e489c39": [
+    "Esta carpeta afirma ser ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "14a5858d749b7d55": [
+    "El remoto Git ahora apunta a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". ¿Volver a vincular para usar sus ajustes de repo, memoria e instrucciones sincronizados?"
+  ],
+  "83edbb054829c0f7": "¿Usar aquí los ajustes, la memoria y las instrucciones sincronizadas del repo?",
+  "4f799e128b868933": "Atención y aprobaciones de sincronización",
+  "ac01c20da9346c11": "Revisa elementos ejecutables sincronizados, retenciones por desfase de reloj y acciones locales necesarias en tus máquinas.",
   "f3498c9e655a4498": [
     "El enlace pedía ",
     ["provider"],
@@ -17875,10 +18184,9 @@
     },
     ". Los hilos que ya están en Onicode no se importan de nuevo."
   ],
-  "1ddbcfc3e59c2adf": "Todos los agentes las leen al inicio de cada conversación. Las instrucciones de un proyecto solo se aplican a sus hilos.",
-  "f9198308ef879e9b": "Todos los agentes de este entorno las reciben. Para añadir algunas a un solo proyecto, elígelo arriba.",
+  "c6bebb91b0d8b046": "Cada agente lee esto al inicio de cada conversación. Las instrucciones compartidas se sincronizan en todo tu perfil; las instrucciones de máquina y checkout permanecen locales.",
   "ec5c1debfef9ea43": "Conecta un entorno para editar sus instrucciones.",
-  "37ff7903cc84529a": "Las instrucciones para todos los proyectos de este entorno también se aplican aquí.",
+  "17fad1fa4227bb1d": "Las instrucciones para todos los proyectos se aplican antes que las del repositorio y del checkout.",
   "15a8e8d183758970": "Editar instrucciones para todos los proyectos",
   "552e844450a93349": "No hay datos del perfil del navegador que borrar.",
   "80015361e96c9fa9": "Sistema",
@@ -18774,7 +19082,6 @@
   "e39a57514be028e9": "Revisar",
   "8a135e63b19b5636": "Ajustes",
   "b848773fd942cc02": "Instalar",
-  "6b1da89bf7daab6e": "Actualizar",
   "106cd6d0562cc7d8": "Introduce la ruta completa de una carpeta o una URL de Git.",
   "eec79f7b3f3c4819": "Escribe la ruta completa de la carpeta, sin ~.",
   "81267fdd2d1724e0": "Introduce la ruta completa de la carpeta, empezando por /.",
@@ -19033,7 +19340,6 @@
   ],
   "f6a91589456cca50": "Aprobado",
   "c92657bb7f2293ff": "Necesita aprobación",
-  "f1e5c1be1ac92361": "Aprobar",
   "fcb5f3c4d4753326": "Esta conexión no puede aprobar comandos. Usa un cliente que pueda usar el terminal.",
   "8e312c92e9aaa529": "Elige un proyecto para gestionar su nombre, icono, checkouts y acciones.",
   "067beea7d8f6e2c9": "Mostrar todos los entornos",
@@ -19945,6 +20251,12 @@
   ],
   "663236966ce34e4c": "Guardar tarea",
   "732147fca729ea83": "Crear tarea",
+  "f3037c5911c23f28": "Tareas en otras máquinas sincronizadas",
+  "1d3f6fabe9988dd2": "Las tareas vinculadas a un hilo y las de webhook no se pueden mover; crea aquí una tarea nueva en su lugar.",
+  "540fbfe57a0aaa76": "No se pudo mover la tarea programada",
+  "a270fa999fbd495c": ["Se creó en ", ["destination"], ", pero no se pudo pausar en ", ["owner"]],
+  "81196cc229ad6e57": ["Se movió «", ["title"], "» a ", ["destination"]],
+  "3088fc590b8ba730": ["Se movió «", ["title"], "» desde ", ["owner"]],
   "5baf27d764acc26d": "Se ejecuta solo cuando coinciden todos los filtros. Las demás solicitudes se registran como filtradas. Separa los valores de «es uno de» con comas; un valor no puede contener una coma.",
   "1abe7fdace9bed26": "Añadir filtro",
   "ce5c81a41b72193a": "Nueva tarea",
@@ -19996,15 +20308,141 @@
   "c252355a8f2e8f2d": "Ejecutar cada",
   "a64cd4ce499fb678": "Activado",
   "a8fad08ceff4e04f": "Las tareas desactivadas siguen guardadas, pero no se ejecutan.",
+  "4794237f63eb8cbb": "Réplicas de solo lectura de tareas programadas de otras máquinas de tu perfil de sincronización. Mueve una tarea para ejecutarla en esta máquina.",
+  "79338cf37f87b194": "Mover aquí",
+  "ce96fc01807cae19": "En línea",
+  "f0671b3522f7e209": [
+    "Mover «",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "» a ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "96aeaa558f25b540": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está sin conexión. Crear una copia aquí asume la programación en",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "4f7434de6d9402d8": [
+    "Crea esta tarea en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y pausa la copia anterior en ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "3d57be500fde9721": [
+    "Proyecto en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a617836c83f7fd94": [
+    "Añade un proyecto en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " antes de mover esta tarea."
+  ],
+  "e46c59cf27305b3e": [
+    "Configura al menos un proveedor disponible en",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " antes de mover esta tarea."
+  ],
+  "c47d2adfc1a1c51d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está sin conexión actualmente"
+  ],
+  "b7e6febc9b02f1f3": [
+    "Próxima ejecución programada en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ":",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    },
+    ". Si ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " se despierta antes de sincronizar, esta tarea podría ejecutarse una vez en ambas máquinas."
+  ],
+  "b01ee763d537c0b6": [
+    "Si ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " se despierta antes de sincronizar, esta tarea podría ejecutarse una vez en ambas máquinas."
+  ],
+  "8c73e7ef2b2e8311": [
+    "Entiendo que esta tarea podría ejecutarse una vez en ambas máquinas antes de que",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sincronice."
+  ],
   "defe064067aaf23a": "Secreto guardado; introduce un valor nuevo para reemplazarlo",
   "baae238d32303934": "Sin definir",
+  "bb2c3ef156125137": "La cuenta de Bitwarden debe ser un correo electrónico o un identificador sin espacios.",
+  "23e35d6114ef4112": "La URL del servidor de Bitwarden debe ser una URL http(s) válida.",
+  "0ea635f97b74400f": "La URL del servidor de Bitwarden debe usar https:// o http://.",
+  "5756e93ad20b2b02": "La URL del servidor de Bitwarden no debe incluir credenciales incrustadas.",
   "7b421fa00833aeca": "Introduce un nombre.",
-  "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
+  "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
+  "aa3d81888488edf0": "Añadir un proveedor de Bitwarden",
   "a6163bffd6001d73": "Añadir un proveedor de 1Password",
+  "e1f5c9a545aa8e5c": "Bitwarden",
   "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Guardar cambios",
+  "a82722245b133453": [
+    "Las variables de proveedor, servidores MCP y relays en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pueden leer secretos por referencia usando la CLI de Bitwarden en ese servidor."
+  ],
   "8fce5b783b71ed3f": [
     "Las variables de proveedor de ",
     {
@@ -20013,10 +20451,18 @@
     },
     " pueden leer valores de él por nombre. Los valores se leen con la CLI op en ese servidor cuando se inicia un proveedor."
   ],
+  "8d1913010b570f2c": "Bitwarden",
+  "3926856e28fe2c79": "Cuenta (opcional)",
   "daf8daec701f0863": "Cuenta",
+  "b727cbe17f8d34d3": "Correo electrónico o identificador mostrado para esta bóveda de Bitwarden.",
   "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
+  "53eb2caf87a62968": "URL del servidor (opcional)",
+  "1da83938f73d1c49": "Déjalo vacío para la nube oficial de Bitwarden o introduce una URL de Vaultwarden autoalojado.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origen de ", ["label"]],
+  "9e4041c5f501e710": ["Buscar elementos de la bóveda para ", ["label"]],
+  "ad6ef4ada3e7db46": "Buscar elementos de la bóveda",
+  "74ecc10022591413": "Buscar elementos de la bóveda…",
   "d9f3b43b0caae8f3": "No se pudo contactar con el servidor",
   "5e1345a5470b935d": "No puedes comprobar secretos en este entorno",
   "caa8ec64b0e6c62c": "Comprobar que el secreto se resuelve",
@@ -20026,11 +20472,24 @@
   "da2f9537da3bbaf5": [["label"], " resuelto"],
   "efb19324bb4104ae": ["Referencia de ", ["label"]],
   "7b4a7b001b62dc5e": ["Comprobar ", ["label"]],
+  "d05f56d2129e990b": "Buscar",
+  "302ac96c2aa12d8a": "No se encontraron elementos coincidentes. Asegúrate de que la bóveda esté desbloqueada.",
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "f4c41486b4a774b1": "No hay proveedores de secretos configurados.",
-  "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
+  "ec641c6126181460": "Añade una bóveda de 1Password o Bitwarden y elígela después como origen de una variable de proveedor o credencial de relay.",
   "89f807b5e63060fe": "Alternar visibilidad de la cuenta",
   "c65abbd37077ac5b": ["Proveedor no compatible (", ["kind"], ")"],
+  "ba78c6716c210007": ["No se pudo bloquear ", ["label"]],
+  "780f93405e758d08": ["Se bloqueó ", ["label"]],
+  "5d91deb6e6c5cb88": "Listo",
+  "2da10feda785e931": "Sin iniciar sesión",
+  "bc5b6345bd95438a": "Falta la CLI",
+  "921e608e5fef7ef6": "Error",
+  "ba54cb17e3ff312a": ["Actualizar estado de ", ["label"]],
+  "f1e4a92d9e436e77": "Iniciar sesión con una clave API de Bitwarden está deshabilitado en conexiones sin cifrar fuera de loopback (ws://).",
+  "40f517ef5fe04349": "El desbloqueo con contraseña maestra está desactivado en conexiones en texto plano que no son locales (ws://).",
+  "6d44634e5e468243": ["Se autenticó ", ["label"], " en ", ["machine"]],
+  "2bb05936e1f8feac": ["Se desbloqueó ", ["label"], " en ", ["machine"]],
   "16036967dc7bb4b1": [
     "Los proveedores de secretos están desactivados en ",
     {
@@ -20049,6 +20508,58 @@
   ],
   "13d4f258e93f1dc1": "Conecta un entorno para gestionar los proveedores de secretos de los que leen sus variables de proveedor.",
   "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
+  "528e51fd629b340f": "Iniciar sesión (clave de API)",
+  "a62519ce18490905": "Comprobando estado…",
+  "6000065dab7815ee": "Comprobar estado",
+  "29454fd7ccb6b16b": "Bloquear",
+  "001b1dd0a82b18d7": [
+    "Iniciar sesión o desbloquear ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está deshabilitado en conexiones sin cifrar fuera de loopback (ws://). Conéctate a ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " mediante HTTPS, Tailscale o un túnel SSH para continuar."
+  ],
+  "100ae635775a379a": [
+    "Iniciar sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "eeafa83cb738f5bb": [
+    "Autentica la CLI headless de Bitwarden en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " con tu clave de API personal. Las credenciales se envían directamente al servidor y nunca se sincronizan."
+  ],
+  "a66dcd5fb334e570": "Iniciar sesión con una clave API de Bitwarden requiere localhost, HTTPS, Tailscale o un túnel SSH.",
+  "9a55a35bbf505ab4": [
+    "Desbloquear ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f73d994753ddb35d": [
+    "Introduce tu contraseña maestra de Bitwarden para desbloquear la sesión de la bóveda en memoria en",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Tu contraseña nunca se guarda en disco."
+  ],
+  "52279fbbe27187e4": "Desbloquear con una contraseña maestra de Bitwarden requiere localhost, HTTPS, Tailscale o un túnel SSH.",
+  "a1d5240b86fa28ba": "Contraseña maestra",
+  "3a1f900f9fb2ab93": "Desbloquear bóveda",
   "086f5a6d6476d383": [
     "¿Quitar ",
     {
@@ -20078,6 +20589,14 @@
   "a7074e485249126d": "No concedido",
   "32659cddbd37d220": "Estos permisos se aplican a tu ruta activa. Otras rutas pueden tener permisos distintos.",
   "26fa470bd81ee396": "Estos permisos se aplican a la conexión actual de este cliente.",
+  "f1db9ef36e782611": [
+    ["tier"],
+    ": ",
+    ["model"],
+    " (no disponible aquí: ",
+    ["provider"],
+    " sin configurar)"
+  ],
   "1782dacf498be3dc": "Convenciones del repositorio",
   "06365705636b0fb8": "Conventional Commits",
   "f9f3f5a213e56730": "Nunca",
@@ -20108,8 +20627,17 @@
     ]
   ],
   "d75009ff8e9d41d5": "Personalizado",
+  "68f48c79b1bf2ea4": ["Política administrada (", ["organization"], ")"],
+  "cdc4ecfe46fd3c4d": "Política administrada",
+  "50064213124ee112": "Este checkout",
   "636bd8a40cf879c5": "Hereda",
+  "db1b891ba8e9a38d": ["Repo compartido (", ["repo"], ")"],
+  "acaa1211a1a7788e": "Repo compartido",
+  "d889b11010134a16": "Sobrescrito localmente",
+  "c43a49756f9f1333": "Perfil compartido",
   "3c99f6570374198e": "Predeterminado",
+  "678eb1d78f94aa45": "No se pudo sobrescribir en esta máquina",
+  "108f48fc55587241": "No se pudo restablecer al perfil compartido",
   "4a83e6aa0f812ca9": [
     ["summary"],
     " · ",
@@ -20125,6 +20653,7 @@
   "0c12243b96d6ea87": [["overrideSummary"], ". Mostrar de dónde viene este valor"],
   "c8587e0c341ca0d0": "Restablecerlo",
   "fffe0c4762768026": "Restablecer todo",
+  "043a87001611e99a": "Restablecer a compartido",
   "3fa51936e068fcb4": "Igual en todas las máquinas",
   "fd8f43bc63f03412": "Anulado por",
   "eca8f0f5e82dca02": "Diagnóstico",
@@ -20381,10 +20910,11 @@
   "6d59e1e516e53d17": "Ver licencias",
   "717fd012104018c8": "Archivado",
   "d797fbfe831c7e34": "Abrir todos los entornos",
+  "51bac5d7ec223674": "Todos los entornos",
   "f8b3f2e302dc515d": "Ámbito de entornos",
   "6cecf6b05caea42f": "No hay entornos",
-  "51bac5d7ec223674": "Todos los entornos",
   "6a89b55580e58502": "Buscar entornos",
+  "958d0d803e75fdac": "Todas las máquinas de este perfil",
   "70443e30b2fc80c8": "Ámbito de checkouts",
   "123cfce37039602e": "Checkout no disponible",
   "b5fcf7e670a2760b": "Todos los checkouts",
@@ -20668,7 +21198,6 @@
   "909dedb0e298ed7c": "Desde un repositorio git, el registro de skills.sh o una carpeta de este entorno.",
   "c317fa79a76d4963": "Origen",
   "a5898eda29cd6161": "Buscar en skills.sh",
-  "d05f56d2129e990b": "Buscar",
   "c2012eda0b042861": "Ninguna skill coincide.",
   "aea955d43377a7fc": "Comprobando capturas…",
   "47c140553625f808": "No compatible con esta plataforma.",
@@ -21324,6 +21853,222 @@
   "a899361f5deb3476": "Cualquier archivo local",
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",
+  "d0d8d5d99839835d": "Máquinas sincronizadas",
+  "0a6b318c227be381": "Sincroniza ajustes, proveedores, instrucciones, memoria y capacidades aprobadas en tus máquinas con registros firmados de extremo a extremo.",
+  "24cfb4400dea8485": "Sincronización completada",
+  "1e42b1b6b88c455d": [
+    "Sincronizado con ",
+    ["peers"],
+    " par(es), ",
+    ["merged"],
+    " cambio(s) combinados."
+  ],
+  "cfab4492c4e1d9a2": "Error de sincronización",
+  "d5f9b040b20fe7ad": "Perfil de sincronización creado",
+  "77726bc35fe41d52": "No se pudo crear el perfil de sincronización",
+  "5c7c6becfe4aa845": "Has salido del perfil de sincronización",
+  "6b94f415ca67901a": [
+    "Los ajustes vigentes actuales se conservaron localmente en ",
+    ["machine"],
+    "."
+  ],
+  "67e4eaafe7049598": "No se pudo salir del perfil de sincronización",
+  "950a0e3b9784bac8": "Época limpia del perfil iniciada",
+  "a6075f22003551f7": ["Se volvieron a firmar ", ["count"], " entradas activas."],
+  "f2d44a3fd80c06c9": "No se pudo iniciar una época limpia del perfil",
+  "aeb1a92501dcc142": "Máquina activa",
+  "fb35ae0ef8b4608c": "Crear un perfil de sincronización",
+  "75d8a6b57f39802a": [
+    "Inicia un nuevo perfil en ",
+    ["machine"],
+    ". Luego otras máquinas podrán unirse mediante admisión intermediada por el cliente."
+  ],
+  "970b485c0df86bbd": "Nombre del perfil",
+  "f2701a6d296d08d9": "Se muestra en cada máquina que se une a este perfil.",
+  "0771981219f2d8d2": "Hub siempre activo",
+  "e8e5d32e2126479a": "Actívalo en ordenadores de escritorio o servidores que permanecen en línea para que los portátiles detrás de NAT puedan conectarse.",
+  "dbab95ea6301bc69": "Perfil de sincronización",
+  "2c9e408117915814": ["ID de perfil: ", ["id"]],
+  "78cdee9a9c4b7caf": ["Última reconciliación: ", ["time"], "."],
+  "9c430a55e8dad472": "Esperando la primera reconciliación.",
+  "5773531d7a1b11ed": [["connected"], "/", ["total"], " pares conectados"],
+  "23cc1597dc279d1e": "Tamaño del registro",
+  "850737095fd85ae5": "Los tombstones mantienen coherentes las eliminaciones; los blobs almacenan skills, plugins, flujos de trabajo y fondos de tema sincronizados.",
+  "9bee114ecdcddb3a": [["tombstones"], " tombstones · ", ["bytes"]],
+  "090209815d74f169": "Máquinas en este perfil",
+  "4e7e71c38bb2868e": "Miembros activos, en conflicto y eliminados verificados mediante aristas de admisión firmadas.",
+  "bc8eac5a8919c85d": "Mantenimiento",
+  "063841065e114a6f": "Reinicia el historial de tombstones creando una época limpia del perfil a partir de las entradas activas vigentes.",
+  "d7a1481223a77fd5": "Iniciar época limpia del perfil",
+  "e18d80a45e5417ce": "Crea un nuevo ID de perfil a partir de los ajustes activos actuales y vuelve a firmar los valores vigentes sin tombstones antiguos.",
+  "df77f42e14e64da4": ["Última sincronización: ", ["time"]],
+  "e107903826a07521": "Nunca sincronizado",
+  "32ff0d18ea618203": "Máquina unida al perfil de sincronización",
+  "2476f9ed1ba45e69": "Miembro que admite",
+  "d7e8fce90ed5b443": "Máquina que se une",
+  "af0ab0e3bef21fa5": [
+    ["reauthored"],
+    " entradas refirmadas · ",
+    ["purged"],
+    " entradas purgadas · ",
+    ["sessions"],
+    " sesión(es) revocada(s)"
+  ],
+  "f9dcc48ef2adf8db": ["Conservar ", ["machine"]],
+  "6eb70bdf5e628efb": "Portátil perdido / hardware retirado",
+  "0c81ec7c8924d86a": "Relay desactivado",
+  "5926943e2bf0f878": "Ajustes del relay guardados",
+  "c205c4117f32dc96": "No se pudieron guardar los ajustes del relay",
+  "c92c71d06ab136e7": "Copia de seguridad cifrada descargada",
+  "d0af03b7baab8fe1": "No se pudo exportar la copia de seguridad",
+  "224d8c387702af6d": "Copia de seguridad importada en una nueva época del perfil",
+  "2190bc788b0f58b0": [
+    "Se importaron ",
+    ["entries"],
+    " entradas y ",
+    ["blobs"],
+    " blobs. Los elementos ejecutables esperan aprobación."
+  ],
+  "3ad4242bee6bebb2": "No se pudo importar la copia de seguridad",
+  "c48702062a93c624": "Relay cifrado propio",
+  "c565317862e94b44": "Sincroniza portátiles que nunca están en línea a la vez usando tu propia carpeta sincronizada (iCloud Drive, Syncthing, Dropbox) o un bucket compatible con S3. Cifrado de extremo a extremo antes de subir.",
+  "f04d4917a8670587": "Backend del relay",
+  "3451725fd8d4d326": ["Activo (", ["kind"], ") · Última sincronización: ", ["time"], "."],
+  "9f000628a4dfaf20": ["Activo (", ["kind"], ")."],
+  "73cb4a85cf390b10": "Desactivado: las máquinas sincronizan directamente cuando coinciden en línea.",
+  "212029b806547671": "Carpeta sincronizada",
+  "aeb7308a658ac61b": "Bucket compatible con S3",
+  "5f53904dbd443699": "Carpeta local del relay",
+  "efc7b3bfd4f73acb": "Se guarda por máquina (por ejemplo, la ruta de tu carpeta de iCloud Drive o Syncthing).",
+  "e0668723ada0dfae": "Copia de seguridad cifrada (.oniprofile.enc)",
+  "d8d3ec3d65d08d42": "Exporta ajustes sincronizados activos, memoria, instrucciones y paquetes cifrados con tu frase de contraseña. Nunca incluye secretos locales, claves de miembro ni aprobaciones locales.",
+  "fdf6170791cae746": ["Última exportación: ", ["entries"], " entradas, ", ["blobs"], " blobs."],
+  "b5e44183b0c94f99": "Ningún archivo seleccionado",
+  "ba42cec8ee3300b6": "Vínculo del repositorio actualizado",
+  "f8b109fe773d6b05": "No se pudo vincular el repositorio",
+  "e6a56c7adf9bc996": "Repositorio desvinculado",
+  "32dc498587f780f4": "No se pudo desvincular el repositorio",
+  "2d91507901a5b2f9": "Vínculos fijos de repositorio",
+  "290e24bafe33e97a": "Los checkouts se vinculan explícitamente a una clave de repositorio para que cambiar el remoto Git nunca cargue en silencio ajustes, memoria o instrucciones de otro repo.",
+  "972eb98ea70046b1": "Túnel SSH",
+  "70b5ec74dee8b8bc": "Conducto ciego",
+  "6b268e06ed44479c": "Relay",
+  "a15870856ef056f1": "No hay ningún entorno compatible conectado",
+  "4f9d90c583e980a0": "Conecta un servidor Onicode compatible con Sincronización de perfil para crear o unirte a un perfil de sincronización.",
+  "310e108147025531": "Máquinas sincronizadas",
+  "0db7663d76e73457": "Ajustes, proveedores, memoria, instrucciones y capacidades sujetas a aprobación, firmados de extremo a extremo.",
+  "1bb42d428fcb6392": "Sincronizar ahora",
+  "0efd1b5cdb29ed75": "Sincronización de perfil desactivada por política administrada",
+  "3ed1d0b47c3d2e89": "Resumen y máquinas",
+  "57886ae9c159ba86": "Requiere atención",
+  "44e2bfb0345cf551": "Relay y copia de seguridad",
+  "a7008ba48324a0e7": "Vínculos de repo",
+  "97da54536213ed17": "Unirse a un perfil existente…",
+  "937f78c821fc8c0c": "Crear perfil de sincronización",
+  "b14d921976ac882c": "Añadir máquina…",
+  "2b3ba291c3dc8eae": "Salir del perfil…",
+  "ac760bb4b974c659": "Cargando lista de miembros…",
+  "c0dfbbf154d8451c": "Leyendo entradas de miembros firmadas desde esta máquina.",
+  "0641e04d1db82dcf": "Iniciar época limpia…",
+  "29169eb3b99fb621": [
+    "¿Salir del perfil de sincronización en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "db7515e9742e51bf": "Tus ajustes vigentes actuales, instrucciones y memoria permanecerán en esta máquina como una configuración independiente. Esta máquina dejará de sincronizar futuros cambios con otras máquinas.",
+  "627932276546b676": "Salir del perfil",
+  "8f3edc9d4142eca6": "¿Iniciar una época limpia del perfil?",
+  "568ce0692acaf642": "Crea un nuevo ID de perfil a partir de los valores vigentes actuales de esta máquina y limpia los tombstones acumulados. Las demás máquinas tendrán que volver a unirse a la nueva época.",
+  "b8008e3c280dad64": "Iniciar época limpia",
+  "3a5f4ffdb67a344e": "Reloj correcto",
+  "0a92ff62ec92f6b1": "Reloj adelantado",
+  "a9b0625fda5664a2": "Reloj atrasado",
+  "08c602aabf59b4a5": "Siempre activo",
+  "2543655df54b5176": "Activa",
+  "4977f4ecaaf7c8af": "En conflicto",
+  "fab9631d283cc4ec": "Sin confirmar",
+  "d0bdc0116410c1c1": "Eliminar y revocar…",
+  "c9ea4231ac9e9e9b": "Añadir máquina al perfil de sincronización",
+  "c485a4a2c492ba7a": "Este cliente de escritorio intermedia una admisión firmada directamente entre un miembro existente del perfil y una nueva máquina conectada.",
+  "6aa2d69a694425db": "Primero crea un perfil de sincronización en una máquina conectada.",
+  "0505d33d83fb6d41": "Conecta una máquina que aún no esté unida antes de iniciar el asistente de unión.",
+  "30a7d408ac984159": "Miembro que admite (ya en el perfil)",
+  "2324ec697975d490": "Máquina que se une",
+  "015ac437becdfee1": "Marcar la máquina que se une como hub siempre activo",
+  "be7f7ed16a480a3c": "Generando claves de miembro en la máquina que se une…",
+  "46e87ba0a2aa04a7": "Firmando arista de admisión en la máquina que admite…",
+  "bfbc86e380b08ac8": "Instalando paquete de unión firmado…",
+  "244ca00ae8ef7866": "Admitir y unir",
+  "035aab7cfa284876": [
+    "Se eliminó ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f5d265fef8121a63": [
+    "¿Eliminar y revocar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "2592b3ac469c8b5e": "La revocación de membresía está firmada y se revocaron las sesiones de la flota. Completa la lista de verificación si este dispositivo se perdió o fue robado.",
+  "7715729e4df1bbf3": "Revoca esta máquina del perfil de sincronización, vuelve a firmar las entradas activas bajo esta máquina, rota las claves de cifrado del relay y revoca las sesiones de la flota.",
+  "17872bb0a9461d1f": "Lista de seguridad posterior a la eliminación",
+  "05e0710ebd2e0a73": "Rota tu clave de API de Bitwarden (client secret) si está configurada.",
+  "30e232d0811424ad": "Revoca los tokens OAuth de Claude, Codex, GitHub y otros proveedores.",
+  "047c6fed7f0a8c1b": "Rota las credenciales de tu relay propio de S3 o carpeta compartida para revocar el acceso de escritura y borrado en el almacenamiento del relay.",
+  "5c2f614661aca1b8": [
+    "Máquinas admitidas por ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f06447a57260bf8c": "Marca solo las máquinas que reconozcas. Las máquinas sin marcar se rechazan en silencio para bloquear dispositivos no autorizados admitidos desde un portátil robado.",
+  "4eab793e47c03f9d": "Revocar también las sesiones de autenticación y los enlaces entre pares de esta máquina",
+  "080bf44bb8b37df7": "Motivo (opcional)",
+  "de00e9e375dcc904": "Eliminar y revocar",
+  "a021ca79b87f5d5b": "Advertencia del relay",
+  "f8a07497d476c20f": "Bucket",
+  "b56c8c003c79841d": "Región",
+  "124ff99257511ff7": "Prefijo (opcional)",
+  "940e97a99fdd7a29": "ID de clave de acceso (guardada localmente)",
+  "87334f56f02da9d6": "Clave de acceso secreta (guardada localmente)",
+  "ea616b845550a66c": "Token de sesión (opcional)",
+  "6c1b443a5404966b": "Usar URLs de S3 con estilo de ruta (MinIO / Garage)",
+  "109f7fd82e5d4b6c": "Desactivar relay",
+  "d5e0bbc2279e0986": "Guardar relay",
+  "5dd161643fb5b09f": "Exportar copia de seguridad",
+  "1ad2655cb8718ec8": "Frase de contraseña (mínimo 8 caracteres)",
+  "2101ad16990806d2": "Confirmar frase de contraseña",
+  "1cbbd2d8a7c9e94d": "Las frases de contraseña no coinciden.",
+  "c3b892f04fd35c70": "Exportar .oniprofile.enc",
+  "3ba6253cc65bd680": "Importar copia de seguridad",
+  "b53522038a97205a": "Inicia una nueva época del perfil desde un archivo de copia de seguridad. Las skills, plugins, servidores MCP y flujos de trabajo importados esperan aprobación local antes de ejecutarse.",
+  "8212823b1e1f8f2a": "Elegir archivo…",
+  "5958e67164529b96": "Frase de contraseña de la copia",
+  "42c4570bd0c42e2c": "No hay proyectos en esta máquina",
+  "36db6e147c399958": "Añade un checkout de proyecto para gestionar su vínculo de repositorio.",
+  "f15c9a8456ecaea1": "Aislado (no vinculado a un repositorio sincronizado)",
+  "e7817f3022a70c9d": "Vincular a…",
+  "0873c92c97f73f56": "Desvincular",
+  "e7fa3888f669a971": [
+    "Vincular ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a un repositorio"
+  ],
+  "5f58ee3007acd4b8": "Introduce la clave de ámbito compartida del repositorio (por ejemplo, github.com/owner/repo o github.com/owner/repo::subpath).",
+  "019ec71c37404b2c": "Clave de ámbito del repositorio",
+  "c9ee9ff460d03539": "Vincular repositorio",
   "d359c0e820b71a1f": "Endpoint de trazas",
   "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
   "92331a279d905231": "Endpoint de registros",
@@ -21522,7 +22267,6 @@
   "93bcc448d9f131d0": "Controles de la barra lateral",
   "5351d8c32e601f49": "Selección de la barra lateral",
   "4206a8260db40259": "Fondo de la terminal",
-  "921e608e5fef7ef6": "Error",
   "f9dacebb4b0c056b": [
     "«",
     ["label"],
@@ -21752,6 +22496,8 @@
   "23e8fe2dd2228867": ["Sugeridos por ", ["project"]],
   "bf150a2c85925c19": ["No se pudo dejar de confiar en ", ["server"]],
   "07b0922890c54f70": ["No se pudo confiar en ", ["server"]],
+  "cd9f079014b1952d": ["De confianza aquí, pero falló en ", ["machines"]],
+  "d6fbf0f108357c90": "Abre los ajustes MCP del repositorio en esas máquinas para confiar en el servidor allí.",
   "6982ffd9055d1cfb": ["Revisar el cambio en ", ["server"]],
   "dd69de5086eb59eb": ["Confiar en ", ["server"]],
   "56823ab3c486d355": ["Dejar de confiar en ", ["server"]],
@@ -21812,6 +22558,8 @@
   "cca12782a68e8720": "Dejar de confiar",
   "c0b77fbdd5cd02f9": "Servidores que nombra el .mcp.json de este proyecto. Onicode no inicia ninguno hasta que confíes en él, y vuelve a preguntar cuando el archivo cambia.",
   "431c7f2974c10317": "Los agentes de este proyecto pueden iniciarlo tal como lo tiene ahora el archivo. Onicode guarda esta copia y vuelve a preguntar si el archivo cambia.",
+  "3b91a9922a9d006c": "Ejecuta un archivo en el espacio de trabajo: revisa y confía en este servidor por separado en cada máquina.",
+  "2e00721a65e3060b": "Confiar también en:",
   "14d3934688924ba5": "Reemplaza en este proyecto el servidor del entorno con ese nombre.",
   "91af683be036c07a": "Reemplaza el servidor propio de este proyecto con ese nombre.",
   "d89b299fd9a32ecc": "Confiar",
@@ -22139,7 +22887,6 @@
   "d539069ef50b4453": "Control de versiones e issues",
   "e3c934558953f8ae": "Compartir y acceso",
   "cb42df13dee0dc91": "Secretos",
-  "bc8eac5a8919c85d": "Mantenimiento",
   "65be55ab7a5695a0": "Experimentos",
   "b9048fe222bb7936": "Acerca de",
   "c9fdb65e43b1029c": "Voz",
@@ -22353,10 +23100,18 @@
   "4bfcc5874edbfbc4": "Equilibrio de carga",
   "71d313d6073a3f20": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",
   "27c0cd860622936f": "Compartir pull requests",
+  "465b9c83b94f1d10": "perfil sincronización máquinas miembros unirse admitir salir revocar portátil perdido siempre activo conducto ciego ssh",
+  "b03a33d0f72dbfb6": "Aprobaciones y atención de sincronización",
+  "3837358c2dc7779d": "requiere atención aprobación skill plugin mcp flujo de trabajo desfase reloj conflicto reversión unslop aceptar automáticamente",
+  "d5316a14005baf6d": "relay sin conexión s3 bucket r2 minio garage icloud drive syncthing dropbox carpeta sincronización",
+  "6183252adff6e3bb": "Copia de seguridad cifrada del perfil",
+  "dcb869c6a04805cc": "exportar importar oniprofile enc frase de contraseña recuperación ante desastres época limpia",
+  "7d3bbd58b76cb2b1": "Vínculos de sincronización de repositorio",
+  "ccaacda7beae9ba4": "vínculos repo fijo remoto vincular desvincular checkout repo compartido",
   "f820aa6f07a35735": "Proveedores de secretos",
-  "59dec694d3e79544": "1password bóveda credenciales clave de api",
+  "0742fdf920a460db": "1password bitwarden bóveda bw op credenciales clave api desbloquear bloquear",
   "1530004d22f67c92": "Añadir proveedor de secretos",
-  "f1d6eafab620f7a8": "nueva bóveda de 1password op cli cuenta",
+  "497f762abd2a7481": "nuevo 1password bitwarden bóveda bw op cli cuenta servidor url",
   "32649709cb8bbe90": "notas recordar agentes guardadas preferencias comentarios claude code codex memoria importar",
   "9a4d81660c8f61be": "consolidar combinar duplicadas obsoletas notas tarea programada",
   "3ef2f40a87c9dfca": "Hilos archivados",
@@ -22463,6 +23218,17 @@
   "ed6d7d499e49f776": ", en curso",
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
+  "474e8308b378c017": ["Requiere atención en ", ["machine"], " (", ["count"], ")"],
+  "18f9f7b55ed09e2d": ["La sincronización requiere atención (", ["count"], ")"],
+  "8abf488c31501e93": "La sincronización requiere atención",
+  "6c2649614468cb26": "Haz clic para revisar aprobaciones y acciones locales",
+  "f1fedc98dad705f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pendientes"
+  ],
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
   "e63f39d2dec63ede": "Desfijar grupo",
@@ -23277,6 +24043,8 @@
   "31d67745f32ff01e": "7 días",
   "034099202926ab1d": "30 días",
   "c641e18bae73f231": "90 días",
+  "0cf11c90e7261fae": ["No se pudieron actualizar los disparadores locales para ", ["workflow"]],
+  "b343fa6f087b5bb3": ["Disparadores locales para ", ["workflow"]],
   "ce090394867122c2": "¿Salir sin guardar? Se perderán tus cambios en este archivo.",
   "b2b0196ed100a298": "Cambios sin guardar",
   "e2c568e32501dd8e": "Guardado y en ejecución",
@@ -23309,6 +24077,9 @@
     },
     ":"
   ],
+  "6da192a1ddb65798": "Vaciando",
+  "2641e96ead74fb75": "Sincronizado",
+  "4748ac44f9022e3d": "Disparadores locales",
   "d94eb9ab3201b641": "Eliminar",
   "84c900d1ae72adc6": "Guardar",
   "5912d817be03247a": "El archivo cambió en disco mientras lo editabas. Al guardar se reemplaza ese cambio.",
@@ -23394,6 +24165,15 @@
     ]
   ],
   "ca238566fb4e2e4a": "Atajos de teclado",
+  "52b47dcce481c44b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Los disparadores de flujos de trabajo están en pausa."
+    },
+    " ",
+    "El archivo de control de disparadores estaba dañado y fue puesto en cuarentena, por lo que los flujos no reconocidos permanecen desactivados hasta que los revises y reanudes."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",

@@ -10,6 +10,8 @@ import {
   AuthAccessWriteScope,
   ServerSettingsPatch,
   ProviderInstanceMutation,
+  ProfileSyncApproveInput,
+  requiredScopesForProfileSyncApproval,
   requiredScopesForServerSettingsUpdate,
   requiredScopesForProjectMutation,
   ProjectMutation,
@@ -117,10 +119,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.skillsList]: AuthOrchestrationReadScope,
   [WS_METHODS.skillsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.skillsRead]: AuthOrchestrationReadScope,
-  // Fetching a source runs git or downloads, so it takes the grant that installs.
-  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
+  // Fetching a source runs git or downloads, so it takes provider-management authority.
+  [WS_METHODS.skillsSearch]: AuthProvidersManageScope,
+  [WS_METHODS.skillsPreview]: AuthProvidersManageScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthProvidersManageScope,
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,
   // The repository's file names commands and URLs; trusting one saves it for every agent.
@@ -170,6 +172,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.scheduledTasksListRemote]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncMembers]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncPendingApprovals]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncAttention]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMachineOverrides]: AuthOrchestrationReadScope,
+  [WS_METHODS.repoBindingsList]: AuthOrchestrationReadScope,
   [WS_METHODS.memoryList]: AuthOrchestrationReadScope,
   [WS_METHODS.memoryRead]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
@@ -177,6 +186,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsAbout]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGetDefinition]: AuthFilesystemReadScope,
+  [WS_METHODS.workflowsGetControlState]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.publicAccessSubscribeStatus]: AuthOrchestrationReadScope,
   // Only those who may approve a sign-in see it waiting.
@@ -341,6 +351,13 @@ const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpda
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
 const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
+const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
+const decodeProfileSyncRejectApprovalInput = Schema.decodeUnknownSync(
+  Schema.Struct({ ns: Schema.String, key: Schema.String }),
+);
+const decodeProfileSyncHistoryInput = Schema.decodeUnknownSync(
+  Schema.Struct({ kind: Schema.String }),
+);
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;
@@ -408,6 +425,18 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
+  }
+  if (method === WS_METHODS.profileSyncApprove) {
+    const approval = decodeProfileSyncApproveInput(payload);
+    return requiredScopesForProfileSyncApproval(approval.ns, approval.key);
+  }
+  if (method === WS_METHODS.profileSyncRejectApproval) {
+    const target = decodeProfileSyncRejectApprovalInput(payload);
+    return requiredScopesForProfileSyncApproval(target.ns, target.key);
+  }
+  if (method === WS_METHODS.profileSyncHistory) {
+    const history = decodeProfileSyncHistoryInput(payload);
+    return history.kind === "instructions" ? [AuthProvidersManageScope] : [AuthSettingsWriteScope];
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];

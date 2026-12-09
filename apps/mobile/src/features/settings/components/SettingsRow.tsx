@@ -1,5 +1,5 @@
 import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
-import { use, type ComponentProps } from "react";
+import { use, type ComponentProps, type ReactNode } from "react";
 import { Platform } from "react-native";
 
 import { ListRow } from "../../../components/ui/ListRow";
@@ -16,6 +16,7 @@ export function SettingsRow(props: {
   readonly label: string;
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
+  readonly badge?: ReactNode;
   readonly target?: SettingsPageTarget;
   readonly onPress?: () => void;
 }) {
@@ -53,9 +54,9 @@ export function SettingsRow(props: {
         onPress={onPress}
         className={cn("rounded-2xl", selected && "bg-thread-selected")}
       >
-        <ListRowLayout {...content} />
+        <ListRowLayout {...content} accessory={props.badge} />
       </RowPressable>
     );
   }
-  return <ListRow {...content} onPress={onPress} />;
+  return <ListRow {...content} badge={props.badge} onPress={onPress} />;
 }

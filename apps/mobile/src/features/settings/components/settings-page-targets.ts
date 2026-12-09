@@ -1,6 +1,9 @@
 /** Settings pages a Settings row opens. */
 export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironments",
+  "SettingsSyncedMachines",
+  "SettingsSyncAttention",
+  "SettingsSecretProviders",
   "SettingsThreads",
   "SettingsAbout",
   "SettingsArchive",

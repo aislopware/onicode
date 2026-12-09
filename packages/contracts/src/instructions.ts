@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ProjectId } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Above this many UTF-8 bytes Onicode warns that long instructions crowd the agent's context. */
 export const INSTRUCTIONS_WARN_BYTES = 32_768;
@@ -16,6 +16,13 @@ export const AgentInstructionsScope = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
 ]);
 export type AgentInstructionsScope = typeof AgentInstructionsScope.Type;
+
+/** Synced instruction scopes accepted only by dedicated shared-instructions RPCs (keeps legacy streams wire-compat). */
+export const SyncedInstructionsScope = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("shared") }),
+  Schema.Struct({ type: Schema.Literal("repo"), projectId: ProjectId }),
+]);
+export type SyncedInstructionsScope = typeof SyncedInstructionsScope.Type;
 
 export const AgentInstructionsText = Schema.String.check(
   Schema.makeFilter((text: string) =>
@@ -34,6 +41,14 @@ export const AgentInstructionsEntry = Schema.Struct({
 });
 export type AgentInstructionsEntry = typeof AgentInstructionsEntry.Type;
 
+export const SyncedInstructionsEntry = Schema.Struct({
+  scope: SyncedInstructionsScope,
+  text: Schema.String,
+  updatedAt: Schema.NullOr(Schema.String),
+  bytes: NonNegativeInt,
+});
+export type SyncedInstructionsEntry = typeof SyncedInstructionsEntry.Type;
+
 export const InstructionsReadInput = Schema.Struct({
   /** Also read this project's instructions. */
   projectId: Schema.optional(ProjectId),
@@ -43,9 +58,27 @@ export type InstructionsReadInput = typeof InstructionsReadInput.Type;
 export const InstructionsReadResult = Schema.Struct({
   environment: AgentInstructionsEntry,
   project: Schema.optional(AgentInstructionsEntry),
+  /** Synced profile-wide instructions; absent when not in a Sync Profile. */
+  shared: Schema.optionalKey(SyncedInstructionsEntry),
+  /** Synced repo-wide instructions for a bound checkout; absent when unbound or not in a profile. */
+  repo: Schema.optionalKey(SyncedInstructionsEntry),
+  repoScopeKey: Schema.optionalKey(TrimmedNonEmptyString),
   warnBytes: NonNegativeInt,
 });
 export type InstructionsReadResult = typeof InstructionsReadResult.Type;
+
+export const SyncedInstructionsWriteInput = Schema.Struct({
+  scope: SyncedInstructionsScope,
+  text: AgentInstructionsText,
+  expectedUpdatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SyncedInstructionsWriteInput = typeof SyncedInstructionsWriteInput.Type;
+
+export const SyncedInstructionsWriteResult = Schema.Struct({
+  entry: SyncedInstructionsEntry,
+  oversized: Schema.Boolean,
+});
+export type SyncedInstructionsWriteResult = typeof SyncedInstructionsWriteResult.Type;
 
 export const InstructionsWriteInput = Schema.Struct({
   scope: AgentInstructionsScope,
@@ -72,6 +105,8 @@ export type InstructionsChange = typeof InstructionsChange.Type;
 
 export const InstructionsErrorReason = Schema.Literals([
   "project_not_found",
+  "not_bound",
+  "no_profile",
   "conflict",
   "store_failed",
   /** Over `INSTRUCTIONS_MAX_BYTES`, such as an approved change on top of long instructions. */

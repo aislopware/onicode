@@ -13,6 +13,14 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { installRemoteDesktop } from "./methods/remoteDesktop.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import {
+  connectProfilePipe,
+  disconnectProfilePipe,
+  getClientSyncShadow,
+  getSyncPolicy,
+  listProfilePipes,
+  setClientSyncShadow,
+} from "./methods/profileSync.ts";
+import {
   getConnectionCatalog,
   setConnectionCatalog,
   takeConnectionCatalogReset,
@@ -143,6 +151,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
+  yield* ipc.handle(getClientSyncShadow);
+  yield* ipc.handle(setClientSyncShadow);
+  yield* ipc.handle(getSyncPolicy);
+  yield* ipc.handle(connectProfilePipe);
+  yield* ipc.handle(disconnectProfilePipe);
+  yield* ipc.handle(listProfilePipes);
   yield* ipc.handle(getConnectionCatalog);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);

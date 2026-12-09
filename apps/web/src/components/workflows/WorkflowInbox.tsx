@@ -45,6 +45,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
@@ -96,6 +97,48 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
+function WorkflowTriggerQuarantineBanner({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  const canClear = useAtomValue(
+    profileSyncEnvironment.clearWorkflowTriggerQuarantine.permissionAtom(environmentId),
+  );
+  const clearQuarantine = useAtomCommand(profileSyncEnvironment.clearWorkflowTriggerQuarantine);
+  const [busy, setBusy] = useState(false);
+
+  const handleClear = async () => {
+    setBusy(true);
+    await clearQuarantine({ environmentId, input: {} });
+    setBusy(false);
+  };
+
+  return (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center gap-3 border-b bg-warning/8 px-4 py-2 text-xs"
+    >
+      <span className="min-w-0 flex-1 text-muted-foreground">
+        <T>
+          <span className="font-medium text-warning-foreground">Workflow triggers are paused.</span>{" "}
+          The trigger control file was corrupt and quarantined, so unrecognized workflows stay off
+          until you review and resume them.
+        </T>
+      </span>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy || !canClear}
+        onClick={() => void handleClear()}
+      >
+        {busy ? <Spinner size="sm" /> : null}
+        <T>Resume triggers</T>
+      </Button>
+    </div>
+  );
+}
+
 const WORKFLOWS_GUIDE_URL =
   "https://github.com/aislopware/onicode/blob/main/docs/user/workflows.md";
 
@@ -956,25 +999,31 @@ export function WorkflowInbox({
     return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
   }
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
-  const problemAlert =
-    snapshot?.definition?.problem == null ? null : (
-      <div
-        role="alert"
-        className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
-      >
-        <span className="min-w-0 flex-1 text-muted-foreground">
-          <T>
-            <span className="font-medium text-destructive-foreground">
-              A workflow file has a problem.
-            </span>{" "}
-            The last version that did keeps running.
-          </T>
-        </span>
-        <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
-          <T>Open the file</T>
-        </Button>
-      </div>
-    );
+  const problemAlert = (
+    <>
+      {snapshot?.definition?.problem == null ? null : (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
+        >
+          <span className="min-w-0 flex-1 text-muted-foreground">
+            <T>
+              <span className="font-medium text-destructive-foreground">
+                A workflow file has a problem.
+              </span>{" "}
+              The last version that did keeps running.
+            </T>
+          </span>
+          <Button size="xs" variant="outline" onClick={onOpenDefinitions}>
+            <T>Open the file</T>
+          </Button>
+        </div>
+      )}
+      {snapshot?.definition?.triggersQuarantined === true ? (
+        <WorkflowTriggerQuarantineBanner environmentId={environmentId} />
+      ) : null}
+    </>
+  );
   // Only the server's answer says there is no such run; a dropped connection says why.
   const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing

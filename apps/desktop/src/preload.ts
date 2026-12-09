@@ -180,6 +180,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
+  getClientSyncShadow: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SYNC_SHADOW_CHANNEL),
+  setClientSyncShadow: (shadow) =>
+    ipcRenderer.invoke(IpcChannels.SET_CLIENT_SYNC_SHADOW_CHANNEL, shadow),
+  getSyncPolicy: () => ipcRenderer.invoke(IpcChannels.GET_SYNC_POLICY_CHANNEL),
+  profilePipe: {
+    connect: (input) => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_CONNECT_CHANNEL, input),
+    disconnect: (pipeId) => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_DISCONNECT_CHANNEL, pipeId),
+    list: () => ipcRenderer.invoke(IpcChannels.PROFILE_PIPE_LIST_CHANNEL),
+  },
   remoteDesktop: {
     capabilities: () => ipcRenderer.invoke(IpcChannels.REMOTE_DESKTOP_CAPABILITIES_CHANNEL),
     requestPermissions: () =>

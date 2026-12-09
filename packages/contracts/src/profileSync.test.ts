@@ -1,0 +1,177 @@
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
+} from "./auth.ts";
+import { repoScopeKeyOf, type RepositoryIdentity } from "./environment.ts";
+import {
+  managedCapabilityDenial,
+  ManagedPolicyDocument,
+  managedSyncMaxPluginBundleBytes,
+  type ManagedPolicySummary,
+} from "./managedPolicy.ts";
+import {
+  CLIENT_SETTINGS_SYNC,
+  PROJECT_SCOPED_SYNC_RULES,
+  requiredScopesForProfileSyncApproval,
+  SERVER_SETTINGS_SYNC,
+} from "./profileSync.ts";
+import {
+  ClientSettingsSchema,
+  DEFAULT_SERVER_SETTINGS,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  requiredScopesForServerSettingsPatch,
+  ServerSettings,
+  type ServerSettingsPatch,
+} from "./settings.ts";
+
+describe("profileSync contracts", () => {
+  it("classifies every ServerSettings and ClientSettings key without omissions", () => {
+    expect(Object.keys(SERVER_SETTINGS_SYNC).sort()).toEqual(
+      Object.keys(ServerSettings.fields).sort(),
+    );
+    expect(Object.keys(CLIENT_SETTINGS_SYNC).sort()).toEqual(
+      Object.keys(ClientSettingsSchema.fields).sort(),
+    );
+    expect(Object.keys(PROJECT_SCOPED_SYNC_RULES).sort()).toEqual(
+      [...PROJECT_SCOPED_SERVER_SETTING_KEYS].sort(),
+    );
+  });
+
+  it("enforces that every shared ServerSettings key requires at most settings:write", () => {
+    for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
+      if (rule !== "shared") continue;
+      const sampleValue = DEFAULT_SERVER_SETTINGS[key as keyof ServerSettings];
+      const scopes = requiredScopesForServerSettingsPatch({
+        [key]: sampleValue,
+      } as unknown as ServerSettingsPatch);
+      expect(scopes, `shared key "${key}" must not escalate beyond settings:write`).toEqual([
+        AuthSettingsWriteScope,
+      ]);
+    }
+  });
+
+  it("raises host-control and external-endpoint ServerSettings patches to strict scopes", () => {
+    expect(requiredScopesForServerSettingsPatch({ enableAgentComputerAccess: true })).toEqual([
+      AuthTerminalOperateScope,
+    ]);
+    expect(
+      requiredScopesForServerSettingsPatch({ agentComputerPermissionMode: "unrestricted" }),
+    ).toEqual([AuthTerminalOperateScope]);
+    expect(requiredScopesForServerSettingsPatch({ enableAgentBrowserUse: true })).toEqual([
+      AuthTerminalOperateScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ agentBrowserUseTarget: "personal" })).toEqual([
+      AuthTerminalOperateScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ enableAgentDeviceAccess: true })).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ deviceHosts: [] })).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ easDeviceHosts: [] })).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ farmDeviceHosts: [] })).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ sourceControlHosts: {} })).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(
+      requiredScopesForServerSettingsPatch({
+        observability: { otlpTracesUrl: "https://otlp.example/v1/traces" },
+      }),
+    ).toEqual([AuthProvidersManageScope]);
+    expect(
+      requiredScopesForServerSettingsPatch({ observability: { errorReporting: false } }),
+    ).toEqual([AuthSettingsWriteScope]);
+    expect(requiredScopesForServerSettingsPatch({ tailnetSignIn: true })).toEqual([
+      AuthSettingsWriteScope,
+      AuthAccessWriteScope,
+    ]);
+  });
+
+  it("computes dynamic approval scopes by namespace", () => {
+    expect(requiredScopesForProfileSyncApproval("workflow", "daily.ts")).toEqual([
+      AuthTerminalOperateScope,
+      AuthProvidersManageScope,
+    ]);
+    expect(requiredScopesForProfileSyncApproval("settings-exec", "defaultProjectScripts")).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthSettingsWriteScope,
+    ]);
+    expect(
+      requiredScopesForProfileSyncApproval("repo-exec", "github.com/a/b/defaultProjectScripts"),
+    ).toEqual([AuthOrchestrationOperateScope, AuthSettingsWriteScope]);
+    expect(requiredScopesForProfileSyncApproval("mcp", "linear")).toEqual([
+      AuthProvidersManageScope,
+      AuthSettingsWriteScope,
+    ]);
+  });
+
+  it("computes monorepo-safe repoScopeKeyOf", () => {
+    const identity = {
+      canonicalKey: "github.com/aislopware/onicode",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:aislopware/onicode.git",
+      },
+    } as unknown as RepositoryIdentity;
+    expect(repoScopeKeyOf(identity)).toBe("github.com/aislopware/onicode");
+    expect(repoScopeKeyOf(identity, "")).toBe("github.com/aislopware/onicode");
+    expect(repoScopeKeyOf(identity, "apps/web/")).toBe("github.com/aislopware/onicode::apps/web");
+    expect(repoScopeKeyOf(identity, "\\apps\\mobile\\")).toBe(
+      "github.com/aislopware/onicode::apps/mobile",
+    );
+  });
+
+  it("decodes ManagedPolicyDocument with frozen limits.sync subkeys", () => {
+    const decode = Schema.decodeUnknownSync(ManagedPolicyDocument);
+    const parsed = decode({
+      schemaVersion: 1,
+      organization: "Example Corp",
+      limits: {
+        sync: {
+          enabled: true,
+          allowRelay: false,
+          allowSkillAutoAccept: false,
+          maxPluginBundleBytes: 10 * 1024 * 1024,
+        },
+      },
+    });
+    expect(parsed.limits?.sync).toEqual({
+      enabled: true,
+      allowRelay: false,
+      allowSkillAutoAccept: false,
+      maxPluginBundleBytes: 10 * 1024 * 1024,
+    });
+
+    const summary: ManagedPolicySummary = {
+      organization: "Example Corp",
+      lockedSettings: [],
+      ...(parsed.limits?.sync !== undefined ? { limits: { sync: parsed.limits.sync } } : {}),
+    };
+    expect(managedCapabilityDenial(summary, "profileSync")).toBeUndefined();
+    expect(managedCapabilityDenial(summary, "profileSyncRelay")).toContain("Example Corp");
+    expect(managedCapabilityDenial(summary, "profileSyncSkillAutoAccept")).toContain(
+      "Example Corp",
+    );
+    expect(managedSyncMaxPluginBundleBytes(summary, 25 * 1024 * 1024)).toBe(10 * 1024 * 1024);
+
+    // Omitting `remote` from `limits.clients` automatically disables sync.
+    const localOnlySummary: ManagedPolicySummary = {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { clients: ["desktop", "local"] },
+    };
+    expect(managedCapabilityDenial(localOnlySummary, "profileSync")).toContain("Example Corp");
+  });
+});

@@ -75,6 +75,7 @@ import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
@@ -1730,6 +1731,12 @@ function EnvironmentTasks({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const joinedProfile =
+    offersProfileSync(environment.serverConfig) && environment.serverConfig.profileId !== undefined;
+  const remoteSchedules = useEnvironmentQuery(
+    joinedProfile ? profileSyncEnvironment.remoteSchedules({ environmentId, input: {} }) : null,
+  );
+  const remoteReplicas = remoteSchedules.data?.schedules ?? [];
   const scheduleLabel = (task: ScheduledTask) =>
     describeSchedule(task, tasks.data?.timeZone, m, locale, is24Hour);
   const visibleTasks = tasks.data?.tasks.filter(
@@ -1777,151 +1784,187 @@ function EnvironmentTasks({
   };
 
   return (
-    <SettingsSection
-      title={environment.label}
-      titleIcon={
-        <EnvironmentMachineSymbol
-          kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-          size={16}
-          tintColorClassName={
-            Platform.OS === "android" ? "accent-primary" : "accent-foreground-muted"
-          }
-        />
-      }
-    >
-      {tasks.error ? (
-        <Text className="p-4 text-base text-danger-foreground">{tasks.error}</Text>
-      ) : !tasks.data ? (
-        <Text className="p-4 text-base text-foreground-muted">
-          <T>Loading tasks…</T>
-        </Text>
-      ) : visibleTasks?.length === 0 ? (
-        <Text className="p-4 text-base text-foreground-muted">
-          {projectIds === null ? gt`No scheduled tasks yet.` : gt`No tasks in this project.`}
-        </Text>
-      ) : (
-        visibleTasks?.map((task, index) => (
-          <View
-            key={task.id}
-            className={
-              index === 0
-                ? "flex-row items-start gap-1 px-4 py-3"
-                : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
+    <>
+      <SettingsSection
+        title={environment.label}
+        titleIcon={
+          <EnvironmentMachineSymbol
+            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+            size={16}
+            tintColorClassName={
+              Platform.OS === "android" ? "accent-primary" : "accent-foreground-muted"
             }
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Edit ${{ title: task.title }}`}
-              onPress={() => {
-                onEdit(task);
-              }}
-              className="min-w-0 flex-1 gap-1 active:opacity-70"
+          />
+        }
+      >
+        {tasks.error ? (
+          <Text className="p-4 text-base text-danger-foreground">{tasks.error}</Text>
+        ) : !tasks.data ? (
+          <Text className="p-4 text-base text-foreground-muted">
+            <T>Loading tasks…</T>
+          </Text>
+        ) : visibleTasks?.length === 0 ? (
+          <Text className="p-4 text-base text-foreground-muted">
+            {projectIds === null ? gt`No scheduled tasks yet.` : gt`No tasks in this project.`}
+          </Text>
+        ) : (
+          visibleTasks?.map((task, index) => (
+            <View
+              key={task.id}
+              className={
+                index === 0
+                  ? "flex-row items-start gap-1 px-4 py-3"
+                  : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
+              }
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Edit ${{ title: task.title }}`}
+                onPress={() => {
+                  onEdit(task);
+                }}
+                className="min-w-0 flex-1 gap-1 active:opacity-70"
+              >
+                <Text textRole="body" className="text-foreground" numberOfLines={1}>
+                  {task.title}
+                </Text>
+                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                  {!task.enabled
+                    ? gt`${{ schedule: scheduleLabel(task) }} · Paused`
+                    : task.nextRunAt
+                      ? gt`${{ schedule: scheduleLabel(task) }} · ${{
+                          nextRun: formatNextScheduledTaskRun(
+                            task.nextRunAt,
+                            now,
+                            m,
+                            is24Hour,
+                            locale,
+                          ),
+                        }}`
+                      : scheduleLabel(task)}
+                </Text>
+                {task.blockedByPolicy ? (
+                  <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+                    {task.blockedByPolicy}
+                  </Text>
+                ) : null}
+                {task.lastRunError ? (
+                  <Text className="text-sm text-danger-foreground" numberOfLines={2}>
+                    <T>
+                      Last run failed: <Var>{task.lastRunError}</Var>
+                    </T>
+                  </Text>
+                ) : null}
+              </Pressable>
+              <Menu
+                actions={[
+                  { id: "edit", title: gt`Edit` },
+                  ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+                    ? [{ id: "thread", title: gt`Open thread` }]
+                    : []),
+                  {
+                    id: "toggle",
+                    title: task.enabled ? gt`Pause` : gt`Resume`,
+                    attributes: { disabled: !canOperate },
+                  },
+                  // A webhook task runs on a request; its deliveries show what came in.
+                  ...(task.schedule.type === "webhook"
+                    ? [
+                        {
+                          id: "deliveries",
+                          title: gt`Deliveries`,
+                          attributes: { disabled: !canOperate },
+                        },
+                      ]
+                    : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
+                  {
+                    id: "delete",
+                    title: gt`Delete`,
+                    attributes: { destructive: true, disabled: !canOperate },
+                  },
+                ]}
+                onPressAction={({ nativeEvent }) => {
+                  const action = nativeEvent.event;
+                  if (action === "edit") {
+                    onEdit(task);
+                  } else if (action === "deliveries") {
+                    navigation.navigate("SettingsScheduledTaskDeliveries", {
+                      environmentId: String(environmentId),
+                      taskId: String(task.id),
+                    });
+                  } else if (action === "thread" && task.threadId !== null) {
+                    selectDetail({
+                      name: "Thread",
+                      params: {
+                        environmentId: String(environmentId),
+                        threadId: String(task.threadId),
+                      },
+                    });
+                  } else if (action === "delete") {
+                    Dialog.alert(gt`Delete task?`, task.title, [
+                      { text: gt`Cancel`, style: "cancel" },
+                      {
+                        text: gt`Delete`,
+                        style: "destructive",
+                        onPress: () => void act(task, "delete"),
+                      },
+                    ]);
+                  } else if (action === "toggle" || action === "run") {
+                    void act(task, action);
+                  }
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
+                  className="h-11 w-11 items-center justify-center"
+                >
+                  <SymbolView
+                    name="ellipsis"
+                    size={18}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </Menu>
+            </View>
+          ))
+        )}
+      </SettingsSection>
+      {remoteReplicas.length > 0 ? (
+        <SettingsSection
+          title={gt`${{ environment: environment.label }} · Other synced machines`}
+          footer={gt`Read-only schedules owned by other machines in your sync profile.`}
+        >
+          {remoteReplicas.map((replica, index) => (
+            <View
+              key={`${replica.ownerMemberId}:${replica.taskId}`}
+              className={
+                index === 0 ? "gap-1 px-4 py-3" : "gap-1 border-t border-border-subtle px-4 py-3"
+              }
             >
               <Text textRole="body" className="text-foreground" numberOfLines={1}>
-                {task.title}
+                {replica.title}
               </Text>
               <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                {!task.enabled
-                  ? gt`${{ schedule: scheduleLabel(task) }} · Paused`
-                  : task.nextRunAt
-                    ? gt`${{ schedule: scheduleLabel(task) }} · ${{
+                {!replica.enabled
+                  ? gt`${{ owner: replica.ownerLabel ?? replica.ownerMemberId }} · Paused`
+                  : replica.nextRunAt
+                    ? gt`${{ owner: replica.ownerLabel ?? replica.ownerMemberId }} · ${{
                         nextRun: formatNextScheduledTaskRun(
-                          task.nextRunAt,
+                          replica.nextRunAt,
                           now,
                           m,
                           is24Hour,
                           locale,
                         ),
                       }}`
-                    : scheduleLabel(task)}
+                    : gt`Runs on ${{ owner: replica.ownerLabel ?? replica.ownerMemberId }}`}
               </Text>
-              {task.blockedByPolicy ? (
-                <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                  {task.blockedByPolicy}
-                </Text>
-              ) : null}
-              {task.lastRunError ? (
-                <Text className="text-sm text-danger-foreground" numberOfLines={2}>
-                  <T>
-                    Last run failed: <Var>{task.lastRunError}</Var>
-                  </T>
-                </Text>
-              ) : null}
-            </Pressable>
-            <Menu
-              actions={[
-                { id: "edit", title: gt`Edit` },
-                ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-                  ? [{ id: "thread", title: gt`Open thread` }]
-                  : []),
-                {
-                  id: "toggle",
-                  title: task.enabled ? gt`Pause` : gt`Resume`,
-                  attributes: { disabled: !canOperate },
-                },
-                // A webhook task runs on a request; its deliveries show what came in.
-                ...(task.schedule.type === "webhook"
-                  ? [
-                      {
-                        id: "deliveries",
-                        title: gt`Deliveries`,
-                        attributes: { disabled: !canOperate },
-                      },
-                    ]
-                  : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
-                {
-                  id: "delete",
-                  title: gt`Delete`,
-                  attributes: { destructive: true, disabled: !canOperate },
-                },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                const action = nativeEvent.event;
-                if (action === "edit") {
-                  onEdit(task);
-                } else if (action === "deliveries") {
-                  navigation.navigate("SettingsScheduledTaskDeliveries", {
-                    environmentId: String(environmentId),
-                    taskId: String(task.id),
-                  });
-                } else if (action === "thread" && task.threadId !== null) {
-                  selectDetail({
-                    name: "Thread",
-                    params: {
-                      environmentId: String(environmentId),
-                      threadId: String(task.threadId),
-                    },
-                  });
-                } else if (action === "delete") {
-                  Dialog.alert(gt`Delete task?`, task.title, [
-                    { text: gt`Cancel`, style: "cancel" },
-                    {
-                      text: gt`Delete`,
-                      style: "destructive",
-                      onPress: () => void act(task, "delete"),
-                    },
-                  ]);
-                } else if (action === "toggle" || action === "run") {
-                  void act(task, action);
-                }
-              }}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Actions for ${{ title: task.title }}`}
-                className="h-11 w-11 items-center justify-center"
-              >
-                <SymbolView
-                  name="ellipsis"
-                  size={18}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
-              </Pressable>
-            </Menu>
-          </View>
-        ))
-      )}
-    </SettingsSection>
+            </View>
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
   );
 }

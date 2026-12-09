@@ -49,6 +49,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -232,6 +233,13 @@ function EnvironmentMcpServers({
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
   );
+  const syncCapable = offersProfileSync(config);
+  const pendingQuery = useEnvironmentQuery(
+    syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
+  );
+  const pendingMcpApprovals = (pendingQuery.data?.approvals ?? []).filter(
+    (entry) => entry.ns === "mcp",
+  );
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [signingOut, setSigningOut] = useState<string | null>(null);
   const [signInServer, setSignInServer] = useState<string | null>(null);
@@ -289,6 +297,16 @@ function EnvironmentMcpServers({
           OAuth clients including fixed callback ports.
         </T>
       </Text>
+      {pendingMcpApprovals.length > 0 ? (
+        <SettingsSection title={gt`Pending sync approval`}>
+          <ListActionRow
+            icon="exclamationmark.shield"
+            label={gt`${{ count: pendingMcpApprovals.length }} synced MCP servers waiting`}
+            description={gt`Review and approve synced MCP servers before agents here can start them.`}
+            onPress={() => navigation.navigate("SettingsSyncAttention", { environmentId })}
+          />
+        </SettingsSection>
+      ) : null}
       {canManage && !canWriteSettings ? (
         <Text className="px-2 text-sm text-foreground-muted">
           <T>This connection lacks permission to change settings on this environment.</T>

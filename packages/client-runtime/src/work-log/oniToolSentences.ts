@@ -1314,4 +1314,72 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
         )}`,
     },
   ],
+  [
+    "Read\nReading\nRead\nprofile sync status",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading profile sync status",
+            completed: "Read profile sync status",
+            failed: "Failed to read profile sync status",
+            declined: "Declined to read profile sync status",
+            stopped: "Stopped reading profile sync status",
+            other: "Reading profile sync status",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nsynced machines",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing synced machines",
+            completed: "Listed synced machines",
+            failed: "Failed to list synced machines",
+            declined: "Declined to list synced machines",
+            stopped: "Stopped listing synced machines",
+            other: "Listing synced machines",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\npending sync approvals",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing pending sync approvals",
+            completed: "Listed pending sync approvals",
+            failed: "Failed to list pending sync approvals",
+            declined: "Declined to list pending sync approvals",
+            stopped: "Stopped listing pending sync approvals",
+            other: "Listing pending sync approvals",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Reconcile\nReconciling\nReconciled\nprofile sync",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reconciling profile sync",
+            completed: "Reconciled profile sync",
+            failed: "Failed to reconcile profile sync",
+            declined: "Declined to reconcile profile sync",
+            stopped: "Stopped reconciling profile sync",
+            other: "Reconciling profile sync",
+          },
+        )}`,
+    },
+  ],
 ]);

@@ -15,6 +15,7 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { requiredScopesForProfileSyncApproval } from "./profileSync.ts";
 import { WS_METHODS } from "./rpc.ts";
 import { requiredScopesForServerSettingsUpdate } from "./settings.ts";
 
@@ -23,6 +24,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // Instructions steer every agent here, as the provider setup those who manage agents own.
   [WS_METHODS.instructionsWrite]: AuthProvidersManageScope,
+  [WS_METHODS.instructionsReadShared]: AuthProvidersManageScope,
+  [WS_METHODS.instructionsWriteShared]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
@@ -46,15 +49,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
-  // Installing a skill changes what every agent on the environment runs, as settings do.
-  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsInstall]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsApplyUpdate]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsRemove]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsImport]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsSetEnabled]: AuthSettingsWriteScope,
+  // Skills steer and execute tools in every agent session, as plugins and instructions do.
+  [WS_METHODS.skillsSearch]: AuthProvidersManageScope,
+  [WS_METHODS.skillsPreview]: AuthProvidersManageScope,
+  [WS_METHODS.skillsInstall]: AuthProvidersManageScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.skillsApplyUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.skillsRemove]: AuthProvidersManageScope,
+  [WS_METHODS.skillsImport]: AuthProvidersManageScope,
+  [WS_METHODS.skillsSetEnabled]: AuthProvidersManageScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
@@ -135,6 +138,42 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  [WS_METHODS.workflowsSetTriggersEnabled]: AuthTerminalOperateScope,
+  [WS_METHODS.workflowsClearTriggerQuarantine]: AuthTerminalOperateScope,
+  // Sync profile operations, repo bindings, and secret provider lifecycle controls.
+  [WS_METHODS.profileSyncReconcile]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncOfferRoute]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncReadClientPrefs]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncWriteClientPrefs]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncSetMachineOverride]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncResetToShared]: AuthSettingsWriteScope,
+  [WS_METHODS.repoBindingsBind]: AuthSettingsWriteScope,
+  [WS_METHODS.repoBindingsUnlink]: AuthSettingsWriteScope,
+  // Membership, relay, and backup actions require access:write + settings:write + providers:manage.
+  [WS_METHODS.profileSyncCreate]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncPrepareJoin]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncAdmit]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncCompleteJoin]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncRemoveMember]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncLeave]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncResolveDispute]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncStartCleanEpoch]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncConfigureRelay]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
+  // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
+  [WS_METHODS.profileSyncApprove]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRejectApproval]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncTrustSkillOrigin]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRollbackSkill]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncDiscardFutureEntry]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncHistory]: AuthSettingsWriteScope,
+  // Secret provider vault unlock/authentication/search can read credentials for providers.
+  [WS_METHODS.secretProvidersStatus]: AuthProvidersManageScope,
+  [WS_METHODS.secretProvidersAuthenticate]: AuthProvidersManageScope,
+  [WS_METHODS.secretProvidersUnlock]: AuthProvidersManageScope,
+  [WS_METHODS.secretProvidersLock]: AuthProvidersManageScope,
+  [WS_METHODS.secretProvidersSearchItems]: AuthProvidersManageScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerSessionMcpServerAction]: AuthOrchestrationOperateScope,
@@ -193,10 +232,51 @@ const isMcpSignInAction = Schema.is(
 );
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
+const PROFILE_SYNC_ADMIN_SCOPES: ReadonlyArray<AuthEnvironmentScope> = [
+  AuthAccessWriteScope,
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+];
+
+const PROFILE_SYNC_ADMIN_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.profileSyncCreate,
+  WS_METHODS.profileSyncPrepareJoin,
+  WS_METHODS.profileSyncAdmit,
+  WS_METHODS.profileSyncCompleteJoin,
+  WS_METHODS.profileSyncRemoveMember,
+  WS_METHODS.profileSyncLeave,
+  WS_METHODS.profileSyncResolveDispute,
+  WS_METHODS.profileSyncStartCleanEpoch,
+  WS_METHODS.profileSyncConfigureRelay,
+  WS_METHODS.profileSyncExportBackup,
+  WS_METHODS.profileSyncImportBackup,
+]);
+
+const isProfileSyncApproveTarget = Schema.is(
+  Schema.Struct({ ns: Schema.String, key: Schema.String }),
+);
+const isProfileSyncHistoryKind = Schema.is(Schema.Struct({ kind: Schema.String }));
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (PROFILE_SYNC_ADMIN_METHODS.has(method)) {
+    return PROFILE_SYNC_ADMIN_SCOPES;
+  }
+  if (method === WS_METHODS.profileSyncApprove || method === WS_METHODS.profileSyncRejectApproval) {
+    return isProfileSyncApproveTarget(input)
+      ? requiredScopesForProfileSyncApproval(input.ns, input.key)
+      : [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (method === WS_METHODS.profileSyncTrustSkillOrigin) {
+    return [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (method === WS_METHODS.profileSyncHistory) {
+    return isProfileSyncHistoryKind(input) && input.kind === "instructions"
+      ? [AuthProvidersManageScope]
+      : [AuthSettingsWriteScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

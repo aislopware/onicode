@@ -472,6 +472,14 @@
       "types": "./src/state/sharedSettings.ts",
       "default": "./src/state/sharedSettings.ts"
     },
+    "./state/profile-sync": {
+      "types": "./src/state/profileSync.ts",
+      "default": "./src/state/profileSync.ts"
+    },
+    "./state/secret-providers": {
+      "types": "./src/state/secretProviders.ts",
+      "default": "./src/state/secretProviders.ts"
+    },
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"

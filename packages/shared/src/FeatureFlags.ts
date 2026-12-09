@@ -13,7 +13,6 @@ import * as HostProcess from "./HostProcess.ts";
 const VARIABLE = "ONICODE_FEATURE_FLAGS";
 
 const config = Config.all({
-  secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
   tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
   /** The public client ID of the Onicode for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),

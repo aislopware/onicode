@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { PluginId, type PluginSummary } from "@onicode/contracts";
+import { EnvironmentId, PluginId, type PluginSummary, SecretProviderId } from "@onicode/contracts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -609,6 +610,178 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
           }),
         );
       }),
+    );
+  });
+
+  describe("SecretReference and Profile Sync hooks", () => {
+    it.effect(
+      "stores/resolves SecretReference userConfig, redacts for older clients, and clears removed providers",
+      () =>
+        Effect.gen(function* () {
+          const { home, base, source } = yield* tempDirs();
+          yield* writeTree(source, {
+            ...KIT_FILES,
+            ".claude-plugin/plugin.json": JSON.stringify({
+              name: "kit",
+              version: "1.0.0",
+              userConfig: {
+                token: { type: "string", sensitive: true, required: true },
+                localDir: { type: "directory" },
+                limit: { type: "number" },
+              },
+              mcpServers: "./.mcp.json",
+            }),
+          });
+          const secretRef = {
+            provider: SecretProviderId.make("vault-1"),
+            reference: "bw://item-1/password",
+          };
+          const resolverLayer = Layer.succeed(
+            SecretResolver.SecretResolver,
+            SecretResolver.SecretResolver.of({
+              read: (refs) =>
+                Effect.succeed(
+                  refs.map((ref) =>
+                    ref.reference === "bw://item-1/password" ? "resolved-secret-42" : undefined,
+                  ),
+                ),
+              label: () => Effect.succeed("Bitwarden"),
+              invalidate: () => Effect.void,
+            }),
+          );
+          yield* withStore(home, base, ({ plugins }) =>
+            Effect.gen(function* () {
+              const inspection = yield* plugins.inspect({ type: "local", path: source });
+              const installed = yield* plugins.install({
+                stagingId: inspection.stagingId,
+                userConfig: {
+                  token: { stored: true, secret: secretRef },
+                  localDir: "/Users/dev/local-only",
+                  limit: 7,
+                },
+              });
+              assert.deepStrictEqual(installed.userConfig.token, {
+                stored: true,
+                secret: secretRef,
+              });
+              // Redaction strips `secret` for clients without PLUGIN_SECRET_REFERENCES_CAPABILITY.
+              const redacted = PluginService.redactPluginSummaryForClient(installed, false);
+              assert.deepStrictEqual(redacted.userConfig.token, { stored: true });
+
+              // Old client echoing `{ stored: true }` keeps the SecretReference intact.
+              const echoed = yield* plugins.setConfig({
+                id: KIT,
+                userConfig: { token: { stored: true }, limit: 9 },
+              });
+              assert.deepStrictEqual(echoed.userConfig.token, { stored: true, secret: secretRef });
+
+              // Materialization resolves SecretReference via SecretResolver.
+              const tools = yield* plugins.sessionTools.pipe(Effect.provide(resolverLayer));
+              const transport = tools.servers.plugin_kit_files?.transport;
+              assert.deepInclude(transport?.type === "stdio" ? transport.env : [], {
+                name: "TOKEN",
+                value: "resolved-secret-42",
+                sensitive: true,
+              });
+
+              // Export excludes Class C `directory` field and enforces bundle cap.
+              const exported = yield* plugins.exportSyncablePlugin(KIT);
+              assert.strictEqual(exported.status, "ok");
+              if (exported.status === "ok") {
+                assert.deepStrictEqual(exported.shareableConfig, { limit: 9 });
+                assert.deepStrictEqual(exported.localOnlyConfigKeys, ["localDir"]);
+                assert.deepStrictEqual(exported.secretReferences, { token: secretRef });
+              }
+              const capped = yield* plugins.exportSyncablePlugin(KIT, { maxBundleBytes: 10 });
+              assert.strictEqual(capped.status, "too_large");
+
+              // Removing secret provider clears references cleanly.
+              const clearedCount = yield* plugins.clearRemovedSecretProviderReferences(new Set());
+              assert.strictEqual(clearedCount, 1);
+              assert.deepStrictEqual((yield* plugins.get(KIT)).userConfig.token, { stored: false });
+            }),
+          );
+        }),
+    );
+
+    it.effect(
+      "applies approved synced plugins with closed PluginSource, detects shadowed_native, and protects local plugins on tombstone",
+      () =>
+        Effect.gen(function* () {
+          const { home, base, source } = yield* tempDirs();
+          yield* writeTree(source, KIT_FILES);
+          let exportedBundle:
+            | Extract<PluginService.ExportSyncablePluginResult, { readonly status: "ok" }>
+            | undefined;
+          yield* withStore(home, base, ({ plugins }) =>
+            Effect.gen(function* () {
+              const inspection = yield* plugins.inspect({ type: "local", path: source });
+              yield* plugins.install({
+                stagingId: inspection.stagingId,
+                userConfig: { token: "local-raw", limit: 3 },
+              });
+              const exp = yield* plugins.exportSyncablePlugin(KIT);
+              assert.strictEqual(exp.status, "ok");
+              if (exp.status === "ok") exportedBundle = exp;
+              // Tombstone does NOT remove locally installed plugin (`syncOwned !== true`).
+              const localKeep = yield* plugins.removeSyncedPlugin(KIT);
+              assert.deepStrictEqual(localKeep, { removed: false, reason: "not_sync_owned" });
+            }),
+          );
+
+          assert.isDefined(exportedBundle);
+          const bundle = exportedBundle!;
+          const blobs = new Map(bundle.files.map((file) => [file.sha256, file.bytes]));
+
+          // Receiver installs approved synced plugin cleanly into a fresh environment.
+          const { home: peerHome, base: peerBase } = yield* tempDirs();
+          yield* withStore(peerHome, peerBase, ({ plugins }) =>
+            Effect.gen(function* () {
+              const tooLarge = yield* plugins.applyApprovedSyncedPlugin({
+                id: KIT,
+                kind: "bundle",
+                expectedContentHash: bundle.contentHash,
+                syncedFrom: { environmentId: EnvironmentId.make("env-origin"), label: "mac-mini" },
+                manifest: bundle.files.map(({ path, executable, sha256, size }) => ({
+                  path,
+                  executable,
+                  sha256,
+                  size,
+                })),
+                readBlob: (hash) => Effect.succeed(blobs.get(hash)!),
+                maxBundleBytes: 10,
+              });
+              assert.strictEqual(tooLarge.status, "too_large");
+
+              const applied = yield* plugins.applyApprovedSyncedPlugin({
+                id: KIT,
+                kind: "bundle",
+                expectedContentHash: bundle.contentHash,
+                syncedFrom: { environmentId: EnvironmentId.make("env-origin"), label: "mac-mini" },
+                manifest: bundle.files.map(({ path, executable, sha256, size }) => ({
+                  path,
+                  executable,
+                  sha256,
+                  size,
+                })),
+                readBlob: (hash) => Effect.succeed(blobs.get(hash)!),
+                shareableConfig: bundle.shareableConfig,
+              });
+              assert.strictEqual(applied.status, "installed");
+              if (applied.status === "installed") {
+                assert.strictEqual(applied.summary.source.type, "local");
+                assert.deepStrictEqual(applied.summary.syncedFrom, {
+                  environmentId: EnvironmentId.make("env-origin"),
+                  label: "mac-mini",
+                });
+                assert.strictEqual(applied.summary.userConfig.limit, 3);
+              }
+
+              const removed = yield* plugins.removeSyncedPlugin(KIT);
+              assert.deepStrictEqual(removed, { removed: true });
+            }),
+          );
+        }),
     );
   });
 });

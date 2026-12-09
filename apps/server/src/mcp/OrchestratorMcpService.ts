@@ -61,6 +61,7 @@ import {
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
+  type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   scheduledTaskThreadMode,
   type ServerProvider,
@@ -132,6 +133,8 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
@@ -1597,6 +1600,36 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+  const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+
+  const publishSyncedSchedules = Effect.fnUntraced(function* (
+    removedTaskIds?: ReadonlyArray<ScheduledTaskId>,
+  ) {
+    if (Option.isNone(profileSyncOpt) || scheduledTasks.exportOwnedScheduleReplicas === undefined) {
+      return;
+    }
+    const syncStatus = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
+    if (syncStatus === null || syncStatus.profileId === null || syncStatus.memberId === null) {
+      return;
+    }
+    const ownerLabel = Option.isSome(serverEnvironmentOpt)
+      ? (yield* serverEnvironmentOpt.value.getDescriptor).label
+      : "Onicode";
+    const replicas = yield* scheduledTasks
+      .exportOwnedScheduleReplicas({
+        ownerMemberId: syncStatus.memberId,
+        ownerLabel,
+      })
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ScheduledTaskService.ScheduleReplica>));
+    yield* profileSyncOpt.value.publishLocalScheduleReplicas(replicas, removedTaskIds).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to publish MCP scheduled task change to profile sync", {
+          error,
+        }),
+      ),
+    );
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2874,6 +2907,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      yield* publishSyncedSchedules();
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(
@@ -2984,6 +3018,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        yield* publishSyncedSchedules();
         return scheduledTaskSummary(task, false);
       },
     ),
@@ -2999,6 +3034,7 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not delete scheduled task: ${error.message}`),
             ),
           );
+        yield* publishSyncedSchedules([existing.id]);
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),

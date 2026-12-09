@@ -888,6 +888,13 @@ export function SettingsMemoryScopeRouteScreen({
               ? gt`Preferences`
               : gt`Facts`
         }
+        {...(presentation?.serverConfig?.profileId !== undefined
+          ? {
+              footer: String(scope.scope).startsWith("repo:local:")
+                ? gt`Local to this checkout only. Bind this repository to sync notes across machines.`
+                : gt`Synced across machines in your profile.`,
+            }
+          : {})}
       >
         {shownNotes.length === 0 ? (
           <View className="gap-1 px-4 py-3">

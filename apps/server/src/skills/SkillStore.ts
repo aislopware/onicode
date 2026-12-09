@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - directory watch filters staging and temp entries in the native callback.
+import * as NodeFS from "node:fs";
+
 import {
   SKILL_SLUG_PATTERN,
   SkillSource,
@@ -7,6 +10,7 @@ import {
   type SkillPreview,
   type SkillUpdateCheck,
 } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -15,10 +19,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -26,16 +34,22 @@ import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
 import * as ServerConfig from "../config.ts";
+import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { SkillFetcher, type FetchedSource } from "./SkillFetcher.ts";
 import {
+  buildSkillManifest,
+  canonicalTreeManifestHash,
   diffSkillTrees,
   nameSkillTree,
   parseSkillFrontmatter,
   readSkillFile,
   readSkillTree,
+  sha256HexBytes,
   skillSlugFor,
   skillTreeHash,
+  validatePortableTreePaths,
   writeSkillTree,
+  type SkillManifestFileEntry,
   type SkillTreeFile,
 } from "./skillTree.ts";
 import type { LinkedNativeSkill } from "./providerSkills.ts";
@@ -52,8 +66,34 @@ export interface StoredSkill {
   readonly installedAt: string;
   readonly updatedAt: string;
   readonly contentHash: string;
+  /** True when materialized via Sync Profile approval (eligible for synced tombstone deletion). */
+  readonly syncOwned?: boolean;
   /** Linked and plugin skills: the drivers that load it themselves. */
   readonly nativeTo?: ReadonlyArray<ProviderDriverKind>;
+}
+
+export interface ExportedSyncableSkill {
+  readonly slug: string;
+  readonly description?: string;
+  readonly source: SkillSource;
+  readonly contentHash: string;
+  readonly syncOwned: boolean;
+  readonly manifest: ReadonlyArray<SkillManifestFileEntry>;
+  readonly files: ReadonlyArray<SkillTreeFile>;
+}
+
+export interface ApplySyncedSkillInput {
+  readonly slug: string;
+  readonly manifest: ReadonlyArray<SkillManifestFileEntry>;
+  readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array, SkillsError>;
+  readonly syncOwned?: boolean;
+  readonly description?: string;
+  readonly source?: SkillSource;
+}
+
+export interface RemoveSyncedSkillResult {
+  readonly removed: boolean;
+  readonly reason?: "not_found" | "not_sync_owned";
 }
 
 /**
@@ -72,6 +112,8 @@ export const skillStorePaths = (path: Path.Path, stateDir: string) => {
     root,
     manifest: path.join(root, ".onicode-skills.json"),
     staging: path.join(root, ".staging"),
+    /** Synced skill staging lives strictly outside `<userdata>/skills/` so `SkillDelivery` never links it. */
+    profileStaging: path.join(stateDir, "profile-staging", "skills"),
     delivery: path.join(stateDir, "skills-delivery"),
   };
 };
@@ -88,6 +130,10 @@ const ManifestEntry = Schema.Struct({
   installedAt: Schema.String,
   updatedAt: Schema.String,
   contentHash: Schema.String,
+  /** True when installed via Sync Profile approval. */
+  syncOwned: Schema.optionalKey(Schema.Boolean),
+  /** POSIX-executable relative paths preserved across non-POSIX filesystems (Windows NTFS). */
+  execPaths: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type ManifestEntry = typeof ManifestEntry.Type;
 const Manifest = Schema.Struct({
@@ -144,6 +190,8 @@ function uniqueSlug(base: string, taken: Set<string>): string {
 
 const notFound = (slug: string) =>
   new SkillsError({ reason: "not-found", message: `No Onicode skill is called ${slug}.` });
+const isSkillsError = Schema.is(SkillsError);
+
 const io = (message: string) => (cause: unknown) =>
   new SkillsError({ reason: "io", message, cause });
 
@@ -188,11 +236,87 @@ export class SkillStore extends Context.Service<
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
     /** Replaces the skills linked read-only from providers' own folders, which the registry finds. */
     readonly linkNative: (skills: ReadonlyArray<LinkedNativeSkill>) => Effect.Effect<void>;
+    /** Reconciles external disk edits inside `<userdata>/skills/` into the manifest and notifies sync. */
+    readonly reloadFromDisk: () => Effect.Effect<boolean>;
+    /** Stages a synced skill outside `<userdata>/skills/` and atomically swaps it in on approval. */
+    readonly applySyncedSkill: (
+      input: ApplySyncedSkillInput,
+    ) => Effect.Effect<StoredSkill, SkillsError>;
+    /** Removes a synced skill on tombstone only when it is `syncOwned: true` (never deletes local/native skills). */
+    readonly removeSyncedSkill: (
+      slug: string,
+    ) => Effect.Effect<RemoveSyncedSkillResult, SkillsError>;
+    /** Exports syncable installed skills (excluding read-only native and plugin skills) with canonical manifests. */
+    readonly exportSyncableSkills: () => Effect.Effect<
+      ReadonlyArray<ExportedSyncableSkill>,
+      SkillsError
+    >;
+    /** Publishes whenever managed skills change via API or debounced `<userdata>/skills/` watch. */
+    readonly subscribeSyncChanges: Effect.Effect<Stream.Stream<void>, never, Scope.Scope>;
     readonly revision: Effect.Effect<number>;
     /** The revision, now and after every change. */
     readonly changes: Stream.Stream<number>;
   }
 >()("onicode/skills/SkillStore") {}
+
+const MAX_SYNCED_SKILL_FILES = 2_000;
+const MAX_SYNCED_SKILL_BYTES = 8 * 1024 * 1024;
+
+function isIgnoredSkillWatchName(filename: string | null): boolean {
+  if (filename === null) return false;
+  const normalized = filename.replaceAll("\\", "/");
+  const segments = normalized.split("/");
+  return segments.some(
+    (segment) =>
+      segment === ".staging" ||
+      segment.endsWith(".tmp") ||
+      segment.startsWith(".onicode-skills.json"),
+  );
+}
+
+const watchSkillDirectoryEvents = (root: string): Stream.Stream<void, never> => {
+  const watchError = (cause: unknown) =>
+    PlatformError.systemError({
+      _tag: "Unknown",
+      module: "FileSystem",
+      method: "watch",
+      pathOrDescriptor: root,
+      cause,
+    });
+  return Stream.callback<void, PlatformError.PlatformError>(
+    (events) =>
+      Effect.acquireRelease(
+        Effect.try({
+          try: () => {
+            const onEvent = (_event: string, filename: string | Buffer | null) => {
+              const name =
+                typeof filename === "string"
+                  ? filename
+                  : filename !== null
+                    ? filename.toString("utf8")
+                    : null;
+              if (isIgnoredSkillWatchName(name)) return;
+              Queue.offerUnsafe(events, undefined);
+            };
+            let watcher: NodeFS.FSWatcher;
+            try {
+              watcher = NodeFS.watch(root, { recursive: true }, onEvent);
+            } catch {
+              watcher = NodeFS.watch(root, onEvent);
+            }
+            watcher.on("error", (error) =>
+              Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
+            );
+            watcher.on("close", () => Queue.endUnsafe(events));
+            return watcher;
+          },
+          catch: watchError,
+        }),
+        (watcher) => Effect.sync(() => watcher.close()),
+      ),
+    { bufferSize: 1, strategy: "sliding" },
+  ).pipe(Stream.ignoreCause({ log: false }));
+};
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -202,6 +326,7 @@ const make = Effect.gen(function* () {
   const paths = skillStorePaths(path, config.stateDir);
   const lock = yield* Semaphore.make(1);
   const revision = yield* SubscriptionRef.make(0);
+  const syncChanges = yield* PubSub.sliding<void>(16);
   const previews = yield* Ref.make(new Map<string, HeldPreview>());
   const updates = yield* Ref.make(new Map<string, HeldUpdate>());
   const plugins = yield* Ref.make(new Map<string, ReadonlyArray<StoredSkill>>());
@@ -213,10 +338,16 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-  const readTree = (directory: string) => withFs(readSkillTree(directory));
+  const readTree = (
+    directory: string,
+    options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+  ) => withFs(readSkillTree(directory, options));
   const writeTree = (directory: string, files: ReadonlyArray<SkillTreeFile>) =>
     withFs(writeSkillTree(directory, files));
-  const bump = SubscriptionRef.update(revision, (value) => value + 1);
+  const notifySync = PubSub.publish(syncChanges, undefined).pipe(Effect.asVoid);
+  const bump = SubscriptionRef.update(revision, (value) => value + 1).pipe(
+    Effect.andThen(notifySync),
+  );
 
   yield* fs.makeDirectory(paths.root, { recursive: true }).pipe(Effect.ignore);
   // Staging left by a crash holds nothing anyone waits for.
@@ -296,6 +427,7 @@ const make = Effect.gen(function* () {
     installedAt: entry.installedAt,
     updatedAt: entry.updatedAt,
     contentHash: entry.contentHash,
+    ...(entry.syncOwned === true ? { syncOwned: true } : {}),
   });
 
   const list = Effect.gen(function* () {
@@ -897,6 +1029,275 @@ const make = Effect.gen(function* () {
       return [true, next] as const;
     }).pipe(Effect.flatMap((changed) => (changed ? bump : Effect.void)));
 
+  const reloadFromDisk = Effect.fn("SkillStore.reloadFromDisk")(function* () {
+    const changed = yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(manifest);
+        const folders = yield* fs
+          .readDirectory(paths.root)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        const folderSet = new Set(folders.filter((name) => SKILL_SLUG_PATTERN.test(name)));
+        const next = new Map(current);
+        let dirty = false;
+
+        for (const slug of current.keys()) {
+          if (!folderSet.has(slug)) {
+            next.delete(slug);
+            dirty = true;
+          }
+        }
+        for (const slug of folderSet) {
+          const directory = path.join(paths.root, slug);
+          const existing = next.get(slug);
+          const tree = yield* readTree(
+            directory,
+            existing?.execPaths !== undefined && existing.execPaths.length > 0
+              ? { preservedExecPaths: new Set(existing.execPaths) }
+              : undefined,
+          ).pipe(Effect.option);
+          if (Option.isNone(tree)) continue;
+          const skillFile = tree.value.find((file) => isSkillEntry(file.path));
+          if (skillFile === undefined) continue;
+          const hash = skillTreeHash(tree.value);
+          if (existing !== undefined && existing.contentHash === hash) continue;
+          const execPaths = tree.value
+            .filter((file) => file.executable === true)
+            .map((file) => file.path);
+          const front = parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
+          const now = yield* nowIso;
+          if (existing === undefined) {
+            next.set(slug, {
+              name: slug,
+              ...(front.description === undefined ? {} : { description: front.description }),
+              source: { _tag: "local", path: directory },
+              sourceSkillName: front.name ?? slug,
+              installedAt: now,
+              updatedAt: now,
+              contentHash: hash,
+              ...(execPaths.length > 0 ? { execPaths } : {}),
+            });
+          } else {
+            const { description: _prev, execPaths: _prevExec, ...rest } = existing;
+            next.set(slug, {
+              ...rest,
+              ...(front.description === undefined ? {} : { description: front.description }),
+              updatedAt: now,
+              contentHash: hash,
+              ...(execPaths.length > 0 ? { execPaths } : {}),
+            });
+          }
+          dirty = true;
+        }
+        if (!dirty) return false;
+        yield* writeManifest(next).pipe(Effect.ignore);
+        yield* Ref.set(manifest, next);
+        return true;
+      }),
+    );
+    if (changed) yield* bump;
+    return changed;
+  });
+
+  const applySyncedSkill = Effect.fn("SkillStore.applySyncedSkill")(function* (
+    input: ApplySyncedSkillInput,
+  ) {
+    if (!SKILL_SLUG_PATTERN.test(input.slug)) {
+      return yield* new SkillsError({
+        reason: "invalid-source",
+        message: `Invalid synced skill slug: ${input.slug}`,
+      });
+    }
+    if (input.manifest.length === 0 || input.manifest.length > MAX_SYNCED_SKILL_FILES) {
+      return yield* new SkillsError({
+        reason: input.manifest.length === 0 ? "invalid-source" : "too-large",
+        message: `Synced skill ${input.slug} has an invalid file count (${input.manifest.length}).`,
+      });
+    }
+    const pathError = validatePortableTreePaths(input.manifest.map((item) => item.path));
+    if (pathError !== null) {
+      return yield* new SkillsError({ reason: "invalid-source", message: pathError });
+    }
+    if (!input.manifest.some((item) => isSkillEntry(item.path))) {
+      return yield* new SkillsError({
+        reason: "invalid-source",
+        message: `Synced skill ${input.slug} is missing SKILL.md.`,
+      });
+    }
+
+    const files: Array<SkillTreeFile> = [];
+    let totalBytes = 0;
+    for (const item of input.manifest) {
+      const bytes = yield* input.readBlob(item.sha256);
+      totalBytes += bytes.byteLength;
+      if (totalBytes > MAX_SYNCED_SKILL_BYTES) {
+        return yield* new SkillsError({
+          reason: "too-large",
+          message: `Synced skill ${input.slug} exceeds ${MAX_SYNCED_SKILL_BYTES / 1024 / 1024} MiB.`,
+        });
+      }
+      const actualHash = sha256HexBytes(bytes);
+      if (actualHash !== item.sha256) {
+        return yield* new SkillsError({
+          reason: "invalid-source",
+          message: `Blob digest mismatch for ${item.path} in synced skill ${input.slug}.`,
+        });
+      }
+      files.push({
+        path: item.path,
+        bytes,
+        ...(item.exec ? { executable: true } : {}),
+      });
+    }
+
+    const expectedHash = canonicalTreeManifestHash(input.manifest);
+    const skillFile = files.find((file) => isSkillEntry(file.path));
+    const front =
+      skillFile === undefined
+        ? {}
+        : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
+    const effectiveDescription = input.description ?? front.description;
+
+    // Stage strictly outside `<userdata>/skills/` so `SkillDelivery` never links unapproved trees.
+    yield* fs
+      .makeDirectory(paths.profileStaging, { recursive: true })
+      .pipe(Effect.mapError(io("Couldn't create the synced skill staging folder.")));
+    const staged = path.join(paths.profileStaging, `${input.slug}.${yield* randomUuidV4}`);
+    yield* writeTree(staged, files).pipe(
+      Effect.mapError((error) =>
+        isSkillsError(error) ? error : io(`Couldn't stage synced skill ${input.slug}.`)(error),
+      ),
+      Effect.onError(() => dropStaging(staged)),
+    );
+
+    const saved = yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const entries = new Map(yield* Ref.get(manifest));
+        const existing = entries.get(input.slug);
+        const liveDir = path.join(paths.root, input.slug);
+        const hadLive = yield* fs.exists(liveDir).pipe(Effect.orElseSucceed(() => false));
+        // Never overwrite a pre-existing local or native skill that was not installed by sync.
+        if (
+          (existing !== undefined && existing.syncOwned !== true) ||
+          (existing === undefined && hadLive)
+        ) {
+          yield* dropStaging(staged);
+          return yield* new SkillsError({
+            reason: "slug-taken",
+            message: `Refusing to overwrite locally installed skill "${input.slug}".`,
+          });
+        }
+        const retired = path.join(paths.profileStaging, `${input.slug}.old.${yield* randomUuidV4}`);
+
+        if (hadLive) {
+          yield* fs.rename(liveDir, retired).pipe(
+            Effect.mapError(io(`Couldn't replace ${input.slug}.`)),
+            Effect.onError(() => dropStaging(staged)),
+          );
+        }
+        const rollbackLive = Effect.gen(function* () {
+          yield* fs.remove(liveDir, { recursive: true, force: true }).pipe(Effect.ignore);
+          if (hadLive) yield* fs.rename(retired, liveDir).pipe(Effect.ignore);
+          yield* dropStaging(staged);
+        });
+        yield* fs.rename(staged, liveDir).pipe(
+          Effect.mapError(io(`Couldn't activate synced skill ${input.slug}.`)),
+          Effect.onError(() => rollbackLive),
+        );
+
+        const execPaths = input.manifest.filter((item) => item.exec).map((item) => item.path);
+        const now = yield* nowIso;
+        const nextEntry: ManifestEntry = {
+          name: input.slug,
+          ...(effectiveDescription === undefined ? {} : { description: effectiveDescription }),
+          source: input.source ?? { _tag: "local", path: liveDir },
+          sourceSkillName: front.name ?? input.slug,
+          installedAt: existing?.installedAt ?? now,
+          updatedAt: now,
+          contentHash: expectedHash,
+          syncOwned: input.syncOwned ?? true,
+          ...(execPaths.length > 0 ? { execPaths } : {}),
+        };
+        entries.set(input.slug, nextEntry);
+        yield* writeManifest(entries).pipe(
+          Effect.mapError(io("Couldn't save the skill store.")),
+          Effect.onError(() => rollbackLive),
+        );
+        yield* Ref.set(manifest, entries);
+        if (hadLive) yield* dropStaging(retired);
+        return toStored(input.slug, nextEntry);
+      }),
+    );
+    yield* bump;
+    return saved;
+  });
+
+  const removeSyncedSkill = Effect.fn("SkillStore.removeSyncedSkill")(function* (slug: string) {
+    const result = yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const entries = new Map(yield* Ref.get(manifest));
+        const existing = entries.get(slug);
+        if (existing === undefined) {
+          return { removed: false, reason: "not_found" } satisfies RemoveSyncedSkillResult;
+        }
+        // Never delete a locally installed or native skill that shares a slug with a synced tombstone.
+        if (existing.syncOwned !== true) {
+          return { removed: false, reason: "not_sync_owned" } satisfies RemoveSyncedSkillResult;
+        }
+        entries.delete(slug);
+        yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+        yield* Ref.set(manifest, entries);
+        yield* fs.makeDirectory(paths.profileStaging, { recursive: true }).pipe(Effect.ignore);
+        const retired = path.join(paths.profileStaging, `${slug}.removed.${yield* randomUuidV4}`);
+        yield* fs.rename(path.join(paths.root, slug), retired).pipe(
+          Effect.andThen(dropStaging(retired)),
+          Effect.catch((error) =>
+            Effect.logWarning("A removed synced skill folder could not be deleted.", {
+              slug,
+              error,
+            }),
+          ),
+        );
+        return { removed: true } satisfies RemoveSyncedSkillResult;
+      }),
+    );
+    if (result.removed) yield* bump;
+    return result;
+  });
+
+  const exportSyncableSkills = Effect.fn("SkillStore.exportSyncableSkills")(function* () {
+    const entries = yield* Ref.get(manifest);
+    const out: Array<ExportedSyncableSkill> = [];
+    for (const [slug, entry] of [...entries.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
+      if (entry.source._tag === "native" || entry.source._tag === "plugin") continue;
+      const files = yield* readTree(
+        path.join(paths.root, slug),
+        entry.execPaths !== undefined && entry.execPaths.length > 0
+          ? { preservedExecPaths: new Set(entry.execPaths) }
+          : undefined,
+      );
+      const skillManifest = buildSkillManifest(files);
+      out.push({
+        slug,
+        ...(entry.description === undefined ? {} : { description: entry.description }),
+        source: entry.source,
+        contentHash: canonicalTreeManifestHash(skillManifest),
+        syncOwned: entry.syncOwned === true,
+        manifest: skillManifest,
+        files,
+      });
+    }
+    return out as ReadonlyArray<ExportedSyncableSkill>;
+  });
+
+  // Watch `<userdata>/skills/` with debounce (skipping `.staging` and `.tmp`) for external auto-updaters like unslop.
+  yield* watchDirectoryPath(paths.root, watchSkillDirectoryEvents(paths.root)).pipe(
+    Stream.debounce("250 millis"),
+    Stream.runForEach(() => reloadFromDisk().pipe(Effect.ignore)),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.forkScoped,
+  );
+
   return SkillStore.of({
     list,
     get,
@@ -910,6 +1311,11 @@ const make = Effect.gen(function* () {
     registerPluginSkills,
     unregisterPluginSkills,
     linkNative,
+    reloadFromDisk,
+    applySyncedSkill,
+    removeSyncedSkill,
+    exportSyncableSkills,
+    subscribeSyncChanges: PubSub.subscribe(syncChanges).pipe(Effect.map(Stream.fromSubscription)),
     revision: SubscriptionRef.get(revision),
     changes: SubscriptionRef.changes(revision),
   });

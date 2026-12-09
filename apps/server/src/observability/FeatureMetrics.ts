@@ -4,6 +4,7 @@ import {
   OniErrorReason,
   PluginErrorReason,
   PluginNativeProvider,
+  ProfileSyncHeldReason,
   RuntimeMode,
   SkillsErrorReason,
 } from "@onicode/contracts";
@@ -381,6 +382,209 @@ export const deviceFarmIdentityChecks = counter(
   },
 );
 
+const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
+  "settings-exec",
+  "provider-exec",
+  "repo-exec",
+  "mcp",
+  "plugin",
+  "skill",
+  "workflow",
+  "text-generator",
+  "usage-source",
+  "secret-provider",
+  "source-control-exec",
+  "device-host",
+  "theme-css",
+  "relay",
+]);
+
+const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
+  "settings",
+  "client",
+  "provider",
+  "model-favorite",
+  "model-pref",
+  "mcp-switch",
+  "source-control",
+  "repo-settings",
+  "instructions",
+  "memory",
+  "schedule",
+  "theme",
+  "theme-default",
+  "keybinding",
+  "issue-tracker-account",
+  "member",
+  "profile",
+]);
+
+const PROFILE_SYNC_ENTRY_CLASSES = ["a", "b", "c", "opaque"] as const;
+export type ProfileSyncEntryClass = (typeof PROFILE_SYNC_ENTRY_CLASSES)[number];
+
+export const profileSyncEntryClass = (ns: string): ProfileSyncEntryClass =>
+  PROFILE_SYNC_CLASS_B_NAMESPACES.has(ns)
+    ? "b"
+    : PROFILE_SYNC_CLASS_A_NAMESPACES.has(ns)
+      ? "a"
+      : "opaque";
+
+const PROFILE_SYNC_APPROVAL_NAMESPACES = [
+  "skill",
+  "plugin",
+  "mcp",
+  "workflow",
+  "provider_exec",
+  "settings_exec",
+  "repo_exec",
+  "theme_css",
+  "device_host",
+  "relay",
+  "other",
+] as const;
+export type ProfileSyncApprovalNamespace = (typeof PROFILE_SYNC_APPROVAL_NAMESPACES)[number];
+
+const PROFILE_SYNC_APPROVAL_NAMESPACE_MAP: Readonly<Record<string, ProfileSyncApprovalNamespace>> =
+  {
+    skill: "skill",
+    plugin: "plugin",
+    mcp: "mcp",
+    workflow: "workflow",
+    "provider-exec": "provider_exec",
+    "settings-exec": "settings_exec",
+    "repo-exec": "repo_exec",
+    "theme-css": "theme_css",
+    "device-host": "device_host",
+    relay: "relay",
+  };
+
+export const profileSyncApprovalNamespace = (ns: string): ProfileSyncApprovalNamespace =>
+  Object.hasOwn(PROFILE_SYNC_APPROVAL_NAMESPACE_MAP, ns)
+    ? (PROFILE_SYNC_APPROVAL_NAMESPACE_MAP[ns] ?? "other")
+    : "other";
+
+const PROFILE_SYNC_MASS_DELETE_NAMESPACES = [
+  "settings",
+  "memory",
+  "instructions",
+  "skill",
+  "plugin",
+  "mcp",
+  "workflow",
+  "schedule",
+  "theme",
+  "shortcuts",
+  "other",
+] as const;
+export type ProfileSyncMassDeleteNamespace = (typeof PROFILE_SYNC_MASS_DELETE_NAMESPACES)[number];
+
+const PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP: Readonly<
+  Record<string, ProfileSyncMassDeleteNamespace>
+> = {
+  settings: "settings",
+  memory: "memory",
+  instructions: "instructions",
+  skill: "skill",
+  plugin: "plugin",
+  mcp: "mcp",
+  workflow: "workflow",
+  schedule: "schedule",
+  theme: "theme",
+  keybinding: "shortcuts",
+};
+
+export const profileSyncMassDeleteNamespace = (ns: string): ProfileSyncMassDeleteNamespace =>
+  Object.hasOwn(PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP, ns)
+    ? (PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP[ns] ?? "other")
+    : "other";
+
+const VAULT_PROVIDER_KINDS = ["bitwarden", "one_pass", "other"] as const;
+export type VaultProviderKind = (typeof VAULT_PROVIDER_KINDS)[number];
+
+export const vaultProviderKind = (kind: string | undefined): VaultProviderKind =>
+  kind === "bitwarden" ? "bitwarden" : kind === "one_password" ? "one_pass" : "other";
+
+export const profileSyncSessions = counter(
+  "profile_sync.session",
+  "Profile sync peer and relay transport sessions by outcome.",
+  {
+    transport: ["direct", "ssh_offer", "blind_pipe", "relay"],
+    outcome: ["ok", "rejected", "failed", "policy_denied", "disconnected"],
+  },
+);
+
+export const profileSyncEntries = counter(
+  "profile_sync.entries",
+  "Profile sync ledger entries authored, merged, and projected locally.",
+  {
+    direction: ["published", "merged", "applied"],
+    class: PROFILE_SYNC_ENTRY_CLASSES,
+  },
+);
+
+export const profileSyncBytes = distribution(
+  "profile_sync.bytes",
+  "byte",
+  "Bytes transferred for profile sync deltas, blobs, and encrypted backups.",
+  {
+    direction: ["sent", "received"],
+    kind: ["delta", "blob", "backup"],
+  },
+);
+
+export const profileSyncReconcileMs = distribution(
+  "profile_sync.reconcile_ms",
+  "millisecond",
+  "Wall time of a profile sync reconciliation cycle.",
+  {
+    outcome: ["ok", "partial", "failed"],
+  },
+);
+
+export const profileSyncHeld = counter(
+  "profile_sync.held",
+  "Profile sync entries held from projection, by reason.",
+  {
+    reason: ProfileSyncHeldReason.literals,
+  },
+);
+
+export const profileSyncApprovals = counter(
+  "profile_sync.approval",
+  "Local Class B profile sync approval decisions.",
+  {
+    decision: ["approved", "rejected", "auto_accepted", "rolled_back"],
+    namespace: PROFILE_SYNC_APPROVAL_NAMESPACES,
+  },
+);
+
+export const profileSyncRelayOps = counter(
+  "profile_sync.relay",
+  "BYO encrypted relay operations by backend, action, and outcome.",
+  {
+    backend: ["folder", "s3"],
+    action: ["push", "pull", "rotate", "gc"],
+    outcome: ["ok", "failed", "ssrf_blocked"],
+  },
+);
+
+export const profileSyncMassDeleteBlocked = counter(
+  "profile_sync.mass_delete_blocked",
+  "Source-side mass-delete circuit breaker trips by namespace.",
+  {
+    namespace: PROFILE_SYNC_MASS_DELETE_NAMESPACES,
+  },
+);
+
+export const vaultProviderLockedReads = counter(
+  "vault_provider.locked_reads",
+  "Vault provider reads that failed because the provider was locked, signed out, or errored.",
+  {
+    providerKind: VAULT_PROVIDER_KINDS,
+    outcome: ["locked", "signed_out", "failed"],
+  },
+);
+
 export const antigravitySteerNow = counter(
   "antigravity.steer_now",
   "Outcomes of Send now actions on waiting Antigravity steers.",
@@ -465,6 +669,15 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   deviceFarmLeases,
   deviceFarmLeaseAcquireMs,
   deviceFarmIdentityChecks,
+  profileSyncSessions,
+  profileSyncEntries,
+  profileSyncBytes,
+  profileSyncReconcileMs,
+  profileSyncHeld,
+  profileSyncApprovals,
+  profileSyncRelayOps,
+  profileSyncMassDeleteBlocked,
+  vaultProviderLockedReads,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,

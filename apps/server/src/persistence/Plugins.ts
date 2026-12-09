@@ -10,7 +10,9 @@ import {
   PluginId,
   PluginSource,
   PluginSurfaces,
+  PluginSyncedFrom,
   PluginUserConfigField,
+  SecretReference,
 } from "@onicode/contracts";
 
 import { PersistenceDecodeError, PersistenceSqlError } from "./Errors.ts";
@@ -59,6 +61,14 @@ export const PluginRecord = Schema.Struct({
   ),
   /** Sensitive settings whose values are in the server's secret store. */
   storedSecrets: Schema.Array(Schema.String),
+  /** Sensitive settings backed by a SecretProvider reference instead of raw local storage. */
+  secretReferences: Schema.optionalKey(Schema.Record(Schema.String, SecretReference)),
+  /** Provenance when installed through a Sync Profile (keeps `PluginSource` closed). */
+  syncedFrom: Schema.optionalKey(PluginSyncedFrom),
+  /** Whether a native-imported plugin is explicitly shared with synced machines. */
+  shareWithMachines: Schema.optionalKey(Schema.Boolean),
+  /** True when installed via Sync Profile approval (eligible for synced tombstone removal). */
+  syncOwned: Schema.optionalKey(Schema.Boolean),
   session: PluginSessionData,
   installedAt: Schema.String,
   updatedAt: Schema.String,

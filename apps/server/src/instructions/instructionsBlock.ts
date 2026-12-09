@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - the block hash is a synchronous digest of a small string.
 import * as NodeCrypto from "node:crypto";
 
+import { INSTRUCTIONS_WARN_BYTES, instructionsByteLength } from "@onicode/contracts";
+
 import type { InstructionsDeliveryFacts } from "../persistence/AgentInstructions.ts";
+
+/** Antigravity drops instructions beyond 24,000 bytes (`AGENTS.md`). */
+export const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
 
 const OPEN = '<user_instructions source="onicode">';
 const CLOSE = "</user_instructions>";
@@ -23,16 +28,36 @@ export const stripInvisibleRuleText = (text: string): string =>
 const fenced = (text: string) => text.replace(/<\/(user_instructions)/giu, "<\\/$1");
 
 export interface InstructionsParts {
+  readonly shared?: string | undefined;
   readonly environment: string;
+  readonly repo?: { readonly label: string; readonly text: string } | undefined;
   readonly project?: { readonly title: string; readonly text: string } | undefined;
   /** Plugin rules: the lowest user-side precedence, listed first. */
   readonly rules?: ReadonlyArray<{ readonly origin: string; readonly text: string }>;
 }
 
+export interface InstructionsSizeSummary {
+  readonly combinedBytes: number;
+  readonly oversized: boolean;
+  readonly antigravityOversized: boolean;
+}
+
+export const measureInstructionsBytes = (body: string): InstructionsSizeSummary => {
+  const combinedBytes = instructionsByteLength(body);
+  return {
+    combinedBytes,
+    oversized: combinedBytes > INSTRUCTIONS_WARN_BYTES,
+    antigravityOversized: combinedBytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+  };
+};
+
 export interface ResolvedInstructions {
   /** The block's sections, without the fence or the replace line. */
   readonly body: string;
   readonly hash: string;
+  readonly combinedBytes?: number;
+  readonly oversized?: boolean;
+  readonly antigravityOversized?: boolean;
 }
 
 const instructionsHash = (body: string): string =>
@@ -52,15 +77,28 @@ export const resolveInstructions = (parts: InstructionsParts): ResolvedInstructi
       ].join("\n\n"),
     );
   }
+  const shared = parts.shared?.trim() ?? "";
+  if (shared !== "") sections.push(`## All machines\n${shared}`);
   const environment = parts.environment.trim();
   if (environment !== "") sections.push(`## Environment\n${environment}`);
+  const repo = parts.repo?.text.trim() ?? "";
+  if (repo !== "" && parts.repo !== undefined) {
+    sections.push(`## Repository: ${parts.repo.label}\n${repo}`);
+  }
   const project = parts.project?.text.trim() ?? "";
   if (project !== "" && parts.project !== undefined) {
     sections.push(`## Project: ${parts.project.title}\n${project}`);
   }
   if (sections.length === 0) return null;
   const body = fenced(sections.join("\n\n"));
-  return { body, hash: instructionsHash(body) };
+  const size = measureInstructionsBytes(body);
+  return {
+    body,
+    hash: instructionsHash(body),
+    combinedBytes: size.combinedBytes,
+    oversized: size.oversized,
+    antigravityOversized: size.antigravityOversized,
+  };
 };
 
 export const renderInstructionsBlock = (body: string, replaces: boolean): string =>

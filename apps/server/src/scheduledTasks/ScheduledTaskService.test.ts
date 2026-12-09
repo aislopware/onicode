@@ -1517,3 +1517,163 @@ it.effect("an editor's save is refused once the fields it loaded changed elsewhe
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "exports C-3 replicas without webhook secrets, auto-disables movedFrom tasks, warns on consolidation duplicates, and gates missed catch-up on 15s reconcile timeout",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const launches = yield* Ref.make(0);
+      const reconcileGateDone = yield* Deferred.make<void>();
+      const reconciledFlag = yield* Ref.make(false);
+
+      // Seed a missed scheduled task in the past (before boot).
+      const pastIso = "2020-01-01T00:00:00.000Z";
+      yield* insertRow(
+        sql,
+        {
+          id: "scheduled-task:missed-before-boot",
+          next: pastIso,
+          enabled: 1,
+          status: "never",
+          scheduleJson: '{"type":"interval","everyMs":3600000}',
+        },
+        pastIso,
+      );
+
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:launched"),
+                    runId: "run:1" as never,
+                    messageId: "msg:1" as never,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Scheduler.layer,
+            Layer.succeed(
+              ScheduledTaskService.ScheduledTaskReconcileGate,
+              ScheduledTaskService.ScheduledTaskReconcileGate.of({
+                awaitFirstReconcile: Deferred.await(reconcileGateDone),
+                isReconciled: Ref.get(reconciledFlag),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+
+        // Before 15s timeout: gate holds scheduled-tasks source, nothing launches.
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(yield* Ref.get(launches), 0);
+
+        // At 15s timeout without reconcile: missed catch-up fire is skipped, NOT launched!
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual(yield* Ref.get(launches), 0);
+
+        // Create a webhook task and a regular task, then export C-3 replicas.
+        const { task: webhookTask } = yield* service.upsert({
+          title: "CI Hook",
+          prompt: "Handle hook",
+          enabled: true,
+          schedule: { type: "webhook" },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        assert.isDefined(webhookTask.webhook);
+
+        const { task: dailyTask } = yield* service.upsert(
+          {
+            title: "Daily Triage",
+            prompt: "Triage",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "09:00" },
+            projectId: ProjectId.make("project:test"),
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+          { movedFrom: { memberId: "member-other", taskId: "scheduled-task:old-1" } },
+        );
+
+        assert.isDefined(service.exportOwnedScheduleReplicas);
+        assert.isDefined(service.applyRemoteScheduleReplicas);
+        assert.isDefined(service.checkMemoryConsolidationDuplicates);
+
+        const exported = yield* service.exportOwnedScheduleReplicas!({
+          ownerMemberId: "member-self",
+          ownerLabel: "mac-mini",
+          repoScopeKeyForProject: () => "github.com/aislopware/onicode",
+        });
+        const exportedHook = exported.find((r) => r.taskId === webhookTask.id);
+        assert.isDefined(exportedHook);
+        // Never exports webhook token or secret!
+        assert.isFalse("webhook" in (exportedHook as object));
+        assert.isFalse("webhookToken" in (exportedHook as object));
+        assert.isFalse("webhookSecret" in (exportedHook as object));
+        const exportedDaily = exported.find((r) => r.taskId === dailyTask.id);
+        assert.deepStrictEqual(exportedDaily?.movedFrom, {
+          memberId: "member-other",
+          taskId: "scheduled-task:old-1",
+        });
+
+        // Receiving a remote replica with `movedFrom` targeting our local dailyTask auto-disables it!
+        const applied = yield* service.applyRemoteScheduleReplicas!(
+          [
+            {
+              ownerMemberId: "member-peer",
+              ownerLabel: "MacBook Pro",
+              taskId: ScheduledTaskId.make("scheduled-task:peer-successor"),
+              title: "Daily Triage (Moved)",
+              prompt: "Triage",
+              enabled: true,
+              schedule: { type: "fixed_time", timeOfDay: "09:00" },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: "2026-12-09T00:00:00.000Z",
+              repoScopeKey: "github.com/aislopware/onicode",
+              movedFrom: { memberId: "member-self", taskId: dailyTask.id },
+              isMemoryConsolidation: true,
+            },
+          ],
+          "member-self",
+        );
+        assert.deepStrictEqual(applied.autoDisabledTaskIds, [dailyTask.id]);
+        const updatedDaily = (yield* service.list()).tasks.find((t) => t.id === dailyTask.id);
+        assert.isFalse(updatedDaily?.enabled);
+
+        // Memory consolidation duplicate check warns about peer's enabled consolidation task on same repo.
+        const warnings = yield* service.checkMemoryConsolidationDuplicates!(
+          "github.com/aislopware/onicode",
+          "member-self",
+        );
+        assert.strictEqual(warnings.length, 1);
+        assert.include(warnings[0]!.warning, "MacBook Pro");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

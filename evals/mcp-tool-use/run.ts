@@ -143,6 +143,7 @@ import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.t
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { MemoryToolkit } from "../../apps/server/src/mcp/toolkits/memory/tools.ts";
 import { SkillsToolkit } from "../../apps/server/src/mcp/toolkits/skills/tools.ts";
+import { SyncToolkit } from "../../apps/server/src/mcp/toolkits/sync/tools.ts";
 import { WorkflowToolkit } from "../../apps/server/src/mcp/toolkits/workflow/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
@@ -803,6 +804,7 @@ const oniSourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
   MemoryToolkit,
   SkillsToolkit,
+  SyncToolkit,
   WorkflowToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.

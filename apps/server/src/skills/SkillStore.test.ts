@@ -13,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as SkillFetcher from "./SkillFetcher.ts";
 import * as SkillStore from "./SkillStore.ts";
+import { sha256HexBytes } from "./skillTree.ts";
 
 const writeSkill = Effect.fn(function* (directory: string, name: string, body = "Do the thing.") {
   const fs = yield* FileSystem.FileSystem;
@@ -359,5 +360,71 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           }),
       );
     }),
+  );
+
+  it.effect(
+    "stages synced skills outside skills/, enforces syncOwned on tombstone delete, and exports canonical manifests",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* withStore((store, root) =>
+          Effect.gen(function* () {
+            // Local skill should never be deleted by a synced tombstone of the same slug.
+            yield* writeSkill(path.join(root, "local-one"), "local-one", "Local body.");
+            yield* store.reloadFromDisk();
+            const refused = yield* store.removeSyncedSkill("local-one");
+            assert.deepStrictEqual(refused, { removed: false, reason: "not_sync_owned" });
+            assert.isTrue(yield* fs.exists(path.join(root, "local-one", "SKILL.md")));
+
+            const skillBytes = new TextEncoder().encode(
+              "---\nname: unslop\ndescription: Synced skill.\n---\n\nSynced instructions.\n",
+            );
+            const helperBytes = new TextEncoder().encode("#!/bin/sh\necho ok\n");
+            const blobs = new Map<string, Uint8Array>([
+              [sha256HexBytes(skillBytes), skillBytes],
+              [sha256HexBytes(helperBytes), helperBytes],
+            ]);
+
+            // Unsafe path rejected before touching `<userdata>/skills/`.
+            const unsafe = yield* store
+              .applySyncedSkill({
+                slug: "bad-skill",
+                manifest: [
+                  { path: "SKILL.md", exec: false, sha256: sha256HexBytes(skillBytes) },
+                  { path: "../escape.sh", exec: true, sha256: sha256HexBytes(helperBytes) },
+                ],
+                readBlob: (hash) => Effect.succeed(blobs.get(hash)!),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(unsafe.reason, "invalid-source");
+            assert.isFalse(yield* fs.exists(path.join(root, "bad-skill")));
+
+            // Approved synced skill stages outside `skills/` and swaps atomically into `skills/unslop`.
+            const installed = yield* store.applySyncedSkill({
+              slug: "unslop",
+              manifest: [
+                { path: "SKILL.md", exec: false, sha256: sha256HexBytes(skillBytes) },
+                { path: "scripts/run.sh", exec: true, sha256: sha256HexBytes(helperBytes) },
+              ],
+              readBlob: (hash) => Effect.succeed(blobs.get(hash)!),
+              syncOwned: true,
+            });
+            assert.strictEqual(installed.slug, "unslop");
+            assert.isTrue(installed.syncOwned);
+            assert.include((yield* store.read("unslop")).text, "Synced instructions.");
+
+            const exported = yield* store.exportSyncableSkills();
+            const exportedUnslop = exported.find((entry) => entry.slug === "unslop");
+            assert.isDefined(exportedUnslop);
+            assert.isTrue(exportedUnslop?.syncOwned);
+            assert.strictEqual(exportedUnslop?.manifest.length, 2);
+
+            const removed = yield* store.removeSyncedSkill("unslop");
+            assert.deepStrictEqual(removed, { removed: true });
+            assert.isFalse(yield* fs.exists(path.join(root, "unslop")));
+          }),
+        );
+      }),
   );
 });

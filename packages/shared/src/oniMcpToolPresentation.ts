@@ -61,6 +61,10 @@ export type OniMcpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "sync-status"
+  | "sync-members"
+  | "sync-pending-approvals"
+  | "sync-reconcile"
   | "instructions-read"
   | "instructions-propose"
   | "theme-read"
@@ -479,6 +483,16 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  sync_status: tool(["Read", "Reading", "Read", "profile sync status"], "sync-status"),
+  sync_members: tool(["List", "Listing", "Listed", "synced machines"], "sync-members"),
+  sync_pending_approvals: tool(
+    ["List", "Listing", "Listed", "pending sync approvals"],
+    "sync-pending-approvals",
+  ),
+  sync_reconcile: tool(
+    ["Reconcile", "Reconciling", "Reconciled", "profile sync"],
+    "sync-reconcile",
+  ),
   oni_instructions_read: tool(
     ["Read", "Reading", "Read", "your instructions"],
     "instructions-read",
@@ -569,6 +583,9 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_preview_list",
   "oni_environment_read",
   "oni_environment_links",
+  "sync_status",
+  "sync_members",
+  "sync_pending_approvals",
   "oni_mcp_servers_read",
   "oni_instructions_read",
   "oni_skills_list",

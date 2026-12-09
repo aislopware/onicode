@@ -97,6 +97,7 @@
     "@onicode/audio-cpp": "workspace:*",
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-testing": "workspace:*",
+    "@onicode/secret-provider-bitwarden": "workspace:*",
     "@onicode/secret-provider-core": "workspace:*",
     "@onicode/secret-provider-definitions": "workspace:*",
     "@onicode/secret-provider-onepassword": "workspace:*",

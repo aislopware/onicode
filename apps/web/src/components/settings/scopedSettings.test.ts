@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
@@ -758,5 +759,35 @@ describe("model selection patches at project scope", () => {
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
+  });
+});
+
+describe("sync profile leader selection", () => {
+  it("picks a writable connected member as leader before dropping same-profile peers", () => {
+    const profileA = ProfileId.make("profile-a");
+    const readOnlyPeer = environment("ReadOnly");
+    const writablePeer = environment("Writable");
+    const standalone = environment("Standalone");
+    const envs = [readOnlyPeer, writablePeer, standalone];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      { defaultAutoPull: true },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
+          [readOnlyPeer.environmentId, profileA],
+          [writablePeer.environmentId, profileA],
+          [standalone.environmentId, null],
+        ]),
+        writableEnvironmentIds: new Set([writablePeer.environmentId, standalone.environmentId]),
+      },
+    );
+
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      writablePeer.environmentId,
+      standalone.environmentId,
+    ]);
   });
 });

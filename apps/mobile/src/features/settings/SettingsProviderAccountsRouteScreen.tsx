@@ -9,9 +9,12 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  type EnvironmentId,
   type ProviderAuthResponse,
+  type ProviderInstanceId,
   type ServerProvider,
 } from "@onicode/contracts";
+import type { StaticScreenProps } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -40,27 +43,43 @@ import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { ConnectionFormField } from "../connection/ConnectionFormField";
 
-export function SettingsProviderAccountsRouteScreen() {
+export type SettingsProviderAccountsRouteParams = {
+  readonly environmentId?: EnvironmentId;
+  readonly instanceId?: ProviderInstanceId;
+};
+
+export function SettingsProviderAccountsRouteScreen({
+  route,
+}: StaticScreenProps<SettingsProviderAccountsRouteParams | undefined>) {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const pinnedEnvironmentId = route.params?.environmentId;
+  const focusedInstanceId = route.params?.instanceId;
+  const visibleTargets =
+    pinnedEnvironmentId !== undefined
+      ? availableTargets.filter((target) => target.environmentId === pinnedEnvironmentId)
+      : selectedTargets;
+  const permittedEnvironments = useEnvironmentsWithScope(visibleTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={gt`Providers`}
+      {...(pinnedEnvironmentId === undefined ? { menus: [environmentMenu] } : {})}
+    >
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedTargets.length === 0 ? (
+        {visibleTargets.length === 0 ? (
           <Text className="text-foreground-muted">
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
+          visibleTargets.map((environment) => (
             <SettingsSection key={environment.environmentId} title={environment.label}>
               {!permittedEnvironments.has(environment.environmentId) ? (
                 <View className="gap-1 p-4">
@@ -75,6 +94,7 @@ export function SettingsProviderAccountsRouteScreen() {
                 <EnvironmentProviders
                   environment={environment}
                   providers={managedProviders(environment, providersByEnvironment)}
+                  focusedInstanceId={focusedInstanceId}
                 />
               )}
             </SettingsSection>
@@ -88,11 +108,21 @@ export function SettingsProviderAccountsRouteScreen() {
 function EnvironmentProviders({
   environment,
   providers,
+  focusedInstanceId,
 }: {
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly focusedInstanceId: ProviderInstanceId | undefined;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  const rawAccounts = providers.filter(canManageProvider);
+  const accounts =
+    focusedInstanceId === undefined
+      ? rawAccounts
+      : [...rawAccounts].sort(
+          (left, right) =>
+            Number(right.instanceId === focusedInstanceId) -
+            Number(left.instanceId === focusedInstanceId),
+        );
   // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
@@ -417,7 +447,7 @@ function ProviderAccount({
     />
   ) : null;
   return (
-    <View className={divider ? "border-t border-border-subtle" : undefined}>
+    <View {...(divider ? { className: "border-t border-border-subtle" } : {})}>
       <View
         className={
           stacked

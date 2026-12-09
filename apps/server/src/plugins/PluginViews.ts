@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import { isSkillDisabled } from "@onicode/shared/agentTools";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import type {
   McpProviderSessionTools,
   OnicodeSessionSkill,
@@ -16,13 +17,89 @@ import * as Semaphore from "effect/Semaphore";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
 import { parseSkillFrontmatter, skillSlugFor } from "../skills/skillTree.ts";
+import { classifyBinaryFile, isBinaryCompatibleWithHost } from "./PluginTree.ts";
 
 /** Bump when the shape of a view changes, so old views are rebuilt. */
-const VIEW_VERSION = 2;
+const VIEW_VERSION = 3;
 /** Marks a folder in an Antigravity profile as one Onicode wrote, so only those are ever removed. */
 export const ANTIGRAVITY_PLUGIN_MARKER = ".onicode-plugin";
 
 export type PluginViewDriver = "claude" | "antigravity" | "codex";
+
+export interface PluginViewHostPlatform {
+  readonly platform: NodeJS.Platform;
+  readonly arch: string;
+}
+
+const resolveHostPlatform = Effect.fnUntraced(function* (
+  host?: PluginViewHostPlatform,
+): Effect.fn.Return<PluginViewHostPlatform> {
+  if (host !== undefined) return host;
+  return {
+    platform: yield* HostProcess.Platform,
+    arch: yield* HostProcess.Architecture,
+  };
+});
+
+export interface PluginBinCompatibilityReport {
+  readonly keptBins: ReadonlyArray<string>;
+  readonly filteredBins: ReadonlyArray<string>;
+  readonly rosettaBins: ReadonlyArray<string>;
+  readonly noCompatibleBinaries: boolean;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+/**
+ * Inspects files inside `bin/` using the 4 KiB magic-byte classifier. Files outside `bin/`
+ * (such as `prebuilds/<os>-<arch>/*.node`) are never inspected or filtered.
+ */
+export const inspectPluginBinCompatibility = Effect.fn("PluginViews.inspectBinCompatibility")(
+  function* (pluginRoot: string, files: ReadonlyArray<string>, hostInput?: PluginViewHostPlatform) {
+    const host = yield* resolveHostPlatform(hostInput);
+    const path = yield* Path.Path;
+    const keptBins: Array<string> = [];
+    const filteredBins: Array<string> = [];
+    const rosettaBins: Array<string> = [];
+    let nativeCount = 0;
+    let compatibleNativeCount = 0;
+
+    for (const relative of files) {
+      if (!relative.startsWith("bin/")) continue;
+      const absolute = path.join(pluginRoot, ...relative.split("/"));
+      const classification = yield* classifyBinaryFile(absolute);
+      if (classification.kind === "native") nativeCount += 1;
+      const compat = isBinaryCompatibleWithHost(classification, host.platform, host.arch);
+      if (!compat.compatible) {
+        filteredBins.push(relative);
+        continue;
+      }
+      if (classification.kind === "native") compatibleNativeCount += 1;
+      if (compat.rosetta === true) rosettaBins.push(relative);
+      keptBins.push(relative);
+    }
+
+    const noCompatibleBinaries =
+      nativeCount > 0 && compatibleNativeCount === 0 && keptBins.length === 0;
+    const warnings: Array<string> = [];
+    if (rosettaBins.length > 0) {
+      warnings.push(
+        `Plugin bin entries require Rosetta on darwin-arm64: ${rosettaBins.join(", ")}.`,
+      );
+    }
+    if (noCompatibleBinaries) {
+      warnings.push(
+        `None of this plugin's native bin/ binaries match ${host.platform}-${host.arch}.`,
+      );
+    }
+    return {
+      keptBins,
+      filteredBins,
+      rosettaBins,
+      noCompatibleBinaries,
+      warnings,
+    } satisfies PluginBinCompatibilityReport;
+  },
+);
 
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJsonObject = Schema.decodeEffect(JsonObject);
@@ -69,9 +146,18 @@ function pluginViewKey(
   plugin: Pick<SessionPlugin, "contentHash">,
   driver: PluginViewDriver,
   variant: ReadonlyArray<string>,
+  host: PluginViewHostPlatform,
 ): string {
   // Led by the content hash, so cleanup can tell views of an older copy without reading them.
-  const digest = sha256(JSON.stringify([VIEW_VERSION, plugin.contentHash, driver, variant]));
+  const digest = sha256(
+    JSON.stringify([
+      VIEW_VERSION,
+      `${host.platform}-${host.arch}`,
+      plugin.contentHash,
+      driver,
+      variant,
+    ]),
+  );
   return `${plugin.contentHash.slice(0, 16)}-${digest.slice(0, 16)}`;
 }
 
@@ -80,11 +166,13 @@ function pluginViewPath(
   plugin: Pick<SessionPlugin, "id" | "name" | "skills" | "commands" | "contentHash" | "viewsRoot">,
   driver: PluginViewDriver,
   disabledSkills: ReadonlyArray<string>,
+  host: PluginViewHostPlatform,
 ): string {
   const key = pluginViewKey(
     plugin,
     driver,
     driver === "antigravity" ? [] : disabledPluginSkills(plugin, disabledSkills),
+    host,
   );
   return NodePath.join(plugin.viewsRoot, driver, plugin.id, key);
 }
@@ -133,76 +221,94 @@ function commandAsSkill(name: string, markdown: string): string {
  * skills. Antigravity's copy sits in a profile every session shares, so it has a root manifest and no
  * skills: those reach each thread through its own skill view ({@link antigravityCommandSkills}).
  */
+export const buildPluginViewWithDiagnostics = Effect.fn("PluginViews.buildWithDiagnostics")(
+  function* (input: {
+    readonly plugin: SessionPlugin;
+    readonly driver: PluginViewDriver;
+    /** Ignored for Antigravity, whose one copy serves every thread. */
+    readonly disabledSkills: ReadonlyArray<string>;
+    readonly host?: PluginViewHostPlatform;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { plugin, driver } = input;
+    const host = yield* resolveHostPlatform(input.host);
+    const binReport = yield* inspectPluginBinCompatibility(plugin.root, plugin.files, host);
+    const filteredBins = new Set(binReport.filteredBins);
+    const disabled = disabledPluginSkills(plugin, input.disabledSkills);
+    const leftOut = plugin.skills.filter(
+      (skill) => driver === "antigravity" || disabled.includes(skill.name),
+    );
+    // A skill at the plugin's root leaves out only its SKILL.md, not the whole plugin.
+    const leftOutDirs = leftOut.filter((skill) => skill.dir !== "").map((skill) => `${skill.dir}/`);
+    // Rules reach every provider through Onicode's instructions block instead.
+    const left = new Set([
+      ...plugin.mcpFiles,
+      ...plugin.ruleFiles,
+      ...filteredBins,
+      ...(leftOut.some((skill) => skill.dir === "") ? ["SKILL.md"] : []),
+    ]);
+    const skip = (relative: string) =>
+      left.has(relative) || leftOutDirs.some((dir) => relative.startsWith(dir));
+    const dir = yield* materialize(
+      pluginViewPath(plugin, driver, input.disabledSkills, host),
+      Effect.fnUntraced(function* (temp: string) {
+        const write = Effect.fnUntraced(function* (relative: string, contents: string) {
+          const to = path.join(temp, ...relative.split("/"));
+          yield* fs.makeDirectory(path.dirname(to), { recursive: true });
+          yield* fs.writeFileString(to, contents);
+        });
+        for (const relative of plugin.files) {
+          if (skip(relative)) continue;
+          const from = path.join(plugin.root, ...relative.split("/"));
+          const to = path.join(temp, ...relative.split("/"));
+          yield* fs.makeDirectory(path.dirname(to), { recursive: true });
+          yield* fs.copyFile(from, to);
+          const info = yield* fs.stat(from);
+          yield* fs.chmod(to, (info.mode & 0o111) !== 0 ? 0o755 : 0o644);
+        }
+        // An inline server in the manifest would start beside Onicode's copy of it.
+        if (plugin.manifestPath !== undefined && plugin.manifestHasMcp) {
+          const { mcpServers: _served, ...manifest } = yield* decodeJsonObject(
+            yield* fs.readFileString(path.join(plugin.root, ...plugin.manifestPath.split("/"))),
+          );
+          yield* write(plugin.manifestPath, `${yield* encodeJsonObject(manifest)}\n`);
+        }
+        if (
+          driver === "antigravity" &&
+          plugin.format !== "antigravity" &&
+          plugin.format !== "agentPlugins"
+        ) {
+          const manifest = yield* encodeJsonObject({
+            name: plugin.name,
+            ...(plugin.version === undefined ? {} : { version: plugin.version }),
+            ...(plugin.description === undefined ? {} : { description: plugin.description }),
+          });
+          yield* write("plugin.json", `${manifest}\n`);
+        }
+        if (driver === "codex") {
+          for (const command of commandSkills(plugin)) {
+            if (isSkillDisabled(disabled, command.name)) continue;
+            const markdown = yield* fs.readFileString(
+              path.join(plugin.root, ...command.file.split("/")),
+            );
+            yield* write(`skills/${command.slug}/SKILL.md`, commandAsSkill(command.name, markdown));
+          }
+        }
+      }),
+    );
+    return { dir, binReport };
+  },
+);
+
 export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: {
   readonly plugin: SessionPlugin;
   readonly driver: PluginViewDriver;
   /** Ignored for Antigravity, whose one copy serves every thread. */
   readonly disabledSkills: ReadonlyArray<string>;
+  readonly host?: PluginViewHostPlatform;
 }) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const { plugin, driver } = input;
-  const disabled = disabledPluginSkills(plugin, input.disabledSkills);
-  const leftOut = plugin.skills.filter(
-    (skill) => driver === "antigravity" || disabled.includes(skill.name),
-  );
-  // A skill at the plugin's root leaves out only its SKILL.md, not the whole plugin.
-  const leftOutDirs = leftOut.filter((skill) => skill.dir !== "").map((skill) => `${skill.dir}/`);
-  // Rules reach every provider through Onicode's instructions block instead.
-  const left = new Set([
-    ...plugin.mcpFiles,
-    ...plugin.ruleFiles,
-    ...(leftOut.some((skill) => skill.dir === "") ? ["SKILL.md"] : []),
-  ]);
-  const skip = (relative: string) =>
-    left.has(relative) || leftOutDirs.some((dir) => relative.startsWith(dir));
-  return yield* materialize(
-    pluginViewPath(plugin, driver, input.disabledSkills),
-    Effect.fnUntraced(function* (temp: string) {
-      const write = Effect.fnUntraced(function* (relative: string, contents: string) {
-        const to = path.join(temp, ...relative.split("/"));
-        yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-        yield* fs.writeFileString(to, contents);
-      });
-      for (const relative of plugin.files) {
-        if (skip(relative)) continue;
-        const from = path.join(plugin.root, ...relative.split("/"));
-        const to = path.join(temp, ...relative.split("/"));
-        yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-        yield* fs.copyFile(from, to);
-        const info = yield* fs.stat(from);
-        yield* fs.chmod(to, (info.mode & 0o111) !== 0 ? 0o755 : 0o644);
-      }
-      // An inline server in the manifest would start beside Onicode's copy of it.
-      if (plugin.manifestPath !== undefined && plugin.manifestHasMcp) {
-        const { mcpServers: _served, ...manifest } = yield* decodeJsonObject(
-          yield* fs.readFileString(path.join(plugin.root, ...plugin.manifestPath.split("/"))),
-        );
-        yield* write(plugin.manifestPath, `${yield* encodeJsonObject(manifest)}\n`);
-      }
-      if (
-        driver === "antigravity" &&
-        plugin.format !== "antigravity" &&
-        plugin.format !== "agentPlugins"
-      ) {
-        const manifest = yield* encodeJsonObject({
-          name: plugin.name,
-          ...(plugin.version === undefined ? {} : { version: plugin.version }),
-          ...(plugin.description === undefined ? {} : { description: plugin.description }),
-        });
-        yield* write("plugin.json", `${manifest}\n`);
-      }
-      if (driver === "codex") {
-        for (const command of commandSkills(plugin)) {
-          if (isSkillDisabled(disabled, command.name)) continue;
-          const markdown = yield* fs.readFileString(
-            path.join(plugin.root, ...command.file.split("/")),
-          );
-          yield* write(`skills/${command.slug}/SKILL.md`, commandAsSkill(command.name, markdown));
-        }
-      }
-    }),
-  );
+  return (yield* buildPluginViewWithDiagnostics(input)).dir;
 });
 
 /**
@@ -241,6 +347,7 @@ export const antigravityCommandSkills = Effect.fn("PluginViews.antigravityComman
   ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const host = yield* resolveHostPlatform();
     const skills: Array<OnicodeSessionSkill> = [];
     for (const plugin of tools?.plugins ?? []) {
       const commands = commandSkills(plugin);
@@ -250,7 +357,7 @@ export const antigravityCommandSkills = Effect.fn("PluginViews.antigravityComman
           plugin.viewsRoot,
           "antigravity",
           plugin.id,
-          pluginViewKey(plugin, "antigravity", ["commands"]),
+          pluginViewKey(plugin, "antigravity", ["commands"], host),
         ),
         Effect.fnUntraced(function* (temp: string) {
           for (const command of commands) {
@@ -543,10 +650,12 @@ export const CODEX_VIEW_DISABLED_SKILLS: ReadonlyArray<string> = [];
 export function codexSessionPluginConfig(
   tools: Pick<McpProviderSessionTools, "plugins" | "nativePluginsOff">,
   platform: NodeJS.Platform,
+  arch: NodeJS.Architecture = HostProcess.Architecture.defaultValue(),
 ): {
   readonly hooks?: Readonly<Record<string, Schema.Json>>;
   readonly plugins?: Readonly<Record<string, { readonly enabled: false }>>;
 } {
+  const host: PluginViewHostPlatform = { platform, arch };
   const hooks =
     platform === "win32"
       ? undefined
@@ -554,7 +663,7 @@ export function codexSessionPluginConfig(
           (tools.plugins ?? [])
             .filter((plugin) => plugin.hookFormat === "claude")
             .map((plugin) => ({
-              root: pluginViewPath(plugin, "codex", CODEX_VIEW_DISABLED_SKILLS),
+              root: pluginViewPath(plugin, "codex", CODEX_VIEW_DISABLED_SKILLS, host),
               dataDir: plugin.dataDir,
               hooks: plugin.claudeHooks,
             })),

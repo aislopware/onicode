@@ -32,6 +32,7 @@ and every feature guide.
 - [Usage and limits](./user/usage.md)
 - [Secrets](./user/secrets.md)
 - [Remote access](./user/remote-access.md)
+- [Synced machines](./user/synced-machines.md) — sync settings, instructions, memory, and approved tools across your machines
 - [Mobile notifications](./user/mobile-notifications.md)
 - [Running in the background](./user/background-service.md)
 - [Updating Onicode](./user/updating.md)

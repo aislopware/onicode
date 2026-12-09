@@ -176,6 +176,8 @@ export const WorkflowDefinitionState = Schema.Struct({
   revision: Schema.Number,
   /** Why the file on disk is not what runs. The last version that loaded keeps running. */
   problem: Schema.NullOr(Schema.String),
+  /** True when workflow-triggers.json was corrupt and quarantined; unrecognized triggers stay off. */
+  triggersQuarantined: Schema.optionalKey(Schema.Boolean),
 });
 
 export const WorkflowDefinitionFile = Schema.Struct({

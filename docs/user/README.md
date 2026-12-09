@@ -21,7 +21,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 - **Your host must stay awake**: Your phone is a remote control. If the host sleeps or shuts down, agents pause until it wakes. Use the [background service](./background-service.md) for a host that is always on.
 - **Git is optional but unlocks the best features**: Branches, worktrees, turn diffs, and pull requests need a Git repository (and a signed-in forge CLI or token for pull requests and issues).
 - **Frontier agents first**: Onicode is built for frontier coding agents. OpenAI-compatible local endpoints such as Ollama can still handle light [text generation](./text-generation.md) like thread titles.
-- **Device and server settings**: Appearance and keybindings belong to each device. Provider setup, thread defaults, worktree cleanup, and scheduled tasks belong to each environment, with per-project overrides.
+- **Device and server settings**: Appearance and keybindings belong to each device. Provider setup, thread defaults, worktree cleanup, and scheduled tasks belong to each environment, with per-project overrides. Turn on [Synced machines](./synced-machines.md) to keep settings, instructions, memory, and approved tools in sync across your machines.
 
 ## Quickstart
 
@@ -70,7 +70,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 ### Projects, automation, and customization
 
 - [Settings and project overrides](./project-settings.md): how settings inherit, pinning and archiving projects, worktrees, scheduled tasks, and webhooks.
-- [Instructions](./instructions.md): standing rules every agent gets, for the whole environment or one project, and agent-suggested changes you approve.
+- [Instructions](./instructions.md): standing rules every agent gets across all your machines, one machine, one repository, or one checkout, and agent-suggested changes you approve.
 - [Project file (`onicode.json`)](./onicode-json.md): checked-in project actions and worktree defaults.
 - [Projects with several repositories](./multi-repo-projects.md): folders with several repositories, outside folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md): durable multi-stage workflows (Labs) with schedules, webhooks, and approvals.
@@ -102,9 +102,10 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 ### Remote, mobile, and integrations
 
 - [Remote access](./remote-access.md): pairing over your LAN or tailnet, Tailscale HTTPS, public access through Tailscale Funnel, desktop-managed SSH, remote desktop, and linked environments.
+- [Synced machines](./synced-machines.md): syncing settings, instructions, memory, and approved tools across your machines, encrypted Folder/S3 relays, backups, and revoking a lost laptop.
 - [Mobile notifications](./mobile-notifications.md): push alerts, Live Activities, and Android live updates.
 - [Outside agents](./outside-agents.md): connecting Claude Code, Codex, ChatGPT, or other apps to Onicode's MCP server with OAuth sign-in, and `onicode thread` scripts on the host.
-- [Secrets](./secrets.md): secret references and secrets agents ask you for.
+- [Secrets](./secrets.md): 1Password and Bitwarden secret references, and secrets agents ask you for.
 - [1Password service account](./secrets-1password-service-account.md): 1Password on a server without a desktop, with a service account token.
 - [1Password Connect](./secrets-1password-connect.md): 1Password on a server without a desktop, with a Connect server.
 

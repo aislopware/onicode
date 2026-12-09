@@ -541,4 +541,128 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.equal(persistedRaw, "{ not-json");
     }).pipe(Effect.provide(layerKeybindings())),
   );
+
+  it.effect("exports only user delta rules and never merged defaults or late defaults", () =>
+    Effect.gen(function* () {
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      assert.deepEqual(yield* keybindings.exportUserKeybindingDeltas("darwin"), []);
+      assert.deepEqual(yield* keybindings.exportUserKeybindingDeltas("linux"), []);
+
+      const lateTarget = SharedKeybindings.DEFAULT_KEYBINDINGS.find(
+        (rule) => rule.command === "composer.sendBackground" && rule.key === "mod+enter",
+      )!;
+      yield* keybindings.upsertKeybindingRule({
+        ...lateTarget,
+        when: "false",
+        replace: lateTarget,
+      });
+      yield* keybindings.upsertKeybindingRule({
+        key: "mod+shift+r",
+        command: "script.run-tests.run",
+      });
+
+      const deltas = yield* keybindings.exportUserKeybindingDeltas("darwin");
+      assert.equal(deltas.length, 2);
+      assert.isTrue(deltas.every((delta) => delta.platform === "mac"));
+      assert.deepEqual(
+        deltas.map((delta) => ({
+          command: delta.rule.command,
+          key: delta.rule.key,
+          when: delta.rule.when,
+        })),
+        [
+          { command: "composer.sendBackground", key: "mod+enter", when: "false" },
+          { command: "script.run-tests.run", key: "mod+shift+r", when: undefined },
+        ],
+      );
+      assert.equal(
+        Keybindings.keybindingSyncRuleKey({ key: "Shift+Mod+R", command: "script.run-tests.run" }),
+        deltas[1]?.ruleKey,
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect(
+    "applies synced deltas only for matching platform bucket, honors unbinds, tombstones, and preserves unknown entries",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const keybindings = yield* Keybindings.Keybindings;
+        const futureCommand = { key: "mod+shift+k", command: "command.from-a-newer-build" };
+        const lateDefault = SharedKeybindings.DEFAULT_KEYBINDINGS.find(
+          (rule) => rule.command === "composer.sendBackground" && rule.key === "mod+enter",
+        )!;
+        const customRule: KeybindingRule = { key: "mod+shift+r", command: "script.run-tests.run" };
+        const unbindRule: KeybindingRule = { ...lateDefault, when: "false" };
+        const customKey = Keybindings.keybindingSyncRuleKey(customRule);
+        const unbindKey = Keybindings.keybindingSyncRuleKey(unbindRule);
+
+        yield* fs.writeFileString(
+          keybindingsConfigPath,
+          JSON.stringify([...SharedKeybindings.DEFAULT_KEYBINDINGS, futureCommand]),
+        );
+
+        // Wrong platform bucket is ignored completely.
+        yield* keybindings.applySyncedKeybindingDeltas({
+          platform: "other",
+          localPlatform: "darwin",
+          entries: [{ ruleKey: customKey, rule: customRule }],
+        });
+        assert.deepEqual(yield* keybindings.exportUserKeybindingDeltas("darwin"), []);
+
+        // Matching platform applies custom rule & unbind (removing matching default) while skipping default entries.
+        yield* keybindings.applySyncedKeybindingDeltas({
+          platform: "mac",
+          localPlatform: "darwin",
+          entries: [
+            { ruleKey: customKey, rule: customRule },
+            { ruleKey: unbindKey, rule: unbindRule },
+            { ruleKey: Keybindings.keybindingSyncRuleKey(lateDefault), rule: lateDefault },
+          ],
+        });
+
+        const persistedAfterApply = JSON.parse(
+          yield* fs.readFileString(keybindingsConfigPath),
+        ) as Array<Record<string, unknown>>;
+        assert.isTrue(
+          persistedAfterApply.some((entry) => entry.command === "command.from-a-newer-build"),
+        );
+        assert.isTrue(
+          persistedAfterApply.some(
+            (entry) => entry.command === "script.run-tests.run" && entry.key === "mod+shift+r",
+          ),
+        );
+        assert.isFalse(
+          persistedAfterApply.some(
+            (entry) =>
+              entry.command === "composer.sendBackground" &&
+              entry.key === "mod+enter" &&
+              entry.when === lateDefault.when,
+          ),
+        );
+        assert.isTrue(
+          persistedAfterApply.some(
+            (entry) =>
+              entry.command === "composer.sendBackground" &&
+              entry.key === "mod+enter" &&
+              entry.when === "false",
+          ),
+        );
+
+        // Tombstone removes only the targeted custom rule.
+        yield* keybindings.applySyncedKeybindingDeltas({
+          platform: "mac",
+          localPlatform: "darwin",
+          entries: [{ ruleKey: customKey, rule: null }],
+        });
+        const deltasAfterTombstone = yield* keybindings.exportUserKeybindingDeltas("darwin");
+        assert.deepEqual(
+          deltasAfterTombstone.map((delta) => delta.ruleKey),
+          [unbindKey],
+        );
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
 });

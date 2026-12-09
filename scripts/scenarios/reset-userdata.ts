@@ -6,9 +6,13 @@ const RESET_USERDATA_FILES = [
   "client-settings.json",
   "connection-catalog.json",
   "saved-environments.json",
+  "profile.sqlite",
+  "profile.sqlite-wal",
+  "profile.sqlite-shm",
 ] as const;
 
 const CONNECTION_CATALOG_PREFIX = "connection-catalog.json.";
+const PROFILE_SECRET_PREFIX = "profile-";
 
 /**
  * Clears per-scenario desktop shell state persisted in `userdata` once the window is unloaded,
@@ -38,6 +42,20 @@ export const createUserdataResetter = (homeDir: string) => {
     for (const entry of entries) {
       if (entry.startsWith(CONNECTION_CATALOG_PREFIX)) {
         yield* fs.remove(path.join(userdataDir, entry), { force: true });
+      }
+    }
+
+    const secretsDir = path.join(userdataDir, "secrets");
+    yield* fs.remove(path.join(secretsDir, "bitwarden"), { recursive: true, force: true });
+    const secretEntries = yield* fs.readDirectory(secretsDir).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<ReadonlyArray<string>>([]),
+      ),
+    );
+    for (const entry of secretEntries) {
+      if (entry.startsWith(PROFILE_SECRET_PREFIX)) {
+        yield* fs.remove(path.join(secretsDir, entry), { recursive: true, force: true });
       }
     }
 

@@ -37,6 +37,9 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { useEnvironmentQuery } from "../../state/query";
+import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -130,6 +133,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const version = config?.environment.serverVersion;
   const checkedRelease = release?.fromVersion === version ? release : null;
   const capabilities = config?.environment.capabilities;
+  const offersSync = connected && offersProfileSync(config);
+  const offersVaultLifecycle = connected && offersSecretProviderLifecycle(config);
+  const syncStatus = useEnvironmentQuery(
+    offersSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+  );
   const managedPolicy = config?.managedPolicy;
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
@@ -455,6 +463,50 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       />
                     </SettingsSection>
                   </>
+                ) : null}
+                {offersSync || offersVaultLifecycle ? (
+                  <SettingsSection title={gt`Sync & secrets`}>
+                    {offersSync ? (
+                      <SettingsActionRow
+                        icon="arrow.triangle.2.circlepath"
+                        label={gt`Synced machines`}
+                        description={
+                          syncStatus.data?.profileName != null
+                            ? gt`Profile: ${{ profile: syncStatus.data.profileName }}`
+                            : gt`Create or join a sync profile for this machine.`
+                        }
+                        onPress={() => navigation.navigate("SettingsSyncedMachines")}
+                      />
+                    ) : null}
+                    {offersSync &&
+                    syncStatus.data !== null &&
+                    Math.max(syncStatus.data.attentionCount, syncStatus.data.pendingApprovalCount) >
+                      0 ? (
+                      <SettingsActionRow
+                        icon="exclamationmark.shield"
+                        label={gt`Needs attention`}
+                        description={gt`${{
+                          count: Math.max(
+                            syncStatus.data.attentionCount,
+                            syncStatus.data.pendingApprovalCount,
+                          ),
+                        }} synced items waiting for review on this machine.`}
+                        onPress={() =>
+                          navigation.navigate("SettingsSyncAttention", { environmentId })
+                        }
+                      />
+                    ) : null}
+                    {offersVaultLifecycle ? (
+                      <SettingsActionRow
+                        icon={{ ios: "lock", android: "lock" }}
+                        label={gt`Secret providers`}
+                        description={gt`Unlock Bitwarden or inspect configured secret vaults.`}
+                        onPress={() =>
+                          navigation.navigate("SettingsSecretProviders", { environmentId })
+                        }
+                      />
+                    ) : null}
+                  </SettingsSection>
                 ) : null}
                 {connected && capabilities?.plugins === true ? (
                   <SettingsSection title={gt`Plugins`}>

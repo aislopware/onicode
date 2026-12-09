@@ -5,8 +5,9 @@ import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { BUILT_IN_TOOLKITS } from "../mcp/builtInToolkits.ts";
 
-import { CODE_MODE_COVERED_TOOLS } from "./codeModeCatalogue.ts";
+import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { CODE_MODE_OP_SHIMS } from "./codeModeOpShims.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
@@ -97,6 +98,10 @@ describe("code mode op rows", () => {
     ["oni.html.render", "write"],
     ["oni.plugins.list", "read"],
     ["oni.plugins.rescan", "write"],
+    ["oni.sync.status", "read"],
+    ["oni.sync.members", "read"],
+    ["oni.sync.pendingApprovals", "read"],
+    ["oni.sync.reconcile", "write"],
   ])("%s is a %s", (op, access) => {
     expect(CODE_MODE_OP_ROWS.find((row) => row.op === op)?.access).toBe(access);
   });
@@ -172,5 +177,93 @@ describe("code mode op shims", () => {
       ["oni.exec.status", { execId: "exec-1" }, { signal }],
       ["oni.exec.callResult", { seq: 3, execId: "exec-1" }, { signal }],
     ]);
+  });
+});
+
+describe("profile sync RCE boundary in Code Mode and built-in MCP toolkits", () => {
+  it("exposes strictly {status, members, pendingApprovals, reconcile} under oni.sync.*", () => {
+    const syncOps = CODE_MODE_OP_CATALOGUE.filter((entry) => entry.op.startsWith("oni.sync."));
+    expect(syncOps.map((entry) => entry.op).toSorted()).toEqual([
+      "oni.sync.members",
+      "oni.sync.pendingApprovals",
+      "oni.sync.reconcile",
+      "oni.sync.status",
+    ]);
+    expect(syncOps.map((entry) => [entry.op, entry.access]).toSorted()).toEqual([
+      ["oni.sync.members", "read"],
+      ["oni.sync.pendingApprovals", "read"],
+      ["oni.sync.reconcile", "write"],
+      ["oni.sync.status", "read"],
+    ]);
+  });
+
+  it("never exposes human-only approval, skill trust, membership, relay, or backup mutations to agents", () => {
+    const forbiddenFragments = [
+      "approve",
+      "rejectapproval",
+      "reject_approval",
+      "trustskillorigin",
+      "trust_skill_origin",
+      "rollbackskill",
+      "rollback_skill",
+      "discardfutureentry",
+      "discard_future_entry",
+      "preparejoin",
+      "prepare_join",
+      "completejoin",
+      "complete_join",
+      "admit",
+      "removemember",
+      "remove_member",
+      "leaveprofile",
+      "leave_profile",
+      "resolvedispute",
+      "resolve_dispute",
+      "startcleanepoch",
+      "start_clean_epoch",
+      "configurerelay",
+      "configure_relay",
+      "exportbackup",
+      "export_backup",
+      "importbackup",
+      "import_backup",
+      "setmachineoverride",
+      "set_machine_override",
+      "resettoshared",
+      "reset_to_shared",
+      "writeclientprefs",
+      "write_client_prefs",
+    ];
+    const allOps = CODE_MODE_OP_CATALOGUE.map((entry) => entry.op);
+    const allBuiltInTools = [
+      ...Object.keys(CODE_MODE_BUILT_IN_TOOLS),
+      ...Object.values(BUILT_IN_TOOLKITS).flatMap((entry) => Object.keys(entry.toolkit.tools)),
+    ];
+
+    for (const op of allOps) {
+      const lower = op.toLowerCase();
+      if (lower.includes("sync") || lower.includes("profile")) {
+        expect(op.startsWith("oni.sync.")).toBe(true);
+      }
+      for (const forbidden of forbiddenFragments) {
+        expect(lower, `Forbidden fragment "${forbidden}" found in op ${op}`).not.toContain(
+          forbidden,
+        );
+      }
+      expect(lower, `Forbidden join op ${op}`).not.toMatch(/\bsync\.join\b/);
+      expect(lower, `Forbidden leave op ${op}`).not.toMatch(/\bsync\.leave\b/);
+    }
+
+    for (const toolName of allBuiltInTools) {
+      const lower = toolName.toLowerCase();
+      for (const forbidden of forbiddenFragments) {
+        expect(
+          lower,
+          `Forbidden fragment "${forbidden}" found in MCP tool ${toolName}`,
+        ).not.toContain(forbidden);
+      }
+      expect(lower, `Forbidden join tool ${toolName}`).not.toMatch(/\bsync_join\b/);
+      expect(lower, `Forbidden leave tool ${toolName}`).not.toMatch(/\bsync_leave\b/);
+    }
   });
 });
