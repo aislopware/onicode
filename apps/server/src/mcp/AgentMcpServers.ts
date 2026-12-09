@@ -3,6 +3,7 @@
  * to add them to Onicode's list. Read-only: Onicode never writes a provider's config.
  */
 import {
+  claudeMcpOAuth,
   ProviderDriverKind,
   type AgentMcpServer,
   type AgentMcpServerSource,
@@ -90,6 +91,17 @@ const JSON_ENTRY_KEYS = new Set([
   "enabled",
 ]);
 
+/** What of an HTTP entry's `oauth` Onicode didn't keep, or all of it for any other entry. */
+function droppedOAuth(entry: Readonly<Record<string, unknown>>, http: boolean) {
+  const oauth = http ? claudeMcpOAuth(entry) : undefined;
+  if (oauth === undefined || !isRecord(entry.oauth)) return ["oauth"];
+  const kept = (field: string) =>
+    field === "clientId" || (field === "callbackPort" && oauth.callbackPort !== undefined);
+  return Object.keys(entry.oauth)
+    .filter((field) => !kept(field))
+    .map((field) => `oauth.${field}`);
+}
+
 function jsonEntry(
   name: string,
   entry: unknown,
@@ -98,7 +110,13 @@ function jsonEntry(
 ): FoundMcpServer | undefined {
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
-  const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
+  const command = stringOf(entry.command);
+  const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
+  const http = command === undefined && url !== undefined && entry.type !== "sse";
+  const oauth = http ? claudeMcpOAuth(entry) : undefined;
+  const dropped = Object.keys(entry).flatMap((key) =>
+    JSON_ENTRY_KEYS.has(key) ? [] : key === "oauth" ? droppedOAuth(entry, http) : [key],
+  );
   const disabled = entry.disabled === true || entry.enabled === false;
   const common = {
     valuesToEnter,
@@ -106,7 +124,6 @@ function jsonEntry(
     disabled,
     ...(project === undefined ? {} : { project }),
   };
-  const command = stringOf(entry.command);
   if (command !== undefined) {
     const args = Array.isArray(entry.args)
       ? entry.args.filter((arg) => typeof arg === "string")
@@ -117,11 +134,14 @@ function jsonEntry(
       common,
     );
   }
-  const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
   const headers = variables(entry.headers, valuesToEnter, keep, (header) => `${header} header`);
-  return found(name, { type: "http", url, headers }, common);
+  return found(
+    name,
+    { type: "http", url, headers, ...(oauth === undefined ? {} : { oauth }) },
+    common,
+  );
 }
 
 function jsonServers(
@@ -361,6 +381,9 @@ function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "d
     transport.type,
     ...(transport.type === "stdio" ? [transport.command, ...transport.args] : [transport.url]),
     ...values.flatMap(({ name: key, value }) => [key, value]),
+    ...(transport.type === "http" && transport.oauth !== undefined
+      ? [transport.oauth.clientId, String(transport.oauth.callbackPort ?? "")]
+      : []),
   ]
     .map(exact)
     .join("");

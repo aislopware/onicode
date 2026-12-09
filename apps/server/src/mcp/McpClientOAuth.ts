@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@onicode/shared/KeyedLock";
+import { pastedUrl } from "@onicode/shared/oauthCallback";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -67,6 +68,8 @@ const encodeRegistration = Schema.encodeEffect(
 );
 
 interface Discovery {
+  /** The resource identifier tokens are requested for: the one its metadata names, else the URL. */
+  readonly resource: string;
   readonly issuer: string;
   /** The issuer exactly as its metadata names it; RFC 9207 compares `iss` to this string. */
   readonly issuerIdentifier: string;
@@ -149,17 +152,52 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
     );
   });
 
-/** A pasted address may lack its scheme. */
+/** A pasted address may lack its scheme; `localhost:3118/…` would otherwise parse as one. */
 function parsePasted(text: string): URL | undefined {
-  for (const candidate of [text.trim(), `http://${text.trim()}`]) {
-    if (URL.canParse(candidate)) return new URL(candidate);
+  try {
+    return pastedUrl(text);
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 /** Equal as identifiers: RFC 8414 and 9728 compare them exactly, a trailing slash aside. */
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
+
+const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
+
+/**
+ * The resource a metadata document names covers the server's URL: the same origin, at or above
+ * its path. Slack names its origin from the origin's document, as the MCP SDK accepts.
+ */
+const coversResource = (named: string, url: URL) => {
+  if (!URL.canParse(named)) return false;
+  const resource = new URL(named);
+  const path = resource.pathname.replace(/\/$/, "");
+  return (
+    // Written canonically, so no `#`, `?`, `@`, dot segment or stray whitespace hides in it and
+    // the identifier sent on is the one compared.
+    (resource.href === named || resource.href === `${named}/`) &&
+    resource.origin === url.origin &&
+    resource.search === "" &&
+    resource.hash === "" &&
+    resource.username === "" &&
+    resource.password === "" &&
+    (url.pathname === path || url.pathname.startsWith(`${path}/`))
+  );
+};
+
+/**
+ * Only the origin serves `/.well-known`, so only its two documents for this server may name a
+ * resource above the server's path; one elsewhere may be the path's own, which could claim its
+ * neighbours' tokens. Exact paths: a proxy may decode an encoded `/` into another route.
+ */
+const originsOwnDocument = (from: URL, server: URL) =>
+  from.search === "" &&
+  !/%(?:2f|5c)/i.test(server.pathname) &&
+  (from.pathname === RESOURCE_METADATA_PATH ||
+    from.pathname === `${RESOURCE_METADATA_PATH}${server.pathname === "/" ? "" : server.pathname}`);
 
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
@@ -222,6 +260,7 @@ const grantAddressesAllowed = (grant: StoredToken) => {
 
 function discoveryFrom(
   server: URL,
+  resource: string,
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
@@ -245,6 +284,7 @@ function discoveryFrom(
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
+    resource,
     issuer,
     issuerIdentifier: named,
     issParameterSupported: authServer?.authorization_response_iss_parameter_supported === true,
@@ -383,13 +423,17 @@ const make = Effect.gen(function* () {
         return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
+      Effect.flatMap((url) => (url === undefined ? Effect.undefined : resourceDocument(url))),
     );
 
   const metadata = (url: string) =>
     send(HttpClientRequest.get(url)).pipe(
       Effect.map((response) => (response.status === 200 ? response.body : undefined)),
       Effect.orElseSucceed(() => undefined),
+    );
+  const resourceDocument = (from: URL) =>
+    metadata(from.toString()).pipe(
+      Effect.map((document) => (document === undefined ? undefined : { document, from })),
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
@@ -402,13 +446,27 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+    // The server's own documents first: a challenge outranks the origin's (MCP authorization).
+    const found =
+      (yield* resourceDocument(
+        new URL(`${resource.origin}${RESOURCE_METADATA_PATH}${resourcePath}`),
+      )) ??
+      (yield* challengedMetadata(resource)) ??
+      (resourcePath === ""
+        ? undefined
+        : yield* resourceDocument(new URL(`${resource.origin}${RESOURCE_METADATA_PATH}`)));
+    const protectedResource = found?.document;
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
-    if (named !== undefined && !sameIdentifier(named, url)) {
+    if (
+      named !== undefined &&
+      !sameIdentifier(named, url) &&
+      !(
+        found !== undefined &&
+        originsOwnDocument(found.from, resource) &&
+        coversResource(named, resource)
+      )
+    ) {
       discovered.set(url, { at: now, value: null });
       return null;
     }
@@ -428,7 +486,13 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(resource, issuer.toString(), protectedResource, authServer);
+    const value = discoveryFrom(
+      resource,
+      named ?? url,
+      issuer.toString(),
+      protectedResource,
+      authServer,
+    );
     discovered.set(url, { at: now, value });
     return value;
   });
@@ -557,11 +621,15 @@ const make = Effect.gen(function* () {
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
-    // Nothing listens here: the user pastes back the address the browser was sent to.
-    const port = yield* random.intBetween(20_000, 60_000);
-    const redirectUri = `http://127.0.0.1:${port}/callback`;
-    const registered =
-      server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
+    // Nothing listens here: the user pastes back the address the browser was sent to. A client
+    // registered with a fixed port is sent where Claude Code sends it, so one registration serves both.
+    const callbackPort = configuredOAuth(server)?.callbackPort;
+    // Through `URL`, so port 80 reads as the pasted address will: `URL` drops a default port.
+    const redirectUri =
+      callbackPort === undefined
+        ? `http://127.0.0.1:${yield* random.intBetween(20_000, 60_000)}/callback`
+        : new URL(`http://localhost:${callbackPort}/callback`).href;
+    const registered = configuredOAuth(server)?.clientId;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
@@ -589,7 +657,7 @@ const make = Effect.gen(function* () {
     params.set("state", state);
     params.set("code_challenge", challenge);
     params.set("code_challenge_method", "S256");
-    params.set("resource", url);
+    params.set("resource", discovery.resource);
     if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
     // Google issues a refresh token only when asked for offline access.
     if (authorization.hostname.endsWith("google.com")) {
@@ -684,7 +752,7 @@ const make = Effect.gen(function* () {
         code,
         redirect_uri: attempt.redirectUri,
         code_verifier: attempt.verifier,
-        resource: attempt.url,
+        resource: attempt.discovery.resource,
       },
       {
         id: attempt.clientId,
@@ -704,7 +772,7 @@ const make = Effect.gen(function* () {
       ...(attempt.issuedClientSecret === undefined
         ? {}
         : { issuedClientSecret: attempt.issuedClientSecret }),
-      resource: attempt.url,
+      resource: attempt.discovery.resource,
       url: attempt.url,
     };
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The

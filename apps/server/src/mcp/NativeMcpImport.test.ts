@@ -441,3 +441,106 @@ it.effect(
       ),
     ),
 );
+
+it.effect("gives an earlier copy the OAuth client its entry names once, and keeps it removed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-home-" });
+    const repo = path.join(home, "repo");
+    const claudeJson = (oauth?: object) =>
+      fs.writeFileString(
+        path.join(home, ".claude.json"),
+        JSON.stringify({
+          mcpServers: { slack: { type: "http", url: "https://mcp.slack.com/mcp", oauth } },
+          projects: {
+            [repo]: { mcpServers: { tracker: { type: "http", url: "https://t.example", oauth } } },
+          },
+        }),
+      );
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const run = importRun(home, new Map([[repo, projectId]]));
+    const clients = Effect.gen(function* () {
+      const saved = yield* settings.getSettings;
+      const oauthOf = (config: { readonly transport?: unknown } | undefined) =>
+        (config?.transport as { readonly oauth?: unknown } | undefined)?.oauth;
+      return [
+        oauthOf(saved.mcpServers.slack),
+        oauthOf(saved.projectSettingsOverrides[projectId]?.mcpServers?.tracker),
+      ];
+    });
+
+    // Copied before Onicode read `oauth`: the copies have no client.
+    yield* claudeJson();
+    yield* run;
+    assert.deepEqual(yield* clients, [undefined, undefined]);
+
+    const client = { clientId: "registered", callbackPort: 3118 };
+    yield* claudeJson(client);
+    yield* run;
+    assert.deepEqual(yield* clients, [client, client]);
+
+    // Removed by the user, it stays removed.
+    const slack = (yield* settings.getSettings).mcpServers.slack!;
+    yield* settings.updateSettings({
+      mcpServers: {
+        slack: {
+          ...slack,
+          transport: { type: "http", url: "https://mcp.slack.com/mcp", headers: [] },
+        },
+      },
+    });
+    yield* settings.updateProjectMcpServer(projectId, McpServerName.make("tracker"), {
+      enabled: true,
+      transport: { type: "http", url: "https://t.example", headers: [] },
+    });
+    yield* run;
+    assert.deepEqual(yield* clients, [undefined, undefined]);
+    // Through a later edit of the entry too.
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { slack: { type: "http", url: "https://mcp.slack.com/v2", oauth: client } },
+      }),
+    );
+    yield* run;
+    assert.deepEqual((yield* settings.getSettings).mcpServers.slack?.transport, {
+      type: "http",
+      url: "https://mcp.slack.com/v2",
+      headers: [],
+    });
+
+    // A server the user saved by hand is theirs: an entry naming a client doesn't change it.
+    yield* settings.updateSettings({
+      mcpServers: {
+        mine: {
+          enabled: true,
+          transport: { type: "http", url: "https://mine.example/mcp", headers: [] },
+        },
+      },
+    });
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          slack: { type: "http", url: "https://mcp.slack.com/v2", oauth: client },
+          other: { type: "http", url: "https://mine.example/mcp", oauth: client },
+        },
+      }),
+    );
+    yield* run;
+    assert.deepEqual((yield* settings.getSettings).mcpServers.mine?.transport, {
+      type: "http",
+      url: "https://mine.example/mcp",
+      headers: [],
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.ServerSettingsService.layerTest(),
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  ),
+);

@@ -47,6 +47,8 @@ export interface McpOAuthDraft {
   readonly secretSaved: boolean;
   readonly issuer: string;
   readonly tokenEndpoint: string;
+  /** The port its redirect URI was registered with; empty lets Onicode pick one. */
+  readonly callbackPort: string;
 }
 
 let nextVariableId = 0;
@@ -99,6 +101,7 @@ function oauthDraftOf(
     secretSaved: oauth?.clientSecret?.valueRedacted === true,
     issuer: oauth?.issuer ?? "",
     tokenEndpoint: oauth?.tokenEndpoint ?? "",
+    callbackPort: oauth?.callbackPort === undefined ? "" : String(oauth.callbackPort),
   };
 }
 
@@ -126,7 +129,7 @@ export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
   | {
-      readonly field: "issuer" | "tokenEndpoint" | "clientId";
+      readonly field: "issuer" | "tokenEndpoint" | "clientId" | "callbackPort";
       readonly reason: "invalid" | "missing";
     }
   | {
@@ -175,6 +178,9 @@ export function draftProblem(
           return { field, reason: "invalid" };
         }
       }
+      if (oauth.callbackPort.trim().length > 0 && callbackPortOf(oauth) === undefined) {
+        return { field: "callbackPort", reason: "invalid" };
+      }
     }
   }
   const seen = new Set<string>();
@@ -209,6 +215,12 @@ function variableOf(draft: McpServerDraft, variable: McpVariableDraft): McpServe
   };
 }
 
+function callbackPortOf(oauth: McpOAuthDraft) {
+  const text = oauth.callbackPort.trim();
+  const port = Number(text);
+  return /^\d+$/.test(text) && port >= 1 && port <= 65535 ? port : undefined;
+}
+
 /** The registered client, or none: Onicode then registers one itself when the server allows it. */
 function oauthOf(draft: McpServerDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
   const { oauth } = draft;
@@ -220,8 +232,10 @@ function oauthOf(draft: McpServerDraft): Extract<McpServerTransport, { type: "ht
       : keepsSavedClientSecret(draft)
         ? { value: "", sensitive: true, valueRedacted: true }
         : undefined;
+  const callbackPort = callbackPortOf(oauth);
   return {
     clientId,
+    ...(callbackPort === undefined ? {} : { callbackPort }),
     ...(oauth.issuer.trim().length === 0 ? {} : { issuer: oauth.issuer.trim() }),
     ...(oauth.tokenEndpoint.trim().length === 0
       ? {}

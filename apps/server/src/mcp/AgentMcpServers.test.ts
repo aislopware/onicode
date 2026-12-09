@@ -36,6 +36,32 @@ it("brings references along and leaves written secrets for the user", () => {
     ],
   });
   assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header", "X-Key header"]);
+  // A registered client comes along; what Onicode doesn't keep of it is listed.
+  const [slack] = parseClaudeJson(
+    JSON.stringify({
+      mcpServers: {
+        slack: {
+          url: "https://mcp.slack.com/mcp",
+          oauth: { clientId: "registered", callbackPort: 3118, authServerMetadataUrl: "x" },
+        },
+      },
+    }),
+  );
+  assert.deepStrictEqual(slack?.transport?.type === "http" ? slack.transport.oauth : undefined, {
+    clientId: "registered",
+    callbackPort: 3118,
+  });
+  assert.deepStrictEqual(slack?.dropped, ["oauth.authServerMetadataUrl"]);
+  const [badPort, local] = parseClaudeJson(
+    JSON.stringify({
+      mcpServers: {
+        slack: { url: "https://mcp.slack.com/mcp", oauth: { clientId: "c", callbackPort: "3118" } },
+        local: { command: "srv", oauth: { clientId: "c" } },
+      },
+    }),
+  );
+  assert.deepStrictEqual(badPort?.dropped, ["oauth.callbackPort"]);
+  assert.deepStrictEqual(local?.dropped, ["oauth"]);
   // A file cut off mid-write is unreadable, not a server with half its headers.
   assert.throws(() =>
     parseClaudeJson(

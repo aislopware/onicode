@@ -2,6 +2,7 @@
 // user trusts an entry, which copies it into the project's own servers with a hash of the entry,
 // and a later edit to the file only asks for review.
 import {
+  claudeMcpOAuth,
   McpServerName,
   type McpServerProjectOverride,
   McpServerTransport,
@@ -48,6 +49,15 @@ export interface RepositoryMcpEntry {
   readonly unsupported?: "sse" | "invalid";
 }
 
+/** What a review shows: the address, and the OAuth client the file picks for its sign-in. */
+const reviewSummary = (transport: McpServerTransport) => {
+  const summary = mcpServerTransportSummary(transport);
+  const oauth = transport.type === "http" ? transport.oauth : undefined;
+  if (oauth === undefined) return summary;
+  const port = oauth.callbackPort === undefined ? "" : `, callback port ${oauth.callbackPort}`;
+  return `${summary} · OAuth client ${oauth.clientId}${port}`;
+};
+
 const variables = (record: Readonly<Record<string, string>> | undefined) =>
   Object.entries(record ?? {}).map(([name, value]) => ({ name, value, sensitive: false }));
 
@@ -91,10 +101,12 @@ function entryTransport(raw: unknown): Pick<RepositoryMcpEntry, "transport" | "u
     ) {
       return { unsupported: "invalid" };
     }
+    const oauth = claudeMcpOAuth(entry);
     return checked({
       type: "http",
       url: entry.url.trim(),
       headers: variables(entry.headers as Readonly<Record<string, string>> | undefined),
+      ...(oauth === undefined ? {} : { oauth }),
     });
   }
   return { unsupported: "invalid" };
@@ -270,16 +282,22 @@ const make = Effect.gen(function* () {
                 ? ("environment" as const)
                 : undefined;
         const trustedTransport = pinned?.[1].transport;
+        // Trusted before Onicode read an entry's OAuth client, the copy lacks it: one review fixes it.
+        const lacksClient =
+          transport?.type === "http" &&
+          transport.oauth !== undefined &&
+          trustedTransport?.type === "http" &&
+          trustedTransport.oauth === undefined;
         const state: RepositoryMcpServer["state"] =
           pinned === undefined
             ? "suggested"
-            : pinned[1].repository?.sha256 === hash
+            : pinned[1].repository?.sha256 === hash && !lacksClient
               ? "trusted"
               : "changed";
         return {
           name: entry.name,
           savedAs,
-          summary: transport === undefined ? "" : mcpServerTransportSummary(transport),
+          summary: transport === undefined ? "" : reviewSummary(transport),
           variables:
             transport === undefined
               ? []
@@ -289,7 +307,7 @@ const make = Effect.gen(function* () {
           sha256: hash,
           state,
           ...(state === "changed" && trustedTransport !== undefined
-            ? { trustedSummary: mcpServerTransportSummary(trustedTransport) }
+            ? { trustedSummary: reviewSummary(trustedTransport) }
             : {}),
           runsWorkspaceFile:
             transport === undefined ? false : yield* provide(runsWorkspaceFile(transport, root)),

@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest.
 import * as NodeCrypto from "node:crypto";
 
-import type { McpServerConfig, McpServerVariable } from "@onicode/contracts";
+import { claudeMcpOAuth, type McpServerConfig, type McpServerVariable } from "@onicode/contracts";
 import type {
   McpProviderSessionTools,
   SessionPlugin,
@@ -180,10 +180,19 @@ export function mapPluginMcpServers(
       const expandedUrl = expand(url).value;
       for (const key of missing) missingAll.add(key);
       if (missing.size > 0) continue;
+      const oauth = claudeMcpOAuth(config);
       servers.push({
         name,
         declaredName,
-        config: { enabled: true, transport: { type: "http", url: expandedUrl, headers } },
+        config: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: expandedUrl,
+            headers,
+            ...(oauth === undefined ? {} : { oauth }),
+          },
+        },
         summary: url,
       });
       continue;

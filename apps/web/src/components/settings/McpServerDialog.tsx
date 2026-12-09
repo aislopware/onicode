@@ -391,6 +391,21 @@ function McpServerForm({
                       }
                     />
                   </Field>
+                  <Field
+                    label={<T>Callback port, if the client was registered with one</T>}
+                    problem={problem?.field === "callbackPort" ? problem : undefined}
+                  >
+                    <Input
+                      value={draft.oauth.callbackPort}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={problem?.field === "callbackPort"}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, callbackPort: event.target.value } })
+                      }
+                    />
+                  </Field>
                 </>
               ) : null}
             </div>
@@ -459,6 +474,8 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
       case "issuer":
       case "tokenEndpoint":
         return <T>Enter an http:// or https:// URL.</T>;
+      case "callbackPort":
+        return <T>Enter a port from 1 to 65535.</T>;
       case "variable":
         return problem.reason === "name" ? (
           <T>Give it a name without spaces.</T>

@@ -38,6 +38,9 @@ export async function receiveLoopbackAuthCallback(
 ) {
   if (listeners.has(request.state))
     throw new Error("This sign-in is already open on this computer.");
+  const redirect = new URL(request.redirectUri);
+  // A browser may reach `localhost` over IPv6 first, so a `localhost` redirect is heard on both.
+  const hosts = redirect.hostname === "localhost" ? ["127.0.0.1", "::1"] : ["127.0.0.1"];
   const abort = new AbortController();
   const interrupted = () => abort.abort();
   options.signal?.addEventListener("abort", interrupted, { once: true });
@@ -45,7 +48,7 @@ export async function receiveLoopbackAuthCallback(
   const callback = Promise.withResolvers<string>();
   // Keep early open/bind failures from leaving an unobserved rejection behind.
   void callback.promise.catch(() => undefined);
-  const server = NodeHttp.createServer((incoming, response) => {
+  const handle: NodeHttp.RequestListener = (incoming, response) => {
     try {
       if (incoming.method !== "GET") throw new Error("method");
       const url = options
@@ -63,7 +66,15 @@ export async function receiveLoopbackAuthCallback(
     } catch {
       response.writeHead(400).end("This response does not belong to the active sign-in.");
     }
-  });
+  };
+  const servers = hosts.map(() => NodeHttp.createServer(handle));
+  const closeAll = () =>
+    Promise.all(
+      servers.map((server) => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve) => server.close(() => resolve()));
+      }),
+    );
   const cancelled = () => callback.reject(new Error("Sign-in cancelled on this computer."));
   abort.signal.addEventListener("abort", cancelled, { once: true });
   const timer = setTimeout(
@@ -73,10 +84,23 @@ export async function receiveLoopbackAuthCallback(
   timer.unref();
   try {
     if (options.signal?.aborted) throw new Error("Sign-in cancelled on this computer.");
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", () => reject(new Error(options.portInUse)));
-      server.listen(Number(new URL(request.redirectUri).port), "127.0.0.1", resolve);
-    }).catch(async (error: unknown) => {
+    const port = Number(redirect.port);
+    await Promise.all(
+      servers.map(
+        (server, index) =>
+          new Promise<void>((resolve, reject) => {
+            server.once("error", (error: NodeJS.ErrnoException) =>
+              // A computer without IPv6 has no `::1` to hear on; IPv4 alone serves it.
+              index > 0 && error.code !== "EADDRINUSE"
+                ? resolve()
+                : reject(new Error(options.portInUse)),
+            );
+            server.listen(port, hosts[index], resolve);
+          }),
+      ),
+    ).catch(async (error: unknown) => {
+      // The other address may have bound: closed first, so it can't take the code and drop it.
+      await closeAll();
       if (options.openWhenPortInUse === true && !abort.signal.aborted) {
         await options.openBrowser(request.authorizationUrl).catch(() => false);
       }
@@ -94,7 +118,6 @@ export async function receiveLoopbackAuthCallback(
     abort.signal.removeEventListener("abort", cancelled);
     options.signal?.removeEventListener("abort", interrupted);
     listeners.delete(request.state);
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeAll();
   }
 }

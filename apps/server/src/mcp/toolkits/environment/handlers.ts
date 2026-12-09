@@ -305,6 +305,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             clientId: server.oauth.clientId,
             ...(pinned?.issuer === undefined ? {} : { issuer: pinned.issuer }),
             ...(pinned?.tokenEndpoint === undefined ? {} : { tokenEndpoint: pinned.tokenEndpoint }),
+            ...(pinned?.callbackPort === undefined ? {} : { callbackPort: pinned.callbackPort }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };

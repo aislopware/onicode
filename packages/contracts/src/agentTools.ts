@@ -83,6 +83,13 @@ export const McpServerOAuth = Schema.Struct({
    * to the issuer's origin or to this exact address.
    */
   tokenEndpoint: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * The loopback port the client's redirect URI was registered with, for providers such as Slack
+   * that match it exactly. Without it, Onicode picks a port and the provider must accept any.
+   */
+  callbackPort: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  ),
   clientSecret: Schema.optionalKey(
     Schema.Struct({
       value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -209,6 +216,28 @@ export function mcpServerVariableRecord(
     record[variable.name] = variable.value;
   }
   return record;
+}
+
+/**
+ * The client a Claude Code `.mcp.json` entry registered with its server's sign-in (`oauth.clientId`
+ * and `callbackPort`); undefined without one. Its secret lives in Claude Code's keychain, not here.
+ */
+export function claudeMcpOAuth(
+  entry: Readonly<Record<string, unknown>>,
+): McpServerOAuth | undefined {
+  const oauth = entry.oauth;
+  if (typeof oauth !== "object" || oauth === null) return undefined;
+  const { clientId, callbackPort } = oauth as Readonly<Record<string, unknown>>;
+  if (typeof clientId !== "string" || clientId.trim().length === 0) return undefined;
+  return {
+    clientId: clientId.trim(),
+    ...(typeof callbackPort === "number" &&
+    Number.isInteger(callbackPort) &&
+    callbackPort >= 1 &&
+    callbackPort <= 65535
+      ? { callbackPort }
+      : {}),
+  };
 }
 
 /** What a row shows for a server: its command line or URL, never a secret. */
