@@ -7951,3 +7951,4 @@ e859acbed8	take	preserved Onicode extra imports and unmount/blur/disabled animat
 c3c0c17bf4	take	clean port
 34b5f5711e	take	clean port
 df1b43e488	take	applied composedCharacters in shared queryCharsOf so both fileMatchesQuery and getProjectFilePickerMatches match NFC/NFD
+db6d4d7224	take	preserved Onicode's extra notebookOutput.test.ts cases while adding upstream backspace/cursor-left cases
