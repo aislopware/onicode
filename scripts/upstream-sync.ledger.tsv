@@ -7956,3 +7956,4 @@ db6d4d7224	take	preserved Onicode's extra notebookOutput.test.ts cases while add
 afdba59e69	take	preserved pullCurrentBranchWhenIdle under withoutRoutineSpans, preserved pollsRef/POLLS_PER_FORCED_LOCAL_READ after idle-backoff guard, and used onicode.trace.routine in test
 7b91631361	take	clean port
 61ac83c2e0	take	omitted removed apps/mobile-nitro/src/features/pull-requests/PullRequestLabelsScreen.tsx; classic RN, web, and client-runtime merged cleanly
+9f345bfcfc	take	preserved Onicode's async fileMenu.buildItems(target).then(...) while passing filePath: search.file and workspaceRoot: directory
