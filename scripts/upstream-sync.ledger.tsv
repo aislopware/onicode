@@ -7990,3 +7990,4 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 2577855115	take	Clean 10-file port of isSameOrInsideProjectPath + insideWorktreePath worktree cleanup guard (verified 111_WorktreePathKeyIndex + ProjectionStore/worktreeCleanup/useThreadActions tests)
 4932d228c4	skip	removed guest links/sharing surface (guestMilestones absent in OrchestrationMilestones.ts)
 c0e5046f2c	take	Omitted 3 removed mobile-nitro files; preserved trackPastedRestores in queuedMessageEdit.ts and closeDraftThreadTerminals in discardComposerDraft.test.ts
+ee2db2cc0f	take	Ported watchDirectoryEntry Linux chmod fix + watchDirectoryReplacements.test.ts regression test
