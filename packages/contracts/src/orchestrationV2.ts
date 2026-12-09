@@ -879,6 +879,8 @@ export const OrchestrationV2DelegatedCompletionCohort = Schema.Struct({
   disposition: Schema.Literals(["open", "stopped", "disposed"]),
   /** Reopened for a follow-up after a Stop; the tasks that Stop interrupted still need the Stop note. */
   reopenedAfterStop: Schema.optionalKey(Schema.Literal(true)),
+  /** Provider-failed host run whose unread delegated steer was reopened while a sibling still held `delivery`. */
+  reopenedFromRunId: Schema.optionalKey(RunId),
   nextGeneration: PositiveInt,
   delivery: Schema.NullOr(OrchestrationV2DelegatedCompletionDelivery),
 });

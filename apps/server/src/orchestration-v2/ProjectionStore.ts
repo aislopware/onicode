@@ -1046,6 +1046,10 @@ export interface ProjectionStoreV2Shape {
       readonly exclude?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  readonly getUnreadDelegatedSteerHostRuns?: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getUnreadableThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
@@ -6457,6 +6461,142 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const USER_TURN_ITEM_PREFIX = "turn-item:message:";
+    const messageIdFromUserTurnItem = (turnItemId: string): MessageId | undefined => {
+      if (!turnItemId.startsWith(USER_TURN_ITEM_PREFIX)) return undefined;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(turnItemId.slice(USER_TURN_ITEM_PREFIX.length));
+      } catch {
+        return undefined;
+      }
+      if (decoded.length === 0) return undefined;
+      const messageId = MessageId.make(decoded);
+      return IdAllocator.derive.userTurnItem({ messageId }) === turnItemId ? messageId : undefined;
+    };
+
+    const selectUnreadDelegatedSteerHostRuns = Effect.fn(
+      "ProjectionStore.selectUnreadDelegatedSteerHostRuns",
+    )(function* (options: {
+      readonly resumableWorkOnly: boolean;
+      readonly projects?: {
+        readonly include?: ReadonlyArray<string>;
+        readonly exclude?: ReadonlyArray<string>;
+      };
+    }) {
+      // Drive from the narrow partial index on unread notification steers and look up each
+      // notice's exact message by PK, avoiding an M*N notice-x-message join on busy host runs.
+      const noticeRows = yield* sql<{
+        readonly thread_id: string;
+        readonly run_id: string;
+        readonly turn_item_id: string;
+      }>`
+        SELECT item.thread_id, item.run_id, item.turn_item_id
+        FROM orchestration_v2_projection_turn_items AS item
+        CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        CROSS JOIN orchestration_v2_projection_threads AS thread
+          ON thread.thread_id = item.thread_id
+        WHERE thread.deleted_at IS NULL
+          AND item.type = 'notification'
+          AND item.status IN ('pending', 'cancelled')
+          AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+          AND CASE WHEN json_valid(item.payload_json)
+            THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
+            ELSE 0 END
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS stop
+            WHERE stop.thread_id = item.thread_id
+              AND stop.run_id = item.run_id
+              AND stop.type = 'run_interrupt_request'
+              AND stop.status <> 'cancelled'
+          )
+          ${options.projects?.include === undefined ? sql`` : sql`AND thread.project_id IN (SELECT value FROM json_each(${encodeIdList(options.projects.include)}))`}
+          ${options.projects?.exclude === undefined ? sql`` : sql`AND thread.project_id NOT IN (SELECT value FROM json_each(${encodeIdList(options.projects.exclude)}))`}
+        ORDER BY thread.updated_at ASC, thread.thread_id ASC
+      `;
+      const candidates: Array<{
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly messageId: MessageId;
+      }> = [];
+      const candidateMessageIds = new Set<string>();
+      for (const row of noticeRows) {
+        const messageId = messageIdFromUserTurnItem(row.turn_item_id);
+        if (messageId === undefined) continue;
+        candidates.push({
+          threadId: ThreadId.make(row.thread_id),
+          runId: RunId.make(row.run_id),
+          messageId,
+        });
+        candidateMessageIds.add(messageId);
+      }
+      if (candidateMessageIds.size === 0) return [];
+      const matchedMessages = yield* sql<{
+        readonly thread_id: string;
+        readonly run_id: string;
+        readonly message_id: string;
+      }>`
+        SELECT msg.thread_id, msg.run_id, msg.message_id
+        FROM orchestration_v2_projection_messages AS msg
+        CROSS JOIN orchestration_v2_projection_runs AS parent
+          ON parent.run_id = CASE WHEN json_valid(msg.payload_json)
+            THEN json_extract(msg.payload_json, '$.delegatedCompletion.parentRunId')
+            ELSE NULL END
+        WHERE msg.message_id IN (SELECT value FROM json_each(${encodeIdList([...candidateMessageIds])}))
+          AND msg.role = 'user'
+          AND CASE WHEN json_valid(parent.payload_json)
+            THEN json_extract(parent.payload_json, '$.delegatedCompletion.disposition') = 'open'
+            ELSE 0 END
+          ${
+            options.resumableWorkOnly
+              ? sql`
+                AND (
+                  json_extract(parent.payload_json, '$.delegatedCompletion.delivery.messageId') = msg.message_id
+                  OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_subagents AS task
+                    WHERE task.thread_id = msg.thread_id
+                      AND task.run_id = parent.run_id
+                      AND CASE WHEN json_valid(msg.payload_json)
+                        AND json_type(msg.payload_json, '$.delegatedCompletion.taskIds') = 'array'
+                        THEN task.subagent_id IN (
+                          SELECT value FROM json_each(json_extract(msg.payload_json, '$.delegatedCompletion.taskIds'))
+                        )
+                        ELSE 0 END
+                      AND CASE WHEN json_valid(task.payload_json)
+                        THEN json_extract(task.payload_json, '$.completionDelivery.state') IN ('delivered', 'claimed')
+                        ELSE 0 END
+                  )
+                )
+              `
+              : sql``
+          }
+      `;
+      const matchedKeys = new Set(
+        matchedMessages.map((row) => `${row.thread_id}\0${row.run_id}\0${row.message_id}`),
+      );
+      const seenHosts = new Set<string>();
+      const hosts: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
+      for (const candidate of candidates) {
+        if (!matchedKeys.has(`${candidate.threadId}\0${candidate.runId}\0${candidate.messageId}`)) {
+          continue;
+        }
+        const hostKey = `${candidate.threadId}\0${candidate.runId}`;
+        if (seenHosts.has(hostKey)) continue;
+        seenHosts.add(hostKey);
+        hosts.push({ threadId: candidate.threadId, runId: candidate.runId });
+      }
+      return hosts;
+    });
+
+    const getUnreadDelegatedSteerHostRuns = Effect.fn(
+      "ProjectionStore.getUnreadDelegatedSteerHostRuns",
+    )(
+      function* () {
+        return yield* selectUnreadDelegatedSteerHostRuns({ resumableWorkOnly: false });
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     const getRecoveryThreadIds = Effect.fn("ProjectionStore.getRecoveryThreadIds")(
       function* (
         kind: ProjectionRecoveryKind,
@@ -6466,59 +6606,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         },
       ) {
         if (kind === "unread-delegated-steers") {
-          const rows = yield* sql<{
-            readonly thread_id: string;
-            readonly turn_item_id: string;
-            readonly message_id: string;
-          }>`
-            SELECT DISTINCT item.thread_id, item.turn_item_id, msg.message_id
-            FROM orchestration_v2_projection_turn_items AS item
-            -- Drive from the narrow partial index on unread notification steers instead of
-            -- letting SQLite reorder the join to scan every user message.
-            CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-            CROSS JOIN orchestration_v2_projection_messages AS msg
-              ON msg.run_id = item.run_id
-              AND msg.role = 'user'
-            CROSS JOIN orchestration_v2_projection_runs AS parent
-              ON parent.run_id = CASE WHEN json_valid(msg.payload_json)
-                THEN json_extract(msg.payload_json, '$.delegatedCompletion.parentRunId')
-                ELSE NULL END
-            CROSS JOIN orchestration_v2_projection_threads AS thread
-              ON thread.thread_id = item.thread_id
-            WHERE thread.deleted_at IS NULL
-              AND item.type = 'notification'
-              AND item.status IN ('pending', 'cancelled')
-              AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-              AND CASE WHEN json_valid(item.payload_json)
-                THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
-                ELSE 0 END
-              AND CASE WHEN json_valid(parent.payload_json)
-                THEN json_extract(parent.payload_json, '$.delegatedCompletion.disposition') = 'open'
-                ELSE 0 END
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items AS stop
-                WHERE stop.thread_id = item.thread_id
-                  AND stop.run_id = item.run_id
-                  AND stop.type = 'run_interrupt_request'
-                  AND stop.status <> 'cancelled'
-              )
-              ${projects?.include === undefined ? sql`` : sql`AND thread.project_id IN (SELECT value FROM json_each(${encodeIdList(projects.include)}))`}
-              ${projects?.exclude === undefined ? sql`` : sql`AND thread.project_id NOT IN (SELECT value FROM json_each(${encodeIdList(projects.exclude)}))`}
-            ORDER BY thread.updated_at ASC, thread.thread_id ASC
-          `;
+          const hosts = yield* selectUnreadDelegatedSteerHostRuns({
+            resumableWorkOnly: true,
+            ...(projects === undefined ? {} : { projects }),
+          });
           const seen = new Set<ThreadId>();
           const matched: Array<ThreadId> = [];
-          for (const row of rows) {
-            if (
-              row.turn_item_id !==
-              IdAllocator.derive.userTurnItem({ messageId: MessageId.make(row.message_id) })
-            ) {
-              continue;
-            }
-            const threadId = ThreadId.make(row.thread_id);
-            if (seen.has(threadId)) continue;
-            seen.add(threadId);
-            matched.push(threadId);
+          for (const host of hosts) {
+            if (seen.has(host.threadId)) continue;
+            seen.add(host.threadId);
+            matched.push(host.threadId);
           }
           return matched;
         }
@@ -12875,6 +12972,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
+      getUnreadDelegatedSteerHostRuns: readOnReader(getUnreadDelegatedSteerHostRuns),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),

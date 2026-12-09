@@ -391,7 +391,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   type HostCleanupState = {
     failedBootShutdownSeq: number;
     readonly failedBootShutdownAt: Map<string, number>;
-    readonly adoptingDevices: Map<string, number>;
+    readonly adoptingDevices: Map<
+      string,
+      { count: number; readonly drained: Deferred.Deferred<void> }
+    >;
     readonly cleaningUpSerials: Map<string, Deferred.Deferred<void>>;
   };
   const hostCleanupStates = new WeakMap<DeviceHost.DeviceHost["Service"], HostCleanupState>();
@@ -408,12 +411,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
     return entry;
   };
+  const acquireAdoption = Effect.fn("DeviceService.acquireAdoption")(function* (
+    cleanup: HostCleanupState,
+    serial: string,
+  ) {
+    const existing = cleanup.adoptingDevices.get(serial);
+    if (existing !== undefined) {
+      existing.count += 1;
+      return;
+    }
+    cleanup.adoptingDevices.set(serial, { count: 1, drained: yield* Deferred.make<void>() });
+  });
   const releaseAdoption = (cleanup: HostCleanupState, serial: string) =>
     lifecycleLock.withPermit(
-      Effect.sync(() => {
-        const next = (cleanup.adoptingDevices.get(serial) ?? 1) - 1;
-        if (next <= 0) cleanup.adoptingDevices.delete(serial);
-        else cleanup.adoptingDevices.set(serial, next);
+      Effect.gen(function* () {
+        const entry = cleanup.adoptingDevices.get(serial);
+        if (entry === undefined) return;
+        entry.count -= 1;
+        if (entry.count <= 0) {
+          cleanup.adoptingDevices.delete(serial);
+          yield* Deferred.succeed(entry.drained, undefined);
+        }
       }),
     );
   const shutdownUnadoptedFailedBoot =
@@ -423,61 +441,74 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     (serial, performShutdown) => {
       const cleanup = cleanupStateFor(host);
       return Effect.gen(function* () {
-        const result = yield* lifecycleLock.withPermit(
-          Effect.gen(function* () {
-            const { state } = yield* SynchronizedRef.get(stateRef);
-            if (
-              hosts.get(host.id) !== host ||
-              state.sessions.some(
-                (session) => session.hostId === host.id && session.deviceId === serial,
-              ) ||
-              (cleanup.adoptingDevices.get(serial) ?? 0) > 0 ||
-              cleanup.cleaningUpSerials.has(serial)
-            ) {
-              return undefined;
-            }
-            const done = yield* Deferred.make<void>();
-            const outcome = yield* Deferred.make<void, Effect.Error<typeof performShutdown>>();
-            cleanup.cleaningUpSerials.set(serial, done);
-            // Detach from the initiating open so interrupting the caller does not release the
-            // claim while an accepted hub shutdown is still stopping the emulator.
-            yield* performShutdown.pipe(
-              Effect.onExit((exit) =>
-                lifecycleLock
-                  .withPermit(
-                    Effect.gen(function* () {
-                      cleanup.cleaningUpSerials.delete(serial);
-                      cleanup.failedBootShutdownAt.set(serial, ++cleanup.failedBootShutdownSeq);
-                      if (Exit.isSuccess(exit) && hosts.get(host.id) === host) {
-                        yield* publish((current) => ({
-                          ...current,
-                          devices: current.devices.map((candidate) =>
-                            candidate.hostId === host.id && candidate.id === serial
-                              ? { ...candidate, booted: false }
-                              : candidate,
-                          ),
-                        }));
-                      }
-                    }),
-                  )
-                  .pipe(
-                    Effect.ensuring(Deferred.succeed(done, undefined)),
-                    Effect.ensuring(Deferred.done(outcome, exit)),
+        for (;;) {
+          // Mask interruption across claim installation and worker launch so no claim is left
+          // without a finalizer if the initiating open is cancelled mid-handoff.
+          const step = yield* Effect.uninterruptible(
+            lifecycleLock.withPermit(
+              Effect.gen(function* () {
+                const { state } = yield* SynchronizedRef.get(stateRef);
+                if (
+                  hosts.get(host.id) !== host ||
+                  state.sessions.some(
+                    (session) => session.hostId === host.id && session.deviceId === serial,
+                  ) ||
+                  cleanup.cleaningUpSerials.has(serial)
+                ) {
+                  return { _tag: "skip" as const };
+                }
+                const adopting = cleanup.adoptingDevices.get(serial);
+                if (adopting !== undefined) {
+                  return { _tag: "waitAdopter" as const, drained: adopting.drained };
+                }
+                const done = yield* Deferred.make<void>();
+                const outcome = yield* Deferred.make<void, Effect.Error<typeof performShutdown>>();
+                cleanup.cleaningUpSerials.set(serial, done);
+                // Detach from the initiating open so interrupting the caller does not release the
+                // claim while an accepted hub shutdown is still stopping the emulator.
+                yield* performShutdown.pipe(
+                  Effect.onExit((exit) =>
+                    lifecycleLock
+                      .withPermit(
+                        Effect.gen(function* () {
+                          cleanup.cleaningUpSerials.delete(serial);
+                          cleanup.failedBootShutdownAt.set(serial, ++cleanup.failedBootShutdownSeq);
+                          if (Exit.isSuccess(exit) && hosts.get(host.id) === host) {
+                            yield* publish((current) => ({
+                              ...current,
+                              devices: current.devices.map((candidate) =>
+                                candidate.hostId === host.id && candidate.id === serial
+                                  ? { ...candidate, booted: false }
+                                  : candidate,
+                              ),
+                            }));
+                          }
+                        }),
+                      )
+                      .pipe(
+                        Effect.ensuring(Deferred.succeed(done, undefined)),
+                        Effect.ensuring(Deferred.done(outcome, exit)),
+                      ),
                   ),
-              ),
-              Effect.ignore,
-              Effect.forkIn(reconcileScope),
-            );
-            return outcome;
-          }),
-        );
-        if (result === undefined) {
-          return yield* Effect.logInfo(
-            "Skipping failed-boot emulator shutdown because another open adopted the serial",
-            { hostId: host.id, serial },
+                  Effect.ignore,
+                  Effect.forkIn(reconcileScope),
+                );
+                return { _tag: "started" as const, outcome };
+              }),
+            ),
           );
+          if (step._tag === "waitAdopter") {
+            yield* Deferred.await(step.drained);
+            continue;
+          }
+          if (step._tag === "skip") {
+            return yield* Effect.logInfo(
+              "Skipping failed-boot emulator shutdown because another open adopted the serial",
+              { hostId: host.id, serial },
+            );
+          }
+          return yield* Deferred.await(step.outcome);
         }
-        return yield* Deferred.await(result);
       });
     };
   const readDeviceSettings = settings.getSettings.pipe(
@@ -1313,7 +1344,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             Effect.sync(() => {
               const inFlight = cleanup.cleaningUpSerials.get(input.deviceId);
               if (inFlight !== undefined) return { _tag: "wait" as const, cleanup: inFlight };
-              if ((cleanup.failedBootShutdownAt.get(input.deviceId) ?? 0) > refreshStartSeq) {
+              if (
+                (cleanup.failedBootShutdownAt.get(input.deviceId) ?? 0) > refreshStartSeq ||
+                (input.platform === "android" &&
+                  !retriedAfterCleanup &&
+                  cleanup.failedBootShutdownSeq > refreshStartSeq)
+              ) {
                 return { _tag: "retry" as const };
               }
               return undefined;
@@ -1328,7 +1364,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }
         if (
           retriedAfterCleanup &&
-          incompletePlatformDetail(state, host.id, device.platform) !== undefined
+          state.hostStatuses[host.id]?.incompletePlatforms?.includes(device.platform) === true
         ) {
           return yield* missingAfterRefresh(state, host.id, device.id, device.platform);
         }
@@ -1366,13 +1402,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             () =>
               Effect.acquireUseRelease(
                 lifecycleLock.withPermit(
-                  Effect.sync(() => {
+                  Effect.gen(function* () {
                     const inFlight = cleanup.cleaningUpSerials.get(bootedId);
                     if (inFlight !== undefined) return { _tag: "wait" as const, cleanup: inFlight };
-                    cleanup.adoptingDevices.set(
-                      bootedId,
-                      (cleanup.adoptingDevices.get(bootedId) ?? 0) + 1,
-                    );
+                    yield* acquireAdoption(cleanup, bootedId);
                     return { _tag: "adopted" as const };
                   }),
                 ),
@@ -1421,16 +1454,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         if (device.booted) {
           const outcome = yield* Effect.acquireUseRelease(
             lifecycleLock.withPermit(
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 const inFlight = cleanup.cleaningUpSerials.get(device.id);
                 if (inFlight !== undefined) return { _tag: "wait" as const, cleanup: inFlight };
                 if ((cleanup.failedBootShutdownAt.get(device.id) ?? 0) > refreshStartSeq) {
                   return { _tag: "retry" as const };
                 }
-                cleanup.adoptingDevices.set(
-                  device.id,
-                  (cleanup.adoptingDevices.get(device.id) ?? 0) + 1,
-                );
+                yield* acquireAdoption(cleanup, device.id);
                 return { _tag: "adopted" as const };
               }),
             ),
