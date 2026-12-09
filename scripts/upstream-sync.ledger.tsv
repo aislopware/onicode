@@ -7813,3 +7813,4 @@ affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-groupi
 2f54ed5f86	take	imported effect/Cause and used madeIn.delete(repository.path) in TaskFolders.ts; passed explicit named repositories in Onicode's extra rollback cases in TaskFolders.test.ts
 10e01ce3de	take	omitted 3 apps/mobile-nitro/ files; placed relocateReviewComment in apps/mobile/src/features/review/reviewCommentSelection.ts (omitted absent reviewCommentFormat.ts); adapted queued-diff-comment-follows-quoted-line.e2e.ts to ./onicode.ts with try/finally 1280x800 viewport restore
 38ee3a8f4b	take	omitted removed apps/mobile-nitro/src/features/newChat/NewChatProjectScreen.tsx; imported foldLatinDiacritics from @onicode/shared/path
+723d7cfbb7	take	resolved appendFeature conflict in DesktopEarlyElectronStartup.ts; kept upstream multi-feature list construction
