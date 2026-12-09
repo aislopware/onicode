@@ -7810,3 +7810,4 @@ affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-groupi
 51a2cae15e	take	clean port
 89a929d660	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal (omitted absent apps/web/src/lib/formatBytes.ts); preserved allOni and formatBytes(..., locale, messages)
 710c9af096	take	omitted 3 apps/mobile-nitro/ files; preserved (press ?? draft) held-image send in use-thread-composer-state.ts; added primary/target fakeEnvironment mock in ChatView.bootstrapThreadModel.browser.test.tsx; OniServerConfig & onicode comments
+2f54ed5f86	take	imported effect/Cause and used madeIn.delete(repository.path) in TaskFolders.ts; passed explicit named repositories in Onicode's extra rollback cases in TaskFolders.test.ts
