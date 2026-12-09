@@ -502,8 +502,15 @@ export function decodePipelineStageChecksJson(
   // put the other system's URL on detailedStatus.detailsPath as an absolute http(s) link.
   const link = (path: string | null) => {
     if (path === null) return null;
-    if (path.startsWith("https://") || path.startsWith("http://")) return path;
-    return path.startsWith("/") ? `${origin}${path}` : null;
+    if (/^https?:\/\//i.test(path)) {
+      try {
+        const parsed = new URL(path);
+        return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+      } catch {
+        return null;
+      }
+    }
+    return path.startsWith("/") && !path.startsWith("//") ? `${origin}${path}` : null;
   };
   const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
   const checks: Array<ProviderCheck> = [];
@@ -522,7 +529,7 @@ export function decodePipelineStageChecksJson(
         name,
         status: toPipelineStatus(stage.status),
         description: trimmed(stage.detailedStatus?.label),
-        url: link(trimmed(stage.detailedStatus?.detailsPath) ?? trimmed(pipeline?.path)),
+        url: link(trimmed(stage.detailedStatus?.detailsPath)) ?? link(trimmed(pipeline?.path)),
       });
       continue;
     }
@@ -538,11 +545,9 @@ export function decodePipelineStageChecksJson(
         name: `${name} / ${trimmed(job.name)}`,
         status: allowedFailureStatus(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
-        url: link(
-          downstream
-            ? trimmed(downstream.path)
-            : (trimmed(job.detailedStatus?.detailsPath) ?? trimmed(job.webPath)),
-        ),
+        url: downstream
+          ? link(trimmed(downstream.path))
+          : (link(trimmed(job.detailedStatus?.detailsPath)) ?? link(trimmed(job.webPath))),
         ...(downstream || projectId === undefined || jobId === undefined
           ? {}
           : { nativeId: `${projectId}/${jobId}` }),
