@@ -18403,9 +18403,12 @@
   "839a96d38050dcd8": "Esta nota não tem detalhes adicionais além do resumo.",
   "165b1e80e7911320": "Abrindo…",
   "60bf6caa4302c829": "Pedir ao Onicode",
+  "b9d7e57d4ab212e4": "Adicione este repositório como projeto para atualizá-la com o Onicode.",
   "3a3ae2f4f40d974f": "Não foi possível carregar a memória",
   "cfda9bd75efbf07a": "Toda a memória",
   "79e8f76fda024093": "Não foi possível copiar o caminho da pasta",
+  "1d5257cdb4a5c923": "Caminho da pasta copiado",
+  "bffc0568e5a8a02f": "Copiar caminho da pasta",
   "67d8d81163c601bc": [
     [
       "count",
@@ -18460,8 +18463,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Caminho da pasta copiado",
-  "bffc0568e5a8a02f": "Copiar caminho da pasta",
   "1732c4811bf5821b": "Compartilhada em todos os projetos",
   "ebcc2a224b549e1c": [
     [
@@ -18617,9 +18618,6 @@
   "258eef79490398d5": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
   "972c996d8cad1f5a": "Nota indisponível neste escopo",
   "3d576f2a52b7bf40": "A nota de memória solicitada pertence a outro repositório fora do filtro atual.",
-  "91b7a93f9b0c1444": "Visualização somente leitura do que o Onicode lembra entre conversas. Peça ao Onicode em qualquer conversa para atualizar ou esquecer uma nota.",
-  "33b1f00f6d37788e": "Ainda não há notas de repositórios",
-  "a51d305f40b45f01": "Os agentes salvam notas aqui conforme aprendem suas preferências e repositórios.",
   "8d36ca86a3d24753": [
     "Armazenado em",
     " ",
@@ -18632,6 +18630,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Visualização somente leitura do que o Onicode lembra. Peça ao Onicode em uma conversa desse repositório (ou em qualquer conversa para Em todo lugar) para atualizar ou esquecer uma nota.",
+  "33b1f00f6d37788e": "Ainda não há notas de repositórios",
+  "a51d305f40b45f01": "Os agentes salvam notas aqui conforme aprendem suas preferências e repositórios.",
   "c5083991a9051fa7": "Em todo lugar",
   "8204875f905524ef": "Nenhuma memória correspondente",
   "838f58d9d0334a60": "Tente outra palavra-chave, nome de projeto ou preferência.",

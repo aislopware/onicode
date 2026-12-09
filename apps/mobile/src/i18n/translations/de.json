@@ -11615,7 +11615,7 @@
   "34eb59d0956c8bd9": "Per Webhook",
   "da84d6f85d459480": ["Einmal um ", ["time"]],
   "6b3d4217064fa954": ["Täglich um ", ["time"]],
-  "91b7a93f9b0c1444": "Schreibgeschützte Ansicht dessen, was Onicode threadübergreifend speichert. Bitte Onicode in einem beliebigen Thread, eine Notiz zu aktualisieren oder zu vergessen.",
+  "d9b6346615783cb7": "Schreibgeschützte Ansicht dessen, was Onicode speichert. Bitte Onicode in einem Thread für dieses Repository (oder in einem beliebigen Thread für Überall), eine Notiz zu aktualisieren oder zu vergessen.",
   "33b1f00f6d37788e": "Noch keine Repository-Notizen",
   "a51d305f40b45f01": "Agenten speichern hier Notizen, während sie deine Vorlieben und Repositories kennenlernen.",
   "24d11b741566b790": [
@@ -11642,6 +11642,7 @@
   "f1d3e7f7f7ee0abd": "Index ist voll",
   "25ac75280bca45a6": "Notiz wird geladen…",
   "839a96d38050dcd8": "Diese Notiz enthält keine weiteren Details über die Zusammenfassung hinaus.",
+  "b9d7e57d4ab212e4": "Füge dieses Repository als Projekt hinzu, um die Notiz mit Onicode zu aktualisieren.",
   "594e7e2af13a8e52": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
   "e4ae57e5f7524e2b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "55e1dbf06069a49a": "Tab-Reihenfolge",

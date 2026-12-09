@@ -315,6 +315,7 @@ function EnvironmentMemory({
           key={activeScope.scope}
           environmentId={environmentId}
           scope={activeScope}
+          directory={list.directory}
           selectedProjectIds={projectIds}
           globalScope={projectIds !== null && activeScope.scope !== "global" ? globalScope : null}
           canGoBack={projectIds === null || activeScope.scope === "global"}
@@ -360,6 +361,43 @@ function EnvironmentMemory({
   );
 }
 
+function MemoryStorageFooter({ directory }: { readonly directory: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy folder path`,
+        description: error.message,
+      });
+    },
+  });
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
+      <p className="min-w-0 truncate">
+        <T>
+          Stored in{" "}
+          <span className="font-mono text-foreground/80">
+            <Var>{directory}</Var>
+          </span>
+        </T>
+      </p>
+      <Button
+        size="icon-xs"
+        variant="ghost-muted"
+        aria-label={isCopied ? gt`Copied folder path` : gt`Copy folder path`}
+        onClick={() => copyToClipboard(directory)}
+      >
+        {isCopied ? (
+          <CheckIcon className="size-3.5" aria-hidden />
+        ) : (
+          <CopyIcon className="size-3.5" aria-hidden />
+        )}
+      </Button>
+    </div>
+  );
+}
+
 function MemoryOverviewView({
   introId,
   introTitle,
@@ -382,15 +420,6 @@ function MemoryOverviewView({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    onError: (error) => {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy folder path`,
-        description: error.message,
-      });
-    },
-  });
   const partition = partitionMemoryScopes(scopes);
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
@@ -419,8 +448,8 @@ function MemoryOverviewView({
           </div>
           <p className="text-xs text-muted-foreground">
             <T>
-              Read-only view of what Onicode remembers across threads. Ask Onicode in any thread to
-              update or forget a note.
+              Read-only view of what Onicode remembers. Ask Onicode in a thread for that repository
+              (or any thread for Everywhere) to update or forget a note.
             </T>
           </p>
         </div>
@@ -555,28 +584,7 @@ function MemoryOverviewView({
             </FoldedSettingsSection>
           ) : null}
 
-          <div className="flex min-w-0 items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
-            <p className="min-w-0 truncate">
-              <T>
-                Stored in{" "}
-                <span className="font-mono text-foreground/80">
-                  <Var>{directory}</Var>
-                </span>
-              </T>
-            </p>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={isCopied ? gt`Copied folder path` : gt`Copy folder path`}
-              onClick={() => copyToClipboard(directory)}
-            >
-              {isCopied ? (
-                <CheckIcon className="size-3.5" aria-hidden />
-              ) : (
-                <CopyIcon className="size-3.5" aria-hidden />
-              )}
-            </Button>
-          </div>
+          <MemoryStorageFooter directory={directory} />
         </div>
       )}
     </div>
@@ -762,6 +770,7 @@ function MemorySearchResults({
 function MemoryScopeDetailView({
   environmentId,
   scope,
+  directory,
   selectedProjectIds,
   globalScope,
   canGoBack,
@@ -773,6 +782,7 @@ function MemoryScopeDetailView({
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: MemoryScopeSummary;
+  readonly directory: string;
   readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly globalScope: MemoryScopeSummary | null;
   readonly canGoBack: boolean;
@@ -1207,6 +1217,8 @@ function MemoryScopeDetailView({
           )}
         </SettingsGroup>
       </div>
+
+      <MemoryStorageFooter directory={directory} />
     </div>
   );
 }

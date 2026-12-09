@@ -12846,7 +12846,7 @@
   "34eb59d0956c8bd9": "Przy webhooku",
   "da84d6f85d459480": ["Raz o ", ["time"]],
   "6b3d4217064fa954": ["Codziennie o ", ["time"]],
-  "91b7a93f9b0c1444": "Widok tylko do odczytu tego, co Onicode pamięta między wątkami. Poproś Onicode w dowolnym wątku, aby zaktualizowało lub zapomniało notatkę.",
+  "d9b6346615783cb7": "Widok tylko do odczytu tego, co Onicode pamięta. Poproś Onicode w wątku tego repozytorium (lub w dowolnym wątku dla Wszędzie), aby zaktualizowało lub zapomniało notatkę.",
   "33b1f00f6d37788e": "Brak notatek repozytoriów",
   "a51d305f40b45f01": "Agenci zapisują tu notatki, gdy poznają Twoje preferencje i repozytoria.",
   "24d11b741566b790": [
@@ -12873,6 +12873,7 @@
   "f1d3e7f7f7ee0abd": "Indeks jest pełny",
   "25ac75280bca45a6": "Wczytywanie notatki…",
   "839a96d38050dcd8": "Ta notatka nie zawiera dodatkowych szczegółów poza podsumowaniem.",
+  "b9d7e57d4ab212e4": "Dodaj to repozytorium jako projekt, aby zaktualizować ją za pomocą Onicode.",
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
   "e4ae57e5f7524e2b": "Wybierz linki widoczne w nawigacji. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "55e1dbf06069a49a": "Kolejność kart",

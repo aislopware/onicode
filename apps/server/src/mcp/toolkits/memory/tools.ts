@@ -134,7 +134,7 @@ const MemoryUpdateTool = Tool.make("oni_memory_update", {
 const MemoryDeleteTool = Tool.make("oni_memory_delete", {
   ...shared,
   description:
-    "Delete a memory note that is wrong or no longer applies. Without `scope`, the project's note is deleted before a global one of that name. The user can restore it from Settings.",
+    "Delete a memory note that is wrong or no longer applies. Without `scope`, the project's note is deleted before a global one of that name.",
   parameters: Schema.Struct({
     name: NoteNameInput,
     scope: Schema.optionalKey(ScopeChoice),

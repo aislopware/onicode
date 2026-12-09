@@ -19992,9 +19992,12 @@
   "839a96d38050dcd8": "Ta notatka nie zawiera dodatkowych szczegółów poza podsumowaniem.",
   "165b1e80e7911320": "Otwieranie…",
   "60bf6caa4302c829": "Poproś Onicode",
+  "b9d7e57d4ab212e4": "Dodaj to repozytorium jako projekt, aby zaktualizować ją za pomocą Onicode.",
   "3a3ae2f4f40d974f": "Nie udało się wczytać pamięci",
   "cfda9bd75efbf07a": "Cała pamięć",
   "79e8f76fda024093": "Nie można skopiować ścieżki folderu",
+  "1d5257cdb4a5c923": "Skopiowano ścieżkę folderu",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
   "67d8d81163c601bc": [
     [
       "count",
@@ -20059,8 +20062,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Skopiowano ścieżkę folderu",
-  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
   "1732c4811bf5821b": "Współdzielona między wszystkimi projektami",
   "ebcc2a224b549e1c": [
     [
@@ -20233,9 +20234,6 @@
   "258eef79490398d5": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
   "972c996d8cad1f5a": "Notatka jest niedostępna w tym zakresie",
   "3d576f2a52b7bf40": "Żądana notatka pamięci należy do innego repozytorium spoza bieżącego filtra.",
-  "91b7a93f9b0c1444": "Widok tylko do odczytu tego, co Onicode pamięta między wątkami. Poproś Onicode w dowolnym wątku, aby zaktualizowało lub zapomniało notatkę.",
-  "33b1f00f6d37788e": "Brak notatek repozytoriów",
-  "a51d305f40b45f01": "Agenci zapisują tu notatki, gdy poznają Twoje preferencje i repozytoria.",
   "8d36ca86a3d24753": [
     "Zapisano w",
     " ",
@@ -20248,6 +20246,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Widok tylko do odczytu tego, co Onicode pamięta. Poproś Onicode w wątku tego repozytorium (lub w dowolnym wątku dla Wszędzie), aby zaktualizowało lub zapomniało notatkę.",
+  "33b1f00f6d37788e": "Brak notatek repozytoriów",
+  "a51d305f40b45f01": "Agenci zapisują tu notatki, gdy poznają Twoje preferencje i repozytoria.",
   "c5083991a9051fa7": "Wszędzie",
   "8204875f905524ef": "Brak pasującej pamięci",
   "838f58d9d0334a60": "Spróbuj innego słowa kluczowego, nazwy projektu lub preferencji.",

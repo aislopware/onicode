@@ -196,6 +196,7 @@ function NoteReadContent({
         );
   const canAskOnicode =
     live && canOperate && (scope.scope === "global" || targetProjectId !== undefined);
+  const detachedProjectNote = live && scope.scope !== "global" && targetProjectId === undefined;
 
   const askOnicode = async () => {
     if (!canAskOnicode || openingThread) return;
@@ -280,6 +281,10 @@ function NoteReadContent({
               <MessagesSquareIcon className="size-3.5" aria-hidden />
               {openingThread ? <T>Opening…</T> : <T>Ask Onicode</T>}
             </Button>
+          ) : detachedProjectNote ? (
+            <span className="text-xs text-muted-foreground">
+              <T>Add this repository as a project to update it with Onicode.</T>
+            </span>
           ) : null}
         </div>
       </DialogFooter>

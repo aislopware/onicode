@@ -11631,7 +11631,7 @@
   "34eb59d0956c8bd9": "Por webhook",
   "da84d6f85d459480": ["Uma vez às ", ["time"]],
   "6b3d4217064fa954": ["Diariamente às ", ["time"]],
-  "91b7a93f9b0c1444": "Visualização somente leitura do que o Onicode lembra entre conversas. Peça ao Onicode em qualquer conversa para atualizar ou esquecer uma nota.",
+  "d9b6346615783cb7": "Visualização somente leitura do que o Onicode lembra. Peça ao Onicode em uma conversa desse repositório (ou em qualquer conversa para Em todo lugar) para atualizar ou esquecer uma nota.",
   "33b1f00f6d37788e": "Ainda não há notas de repositórios",
   "a51d305f40b45f01": "Os agentes salvam notas aqui conforme aprendem suas preferências e repositórios.",
   "24d11b741566b790": [
@@ -11658,6 +11658,7 @@
   "f1d3e7f7f7ee0abd": "Índice cheio",
   "25ac75280bca45a6": "Carregando nota…",
   "839a96d38050dcd8": "Esta nota não tem detalhes adicionais além do resumo.",
+  "b9d7e57d4ab212e4": "Adicione este repositório como projeto para atualizá-la com o Onicode.",
   "594e7e2af13a8e52": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
   "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
   "55e1dbf06069a49a": "Ordem das abas",

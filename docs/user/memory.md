@@ -51,8 +51,9 @@ folders** (stored notes not currently attached to a project). Clicking a **Memor
 a thread opens the saved note (or the matching scope when several notes were saved together).
 
 Inside a repository, notes are grouped into **Preferences** (`About you` and `Feedback`) and
-**Facts** (`Project` and `Reference`). To add, update, or forget a note, ask Onicode in any thread
-— or open a note and choose **Ask Onicode** to start a draft thread referencing it.
+**Facts** (`Project` and `Reference`). To add, update, or forget a note, ask Onicode in a thread for
+that repository (or any thread for **Everywhere**) — or open a note and choose **Ask Onicode** to
+start a draft thread referencing it.
 
 Notes are stored as Markdown files in `userdata/memory` inside the Onicode home.
 

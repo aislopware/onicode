@@ -18395,9 +18395,12 @@
   "839a96d38050dcd8": "Esta nota no tiene detalles adicionales más allá de su resumen.",
   "165b1e80e7911320": "Abriendo…",
   "60bf6caa4302c829": "Pedir a Onicode",
+  "b9d7e57d4ab212e4": "Añade este repositorio como proyecto para actualizarla con Onicode.",
   "3a3ae2f4f40d974f": "No se pudo cargar la memoria",
   "cfda9bd75efbf07a": "Toda la memoria",
   "79e8f76fda024093": "No se pudo copiar la ruta de la carpeta",
+  "1d5257cdb4a5c923": "Ruta de carpeta copiada",
+  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
   "67d8d81163c601bc": [
     [
       "count",
@@ -18452,8 +18455,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Ruta de carpeta copiada",
-  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
   "1732c4811bf5821b": "Compartida entre todos los proyectos",
   "ebcc2a224b549e1c": [
     [
@@ -18618,9 +18619,6 @@
   "258eef79490398d5": "El servidor de este entorno no guarda memoria. Actualiza Onicode en él para usarla.",
   "972c996d8cad1f5a": "Nota no disponible en este ámbito",
   "3d576f2a52b7bf40": "La nota de memoria solicitada pertenece a otro repositorio fuera del filtro actual.",
-  "91b7a93f9b0c1444": "Vista de solo lectura de lo que Onicode recuerda entre hilos. Pide a Onicode en cualquier hilo que actualice u olvide una nota.",
-  "33b1f00f6d37788e": "Aún no hay notas de repositorios",
-  "a51d305f40b45f01": "Los agentes guardan notas aquí a medida que aprenden tus preferencias y repositorios.",
   "8d36ca86a3d24753": [
     "Guardado en",
     " ",
@@ -18633,6 +18631,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Vista de solo lectura de lo que Onicode recuerda. Pide a Onicode en un hilo de ese repositorio (o en cualquier hilo para En todas partes) que actualice u olvide una nota.",
+  "33b1f00f6d37788e": "Aún no hay notas de repositorios",
+  "a51d305f40b45f01": "Los agentes guardan notas aquí a medida que aprenden tus preferencias y repositorios.",
   "c5083991a9051fa7": "En todos lados",
   "8204875f905524ef": "Sin memoria coincidente",
   "838f58d9d0334a60": "Prueba con otra palabra clave, nombre de proyecto o preferencia.",

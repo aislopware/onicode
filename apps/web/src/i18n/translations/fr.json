@@ -18452,9 +18452,12 @@
   "839a96d38050dcd8": "Cette note ne contient aucun détail supplémentaire au-delà de son résumé.",
   "165b1e80e7911320": "Ouverture…",
   "60bf6caa4302c829": "Demander à Onicode",
+  "b9d7e57d4ab212e4": "Ajoutez ce dépôt comme projet pour la mettre à jour avec Onicode.",
   "3a3ae2f4f40d974f": "Impossible de charger la mémoire",
   "cfda9bd75efbf07a": "Toute la mémoire",
   "79e8f76fda024093": "Impossible de copier le chemin du dossier",
+  "1d5257cdb4a5c923": "Chemin du dossier copié",
+  "bffc0568e5a8a02f": "Copier le chemin du dossier",
   "67d8d81163c601bc": [
     [
       "count",
@@ -18509,8 +18512,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Chemin du dossier copié",
-  "bffc0568e5a8a02f": "Copier le chemin du dossier",
   "1732c4811bf5821b": "Partagée dans tous les projets",
   "ebcc2a224b549e1c": [
     [
@@ -18678,9 +18679,6 @@
   "258eef79490398d5": "Le serveur de cet environnement ne conserve pas de mémoire. Mettez Onicode à jour dessus pour l’utiliser.",
   "972c996d8cad1f5a": "Note indisponible dans cette portée",
   "3d576f2a52b7bf40": "La note de mémoire demandée appartient à un autre dépôt en dehors du filtre actuel.",
-  "91b7a93f9b0c1444": "Vue en lecture seule de ce qu’Onicode retient d’un fil à l’autre. Demandez à Onicode dans n’importe quel fil de mettre à jour ou d’oublier une note.",
-  "33b1f00f6d37788e": "Aucune note de dépôt pour l’instant",
-  "a51d305f40b45f01": "Les agents enregistrent des notes ici à mesure qu’ils apprennent vos préférences et vos dépôts.",
   "8d36ca86a3d24753": [
     "Enregistré dans",
     " ",
@@ -18693,6 +18691,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Vue en lecture seule de ce qu’Onicode retient. Demandez à Onicode dans un fil de ce dépôt (ou dans n’importe quel fil pour Partout) de mettre à jour ou d’oublier une note.",
+  "33b1f00f6d37788e": "Aucune note de dépôt pour l’instant",
+  "a51d305f40b45f01": "Les agents enregistrent des notes ici à mesure qu’ils apprennent vos préférences et vos dépôts.",
   "c5083991a9051fa7": "Partout",
   "8204875f905524ef": "Aucune note correspondante",
   "838f58d9d0334a60": "Essayez un autre mot-clé, un nom de projet ou une préférence.",

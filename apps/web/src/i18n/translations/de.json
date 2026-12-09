@@ -18423,9 +18423,12 @@
   "839a96d38050dcd8": "Diese Notiz enthält keine weiteren Details über die Zusammenfassung hinaus.",
   "165b1e80e7911320": "Wird geöffnet…",
   "60bf6caa4302c829": "Onicode fragen",
+  "b9d7e57d4ab212e4": "Füge dieses Repository als Projekt hinzu, um die Notiz mit Onicode zu aktualisieren.",
   "3a3ae2f4f40d974f": "Gedächtnis konnte nicht geladen werden",
   "cfda9bd75efbf07a": "Gesamtes Gedächtnis",
   "79e8f76fda024093": "Ordnerpfad konnte nicht kopiert werden",
+  "1d5257cdb4a5c923": "Ordnerpfad kopiert",
+  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
   "67d8d81163c601bc": [
     [
       "count",
@@ -18480,8 +18483,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Ordnerpfad kopiert",
-  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
   "1732c4811bf5821b": "Projektübergreifend geteilt",
   "ebcc2a224b549e1c": [
     [
@@ -18637,9 +18638,6 @@
   "258eef79490398d5": "Der Server dieser Umgebung führt kein Gedächtnis. Aktualisiere Onicode dort, um es zu nutzen.",
   "972c996d8cad1f5a": "Notiz in diesem Bereich nicht verfügbar",
   "3d576f2a52b7bf40": "Die angeforderte Speicher-Notiz gehört zu einem anderen Repository außerhalb des aktuellen Filters.",
-  "91b7a93f9b0c1444": "Schreibgeschützte Ansicht dessen, was Onicode threadübergreifend speichert. Bitte Onicode in einem beliebigen Thread, eine Notiz zu aktualisieren oder zu vergessen.",
-  "33b1f00f6d37788e": "Noch keine Repository-Notizen",
-  "a51d305f40b45f01": "Agenten speichern hier Notizen, während sie deine Vorlieben und Repositories kennenlernen.",
   "8d36ca86a3d24753": [
     "Gespeichert in",
     " ",
@@ -18652,6 +18650,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Schreibgeschützte Ansicht dessen, was Onicode speichert. Bitte Onicode in einem Thread für dieses Repository (oder in einem beliebigen Thread für Überall), eine Notiz zu aktualisieren oder zu vergessen.",
+  "33b1f00f6d37788e": "Noch keine Repository-Notizen",
+  "a51d305f40b45f01": "Agenten speichern hier Notizen, während sie deine Vorlieben und Repositories kennenlernen.",
   "c5083991a9051fa7": "Überall",
   "8204875f905524ef": "Keine passenden Notizen",
   "838f58d9d0334a60": "Versuche ein anderes Stichwort, einen Projektnamen oder eine Präferenz.",

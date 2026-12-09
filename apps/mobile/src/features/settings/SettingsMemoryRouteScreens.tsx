@@ -206,8 +206,8 @@ export function SettingsMemoryRouteScreen({
     >
       <Text className="px-2 text-xs text-foreground-muted">
         <T>
-          Read-only view of what Onicode remembers across threads. Ask Onicode in any thread to
-          update or forget a note.
+          Read-only view of what Onicode remembers. Ask Onicode in a thread for that repository (or
+          any thread for Everywhere) to update or forget a note.
         </T>
       </Text>
       {targets.length > 0 ? (
@@ -1035,6 +1035,12 @@ export function SettingsMemoryNoteRouteScreen({
     note !== undefined &&
     scopeSummary !== undefined &&
     (scope === "global" || targetProjectId !== undefined);
+  const detachedProjectNote =
+    live &&
+    note !== undefined &&
+    scopeSummary !== undefined &&
+    scope !== "global" &&
+    targetProjectId === undefined;
 
   const runAskOnicode = async () => {
     if (!canAskOnicode || !note || !scopeSummary) return;
@@ -1176,6 +1182,11 @@ export function SettingsMemoryNoteRouteScreen({
             />
           ) : null}
         </SettingsSection>
+      ) : null}
+      {detachedProjectNote ? (
+        <Text className="px-2 text-xs text-foreground-muted">
+          <T>Add this repository as a project to update it with Onicode.</T>
+        </Text>
       ) : null}
     </MemoryPage>
   );

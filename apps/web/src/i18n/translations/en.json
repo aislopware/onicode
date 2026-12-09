@@ -18178,9 +18178,12 @@
   "839a96d38050dcd8": "This note has no additional details beyond its summary.",
   "165b1e80e7911320": "Opening…",
   "60bf6caa4302c829": "Ask Onicode",
+  "b9d7e57d4ab212e4": "Add this repository as a project to update it with Onicode.",
   "3a3ae2f4f40d974f": "Could not load memory",
   "cfda9bd75efbf07a": "All memory",
   "79e8f76fda024093": "Could not copy folder path",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
   "67d8d81163c601bc": [
     [
       "count",
@@ -18235,8 +18238,6 @@
       }
     ]
   ],
-  "1d5257cdb4a5c923": "Copied folder path",
-  "bffc0568e5a8a02f": "Copy folder path",
   "1732c4811bf5821b": "Shared across every project",
   "ebcc2a224b549e1c": [
     [
@@ -18392,9 +18393,6 @@
   "258eef79490398d5": "This environment's server does not keep memory. Update Onicode on it to use it.",
   "972c996d8cad1f5a": "Note unavailable in this scope",
   "3d576f2a52b7bf40": "The requested memory note belongs to another repository outside the current filter.",
-  "91b7a93f9b0c1444": "Read-only view of what Onicode remembers across threads. Ask Onicode in any thread to update or forget a note.",
-  "33b1f00f6d37788e": "No repository notes yet",
-  "a51d305f40b45f01": "Agents save notes here as they learn your preferences and repositories.",
   "8d36ca86a3d24753": [
     "Stored in",
     " ",
@@ -18407,6 +18405,9 @@
       }
     }
   ],
+  "d9b6346615783cb7": "Read-only view of what Onicode remembers. Ask Onicode in a thread for that repository (or any thread for Everywhere) to update or forget a note.",
+  "33b1f00f6d37788e": "No repository notes yet",
+  "a51d305f40b45f01": "Agents save notes here as they learn your preferences and repositories.",
   "c5083991a9051fa7": "Everywhere",
   "8204875f905524ef": "No matching memory",
   "838f58d9d0334a60": "Try another keyword, project name, or preference phrase.",
