@@ -86,7 +86,10 @@ const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadR
 
 // oni_thread_configure checks a model against the providers and lists the thread's tools.
 const layerModelCatalog = Layer.mergeAll(
-  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({
+    getProviders: Effect.succeed([]),
+    pruneMissingSkills: () => Effect.succeed([]),
+  }),
   Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
   ServerSettings.layerTest(),
 );
@@ -849,6 +852,7 @@ it.effect("oni_thread_configure refuses a model or option its provider does not 
         Layer.provide(
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed([provider]),
+            pruneMissingSkills: () => Effect.succeed([provider]),
             refreshWorkspaceSnapshot: ({ cwd }) =>
               Effect.succeed([
                 {
@@ -973,7 +977,10 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
         Layer.provide(NodeCrypto.layer),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
-          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+            pruneMissingSkills: () => Effect.succeed([]),
+          }),
         ),
         Layer.provide(
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),

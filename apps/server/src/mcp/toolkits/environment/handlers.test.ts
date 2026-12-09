@@ -282,7 +282,14 @@ it.effect(
     };
     return Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
-      const save = (server: { readonly url: string; readonly clientId: string }, keep = false) =>
+      const save = (
+        server: {
+          readonly url: string;
+          readonly clientId: string;
+          readonly callbackPort?: number;
+        },
+        keep = false,
+      ) =>
         toolkit
           .handle("oni_mcp_server_update", {
             name: "gmail",
@@ -291,6 +298,7 @@ it.effect(
               headers: keep ? { Authorization: { stored: true } } : { "X-Team": "a" },
               oauth: {
                 clientId: server.clientId,
+                ...(server.callbackPort === undefined ? {} : { callbackPort: server.callbackPort }),
                 ...(keep ? { clientSecret: { stored: true } } : {}),
               },
             },
@@ -300,9 +308,26 @@ it.effect(
         const transport = patch?.mcpServers?.gmail?.transport;
         return transport?.type === "http" ? transport.oauth : undefined;
       };
-      // Another spelling of the same address keeps the saved keys and the pins.
-      yield* save({ url: "https://GMAILMCP.googleapis.com/mcp/v1/", clientId: "cid" }, true);
+      // Another spelling of the same address keeps the saved keys and pins, while updating callbackPort.
+      const withPort = yield* save(
+        { url: "https://GMAILMCP.googleapis.com/mcp/v1/", clientId: "cid", callbackPort: 3118 },
+        true,
+      );
+      expect(oauthOf(saved.at(-1))).toMatchObject({ ...pins, callbackPort: 3118 });
+      expect(withPort.at(-1)?.result).toEqual({
+        servers: {
+          gmail: {
+            enabled: true,
+            url: "https://GMAILMCP.googleapis.com/mcp/v1/",
+            headers: { Authorization: { stored: true } },
+            oauth: { clientId: "cid", callbackPort: 3118, clientSecret: { stored: true } },
+          },
+        },
+      });
+      // Omitting callbackPort clears it while keeping non-writable issuer/tokenEndpoint pins.
+      yield* save({ url, clientId: "cid" }, true);
       expect(oauthOf(saved.at(-1))).toMatchObject(pins);
+      expect(oauthOf(saved.at(-1))).not.toHaveProperty("callbackPort");
       // They belong to that client at that server: a new client or address starts without them.
       for (const moved of [
         { url: "https://elsewhere.example/mcp", clientId: "cid" },
@@ -331,6 +356,7 @@ it.effect(
                       oauth: {
                         clientId: "cid",
                         ...pins,
+                        callbackPort: 4000,
                         clientSecret: { value: "s", sensitive: true },
                       },
                     },
@@ -340,7 +366,40 @@ it.effect(
               updateSettings: (patch) =>
                 Effect.sync(() => {
                   saved.push(patch);
-                  return DEFAULT_SERVER_SETTINGS;
+                  const next = patch.mcpServers?.gmail;
+                  return {
+                    ...DEFAULT_SERVER_SETTINGS,
+                    mcpServers:
+                      next === undefined || next === null
+                        ? {}
+                        : {
+                            gmail: {
+                              ...next,
+                              transport:
+                                next.transport.type === "http"
+                                  ? {
+                                      ...next.transport,
+                                      headers: next.transport.headers.map((header) =>
+                                        header.valueRedacted === true
+                                          ? { ...header, value: "Bearer g" }
+                                          : header,
+                                      ),
+                                      ...(next.transport.oauth?.clientSecret?.valueRedacted === true
+                                        ? {
+                                            oauth: {
+                                              ...next.transport.oauth,
+                                              clientSecret: {
+                                                ...next.transport.oauth.clientSecret,
+                                                value: "s",
+                                              },
+                                            },
+                                          }
+                                        : {}),
+                                    }
+                                  : next.transport,
+                            },
+                          },
+                  };
                 }),
             }),
           ),

@@ -15,10 +15,12 @@ import {
   type PluginUpdateChanges,
   type PluginUserConfigInput,
   type PluginUserConfigValue,
+  type ResolvedMcpServer,
   pluginIdFromName,
 } from "@onicode/contracts";
 import type { SessionPlugin } from "@onicode/provider-core/server/mcpSession";
 import { graphemeFloor } from "@onicode/shared/String";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -36,10 +38,18 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  resolveEnvironmentReferencesKeepUnset,
+  withLoginShellMemo,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Plugins from "../persistence/Plugins.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { InstructionRuleSource, PluginSkillTarget } from "./PluginContributions.ts";
+import {
+  InstructionRuleSource,
+  PluginMcpOAuthTarget,
+  PluginSkillTarget,
+} from "./PluginContributions.ts";
 import {
   claudeMarketplaceManifest,
   discoverNativePlugins,
@@ -268,6 +278,8 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const skillTarget = yield* Effect.serviceOption(PluginSkillTarget);
+  const oauthTarget = yield* Effect.serviceOption(PluginMcpOAuthTarget);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
   const dirs = pluginDirectories(config.stateDir, path);
   const writes = yield* Semaphore.make(1);
@@ -541,15 +553,70 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const commit = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
-    yield* repository.put(record).pipe(Effect.mapError(storage("save plugin")));
-    yield* SubscriptionRef.update(records, (all) =>
-      [...all.filter((entry) => entry.id !== record.id), record].toSorted((left, right) =>
-        left.name.localeCompare(right.name),
-      ),
+  const httpMcpServersOf = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
+    if (Option.isNone(oauthTarget) || record.session.mcpServers.length === 0) return [];
+    const values = yield* materializedConfig(record);
+    const mapping = mapPluginMcpServers(
+      record.id,
+      record.session.mcpServers,
+      variables(record, values),
     );
-    yield* syncSkills(record, record.id);
-    yield* bump;
+    const httpServers: ReadonlyArray<ResolvedMcpServer> = mapping.servers.flatMap((server) =>
+      server.config.transport.type === "http"
+        ? [{ name: server.name, transport: server.config.transport }]
+        : [],
+    );
+    return (yield* resolveEnvironmentReferencesKeepUnset(httpServers, spawner)).servers;
+  });
+
+  const signOutRetiredMcpServers = Effect.fnUntraced(function* (
+    previous: ReadonlyArray<ResolvedMcpServer>,
+    next: ReadonlyArray<ResolvedMcpServer>,
+  ) {
+    if (Option.isNone(oauthTarget) || previous.length === 0) return;
+    const stays = (candidate: ResolvedMcpServer) => {
+      const transport = candidate.transport;
+      if (transport.type !== "http") return false;
+      return next.some(
+        (other) =>
+          other.name === candidate.name &&
+          other.transport.type === "http" &&
+          other.transport.url === transport.url &&
+          other.transport.oauth?.clientId === transport.oauth?.clientId &&
+          other.transport.oauth?.issuer === transport.oauth?.issuer &&
+          other.transport.oauth?.tokenEndpoint === transport.oauth?.tokenEndpoint,
+      );
+    };
+    for (const server of previous) {
+      if (stays(server)) continue;
+      yield* oauthTarget.value.signOut(server).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not sign out a plugin's removed MCP server.", {
+            server: server.name,
+            detail: error.detail,
+          }),
+        ),
+      );
+    }
+  });
+
+  const commit = Effect.fnUntraced(function* (
+    record: Plugins.PluginRecord,
+    beforeBump?: Effect.Effect<void>,
+  ) {
+    yield* repository.put(record).pipe(Effect.mapError(storage("save plugin")));
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* SubscriptionRef.update(records, (all) =>
+          [...all.filter((entry) => entry.id !== record.id), record].toSorted((left, right) =>
+            left.name.localeCompare(right.name),
+          ),
+        );
+        yield* syncSkills(record, record.id);
+        if (beforeBump !== undefined) yield* beforeBump;
+        yield* bump;
+      }),
+    );
   });
 
   // ── Staging ───────────────────────────────────────────────────────
@@ -1008,9 +1075,21 @@ const make = Effect.gen(function* () {
           fields.some((field) => field.key === key && field.sensitive),
         ),
       };
+      const previousHttpServers = yield* httpMcpServersOf(record);
       const next = yield* recordFrom(entry, record, kept);
       const placed = entry.contentHash === record.contentHash ? undefined : yield* placeCopy(entry);
-      yield* commit(next).pipe(
+      yield* commit(
+        next,
+        Effect.gen(function* () {
+          if (placed !== undefined) yield* removeCopy(record);
+          yield* signOutRetiredMcpServers(previousHttpServers, yield* httpMcpServersOf(next));
+          yield* removeSecrets(
+            record.id,
+            record.storedSecrets.filter((key) => !kept.stored.includes(key)),
+          );
+          yield* dropStaging(input.stagingId);
+        }),
+      ).pipe(
         Effect.tapError(() =>
           Effect.all([
             placed === undefined
@@ -1024,14 +1103,9 @@ const make = Effect.gen(function* () {
           ]),
         ),
       );
-      if (placed !== undefined) yield* removeCopy(record);
-      yield* removeSecrets(
-        record.id,
-        record.storedSecrets.filter((key) => !kept.stored.includes(key)),
-      );
-      yield* dropStaging(input.stagingId);
       return summarize(next, yield* Ref.get(discovered));
     },
+    (effect) => withLoginShellMemo(effect),
     measured("update", { result: summarySource }),
   );
 
@@ -1054,26 +1128,36 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const setConfig = Effect.fn("PluginService.setConfig")(function* (input: {
-    readonly id: PluginId;
-    readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
-  }) {
-    const record = yield* findRecord(input.id);
-    const configured = yield* prepareConfig(record.userConfigFields, record, input.userConfig);
-    yield* writeSecrets(record.id, configured.secretsToSet);
-    const next = {
-      ...record,
-      config: configured.plain,
-      storedSecrets: configured.stored,
-      updatedAt: toIso(yield* Clock.currentTimeMillis),
-    };
-    yield* commit(next);
-    yield* removeSecrets(
-      record.id,
-      record.storedSecrets.filter((key) => !configured.stored.includes(key)),
-    );
-    return summarize(next, yield* Ref.get(discovered));
-  }, measured("configure"));
+  const setConfig = Effect.fn("PluginService.setConfig")(
+    function* (input: {
+      readonly id: PluginId;
+      readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
+    }) {
+      const record = yield* findRecord(input.id);
+      const previousHttpServers = yield* httpMcpServersOf(record);
+      const configured = yield* prepareConfig(record.userConfigFields, record, input.userConfig);
+      yield* writeSecrets(record.id, configured.secretsToSet);
+      const next = {
+        ...record,
+        config: configured.plain,
+        storedSecrets: configured.stored,
+        updatedAt: toIso(yield* Clock.currentTimeMillis),
+      };
+      yield* commit(
+        next,
+        Effect.gen(function* () {
+          yield* signOutRetiredMcpServers(previousHttpServers, yield* httpMcpServersOf(next));
+          yield* removeSecrets(
+            record.id,
+            record.storedSecrets.filter((key) => !configured.stored.includes(key)),
+          );
+        }),
+      );
+      return summarize(next, yield* Ref.get(discovered));
+    },
+    (effect) => withLoginShellMemo(effect),
+    measured("configure"),
+  );
 
   /** Onicode's own copies in its Antigravity profiles, and the data agy keeps for them. */
   const removeAntigravityCopies = Effect.fnUntraced(function* (id: string) {
@@ -1095,17 +1179,23 @@ const make = Effect.gen(function* () {
 
   const uninstall = Effect.fn("PluginService.uninstall")(function* (id: PluginId) {
     const record = yield* findRecord(id);
-    yield* repository.remove(id).pipe(Effect.mapError(storage("remove plugin")));
-    yield* SubscriptionRef.update(records, (all) => all.filter((entry) => entry.id !== id));
+    const previousHttpServers = yield* httpMcpServersOf(record);
     if (record.source.type === "native") {
       yield* repository
         .setDismissed(nativeKey(record.source), toIso(yield* Clock.currentTimeMillis))
         .pipe(Effect.mapError(storage("remember removal")));
     }
-    yield* refreshNativeEntries;
-    yield* bump;
-    yield* syncSkills(undefined, id);
-    yield* removeSecrets(id, record.storedSecrets);
+    yield* repository.remove(id).pipe(Effect.mapError(storage("remove plugin")));
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* SubscriptionRef.update(records, (all) => all.filter((entry) => entry.id !== id));
+        yield* refreshNativeEntries;
+        yield* syncSkills(undefined, id);
+        yield* signOutRetiredMcpServers(previousHttpServers, []);
+        yield* removeSecrets(id, record.storedSecrets);
+        yield* bump;
+      }),
+    );
     yield* Effect.all(
       [
         fs.remove(path.join(dirs.installed, id), { recursive: true, force: true }),

@@ -48,17 +48,17 @@ import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
-  configOf,
   formatAgentSourcesCompact,
   formatAgentSourcesDetail,
   groupMcpServers,
   isAgentMcpServerInOnicode,
+  mcpServerEntry,
   mcpServerNote,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
   type McpServerNoteTone,
-} from "./toolsSettings.logic";
+} from "@onicode/client-runtime/mcp-servers";
 
 const TOOLS_GRID_ACTIONS =
   "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
@@ -314,7 +314,7 @@ function McpServerRows({
                 key={`server:${server.name}`}
                 environmentId={environmentId}
                 server={server}
-                config={configOf(configs, server.name)}
+                config={mcpServerEntry(configs, server.name)}
                 canManage={canManage}
                 canEdit={canEdit}
                 isRefreshing={query.isPending}
@@ -543,7 +543,7 @@ function McpGatewayServerRow({
           <McpServerTitle
             name={server.name}
             icon={server.icon}
-            command={config?.transport.type === "stdio"}
+            command={config?.transport.type === "stdio" || server.unavailable === "runs-locally"}
             dimmed={turnedOff}
           />
           {lockedReason === undefined ? null : (

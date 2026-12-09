@@ -28,7 +28,7 @@ const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
       ];
 
 /** The environment variables the servers name, each once. */
-export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
+function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
   const names = new Set<string>();
   for (const server of servers) {
     for (const value of serverValues(server)) {
@@ -42,7 +42,7 @@ export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServ
  * The servers with each reference replaced by its variable's value. A server naming a variable
  * that isn't set, with no default, is left out: it would start without its credential.
  */
-export function expandEnvironmentReferences(
+function expandEnvironmentReferences(
   servers: ReadonlyArray<ResolvedMcpServer>,
   lookup: (name: string) => string | undefined,
 ): {
@@ -136,6 +136,41 @@ export const resolveEnvironmentReferences = Effect.fn("resolveEnvironmentReferen
     servers,
     (name) => environment[name] ?? (memo === null ? shell[name] : memo.get(name)),
   );
+});
+
+/**
+ * Expands `${NAME}` references from Onicode's environment and the login shell, keeping a server
+ * whose variable isn't set as written and recording its name in `leftOut`.
+ */
+export const resolveEnvironmentReferencesKeepUnset = Effect.fn(
+  "resolveEnvironmentReferencesKeepUnset",
+)(function* (
+  servers: ReadonlyArray<ResolvedMcpServer>,
+  spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
+) {
+  const leftOut = new Set<string>();
+  const names = environmentReferenceNames(servers);
+  if (names.length === 0) return { servers, leftOut };
+  const environment = yield* HostProcess.Environment;
+  const memo = yield* loginShellMemo;
+  const unread = names.filter((name) => environment[name] === undefined && !memo?.has(name));
+  const shell: Partial<Record<string, string>> =
+    unread.length === 0 || Option.isNone(spawner)
+      ? {}
+      : yield* readLoginShellVariables(unread).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+          Effect.orElseSucceed(() => ({})),
+        );
+  for (const name of unread) memo?.set(name, shell[name]);
+  const lookup = (name: string) =>
+    environment[name] ?? (memo === null ? shell[name] : memo.get(name));
+  // One at a time, so each result lines up with its input even when names repeat.
+  const expandedServers = servers.map((server) => {
+    const [expandedServer] = expandEnvironmentReferences([server], lookup).servers;
+    if (expandedServer === undefined) leftOut.add(server.name);
+    return expandedServer ?? server;
+  });
+  return { servers: expandedServers, leftOut };
 });
 
 const SHELL_PRESENCE_MS = 60_000;

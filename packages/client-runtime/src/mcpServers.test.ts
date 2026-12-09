@@ -1,13 +1,15 @@
-import type { McpServerConfig } from "@onicode/contracts";
+import { ProviderDriverKind, type AgentMcpServer, type McpServerConfig } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   configOf,
   draftOf,
   draftProblem,
+  isAgentMcpServerInOnicode,
   keepsSavedClientSecret,
   keepsSavedValue,
-} from "./mcpServerForm.logic";
+  mcpServerNeedsSignOut,
+} from "./mcpServers.ts";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -140,5 +142,82 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+
+  it("requires sign-out when an HTTP server moves URL, switches to stdio, or changes OAuth client", () => {
+    const base = {
+      type: "http" as const,
+      url: "https://mcp.slack.com/mcp",
+      headers: [],
+      oauth: { clientId: "slack-a", callbackPort: 3118 },
+    };
+    // Changing only callbackPort or headers keeps the active token valid.
+    expect(
+      mcpServerNeedsSignOut(base, {
+        ...base,
+        oauth: { clientId: "slack-a", callbackPort: 4000 },
+      }),
+    ).toBe(false);
+    expect(
+      mcpServerNeedsSignOut(base, {
+        ...base,
+        oauth: { clientId: "slack-b", callbackPort: 3118 },
+      }),
+    ).toBe(true);
+    expect(mcpServerNeedsSignOut(base, { type: "http", url: base.url, headers: [] })).toBe(true);
+    expect(mcpServerNeedsSignOut(base, { ...base, url: "https://other.example/mcp" })).toBe(true);
+    expect(
+      mcpServerNeedsSignOut(base, { type: "stdio", command: "slack-mcp", args: [], env: [] }),
+    ).toBe(true);
+  });
+
+  it("distinguishes agent MCP servers whose OAuth client or callbackPort differs", () => {
+    const agentSlack: AgentMcpServer = {
+      name: "slack",
+      transport: {
+        type: "http",
+        url: "https://mcp.slack.com/mcp",
+        headers: [],
+        oauth: { clientId: "slack-cid", callbackPort: 3118 },
+      },
+      valuesToEnter: [],
+      sources: [
+        {
+          agent: "Claude Code",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          file: "~/.claude.json",
+        },
+      ],
+      dropped: [],
+    };
+    const withoutOAuth: McpServerConfig = {
+      enabled: true,
+      transport: { type: "http", url: "https://mcp.slack.com/mcp", headers: [] },
+    };
+    const wrongPort: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://mcp.slack.com/mcp",
+        headers: [],
+        oauth: { clientId: "slack-cid", callbackPort: 9999 },
+      },
+    };
+    const matchingWithExtra: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://mcp.slack.com/mcp",
+        headers: [],
+        oauth: {
+          clientId: "slack-cid",
+          callbackPort: 3118,
+          issuer: "https://slack.com",
+        },
+      },
+    };
+    expect(isAgentMcpServerInOnicode(agentSlack, { slack: withoutOAuth })).toBe(false);
+    expect(isAgentMcpServerInOnicode(agentSlack, { slack: wrongPort })).toBe(false);
+    expect(isAgentMcpServerInOnicode(agentSlack, { slack: matchingWithExtra })).toBe(true);
   });
 });

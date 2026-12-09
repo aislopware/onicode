@@ -287,7 +287,10 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mergeAll(
-          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+            pruneMissingSkills: () => Effect.succeed([]),
+          }),
           Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
@@ -374,7 +377,10 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+          pruneMissingSkills: () => Effect.succeed([]),
+        }),
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),

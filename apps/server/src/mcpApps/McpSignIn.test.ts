@@ -633,3 +633,25 @@ it.effect("saves a project's own server, keeping a grant another scope's server 
     assert.deepStrictEqual(calls.notices, ["fresh (requested)"]);
   }),
 );
+
+it.effect("signs out the previous grant when a server's OAuth client changes at the same URL", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = toolsHarness({ grants: ["logs\nclient"] });
+    const service = yield* signIn;
+    yield* service.saveServer({
+      threadId: undefined,
+      name: McpServerName.make("logs"),
+      config: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://logs.example/mcp",
+          headers: [],
+          oauth: { clientId: "other-client", callbackPort: 3118 },
+        },
+      },
+    });
+    assert.deepStrictEqual(calls.signedOut, ["logs"]);
+    assert.deepStrictEqual(calls.codeModeChanged, ["logs"]);
+  }),
+);

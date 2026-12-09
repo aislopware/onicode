@@ -16,7 +16,7 @@ import * as ServerConfig from "../config.ts";
 import * as Plugins from "../persistence/Plugins.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import { PluginSkillTarget } from "./PluginContributions.ts";
+import { PluginMcpOAuthTarget, PluginSkillTarget } from "./PluginContributions.ts";
 import * as PluginService from "./PluginService.ts";
 
 const KIT = PluginId.make("kit");
@@ -58,12 +58,14 @@ const withStore = <A, E, R>(
     readonly plugins: PluginService.PluginService["Service"];
     readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
     readonly skills: Ref.Ref<ReadonlyArray<string>>;
+    readonly signedOutMcp: Ref.Ref<ReadonlyArray<string>>;
     readonly stateDir: string;
   }) => Effect.Effect<A, E, R>,
   options: { readonly failSkills?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const skills = yield* Ref.make<ReadonlyArray<string>>([]);
+    const signedOutMcp = yield* Ref.make<ReadonlyArray<string>>([]);
     const skillTarget = Layer.succeed(
       PluginSkillTarget,
       PluginSkillTarget.of({
@@ -77,10 +79,21 @@ const withStore = <A, E, R>(
         unregisterPluginSkills: (id) => Ref.update(skills, (log) => [...log, `unregister ${id}`]),
       }),
     );
+    const oauthTarget = Layer.succeed(
+      PluginMcpOAuthTarget,
+      PluginMcpOAuthTarget.of({
+        signOut: (server) =>
+          Ref.update(signedOutMcp, (log) => [
+            ...log,
+            `${server.name}:${server.transport.type === "http" ? server.transport.url : ""}`,
+          ]),
+      }),
+    );
     const layer = PluginService.layer.pipe(
       Layer.provideMerge(Plugins.layer),
       Layer.provideMerge(ServerSecretStore.layer),
       Layer.provideMerge(skillTarget),
+      Layer.provideMerge(oauthTarget),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), base)),
       Layer.provideMerge(Sqlite.layerMemory),
       Layer.provideMerge(SecureRandom.layerWebCrypto),
@@ -89,7 +102,7 @@ const withStore = <A, E, R>(
       const plugins = yield* PluginService.PluginService;
       const secrets = yield* ServerSecretStore.ServerSecretStore;
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      return yield* body({ plugins, secrets, skills, stateDir });
+      return yield* body({ plugins, secrets, skills, signedOutMcp, stateDir });
     }).pipe(Effect.provide(layer));
   }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, home),
@@ -266,6 +279,74 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
           }),
         );
       }),
+    );
+
+    it.effect(
+      "signs out a plugin's HTTP MCP servers when reconfigured, updated away, or uninstalled",
+      () =>
+        Effect.gen(function* () {
+          const { home, base, source } = yield* tempDirs();
+          const slackId = PluginId.make("slack");
+          yield* writeTree(source, {
+            ".claude-plugin/plugin.json": JSON.stringify({
+              name: "slack",
+              version: "1.0.0",
+              mcpServers: "./.mcp.json",
+              userConfig: {
+                endpoint: { title: "Endpoint", default: "https://mcp.slack.com/mcp" },
+              },
+            }),
+            ".mcp.json": JSON.stringify({
+              mcpServers: {
+                slack: {
+                  url: "${user_config.endpoint}",
+                  oauth: { clientId: "cid-1", callbackPort: 3118 },
+                },
+              },
+            }),
+          });
+          yield* withStore(home, base, ({ plugins, signedOutMcp }) =>
+            Effect.gen(function* () {
+              const first = yield* plugins.inspect({ type: "local", path: source });
+              yield* plugins.install({ stagingId: first.stagingId, userConfig: {} });
+
+              // Changing userConfig to a different URL signs out the previous OAuth grant.
+              yield* plugins.setConfig({
+                id: slackId,
+                userConfig: { endpoint: "https://mcp.slack.com/v1/mcp" },
+              });
+              assert.deepStrictEqual(yield* Ref.get(signedOutMcp), [
+                "plugin_slack_slack:https://mcp.slack.com/mcp",
+              ]);
+
+              // Updating to a new URL signs out the old HTTP server's OAuth grant.
+              yield* writeTree(source, {
+                ".mcp.json": JSON.stringify({
+                  mcpServers: {
+                    slack: {
+                      url: "https://mcp.slack.com/v2/mcp",
+                      oauth: { clientId: "cid-1", callbackPort: 3118 },
+                    },
+                  },
+                }),
+              });
+              const review = yield* plugins.checkUpdate(slackId);
+              yield* plugins.applyUpdate({ id: slackId, stagingId: review.stagingId });
+              assert.deepStrictEqual(yield* Ref.get(signedOutMcp), [
+                "plugin_slack_slack:https://mcp.slack.com/mcp",
+                "plugin_slack_slack:https://mcp.slack.com/v1/mcp",
+              ]);
+
+              // Uninstalling signs out the active HTTP server's OAuth grant too.
+              yield* plugins.uninstall(slackId);
+              assert.deepStrictEqual(yield* Ref.get(signedOutMcp), [
+                "plugin_slack_slack:https://mcp.slack.com/mcp",
+                "plugin_slack_slack:https://mcp.slack.com/v1/mcp",
+                "plugin_slack_slack:https://mcp.slack.com/v2/mcp",
+              ]);
+            }),
+          );
+        }),
     );
 
     it.effect("leaves nothing behind when an install fails part way", () =>

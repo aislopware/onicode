@@ -478,16 +478,28 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   </SettingsSection>
                 ) : null}
-                {connected && capabilities?.skills === true ? (
+                {connected && (canRead || capabilities?.skills === true) ? (
                   <SettingsSection title={gt`Agents`}>
-                    <SettingsActionRow
-                      icon="doc.text"
-                      label={gt`Skills`}
-                      description={gt`Add, update and switch the skills every agent here gets.`}
-                      onPress={() =>
-                        navigation.navigate("SettingsEnvironmentSkills", { environmentId })
-                      }
-                    />
+                    {canRead ? (
+                      <SettingsActionRow
+                        icon="wrench.and.screwdriver"
+                        label={gt`MCP servers`}
+                        description={gt`Add, edit and sign in to the MCP servers every agent here gets.`}
+                        onPress={() =>
+                          navigation.navigate("SettingsEnvironmentTools", { environmentId })
+                        }
+                      />
+                    ) : null}
+                    {capabilities?.skills === true ? (
+                      <SettingsActionRow
+                        icon="doc.text"
+                        label={gt`Skills`}
+                        description={gt`Add, update and switch the skills every agent here gets.`}
+                        onPress={() =>
+                          navigation.navigate("SettingsEnvironmentSkills", { environmentId })
+                        }
+                      />
+                    ) : null}
                   </SettingsSection>
                 ) : null}
                 <SettingsSection title={gt`Providers`}>

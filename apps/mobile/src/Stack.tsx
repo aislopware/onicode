@@ -118,6 +118,10 @@ import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/Settin
 import { SettingsEnvironmentMcpRouteScreen } from "./features/settings/SettingsEnvironmentMcpRouteScreen";
 import { SettingsEnvironmentSkillsRouteScreen } from "./features/settings/SettingsEnvironmentSkillsRouteScreen";
 import {
+  SettingsEnvironmentToolEditRouteScreen,
+  SettingsEnvironmentToolsRouteScreen,
+} from "./features/settings/SettingsEnvironmentToolsRouteScreen";
+import {
   SettingsEnvironmentPluginAddRouteScreen,
   SettingsEnvironmentPluginRouteScreen,
   SettingsEnvironmentPluginsRouteScreen,
@@ -196,6 +200,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentMcp: msg("Use in another app"),
+  SettingsEnvironmentTools: msg("MCP servers"),
+  SettingsEnvironmentToolEdit: msg("MCP server"),
   SettingsEnvironmentSkills: msg("Skills"),
   SettingsEnvironmentPlugins: msg("Plugins"),
   SettingsEnvironmentPlugin: msg("Plugin"),
@@ -290,6 +296,16 @@ const SETTINGS_SCREENS = {
   SettingsEnvironmentMcp: createNativeStackScreen({
     screen: SettingsEnvironmentMcpRouteScreen,
     linking: "settings/environments/:environmentId/mcp",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentTools: createNativeStackScreen({
+    screen: SettingsEnvironmentToolsRouteScreen,
+    linking: "settings/environments/:environmentId/tools",
+    options: settingsPage(),
+  }),
+  // No linking: optional importServer passes an AgentMcpServer object rather than URL params.
+  SettingsEnvironmentToolEdit: createNativeStackScreen({
+    screen: SettingsEnvironmentToolEditRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentSkills: createNativeStackScreen({

@@ -764,6 +764,10 @@
       "types": "./src/skills.ts",
       "default": "./src/skills.ts"
     },
+    "./mcp-servers": {
+      "types": "./src/mcpServers.ts",
+      "default": "./src/mcpServers.ts"
+    },
     "./issue-list": {
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"

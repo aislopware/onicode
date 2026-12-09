@@ -15,6 +15,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { LabeledConnectionField } from "../connection/ConnectionFormField";
@@ -35,10 +36,6 @@ export function McpSignInSheet(props: {
   readonly target: McpSignInTarget;
   readonly onClose: () => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-  const insets = useSafeAreaInsets();
-  const { server } = props.target;
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
@@ -49,6 +46,66 @@ export function McpSignInSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  return (
+    <McpSignInFlowSheet
+      server={props.target.server}
+      start={() => start({ environmentId: props.environmentId, input: props.target })}
+      complete={(callbackUrl) =>
+        complete({
+          environmentId: props.environmentId,
+          input: { ...props.target, callbackUrl },
+        })
+      }
+      onClose={props.onClose}
+    />
+  );
+}
+
+/**
+ * Signs one of an environment's MCP servers in from Settings → Environment → MCP servers.
+ */
+export function McpGatewaySignInSheet(props: {
+  readonly environmentId: EnvironmentId;
+  readonly server: string;
+  readonly onClose: () => void;
+}) {
+  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, {
+    label: "start MCP gateway sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
+    label: "finish MCP gateway sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  return (
+    <McpSignInFlowSheet
+      server={props.server}
+      start={() => start({ environmentId: props.environmentId, input: { server: props.server } })}
+      complete={(callbackUrl) =>
+        complete({
+          environmentId: props.environmentId,
+          input: { server: props.server, callbackUrl },
+        })
+      }
+      onClose={props.onClose}
+    />
+  );
+}
+
+function McpSignInFlowSheet(props: {
+  readonly server: string;
+  readonly start: () => Promise<
+    AtomCommandResult<{ readonly authorizationUrl: string | null }, unknown>
+  >;
+  readonly complete: (callbackUrl: string) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const { server } = props;
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +124,7 @@ export function McpSignInSheet(props: {
         m(msg("The sign-in couldn't continue. Try again.")),
     );
   };
-  // The command marks the server signed in for the thread, which every notice about it shows.
+  // The command marks the server signed in, which every notice and settings row reflects.
   const signedIn = () => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     close();
@@ -77,7 +134,7 @@ export function McpSignInSheet(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await start({ environmentId: props.environmentId, input: props.target });
+      const result = await props.start();
       if (closed.current) return;
       if (result._tag === "Failure") {
         setBusy(false);
@@ -102,10 +159,7 @@ export function McpSignInSheet(props: {
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
-    const result = await complete({
-      environmentId: props.environmentId,
-      input: { ...props.target, callbackUrl: pasted },
-    });
+    const result = await props.complete(pasted);
     if (closed.current) return;
     setBusy(false);
     if (result._tag === "Success") signedIn();
@@ -139,7 +193,7 @@ export function McpSignInSheet(props: {
           <LabeledConnectionField label={gt`Final localhost URL`}>
             <TextInput
               accessibilityLabel={gt`Address of the page your browser opened`}
-              placeholder="http://127.0.0.1:…/callback?code=…"
+              placeholder="http://…/callback?code=…"
               value={callbackUrl}
               onChangeText={setCallbackUrl}
               editable={!busy}

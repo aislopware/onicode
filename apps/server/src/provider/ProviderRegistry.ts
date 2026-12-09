@@ -34,7 +34,11 @@ import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderL
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
-import { linkedNativeSkills, withStoreSkills } from "../skills/providerSkills.ts";
+import {
+  linkedNativeSkills,
+  ONICODE_SKILL_SCOPE,
+  withStoreSkills,
+} from "../skills/providerSkills.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -99,6 +103,11 @@ export class ProviderRegistry extends Context.Service<
       readonly fresh?: boolean;
       /** Scan only instances whose folder snapshot can list models of its own. */
       readonly modelsOnly?: boolean;
+    }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+    /** Drops cached native skills whose `SKILL.md` no longer exists on disk. */
+    readonly pruneMissingSkills: (input?: {
+      readonly cwd?: string;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -1346,6 +1355,105 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
+    const isCheckableSkillPath = (skill: ServerProvider["skills"][number]): boolean =>
+      skill.scope !== ONICODE_SKILL_SCOPE &&
+      skill.scope !== "system" &&
+      path.isAbsolute(skill.path) &&
+      !/\.zip\//i.test(skill.path.replaceAll("\\", "/"));
+
+    const pruneMissingSkills = Effect.fn("ProviderRegistry.pruneMissingSkills")(function* (input?: {
+      readonly cwd?: string;
+    }) {
+      const current = yield* Ref.get(providersRef);
+      const checkedAtById = new Map<ProviderInstanceId, string>();
+      const workspaceCheckedAtById = new Map<ProviderInstanceId, string>();
+      const pathsToCheck = new Set<string>();
+      for (const provider of current) {
+        checkedAtById.set(provider.instanceId, provider.checkedAt);
+        for (const skill of provider.skills) {
+          if (isCheckableSkillPath(skill)) pathsToCheck.add(skill.path);
+        }
+        if (input?.cwd !== undefined) {
+          const snapshot = provider.workspaceSnapshots?.find((entry) => entry.cwd === input.cwd);
+          if (snapshot !== undefined) {
+            workspaceCheckedAtById.set(provider.instanceId, snapshot.checkedAt);
+            for (const skill of snapshot.skills) {
+              if (isCheckableSkillPath(skill)) pathsToCheck.add(skill.path);
+            }
+          }
+        }
+      }
+      if (pathsToCheck.size === 0) return current;
+      const checks = yield* Effect.forEach(
+        [...pathsToCheck],
+        (skillPath) =>
+          fileSystem.exists(skillPath).pipe(
+            Effect.orElseSucceed(() => true),
+            Effect.map((exists) => [skillPath, exists] as const),
+          ),
+        { concurrency: 16 },
+      );
+      const missing = new Set(checks.flatMap(([skillPath, exists]) => (exists ? [] : [skillPath])));
+      if (missing.size === 0) return yield* Ref.get(providersRef);
+      const [previousProviders, nextProviders, changedMachineProviders] = yield* Ref.modify(
+        providersRef,
+        (providers) => {
+          const machineChangedList: Array<ServerProvider> = [];
+          const next = providers.map((provider) => {
+            const canPruneMachine = checkedAtById.get(provider.instanceId) === provider.checkedAt;
+            const skills = canPruneMachine
+              ? provider.skills.filter(
+                  (skill) => !isCheckableSkillPath(skill) || !missing.has(skill.path),
+                )
+              : provider.skills;
+            const machineChanged = skills.length !== provider.skills.length;
+            let workspacesChanged = false;
+            const expectedWorkspaceCheckedAt = workspaceCheckedAtById.get(provider.instanceId);
+            const workspaceSnapshots =
+              input?.cwd === undefined || expectedWorkspaceCheckedAt === undefined
+                ? provider.workspaceSnapshots
+                : provider.workspaceSnapshots?.map((snapshot) => {
+                    if (
+                      snapshot.cwd !== input.cwd ||
+                      snapshot.checkedAt !== expectedWorkspaceCheckedAt
+                    ) {
+                      return snapshot;
+                    }
+                    const nextSkills = snapshot.skills.filter(
+                      (skill) => !isCheckableSkillPath(skill) || !missing.has(skill.path),
+                    );
+                    if (nextSkills.length === snapshot.skills.length) return snapshot;
+                    workspacesChanged = true;
+                    return { ...snapshot, skills: nextSkills };
+                  });
+            if (!machineChanged && !workspacesChanged) return provider;
+            const updated = {
+              ...provider,
+              skills,
+              ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+            };
+            if (machineChanged) machineChangedList.push(updated);
+            return updated;
+          });
+          return [[providers, next, machineChangedList] as const, next];
+        },
+      );
+      if (haveProvidersChanged(previousProviders, nextProviders)) {
+        yield* PubSub.publish(changesPubSub, nextProviders);
+      }
+      if (changedMachineProviders.length > 0) {
+        yield* Effect.forEach(changedMachineProviders, persistProvider, {
+          concurrency: 16,
+          discard: true,
+        });
+      }
+      const latest = yield* Ref.get(providersRef);
+      if (changedMachineProviders.length > 0 && skillStore !== undefined) {
+        yield* skillStore.linkNative(linkedNativeSkills(latest));
+      }
+      return latest;
+    });
+
     const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
@@ -1695,6 +1803,11 @@ export const layer = Layer.effect(
         ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
+      pruneMissingSkills: (input) =>
+        pruneMissingSkills(input).pipe(
           Effect.catchCause(recoverRefreshFailure),
           Effect.flatMap(withSkills),
         ),

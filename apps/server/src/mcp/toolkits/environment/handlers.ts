@@ -139,6 +139,9 @@ const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* 
                     : {
                         oauth: {
                           clientId: transport.oauth.clientId,
+                          ...(transport.oauth.callbackPort === undefined
+                            ? {}
+                            : { callbackPort: transport.oauth.callbackPort }),
                           ...(transport.oauth.clientSecret === undefined
                             ? {}
                             : {
@@ -166,7 +169,11 @@ interface McpServerInput {
   readonly env?: { readonly [name: string]: McpValue };
   readonly url?: string;
   readonly headers?: { readonly [name: string]: McpValue };
-  readonly oauth?: { readonly clientId: string; readonly clientSecret?: McpValue };
+  readonly oauth?: {
+    readonly clientId: string;
+    readonly clientSecret?: McpValue;
+    readonly callbackPort?: number;
+  };
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -299,7 +306,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
                   sensitive: true,
                 })),
               );
-  // The tool can't show or set these; they belong to that client at that server, so they stay.
+  // The tool can't show or set issuer/tokenEndpoint; they belong to that client at that server.
   const pinned =
     transport?.type === "http" &&
     server.url !== undefined &&
@@ -315,7 +322,9 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             clientId: server.oauth.clientId,
             ...(pinned?.issuer === undefined ? {} : { issuer: pinned.issuer }),
             ...(pinned?.tokenEndpoint === undefined ? {} : { tokenEndpoint: pinned.tokenEndpoint }),
-            ...(pinned?.callbackPort === undefined ? {} : { callbackPort: pinned.callbackPort }),
+            ...(server.oauth.callbackPort === undefined
+              ? {}
+              : { callbackPort: server.oauth.callbackPort }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };
