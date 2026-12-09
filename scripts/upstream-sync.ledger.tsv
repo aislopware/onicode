@@ -7914,3 +7914,4 @@ c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDo
 0f9183ea7c	take	fix(web): closing the Device picker while a device starts keeps its tab closed (#51774)
 82e936ada7	take	preserved liveProjects/liveThreads recheck in cloneRepository alongside canClone fallback
 921c66c988	take	adopted upstream over Onicode's recordedOwnerRef (46c2990bb77): module-level held press + bindRecording() survives component unmount across thread switches and handles Escape cancel too
+fcfda55538	take	fix(web): Ctrl+C in Kitty keyboard mode cancels a large terminal paste (#51810)
