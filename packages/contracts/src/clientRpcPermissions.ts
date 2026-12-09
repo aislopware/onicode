@@ -126,6 +126,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.memoryConfirm]: AuthProvidersManageScope,
   [WS_METHODS.memoryPromote]: AuthProvidersManageScope,
   [WS_METHODS.memorySetConsolidation]: AuthProvidersManageScope,
+  [WS_METHODS.memoryTidy]: AuthProvidersManageScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
@@ -228,6 +229,10 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  // Tidying launches an auto-mode consolidation agent thread on the target repository.
+  if (method === WS_METHODS.memoryTidy) {
+    return [AuthProvidersManageScope, AuthOrchestrationOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

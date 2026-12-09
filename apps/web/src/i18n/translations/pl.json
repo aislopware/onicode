@@ -11955,6 +11955,7 @@
   "880d3e6e7ff86899": "Adres strony, którą otworzyła przeglądarka",
   "e52585cdfcf317cf": "Dokończ logowanie",
   "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
+  "68ffae44a05d622b": "Otwórz zapisaną pamięć w Ustawieniach",
   "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
   "eb2762ced90b31fa": "Cofnięto",
   "f510356291976f4f": "Cofnij",
@@ -19937,46 +19938,388 @@
   "8c58981aef178b97": "Przed przywróceniem",
   "935d7f5eefbe0952": "Przed importem",
   "4d833dde8892fc5e": "Przed potwierdzeniem",
-  "3a3ae2f4f40d974f": "Nie udało się wczytać pamięci",
-  "d3b85641a996d7ab": ["Otwórz usuniętą notatkę ", ["title"]],
-  "02af1840fb9dcf29": ["Otwórz notatkę ", ["title"]],
-  "62f2db47f10293ca": "Porządkuj pamięć co noc",
   "8aee23987f89a680": "Nowa notatka",
+  "73e52fdcf58d33cc": ["Historia · ", ["title"]],
+  "109e1e57a230ca20": "Nie udało się otworzyć wątku do aktualizacji notatki",
+  "74625896611f4db0": "Najpierw otwórz projekt w tym środowisku, aby Onicode mógł edytować tę notatkę.",
+  "9c963087a14a2aad": "Nie udało się otworzyć nowego wątku.",
+  "2f2ea701220e5166": ["Zaktualizowano ", ["time"]],
+  "7db550208d444509": "Poproś Onicode o aktualizację notatki",
+  "996f761029e8de18": "Poproś Onicode o aktualizację, weryfikację lub zapomnienie tej notatki…",
+  "752d62d5ec57bd05": "Więcej działań dla notatki",
+  "297f415036fbc412": "Historia",
+  "f00d7aef855de9f8": [["title"], " (zarchiwizowany)"],
+  "d4d03aab85351445": "Nie udało się przywrócić wersji.",
   "4885dce2603b73f5": [
     "Dołącza do instrukcji projektu ",
     ["project"],
     ", których przestrzega każdy jego wątek, i znika z pamięci."
   ],
   "75de69a1c43caf92": ["Usunąć ", ["title"], " na zawsze?"],
-  "a9a2220a7676e90e": "Brak połączonego środowiska",
-  "2e22fea5e4c74f16": "Połącz środowisko, aby zobaczyć notatki zapisane przez jego agentów.",
-  "511b55e2fad87d1d": "Pamięć wymaga nowszego serwera",
-  "258eef79490398d5": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
-  "a363437c94a97dae": "Agenci zapisują tu notatki, które widzą późniejsze wątki, u każdego dostawcy. Notatki z pamięci Claude Code i Codex są tu kopiowane, a ich własna pamięć pozostaje wyłączona w wątkach Onicode.",
-  "90567527ce7fbc9e": "Przechowywane w",
-  "e807fee27e5cd426": "Nowa notatka",
-  "9c8054771608b879": "Brak notatek",
-  "efa663ebbd38bdfd": "Agenci dodają notatki, gdy poznają Twoje preferencje i ten kod.",
+  "68196abfc18026cb": "Preferencja",
+  "6bb82148b1197bac": "Fakt",
   "d6c8fad26b565faa": "Usunięte",
-  "115c69de3202f664": "Otwórz",
+  "50038baf6f214358": "Ta notatka nie ma treści poza krótkim opisem.",
+  "60bf6caa4302c829": "Poproś Onicode",
   "9b0060a7582bddfe": "Potwierdzona",
-  "15b1f19d9811729d": "Porządkuj pamięć co noc",
-  "f5a8f0b8f2297b72": "Zaplanowane zadanie o 4:00 scala zduplikowane notatki oraz poprawia lub usuwa nieaktualne, korzystając z domyślnego modelu projektu.",
+  "7611dd11b9c280aa": "Wygląda dobrze",
+  "191733cdbbea0571": "Więcej",
+  "faf37da55b06d0e8": "Przenieś do instrukcji…",
+  "4f87a0ed0dc2aa9c": "Edytuj ręcznie",
+  "46a657fe52944e57": "Usuń notatkę",
+  "4fc630d6b2bf647f": "Przywróć",
+  "1634284963571239": "Historia",
+  "e6c1109fa39e2f8d": "Usuń na zawsze",
+  "ef6a0cc9208d15dc": "Podgląd",
+  "5f6f945bcbdb9943": "Zobacz",
+  "d4fe0fc14ecc247e": "Wróć do notatki",
+  "040c4ff1f68297da": "Przywróć tę wersję",
   "3ac8ed47fe50bd34": "Tytuł",
   "35dfd187a3f73c68": "Rodzaj",
   "6c95f544aeab1b7c": "Jedna linia, którą każdy wątek widzi w swoim indeksie pamięci.",
   "16062ac4bcd9ab9e": "Notatka",
-  "1634284963571239": "Historia",
-  "4fc630d6b2bf647f": "Przywróć",
-  "aba29e77e52bca46": "Usuń",
-  "9f339ffdddca80ac": "Cofnij potwierdzenie",
   "4e3fc0fd5484575f": "Dodaj notatkę",
-  "672e5e7b00d63e8d": "Przenieś do instrukcji",
   "17f2f29bd6264a1d": "Przenieść do instrukcji?",
   "1f3e43c9417b9fff": "Dołącza do instrukcji tego środowiska, których przestrzega każdy wątek w każdym projekcie, i znika z pamięci.",
   "80d58a3fd4e4212a": "Projekt",
-  "e6c1109fa39e2f8d": "Usuń na zawsze",
+  "672e5e7b00d63e8d": "Przenieś do instrukcji",
   "1914cc84f43d91eb": "Notatka i wszystkie jej wcześniejsze wersje zostaną usunięte. Tego nie można cofnąć.",
+  "3a3ae2f4f40d974f": "Nie udało się wczytać pamięci",
+  "f8394ba539158d3c": ["Usunięto „", ["title"], "”"],
+  "5ae6f8418341bf7d": "Nadal możesz ją przywrócić z Ostatnio usuniętych.",
+  "43706c14eeb1bb77": ["Nie udało się przywrócić „", ["title"], "”"],
+  "cfda9bd75efbf07a": "Cała pamięć",
+  "1d5257cdb4a5c923": "Skopiowano ścieżkę folderu",
+  "79e8f76fda024093": "Nie można skopiować ścieżki folderu",
+  "73c5f9b210c8aef2": "Folder pamięci i działania",
+  "c4119dc5135ee61b": "Szukaj zakresów lub notatek",
+  "30ace1d1f40a393f": "Szukaj repozytoriów lub notatek…",
+  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "7678fa3ca3724a17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "notatka",
+        "few": "notatki",
+        "many": "notatek",
+        "other": "notatek"
+      }
+    ]
+  ],
+  "d5ebfe1149c7bea8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "preferencja",
+        "few": "preferencje",
+        "many": "preferencji",
+        "other": "preferencji"
+      }
+    ]
+  ],
+  "55b2f0454a3e94a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "aktywne repozytorium",
+        "few": "aktywne repozytoria",
+        "many": "aktywnych repozytoriów",
+        "other": "aktywnych repozytoriów"
+      }
+    ]
+  ],
+  "db54cc84af3c4999": "Aktywne repozytoria",
+  "62884fe59e2efa2d": [
+    "Brak aktywnego projektu · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "few": [["folders"], " foldery"],
+        "many": [["folders"], " folderów"],
+        "other": [["folders"], " folderów"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " notatka"],
+        "few": [["notes"], " notatki"],
+        "many": [["notes"], " notatek"],
+        "other": [["notes"], " notatek"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "9ffeb007807ddab6": [
+    "Brak aktywnego projektu · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " folder"],
+        "few": [["folders"], " foldery"],
+        "many": [["folders"], " folderów"],
+        "other": [["folders"], " folderów"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " notatka"],
+        "few": [["notes"], " notatki"],
+        "many": [["notes"], " notatek"],
+        "other": [["notes"], " notatek"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Współdzielona między wszystkimi projektami",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferencja"],
+        "few": [["preferences"], " preferencje"],
+        "many": [["preferences"], " preferencji"],
+        "other": [["preferences"], " preferencji"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fakt"],
+        "few": [["facts"], " fakty"],
+        "many": [["facts"], " faktów"],
+        "other": [["facts"], " faktów"]
+      }
+    ]
+  ],
+  "3a1479134548dc43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " usunięta notatka"],
+        "few": [["count"], " usunięte notatki"],
+        "many": [["count"], " usuniętych notatek"],
+        "other": [["count"], " usuniętych notatek"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Brak notatek",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " notatka nie mieści się w indeksie tury (nadal możliwa do wyszukania)"],
+        "other": [
+          ["count"],
+          " notatek nie mieści się w indeksie tury (nadal możliwe do wyszukania)"
+        ]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Nocne porządkowanie włączone",
+  "63ef8658a24c37c4": "Pasujące repozytoria",
+  "2468f5bc4c19fe12": "Pasujące notatki",
+  "5ec2b576c38f7e47": ["Pokaż wszystkie ", ["count"], " pasujące notatki"],
+  "850be5871b726e45": "Wszędzie",
+  "f013408af7f516d5": "Nie udało się zmienić nocnego porządkowania.",
+  "e6c9590ac9bcc8ac": "Nie udało się uruchomić porządkowania.",
+  "b377294f316c50e5": "Nie można teraz uruchomić wątku porządkowania.",
+  "6b3c7f2a60e9a7c9": ["Porządkowanie pamięci dla ", ["scope"]],
+  "71002213f8e6514a": "Agent sprawdza notatki pod kątem duplikatów i nieaktualnych faktów.",
+  "8d310750adabab46": ["Przeniesiono notatki z ", ["scope"], " do Ostatnio usuniętych"],
+  "849c07cacbd0e917": "Niektórych notatek nie udało się usunąć",
+  "9ab79d71105f1bb5": ["Przywrócono usunięte notatki dla ", ["scope"]],
+  "0dd74b6dda3b10c6": "Nie udało się przywrócić niektórych notatek",
+  "02323d982e107760": [["schedule"], " · Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Ostatnie porządkowanie ", ["when"]],
+  "876d547fdffef3f8": ["Ostatnie porządkowanie ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " na domyślnym modelu projektu."],
+  "ed974b84d9d782ee": "Zaplanowano automatycznie na domyślnym modelu projektu.",
+  "c006e221e02b6479": "Łączy duplikaty i poprawia lub usuwa nieaktualne fakty za pomocą domyślnego modelu projektu.",
+  "465a122f05c99e26": "Więcej działań repozytorium",
+  "62f2db47f10293ca": "Porządkuj pamięć co noc",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępna przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępne przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępna przez wyszukiwanie)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal dostępne przez wyszukiwanie)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (nadal dostępna przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (nadal dostępne przez wyszukiwanie). Uruchom Uporządkuj teraz, aby scalić duplikaty."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (nadal dostępna przez wyszukiwanie)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (nadal dostępne przez wyszukiwanie)."
+        ]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filtruj notatki w tym repozytorium",
+  "53e8ddc846f5b8d0": "Filtruj notatki…",
+  "c71af6bb89783277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " notatka"],
+        "few": [["count"], " notatki"],
+        "many": [["count"], " notatek"],
+        "other": [["count"], " notatek"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " notatki"],
+        "many": [["count"], " notatek"],
+        "one": [["count"], " notatka"],
+        "other": [["count"], " notatek"]
+      }
+    ]
+  ],
+  "ebcf9e0f8ec593eb": ["Zapomnieć wszystkie notatki w ", ["scope"], "?"],
+  "1f19cb77c8202193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ta notatka trafi do Ostatnio usuniętych, skąd możesz ją przywrócić lub trwale usunąć.",
+        "other": [
+          "Wszystkie ",
+          ["count"],
+          " notatek trafi do Ostatnio usuniętych, skąd możesz je przywrócić lub trwale usunąć."
+        ]
+      }
+    ]
+  ],
+  "a9a2220a7676e90e": "Brak połączonego środowiska",
+  "2e22fea5e4c74f16": "Połącz środowisko, aby zobaczyć notatki zapisane przez jego agentów.",
+  "511b55e2fad87d1d": "Pamięć wymaga nowszego serwera",
+  "258eef79490398d5": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
+  "972c996d8cad1f5a": "Notatka jest niedostępna w tym zakresie",
+  "3d576f2a52b7bf40": "Żądana notatka pamięci należy do innego repozytorium spoza bieżącego filtra.",
+  "1d9f5ac433c74f87": "Notatki zapamiętywane przez Onicode między wątkami i dostawcami. Otwórz repozytorium, aby je przejrzeć lub poprosić Onicode o aktualizację.",
+  "d14524394068bdfd": "Dodaj notatkę globalną ręcznie",
+  "6793bd16fe9e2283": "Ukryj folder zapisu",
+  "c243b92be2863705": "Pokaż folder zapisu",
+  "46f41f7c79b36bc7": "Kopiuj ścieżkę folderu",
+  "0cf736e2dba720db": "nocne porządkowanie wł.",
+  "7245d8521ab7822d": "usunięte",
+  "90567527ce7fbc9e": "Przechowywane w",
+  "ffd3cdd328e21c9d": "Kopiuj",
+  "33b1f00f6d37788e": "Brak notatek repozytoriów",
+  "2ccc1f1c4a6c3644": "Agenci dodają notatki, poznając Twoje preferencje i repozytoria.",
+  "c5083991a9051fa7": "Wszędzie",
+  "9eda62107551fc6d": "Wszystkie projekty",
+  "a8d78bdbfe6e44d1": "Folder lokalny",
+  "8204875f905524ef": "Brak pasującej pamięci",
+  "838f58d9d0334a60": "Spróbuj innego słowa kluczowego, nazwy projektu lub preferencji.",
+  "7547c9860749fed4": "Dodaj notatkę ręcznie",
+  "d0afcce21027a499": "Kopiuj ścieżkę folderu pamięci",
+  "c3868273e7661879": "Zapomnij wszystkie notatki w folderze…",
+  "c55120a680cd85a2": "Brak aktywnego projektu",
+  "9c006fd1364b8929": "Automatyczne porządkowanie",
+  "bba1e3a22505b87f": "Uruchamianie…",
+  "5dc9a57b98e848bc": "Uporządkuj teraz",
+  "f1d3e7f7f7ee0abd": "Indeks jest pełny",
+  "1594e99201ab43a1": "Preferencje",
+  "df599d5d28354057": "Fakty",
+  "b898d2a7a7b71856": "Żadna notatka nie pasuje do filtra",
+  "fb79b3edec0422cc": "Brak zapisanych preferencji",
+  "387a53e67477bb46": "Brak zapisanych faktów",
+  "10cb28cd1c3312d2": "Wyczyść filtr lub przełącz kartę.",
+  "360052ddc40fbe71": "Preferencje zapisują sposób pracy agentów i Twoje poprawki.",
+  "f8b7ba317f93870c": "Fakty gromadzą szczegóły repozytorium i odniesienia, które agenci weryfikują w razie potrzeby.",
+  "7a8ec4ce7cf50dc7": "Ostatnio usunięte",
+  "3492c705b7857371": "Przywróć wszystkie",
+  "8cadc2eb228de841": "Usuwanie…",
+  "96eefd49e6c18b38": "Zapomnij wszystkie notatki",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
@@ -21129,7 +21472,6 @@
   "b1c1013f48732aec": ["Przekaż ten URL agentowi, który ma dostęp do tego środowiska: ", ["url"]],
   "579a261154e2db62": "Skopiuj adres URL MCP",
   "4a1e6124e121d54f": "Skopiuj Trace ID",
-  "ffd3cdd328e21c9d": "Kopiuj",
   "903d91cbbe864b52": "Brak zapisanych zdalnych środowisk",
   "942ef46648d0a37b": "Kliknij „Dodaj środowisko”, aby sparować inne środowisko.",
   "b7ea7dfbb8ca647c": "Nd",
@@ -21996,6 +22338,7 @@
   "16404f8cc944920b": "Pokaż SKILL.md",
   "101db0f3cd98abd8": "Sprawdź aktualizację",
   "59208fb471d35a57": "Kopiuj do Onicode",
+  "aba29e77e52bca46": "Usuń",
   "2c0ec330ab40ba9f": "Przejrzyj zmiany. Nic się nie zmieni, dopóki ich nie zastosujesz.",
   "19d4b890532a5103": "Dodano",
   "234071c48c049844": "Usunięto",
@@ -24567,6 +24910,7 @@
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Limit $0",
+  "be6c0490c4588049": "Wspólna pula",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
   "79dc57b3b1a40f91": [
@@ -25034,6 +25378,7 @@
   "e5f0a740f34abf81": "otwórz uruchomienie",
   "b64bad46b0393fcc": "czytaj uruchomienie",
   "8779da9f65deb1b4": "filtruj",
+  "115c69de3202f664": "Otwórz",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -25358,18 +25703,6 @@
     " nie ma we wczytanym diffie."
   ],
   "400e883fd0e1a9b6": "Otwórz w Code",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " notatki"],
-        "many": [["count"], " notatek"],
-        "one": [["count"], " notatka"],
-        "other": [["count"], " notatek"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Notatki do tego przystanku",
   "21f01eabc7b5096e": "Przegląd z przewodnikiem",
   "16d94435a8c5fa70": [
@@ -25431,6 +25764,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "be6c0490c4588049": "Wspólna pula"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

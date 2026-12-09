@@ -563,6 +563,8 @@ import {
   MemoryRestoreInput,
   MemorySetConsolidationInput,
   MemorySetConsolidationResult,
+  MemoryTidyInput,
+  MemoryTidyResult,
   MemoryUndoInput,
   MemoryWriteInput,
 } from "./memory.ts";
@@ -844,6 +846,7 @@ export const WS_METHODS = {
   memoryConfirm: "memory.confirm",
   memoryPromote: "memory.promote",
   memorySetConsolidation: "memory.setConsolidation",
+  memoryTidy: "memory.tidy",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -3081,6 +3084,7 @@ const WsMemorySetConsolidationRpc = memoryRpc(
   MemorySetConsolidationInput,
   MemorySetConsolidationResult,
 );
+const WsMemoryTidyRpc = memoryRpc(WS_METHODS.memoryTidy, MemoryTidyInput, MemoryTidyResult);
 
 const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
   payload: Schema.Struct({}),
@@ -3291,6 +3295,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMemoryConfirmRpc,
   WsMemoryPromoteRpc,
   WsMemorySetConsolidationRpc,
+  WsMemoryTidyRpc,
   WsServerReportClientActivityRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,

@@ -6848,6 +6848,7 @@
   "16da8b4d8924a6a2": "Chat",
   "c1d65ff684515b18": "Scheduled tasks",
   "9a7160012020a576": "Memory",
+  "97768279bb2c7c63": "Other folders",
   "7993f585e987a780": "Memory note",
   "323911d52a848a99": "New scheduled task",
   "e16a5f04ad34bea6": "Edit scheduled task",
@@ -11164,10 +11165,10 @@
   "9c6936e59bee4e74": "No skills yet. Add one below.",
   "1e846a5f149d02b8": "Use lowercase letters, digits, - and _, starting with a letter or digit.",
   "c2012eda0b042861": "No skills match.",
-  "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "d3262164682ff1f5": ["Edit ", ["server"]],
   "26eacaf03df5e772": ["Add ", ["server"]],
   "6b5aadecca829d02": "Add MCP server",
+  "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "cbf47c59b0ae22c4": "Signed in",
   "a41f942a5d5544d7": "Needs sign-in",
@@ -11298,6 +11299,8 @@
   "06cd6b2977eca575": "Applies to the composer when a hardware keyboard is connected.",
   "2d305326dda2e5da": "System default",
   "4a2528bddfc4b083": "The request failed.",
+  "30ace1d1f40a393f": "Search repositories or notes…",
+  "c1bbf74f588cbed6": "Connect to this environment to see its memory.",
   "0487a7e8af9d650d": "Connect an environment to see its memory.",
   "88811154ed734369": "No environments match these filters. Change the filter above.",
   "59ded5a598eeb696": [
@@ -11305,32 +11308,169 @@
     ": this server does not keep memory. Update Onicode on it to use it."
   ],
   "86036a2e9dbe9119": "This environment's server does not keep memory. Update Onicode on it to use it.",
-  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
-  "5d7f88cff012483f": "No memory yet",
-  "7af52b7d61296d03": "Agents save notes as they learn your preferences and this code. You can also write one.",
-  "8aee23987f89a680": "New note",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preference"],
+        "other": [["count"], " preferences"]
+      }
+    ]
+  ],
+  "2c07c3b55c33e42e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active repo"],
+        "other": [["count"], " active repos"]
+      }
+    ]
+  ],
+  "2fd8f7b2b667030c": "No matches",
+  "7b2f5135ddd1655e": "No matching memory",
+  "f3803b909da64f8c": "Try another keyword, project name, or preference phrase.",
+  "63ef8658a24c37c4": "Matching repositories",
+  "2468f5bc4c19fe12": "Matching notes",
+  "5ec2b576c38f7e47": ["Show all ", ["count"], " matching notes"],
+  "db54cc84af3c4999": "Active repositories",
+  "d3bac0e5f028524a": "No active project",
+  "9d83a31eea8780ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " folder"],
+        "other": [["count"], " folders"]
+      }
+    ]
+  ],
+  "c46e38ae0c542b13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fact"],
+        "other": [["count"], " facts"]
+      }
+    ]
+  ],
+  "33cce66e80e65723": "Nightly tidy",
+  "850be5871b726e45": "Everywhere",
+  "1732c4811bf5821b": "Shared across every project",
+  "3b57d69490ac0b76": "No other folders",
+  "aff00f62902889c1": "All stored memory belongs to your active projects.",
+  "b674c6dc6061cba4": "Memory folder not found",
+  "f7a861fba504613d": "This repository may have been removed or moved to another remote.",
+  "f8124f2bd94a7665": "Could not start memory tidying",
+  "b377294f316c50e5": "Could not start a tidying thread right now.",
+  "ae95ba69141733e1": "Tidying memory",
+  "71002213f8e6514a": "An agent is checking notes for duplicates and stale facts.",
+  "ebcf9e0f8ec593eb": ["Forget all notes in ", ["scope"], "?"],
+  "56ff165240bbb77b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "This note moves to Recently deleted, where you can still restore it.",
+        "other": [
+          "All ",
+          ["count"],
+          " notes move to Recently deleted, where you can still restore them."
+        ]
+      }
+    ]
+  ],
+  "76b1a278aaf03da2": "Forget all",
+  "40e4174b04c6b5df": "Could not forget notes",
+  "475f672350320558": "Could not restore notes",
+  "02323d982e107760": [["schedule"], " · Last run failed (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Last run failed (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Last tidied ", ["when"]],
+  "876d547fdffef3f8": ["Last tidied ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " on the project's default model."],
+  "c006e221e02b6479": "Merges duplicate notes and fixes or drops stale facts on the project's default model.",
+  "cbc8c349c33c0b8b": "More",
+  "f4f3d46e7e3bae1b": "Add note manually",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "c2e6f91c11998f93": "Forget all notes in folder…",
+  "53e8ddc846f5b8d0": "Filter notes…",
+  "e9a6ee1559823ad1": "Automatic tidying",
   "62f2db47f10293ca": "Tidy memory nightly",
-  "733dc90a22ce8d01": "Each night an agent merges duplicate notes and fixes or removes ones that no longer hold.",
   "a223179a7330b897": "Could not change nightly tidying",
-  "5d235619409bedd6": ["Deleted · ", ["scope"]],
+  "b464f798aeda63f7": "Tidy now",
+  "bf1ccd7b3d4765b0": "Start an agent thread now to merge duplicates and verify facts.",
+  "5f8824df5279086b": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " note does not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still searchable)."
+        ],
+        "other": [
+          ["omitted"],
+          " notes do not fit in the ",
+          ["used"],
+          " / ",
+          ["cap"],
+          " turn index (still searchable)."
+        ]
+      }
+    ]
+  ],
+  "31de5c0ca3f6f116": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [["omitted"], " note does not fit in the turn index (still searchable)."],
+        "other": [["omitted"], " notes do not fit in the turn index (still searchable)."]
+      }
+    ]
+  ],
+  "9895823c62766cb6": ["Preferences (", ["count"], ")"],
+  "26ccd4641e002375": ["Facts (", ["count"], ")"],
+  "aba29d437ae25c42": "Preferences",
+  "d6cf1b164302ad4b": "Facts",
+  "875cb323f6d33141": "No notes match this filter",
+  "7c190a9cacbe1d70": "No preferences saved yet",
+  "1cb101dbe3833449": "No facts saved yet",
+  "7fa92316c8559803": "Try clearing the filter or switching tabs.",
+  "daddb725943be1dc": "Preferences record how you want agents to work and corrections you gave them.",
+  "a4b3948317ecc18a": "Facts capture repository quirks and references agents re-check when needed.",
+  "a6aad44d2a223a87": ["Recently deleted (", ["count"], ")"],
   "15164e861c8feaa6": "Open a deleted note to restore it or delete it forever.",
+  "eaa44c884905fdbc": "Restore all",
   "a204db1afdee729c": "Confirmed",
+  "f00d7aef855de9f8": [["title"], " (archived)"],
+  "a5d6d67660dba773": "Origin thread",
   "836ea91e7a814dae": "Could not save note",
   "2502094cd1639ed2": "Could not restore note",
-  "24a80b5b89852823": "Deleted",
-  "bfc2ae6dff306097": "Note",
-  "b8280dcc9dac7ca8": "Title",
-  "d6a09e7ed0fbbb2d": "One line that tells an agent when this note matters",
-  "e73eb069acce4b24": "Body",
-  "6345fa1e1439b60a": "Type",
-  "8de89493e87a4ccf": "Save",
-  "c2d37b90e23fefb5": "Unconfirm",
-  "423bf0fb5c489b8d": "Confirm",
-  "6cafcd9986235640": "Mark that you checked this note.",
-  "e49303776b6dd93a": "Could not change note",
-  "aefa7d0bde5653ce": "Move to instructions",
-  "7005fbeac81412bf": "Every thread on this environment follows it, and the note leaves memory.",
-  "02f91377ac932f7f": ["Every thread in ", ["project"], " follows it, and the note leaves memory."],
+  "170a65c89426fe11": "Could not start thread",
+  "563b7873be3bc844": "No project available",
+  "74625896611f4db0": "Open a project on this environment first so Onicode can edit this note.",
+  "ec4ec70cdccf87ed": "Could not open thread",
+  "bd3eb121e41826a9": "Drafts could not be loaded.",
+  "fbc93ccd5af5f6cd": "Update memory",
+  "8aee23987f89a680": "New note",
+  "297f415036fbc412": "History",
   "775c5b060cbd7631": "Move to instructions?",
   "3351e445fcd08158": "The note becomes an instruction and leaves memory. You can restore it from Deleted.",
   "aa8f176288a20ba1": [
@@ -11339,22 +11479,55 @@
     " and leaves memory. You can restore it from Deleted."
   ],
   "c9403ff5411abf38": "Could not move note",
-  "bc4488f7d4ceab77": "You can restore it later.",
+  "defd4746199af13a": ["Move to ", ["project"]],
+  "a3a3da10069a858f": "Move to instructions…",
+  "a8dba5d260fb035d": ["History (", ["count"], ")"],
+  "d4c9cf3787545f93": "Edit manually",
+  "ca5f9da157b9e762": "Delete note",
   "f5f5efe1b07459b8": "Could not delete note",
+  "43fcfd1dcb02d09d": "Versions",
+  "e9b744743c641bd0": "Restoring a version keeps the current one in history.",
+  "8b4f6a1d2f589a51": "Back to note",
+  "b840360edbb64d6b": "Restore this version",
+  "01924a7ad03745c7": "Restore this version?",
   "38cff4f1fa314e4a": "Restore",
+  "bfc2ae6dff306097": "Note",
+  "b8280dcc9dac7ca8": "Title",
+  "d6a09e7ed0fbbb2d": "One line that tells an agent when this note matters",
+  "e73eb069acce4b24": "Body",
+  "6345fa1e1439b60a": "Type",
+  "8de89493e87a4ccf": "Save",
+  "4b809238e23ca1f6": "Preference",
+  "8ab5eb6aa1f4a1cf": "Fact",
+  "24a80b5b89852823": "Deleted",
+  "cdb78a9b3e4b314f": "Ask Onicode to update",
+  "f37060b3ad39d329": "What should change?",
+  "322ed48ed9c5fc55": "e.g. Update this fact, verify it, or forget it…",
+  "05997971fe3d210f": "Ask Onicode",
+  "0d71b46167ed165d": "Confirmed",
+  "4ac0d1ab829e23c1": "Looks right",
+  "9d58e2251747351c": "Tap to remove confirmation.",
+  "118abc24c34c9113": "Mark that you checked this preference.",
+  "e49303776b6dd93a": "Could not change note",
   "1d9d3be050cc4702": "Delete forever",
   "65ee336724282cd6": "Delete this note forever?",
   "b08be70619de48a5": "The note and all of its history are removed. This cannot be undone.",
-  "297f415036fbc412": "History",
-  "e9b744743c641bd0": "Restoring a version keeps the current one in history.",
-  "01924a7ad03745c7": "Restore this version?",
+  "34eb59d0956c8bd9": "On webhook",
+  "da84d6f85d459480": ["Once at ", ["time"]],
+  "6b3d4217064fa954": ["Daily at ", ["time"]],
   "9885179d7635238b": "Before a save",
   "8acac05ee01f8915": "Before an edit",
   "08785b4c59814337": "Before it was deleted",
   "8c58981aef178b97": "Before a restore",
   "935d7f5eefbe0952": "Before an import",
   "33c571062ac792b6": "Before confirming",
-  "bc522c452692b25b": "Agents save notes here that later threads read, in every provider. Claude Code and Codex memories are imported.",
+  "33b1f00f6d37788e": "No repository notes yet",
+  "2ccc1f1c4a6c3644": "Agents add notes as they learn your preferences and repositories.",
+  "fb3824a627896904": "Stored memory folders with no active project on this environment. Open a folder to review or forget its notes.",
+  "157894a45511421d": "Loading memory folders…",
+  "b2b7060944e3a789": "Loading memory…",
+  "f1d3e7f7f7ee0abd": "Turn index is full",
+  "50038baf6f214358": "This note has no body beyond its summary description.",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "55e1dbf06069a49a": "Tab order",
@@ -11530,7 +11703,6 @@
   "e0aa6fd386bfdbbc": "New thread each run",
   "2c4a1f91841daf05": "One thread, same conversation",
   "f6073c3a3b8a7b7a": "One thread, fresh session",
-  "34eb59d0956c8bd9": "On webhook",
   "4ca0309557e3e88e": ["Once, ", ["date"], " at ", ["time"]],
   "dacb40d170b2af7d": "Every day",
   "d233ff3336e524e0": [["days"], " at ", ["time"]],
@@ -12289,6 +12461,7 @@
   "06f2a471c549be90": "This terminal route needs an active thread and workspace.",
   "1a7617a039b685ae": ["Close terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "This stops the running process and clears its history.",
+  "423bf0fb5c489b8d": "Confirm",
   "52b7ac343f4aa5c7": "Couldn't close terminal",
   "69b4919df47f81df": "Check the connection and try again.",
   "b3fa1369256921f6": "Terminal unavailable",
@@ -12598,6 +12771,7 @@
   "08ace06c89b1257e": "Finish sign-in",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "03f491b712fb39ed": "Could not undo the memory save",
+  "68ffae44a05d622b": "Open saved memory in Settings",
   "92f054f38fa2f11d": "Undo memory save",
   "eb2762ced90b31fa": "Undone",
   "f510356291976f4f": "Undo",
@@ -13873,7 +14047,6 @@
   "96e3b0357ff09b65": ["Type ", ["command"], " instead."],
   "6e01e12de3f3f856": "This machine cannot start threads without a project.",
   "94a98eaedcb11fe4": "The server could not prepare it.",
-  "bd3eb121e41826a9": "Drafts could not be loaded.",
   "2fb50136186574af": "Triage",
   "6a39ed6983dfb505": "Nothing is lost: your threads keep running on your machines while the app updates.",
   "ca910cc23088a216": "Could not download the update.",
@@ -13971,6 +14144,7 @@
   ],
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
+  "be6c0490c4588049": "Pooled",
   "1d27750e85c2b8dc": "Account",
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
@@ -14811,6 +14985,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "be6c0490c4588049": "Pooled"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }
