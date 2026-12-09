@@ -680,6 +680,33 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       yield* remove(taskFolder.projectPath);
       assert.isFalse(yield* fileSystem.exists(plain));
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+
+      // A symlinked non-Git projectPath is only unlinked, so the registered source project stays intact.
+      const nonGit = path.join(tmp, "non-git-workspace");
+      const sibling = yield* repository("sibling-repo");
+      yield* fileSystem.makeDirectory(nonGit, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(nonGit, "onicode.json"),
+        JSON.stringify({
+          worktreeLayout: {
+            create: `mkdir -p "$(dirname "$ONICODE_WORKTREE_PROJECT_PATH")" && ln -s "$ONICODE_PROJECT_ROOT" "$ONICODE_WORKTREE_PROJECT_PATH" && git -C "${sibling}" worktree add -q -b "$ONICODE_WORKTREE_BRANCH" "$ONICODE_WORKTREE_ROOT/sibling-repo"`,
+          },
+        }),
+      );
+      state.workspaceRoot = nonGit;
+      state.trackedFolders = tracked(sibling);
+      yield* approveLayoutCommands;
+      const { taskFolder: linkedFolder } = yield* create("symlinked-project");
+      assert.isFalse(linkedFolder.projectIsWorktree);
+
+      // Still refuses when another project is registered directly at the symlink entry itself.
+      state.otherProjectRoots = [linkedFolder.projectPath];
+      assert.include((yield* remove(linkedFolder.root).pipe(Effect.flip)).message, "still used");
+      state.otherProjectRoots = [];
+
+      yield* remove(linkedFolder.root);
+      assert.isFalse(yield* fileSystem.exists(linkedFolder.root));
+      assert.isTrue(yield* fileSystem.exists(nonGit));
     }),
   ),
 );

@@ -1773,9 +1773,33 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => [value]),
         );
 
-  const assertUnusedByProjects = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+  const removedPathForms = (entry: {
+    readonly path: string;
+    readonly followLeafSymlink: boolean;
+  }) =>
+    entry.followLeafSymlink || isWslSharePath(entry.path)
+      ? withRealPath(entry.path)
+      : fileSystem.readLink(entry.path).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((isLink) => {
+            if (!isLink) return withRealPath(entry.path);
+            // Cleanup only unlinks plain symlinks, so their referent is never deleted.
+            return fileSystem.realPath(path.dirname(entry.path)).pipe(
+              Effect.map((realParent) => [
+                entry.path,
+                path.join(realParent, path.basename(entry.path)),
+              ]),
+              Effect.orElseSucceed(() => [entry.path]),
+            );
+          }),
+        );
+
+  const assertUnusedByProjects = Effect.fnUntraced(function* (
+    paths: ReadonlyArray<{ readonly path: string; readonly followLeafSymlink: boolean }>,
+  ) {
     // A project added through a symbolic link into the worktree only matches once resolved.
-    const removedPaths = (yield* Effect.forEach(paths, withRealPath)).flat();
+    const removedPaths = (yield* Effect.forEach(paths, removedPathForms)).flat();
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
@@ -1815,7 +1839,7 @@ const make = Effect.gen(function* () {
         fileSystem,
         path,
         target,
-        assertUnusedByProjects([target]).pipe(
+        assertUnusedByProjects([{ path: target, followLeafSymlink: true }]).pipe(
           Effect.andThen(
             git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force }),
           ),
@@ -1845,9 +1869,12 @@ const make = Effect.gen(function* () {
           // A checkout added before the leases were taken needs its own lease first.
           if (checkoutsOf(taskFolder).join("\0") !== expected) return taskFolder;
           yield* assertUnusedByProjects([
-            taskFolder.root,
-            taskFolder.projectPath,
-            ...taskFolder.repositories.map((entry) => entry.worktreePath),
+            { path: taskFolder.root, followLeafSymlink: false },
+            { path: taskFolder.projectPath, followLeafSymlink: taskFolder.projectIsWorktree },
+            ...taskFolder.repositories.map((entry) => ({
+              path: entry.worktreePath,
+              followLeafSymlink: true,
+            })),
           ]);
           return yield* removeLocked(taskFolder, {
             force: input.force,

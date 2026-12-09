@@ -55,9 +55,11 @@ it.effect.each([
 
     // Linux reports chmod on a directory as a "rename" of it in the parent watch.
     if (replace) {
-      // Recreating in place can get back the same inode and birth time, so swap in a new directory.
+      // Recreating in place can reuse the same inode; moving aside first also works on Windows.
+      const displaced = path.join(silent.root, "codex-home.old");
       const replacement = path.join(silent.root, "codex-home.next");
       yield* fs.makeDirectory(replacement, { mode: 0o700 });
+      yield* fs.rename(entry, displaced);
       yield* fs.rename(replacement, entry);
     } else {
       yield* fs.chmod(entry, 0o700);

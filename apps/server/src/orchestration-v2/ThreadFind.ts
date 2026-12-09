@@ -140,12 +140,20 @@ function countSegments(segments: readonly string[], query: string) {
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
 /** How many letters and digits `a` and `b` share walking from `aAt` and `bAt`, skipping the rest. */
-function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1): number {
+function sharedRun(
+  a: string,
+  aAt: number,
+  b: string,
+  bAt: number,
+  step: 1 | -1,
+  jump: Int32Array,
+): number {
   let shared = 0;
   for (;;) {
     while (a[aAt] !== undefined && !WORD_CHARACTER.test(a[aAt]!)) aAt += step;
-    while (b[bAt] !== undefined && !WORD_CHARACTER.test(b[bAt]!)) bAt += step;
-    if (a[aAt] === undefined || a[aAt] !== b[bAt]) return shared;
+    if (a[aAt] === undefined || bAt < 0 || bAt >= b.length) return shared;
+    bAt = jump[bAt]!;
+    if (bAt < 0 || a[aAt] !== b[bAt]) return shared;
     shared++;
     aAt += step;
     bAt += step;
@@ -165,8 +173,27 @@ function startOccurrence(
 ): number {
   const { near } = start;
   if (!near) return start.occurrence;
+  const hasBefore = WORD_CHARACTER.test(near.before);
+  const hasAfter = WORD_CHARACTER.test(near.after);
+  if (!hasBefore && !hasAfter) return 0;
   // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
   const whole = segments.join("\n");
+  const prevWord = hasBefore ? new Int32Array(whole.length) : null;
+  if (prevWord) {
+    let prev = -1;
+    for (let i = 0; i < whole.length; i++) {
+      if (WORD_CHARACTER.test(whole[i]!)) prev = i;
+      prevWord[i] = prev;
+    }
+  }
+  const nextWord = hasAfter ? new Int32Array(whole.length) : null;
+  if (nextWord) {
+    let next = -1;
+    for (let i = whole.length - 1; i >= 0; i--) {
+      if (WORD_CHARACTER.test(whole[i]!)) next = i;
+      nextWord[i] = next;
+    }
+  }
   let best = { occurrence: 0, shared: 0 };
   let occurrence = 0;
   let base = 0;
@@ -176,8 +203,10 @@ function startOccurrence(
     for (const [index, offset] of offsets.entries()) {
       const at = base + offset;
       const shared =
-        sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
-        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
+        (prevWord
+          ? sharedRun(near.before, near.before.length - 1, whole, at - 1, -1, prevWord)
+          : 0) +
+        (nextWord ? sharedRun(near.after, 0, whole, at + lengths[index]!, 1, nextWord) : 0);
       if (shared > best.shared) best = { occurrence, shared };
       occurrence++;
     }

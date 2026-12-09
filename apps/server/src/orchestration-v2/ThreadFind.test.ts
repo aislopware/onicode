@@ -409,6 +409,11 @@ describe("V2 thread find", () => {
       );
       // Text that is nowhere in the message starts at its first hit, as without it.
       assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
+      // Long punctuation runs score in linear time for both empty and non-empty context.
+      const dots = ".".repeat(5_000);
+      yield* putItems([item("dots", 5, `alpha${dots}beta.${dots}gamma`)]);
+      assert.equal((yield* near("dots", ".", "", "")).match?.occurrence, 0);
+      assert.equal((yield* near("dots", ".", "beta", "gamma")).match?.occurrence, 5_000);
     }).pipe(Effect.provide(layerTest)),
   );
 
