@@ -379,13 +379,14 @@ it.effect("denies every device tool with Onicode's own error when agent device a
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("reports an unreadable capture as Onicode does: a successful 0×0 screenshot", () =>
+it.effect("reports an unreadable capture as Onicode does: rejects a 0×0 screenshot", () =>
   Effect.gen(function* () {
     const tools = yield* deviceTools({ deviceInvalidCapture: true });
     yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE });
     const shot = yield* tools.call("device_screenshot", {});
-    assert.isFalse(shot.isError);
-    assert.deepEqual(json(shot.text).screenshot, { mimeType: "image/png", width: 0, height: 0 });
+    assert.isTrue(shot.isError);
+    assert.include(shot.text, "invalid image");
+    assert.include(shot.text, "invalid PNG dimensions");
     const sample = makeSample(
       deviceCase({ world: { ...world, deviceInvalidCapture: true } }),
       base,

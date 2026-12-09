@@ -6471,7 +6471,23 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         mimeType: "application/pdf",
         sizeBytes: 4,
       });
-      for (const attachment of [screenshot, chart, unsupported, document]) {
+      const validPng = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const validWebp = Buffer.from(
+        "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
+        "base64",
+      );
+      yield* fileSystem.writeFile(
+        resolveAttachmentPath({ attachmentsDir, attachment: screenshot })!,
+        validPng,
+      );
+      yield* fileSystem.writeFile(
+        resolveAttachmentPath({ attachmentsDir, attachment: chart })!,
+        validWebp,
+      );
+      for (const attachment of [unsupported, document]) {
         yield* fileSystem.writeFileString(
           resolveAttachmentPath({ attachmentsDir, attachment })!,
           "data",

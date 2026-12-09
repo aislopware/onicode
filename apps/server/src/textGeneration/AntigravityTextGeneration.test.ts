@@ -714,6 +714,36 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
       }),
   );
 
+  const validPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const validJpeg = Buffer.from(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
+    "base64",
+  );
+  const paddedValidJpeg = (marker: string, targetSize: number) => {
+    const markerBytes = Buffer.from(marker, "ascii");
+    const markerSeg = Buffer.concat([
+      Buffer.from([0xff, 0xfe, 0x00, 2 + markerBytes.length]),
+      markerBytes,
+    ]);
+    const chunks: Array<Buffer> = [validJpeg.subarray(0, 2), markerSeg];
+    let remaining = targetSize - validJpeg.length - markerSeg.length;
+    while (remaining > 0) {
+      const segTotal =
+        remaining <= 65535 ? remaining : remaining - 65535 < 4 ? remaining - 4 : 65535;
+      const seg = Buffer.alloc(segTotal);
+      seg[0] = 0xff;
+      seg[1] = 0xfe;
+      seg.writeUInt16BE(segTotal - 2, 2);
+      chunks.push(seg);
+      remaining -= segTotal;
+    }
+    chunks.push(validJpeg.subarray(2));
+    return Buffer.concat(chunks);
+  };
+
   it.effect(
     "sends supported image attachments within the request budget when image prompts are advertised",
     () =>
@@ -723,35 +753,33 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           outputs: ['{"branch":"fix/login-button"}'],
         });
         const imageSize = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
-        const jpeg = (marker: string) =>
-          Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(marker)]);
         const images = [
           {
             id: "ag-text-svg",
             name: "vector.svg",
             mimeType: "image/svg+xml",
-            head: Buffer.from("<svg/>"),
+            bytes: Buffer.from("<svg/>"),
             size: 6,
           },
           {
             id: "ag-text-one",
             name: "one.png",
             mimeType: "image/png",
-            head: jpeg("one"),
+            bytes: paddedValidJpeg("one", imageSize),
             size: imageSize,
           },
           {
             id: "ag-text-two",
             name: "two.png",
             mimeType: "image/png",
-            head: jpeg("two"),
+            bytes: paddedValidJpeg("two", imageSize),
             size: imageSize,
           },
           {
             id: "ag-text-six",
             name: "six.png",
             mimeType: "image/png",
-            head: jpeg("six"),
+            bytes: paddedValidJpeg("six", imageSize),
             size: imageSize,
           },
         ];
@@ -777,8 +805,7 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
             mimeType: image.mimeType,
             sizeBytes: image.size,
           })!;
-          yield* fixture.fs.writeFile(target, image.head);
-          yield* fixture.fs.truncate(target, image.size);
+          yield* fixture.fs.writeFile(target, image.bytes);
         }
         yield* fixture.fs.writeFileString(fixture.host.resolveAttachmentPath(document)!, "hello");
 
@@ -802,11 +829,15 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
         const promptBlocks = fixture.state.prompts[0]?.prompt ?? [];
         const sentImages = promptBlocks.filter((block) => block.type === "image");
         expect(sentImages).toHaveLength(2);
-        // base64 of each image's JPEG signature and marker: "one" ("b25l"), "two" ("dHdv").
+        // base64 prefix of each image's JPEG SOI + COM marker: "one", "two".
         expect(sentImages[0]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
-        expect(sentImages[0]?.data.startsWith("/9j/b25l")).toBe(true);
+        expect(
+          sentImages[0]?.data.startsWith(images[1]!.bytes.subarray(0, 9).toString("base64")),
+        ).toBe(true);
         expect(sentImages[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
-        expect(sentImages[1]?.data.startsWith("/9j/dHdv")).toBe(true);
+        expect(
+          sentImages[1]?.data.startsWith(images[2]!.bytes.subarray(0, 9).toString("base64")),
+        ).toBe(true);
         yield* fixture.assertCleaned;
       }),
   );
@@ -904,12 +935,9 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           id: "ag-text-retry-image",
           name: "screen.png",
           mimeType: "image/png",
-          sizeBytes: 8,
+          sizeBytes: validPng.length,
         };
-        yield* fixture.fs.writeFile(
-          fixture.host.resolveAttachmentPath(attachment)!,
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        );
+        yield* fixture.fs.writeFile(fixture.host.resolveAttachmentPath(attachment)!, validPng);
         const input = { ...fixture.titleInput, attachments: [attachment] };
         expect(yield* fixture.textGeneration.generateThreadTitle(input)).toEqual({
           title: "Fix login button",
@@ -949,12 +977,9 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           id: "ag-text-no-retry",
           name: "screen.png",
           mimeType: "image/png",
-          sizeBytes: 8,
+          sizeBytes: validPng.length,
         };
-        yield* fixture.fs.writeFile(
-          fixture.host.resolveAttachmentPath(attachment)!,
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        );
+        yield* fixture.fs.writeFile(fixture.host.resolveAttachmentPath(attachment)!, validPng);
         const input = { ...fixture.titleInput, attachments: [attachment] };
 
         const quotaError = yield* fixture.textGeneration

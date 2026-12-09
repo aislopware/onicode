@@ -5,7 +5,7 @@ import {
 import type { ResolvedInstructions } from "../instructions/instructionsBlock.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@onicode/contracts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
+import { isCorruptedMediaFailure, isPoisonedHistoryFailure } from "../provider/corruptedMedia.ts";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
@@ -2333,8 +2333,7 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status === "pending",
         );
-        const rejectedHistory = yield* Effect.gen(function* () {
-          if (session.driver !== "codex") return false;
+        const rejectedHistoryState = yield* Effect.gen(function* () {
           const acceptedAttemptIds = new Set(
             projection.providerTurns
               .filter(isDeliveredProviderTurn)
@@ -2352,15 +2351,17 @@ export const layer: Layer.Layer<
             (previous.status !== "failed" &&
               previous.status !== "interrupted" &&
               previous.status !== "cancelled")
-          )
-            return false;
+          ) {
+            return { rejected: false, corruptedMedia: false };
+          }
           const previousAttempt = projection.attempts.find(
             (source) => source.id === previous.activeAttemptId,
           );
-          if (previousAttempt === undefined) return false;
+          if (previousAttempt === undefined) return { rejected: false, corruptedMedia: false };
           if (previousAttempt.nativeThreadId !== undefined) {
-            if (previousAttempt.nativeThreadId !== providerThread.nativeThreadRef?.nativeId)
-              return false;
+            if (previousAttempt.nativeThreadId !== providerThread.nativeThreadRef?.nativeId) {
+              return { rejected: false, corruptedMedia: false };
+            }
           } else if (
             projection.contextHandoffs.some(
               (handoff) =>
@@ -2369,18 +2370,23 @@ export const layer: Layer.Layer<
                 handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
                 handoff.coveredRunOrdinals.to >= previous.ordinal,
             )
-          )
-            return false;
+          ) {
+            return { rejected: false, corruptedMedia: false };
+          }
           // The native resume RPC can succeed while persisted input still rejects every turn.
-          return (yield* projectionStore.getTurnStartHistory(input.threadId, [previous.id])).some(
-            (item) =>
-              item.type === "error" &&
-              item.nodeId === previous.rootNodeId &&
-              (item.failure.code === "invalid_encrypted_content" ||
-                classifyCodexManagedError(item.failure.message)?.code ===
-                  "invalid_encrypted_content"),
+          const previousErrors = (yield* projectionStore.getTurnStartHistory(input.threadId, [
+            previous.id,
+          ])).flatMap((item) =>
+            item.type === "error" && item.nodeId === previous.rootNodeId ? [item] : [],
           );
+          return {
+            rejected: previousErrors.some((item) =>
+              isPoisonedHistoryFailure(session.driver, item.failure),
+            ),
+            corruptedMedia: previousErrors.some((item) => isCorruptedMediaFailure(item.failure)),
+          };
         });
+        const rejectedHistory = rejectedHistoryState.rejected;
         const failForPendingWork = loadFromProvider(
           Effect.fail(
             new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2625,6 +2631,12 @@ export const layer: Layer.Layer<
           events: recoveryEventList,
         });
         if (!replacementWrite.committed) return undefined;
+        if (rejectedHistoryState.corruptedMedia) {
+          yield* FeatureMetrics.count(FeatureMetrics.providerCorruptedMedia, {
+            provider: FeatureMetrics.providerKind(session.driver),
+            stage: "recovered",
+          });
+        }
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         if (isBufferedProviderNotification(message))

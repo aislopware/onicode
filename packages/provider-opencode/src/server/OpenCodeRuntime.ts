@@ -1,7 +1,12 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@onicode/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatAttachment,
+  type ModelSelection,
+  type ProviderApprovalDecision,
+} from "@onicode/contracts";
 import {
   createOpencodeClient,
   type Agent,
@@ -39,7 +44,7 @@ import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@onicode/provider-core/server/snapshotProbe";
 import * as NetService from "@onicode/shared/Net";
 import { AgentScope } from "@onicode/shared/AgentScope";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -442,6 +447,7 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
     readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly fileSystem: FileSystem.FileSystem;
+    readonly corruptedNotes?: Array<string> | undefined;
   }) {
     const parts: Array<FilePartInput> = [];
 
@@ -461,19 +467,34 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
         continue;
       }
 
-      // OpenCode inlines the file under `mime`; Anthropic rejects a type that disagrees with the bytes.
-      const sniffedMimeType = OPENCODE_NATIVE_IMAGE_MIMES.has(
+      // OpenCode inlines the file under `mime`; providers reject corrupted or mislabelled image bytes.
+      const isNativeImage = OPENCODE_NATIVE_IMAGE_MIMES.has(
         attachment.mimeType.trim().toLowerCase(),
-      )
-        ? yield* input.fileSystem.stream(attachmentPath, { bytesToRead: 12 }).pipe(
+      );
+      let resolvedMime = attachment.mimeType;
+      if (isNativeImage) {
+        const bytes = yield* input.fileSystem
+          .stream(attachmentPath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
+          .pipe(
             Stream.runCollect,
-            Effect.map((chunks) => imageMimeTypeFromBytes(Buffer.concat(chunks))),
+            Effect.map((chunks) => Buffer.concat(chunks)),
             Effect.orElseSucceed(() => null),
-          )
-        : null;
+          );
+        if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          continue;
+        }
+        const validated = validateImageBytes(bytes);
+        if (!validated.ok) {
+          input.corruptedNotes?.push(
+            formatCorruptedImageNote(attachment.name, bytes.byteLength, validated.detail),
+          );
+          continue;
+        }
+        resolvedMime = validated.mimeType;
+      }
       parts.push({
         type: "file",
-        mime: sniffedMimeType ?? attachment.mimeType,
+        mime: resolvedMime,
         filename: attachment.name,
         url: NodeURL.pathToFileURL(attachmentPath).href,
       });

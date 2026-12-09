@@ -7,6 +7,7 @@ import {
 } from "@onicode/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { graphemeCeil } from "@onicode/shared/String";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Upload from "../assets/AttachmentUpload.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { McpAttachmentInput } from "../mcp/toolkits/attachment/input.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { codeModeScriptPath } from "./codeModeScriptPath.ts";
@@ -75,12 +77,12 @@ const make = Effect.gen(function* () {
       );
     }
     const bytes = yield* fileSystem.readFile(target).pipe(Effect.mapError(failed));
-    // The bytes decide, as providers reject an image whose declared type disagrees with them.
+    // The bytes decide, as providers reject an image whose declared type disagrees with them or fails decode.
     const detected = imageMimeTypeFromBytes(bytes.subarray(0, IMAGE_SIGNATURE_BYTES));
-    const imageMimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
+    const detectedSupportedImage = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
       (type) => type === detected,
     );
-    if (imageMimeType !== undefined && sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    if (detectedSupportedImage !== undefined && sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       return yield* oniError(
         "invalid_arguments",
         `${input.path} is over the ${PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / MEBIBYTE} MiB image limit.`,
@@ -89,13 +91,40 @@ const make = Effect.gen(function* () {
     }
     const base = path.basename(target);
     const name = base.slice(graphemeCeil(base, base.length - 255));
+    const extMimeType = hostPreviewMimeTypeFromExtension(path.extname(name));
+    const extClaimsSupportedImage =
+      extMimeType !== null &&
+      PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.some((type) => type === extMimeType);
+    let imageMimeType: (typeof PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES)[number] | undefined;
+    let corruptedImage = false;
+    if (detectedSupportedImage !== undefined || extClaimsSupportedImage) {
+      const validated = validateImageBytes(bytes);
+      if (validated.ok) {
+        imageMimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
+          (type) => type === validated.mimeType,
+        );
+      } else {
+        corruptedImage = true;
+        yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+          stage: "attachment_stage",
+          format: FeatureMetrics.imageFormatLabel(
+            validated.mimeType ?? detectedSupportedImage ?? extMimeType,
+          ),
+        });
+        yield* Effect.logWarning("Staging corrupted image as a plain file attachment", {
+          bytes: sizeBytes,
+          detail: validated.detail,
+        });
+      }
+    }
     const upload =
       imageMimeType === undefined
         ? {
             type: "file" as const,
             name,
-            mimeType:
-              hostPreviewMimeTypeFromExtension(path.extname(name)) ?? "application/octet-stream",
+            mimeType: corruptedImage
+              ? "application/octet-stream"
+              : (extMimeType ?? "application/octet-stream"),
             sizeBytes,
           }
         : { type: "image" as const, name, mimeType: imageMimeType, sizeBytes };

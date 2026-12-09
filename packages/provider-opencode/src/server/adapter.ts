@@ -3576,15 +3576,26 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
           );
+          const corruptedNotes: Array<string> = [];
           const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
             fileSystem,
+            corruptedNotes,
           });
-          if (text.length === 0 && files.length === 0) {
+          const finalText =
+            corruptedNotes.length === 0
+              ? text
+              : text.length > 0
+                ? `${text}\n\n${corruptedNotes.join("\n")}`
+                : corruptedNotes.join("\n");
+          if (finalText.length === 0 && files.length === 0) {
             throw protocolError("OpenCode turns require text or at least one valid attachment");
           }
-          return [...(text.length === 0 ? [] : [{ type: "text" as const, text }]), ...files];
+          return [
+            ...(finalText.length === 0 ? [] : [{ type: "text" as const, text: finalText }]),
+            ...files,
+          ];
         });
 
         const readSnapshot = Effect.fnUntraced(function* (
@@ -4271,16 +4282,24 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode turn ${steerInput.providerTurnId} is not active`,
                 );
               }
+              const corruptedNotes: Array<string> = [];
               const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
                 attachments: steerInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 fileSystem,
+                corruptedNotes,
               });
-              if (text.length === 0 && files.length === 0) {
+              const finalText =
+                corruptedNotes.length === 0
+                  ? text
+                  : text.length > 0
+                    ? `${text}\n\n${corruptedNotes.join("\n")}`
+                    : corruptedNotes.join("\n");
+              if (finalText.length === 0 && files.length === 0) {
                 return yield* protocolError("OpenCode steering requires text or an attachment");
               }
               const parts = [
-                ...(text.length === 0 ? [] : [{ type: "text" as const, text }]),
+                ...(finalText.length === 0 ? [] : [{ type: "text" as const, text: finalText }]),
                 ...files,
               ];
               const admissionMessageId = yield* makeOpenCodeMessageId(messageIdClock);
