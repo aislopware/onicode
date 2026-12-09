@@ -416,16 +416,6 @@ function readThemeBackgroundForSync(
     const name = `${themeId}.${extension}`;
     if (entries !== undefined && !entries.has(name)) continue;
     const filePath = NodePath.join(themesDir, name);
-    let info: NodeFS.BigIntStats;
-    try {
-      info = NodeFS.lstatSync(filePath, { bigint: true });
-    } catch {
-      continue;
-    }
-    if (!info.isFile()) continue;
-    if (info.size > MAX_THEME_BACKGROUND_BYTES) {
-      return { tooLarge: { bytes: Number(info.size), cap: MAX_THEME_BACKGROUND_BYTES } };
-    }
     let fd: number;
     try {
       fd = NodeFS.openSync(
