@@ -3356,7 +3356,11 @@
   "061db4286660c980": "This device is offline",
   "39815d187e40e09b": [["host"], " runs an older Onicode"],
   "bd4cc54e0b51e479": ["Another Onicode answers at the address of ", ["host"]],
+  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
+  "b997cb14745821fe": ["Onicode on ", ["host"], " did not receive this device's sign-in"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
+  "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "a3cef4dfb271a459": ["Onicode on ", ["host"], " did not accept this device"],
   "775c496e0a449680": ["Could not connect to Onicode on ", ["host"]],
   "a631a1a00876b7ac": ["Onicode on ", ["host"], " did not answer"],
@@ -3371,10 +3375,38 @@
     ["host"],
     " and pair it again."
   ],
+  "296de0abdaad2844": [
+    "This device's session on ",
+    ["host"],
+    " expired. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "This device's access to ",
+    ["host"],
+    " was revoked. Pair it again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Check whether a reverse proxy in front of ",
+    ["host"],
+    " is stripping the Authorization header, or pair this device again with a new pairing link from ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
     " from this device and add it again."
+  ],
+  "be9c037310085460": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Pair it again with a pairing link from ",
+    ["host"],
+    " that grants the needed permissions."
   ],
   "a13e24621d73dee1": [
     "This device's sign-in to ",
@@ -3399,6 +3431,9 @@
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
   "bf4c2c7d2c36677e": "A different Onicode install answers at this address.",
   "49e6b7ec1a79408a": "That machine does not sign in this device from the tailnet. Pair it with a code from that machine instead.",
+  "57b997ea239b01eb": "The environment did not receive credentials for this request.",
+  "4e35f20768655e8d": "The environment session has expired.",
+  "3db2fe8775c0c11c": "The environment session was revoked.",
   "6a7eefcdebd51956": "The environment credential is invalid.",
   "0a923bdf389555ac": "The environment credential does not grant the required access.",
   "b554ce38015db36b": "The environment rejected the authentication request.",
@@ -3875,6 +3910,8 @@
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
+  "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
+  "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "4c754cb7b77914db": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Onicode.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
@@ -8936,6 +8973,7 @@
   "c994fd04f92ed6ed": "On this machine",
   "abd95723403df0ca": ["New thread in ", ["project"]],
   "8253bf01dd74b3f5": "Go to file",
+  "ee4d104c54e60bd3": "Agents",
   "b0fa7077d63b1b71": "Open terminal",
   "e5303c69b96c06dc": "Review changes",
   "d06b4f34bb41ab30": "Copy PR link or thread",
@@ -10943,7 +10981,6 @@
   "764828e4b7507466": "Remote desktop",
   "880078d5909f2abe": "View screen",
   "9ab5c295738af58a": "Watch and control this machine while its desktop app shares it.",
-  "ee4d104c54e60bd3": "Agents",
   "320deaf240a0a6d1": "Add, edit and sign in to the MCP servers every agent here gets.",
   "f3bf872514930a0b": "Add, update and switch the skills every agent here gets.",
   "034a77be6f19e5b8": "Refresh providers",
@@ -11318,34 +11355,14 @@
       }
     ]
   ],
-  "55673da035cedbb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " preference"],
-        "other": [["count"], " preferences"]
-      }
-    ]
-  ],
-  "2c07c3b55c33e42e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " active repo"],
-        "other": [["count"], " active repos"]
-      }
-    ]
-  ],
   "2fd8f7b2b667030c": "No matches",
   "7b2f5135ddd1655e": "No matching memory",
   "f3803b909da64f8c": "Try another keyword, project name, or preference phrase.",
   "63ef8658a24c37c4": "Matching repositories",
   "2468f5bc4c19fe12": "Matching notes",
+  "850be5871b726e45": "Everywhere",
   "5ec2b576c38f7e47": ["Show all ", ["count"], " matching notes"],
   "db54cc84af3c4999": "Active repositories",
-  "d3bac0e5f028524a": "No active project",
   "9d83a31eea8780ee": [
     [
       "count",
@@ -11353,6 +11370,16 @@
       {
         "one": [["count"], " folder"],
         "other": [["count"], " folders"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preference"],
+        "other": [["count"], " preferences"]
       }
     ]
   ],
@@ -11366,8 +11393,8 @@
       }
     ]
   ],
+  "bbbd136830f44c8a": "No notes yet",
   "33cce66e80e65723": "Nightly tidy",
-  "850be5871b726e45": "Everywhere",
   "1732c4811bf5821b": "Shared across every project",
   "3b57d69490ac0b76": "No other folders",
   "aff00f62902889c1": "All stored memory belongs to your active projects.",
@@ -11377,35 +11404,14 @@
   "b377294f316c50e5": "Could not start a tidying thread right now.",
   "ae95ba69141733e1": "Tidying memory",
   "71002213f8e6514a": "An agent is checking notes for duplicates and stale facts.",
-  "ebcf9e0f8ec593eb": ["Forget all notes in ", ["scope"], "?"],
-  "56ff165240bbb77b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "This note moves to Recently deleted, where you can still restore it.",
-        "other": [
-          "All ",
-          ["count"],
-          " notes move to Recently deleted, where you can still restore them."
-        ]
-      }
-    ]
-  ],
-  "76b1a278aaf03da2": "Forget all",
-  "40e4174b04c6b5df": "Could not forget notes",
-  "475f672350320558": "Could not restore notes",
   "02323d982e107760": [["schedule"], " · Last run failed (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Last run failed (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Last tidied ", ["when"]],
   "876d547fdffef3f8": ["Last tidied ", ["when"]],
   "dcc1fd7621bafbf5": [["schedule"], " on the project's default model."],
   "c006e221e02b6479": "Merges duplicate notes and fixes or drops stale facts on the project's default model.",
-  "cbc8c349c33c0b8b": "More",
-  "f4f3d46e7e3bae1b": "Add note manually",
-  "bffc0568e5a8a02f": "Copy folder path",
-  "c2e6f91c11998f93": "Forget all notes in folder…",
   "53e8ddc846f5b8d0": "Filter notes…",
+  "d3bac0e5f028524a": "No active project",
   "e9a6ee1559823ad1": "Automatic tidying",
   "62f2db47f10293ca": "Tidy memory nightly",
   "a223179a7330b897": "Could not change nightly tidying",
@@ -11455,79 +11461,47 @@
   "7fa92316c8559803": "Try clearing the filter or switching tabs.",
   "daddb725943be1dc": "Preferences record how you want agents to work and corrections you gave them.",
   "a4b3948317ecc18a": "Facts capture repository quirks and references agents re-check when needed.",
-  "a6aad44d2a223a87": ["Recently deleted (", ["count"], ")"],
-  "15164e861c8feaa6": "Open a deleted note to restore it or delete it forever.",
-  "eaa44c884905fdbc": "Restore all",
-  "a204db1afdee729c": "Confirmed",
   "f00d7aef855de9f8": [["title"], " (archived)"],
   "a5d6d67660dba773": "Origin thread",
-  "836ea91e7a814dae": "Could not save note",
-  "2502094cd1639ed2": "Could not restore note",
   "170a65c89426fe11": "Could not start thread",
   "563b7873be3bc844": "No project available",
-  "74625896611f4db0": "Open a project on this environment first so Onicode can edit this note.",
+  "e08dcda12bac961b": "Open a project on this environment first so Onicode can update this note.",
   "ec4ec70cdccf87ed": "Could not open thread",
   "bd3eb121e41826a9": "Drafts could not be loaded.",
   "fbc93ccd5af5f6cd": "Update memory",
-  "8aee23987f89a680": "New note",
-  "297f415036fbc412": "History",
-  "775c5b060cbd7631": "Move to instructions?",
-  "3351e445fcd08158": "The note becomes an instruction and leaves memory. You can restore it from Deleted.",
-  "aa8f176288a20ba1": [
-    "The note becomes an instruction of ",
-    ["project"],
-    " and leaves memory. You can restore it from Deleted."
-  ],
-  "c9403ff5411abf38": "Could not move note",
-  "defd4746199af13a": ["Move to ", ["project"]],
-  "a3a3da10069a858f": "Move to instructions…",
-  "a8dba5d260fb035d": ["History (", ["count"], ")"],
-  "d4c9cf3787545f93": "Edit manually",
-  "ca5f9da157b9e762": "Delete note",
-  "f5f5efe1b07459b8": "Could not delete note",
-  "43fcfd1dcb02d09d": "Versions",
-  "e9b744743c641bd0": "Restoring a version keeps the current one in history.",
-  "8b4f6a1d2f589a51": "Back to note",
-  "b840360edbb64d6b": "Restore this version",
-  "01924a7ad03745c7": "Restore this version?",
-  "38cff4f1fa314e4a": "Restore",
-  "bfc2ae6dff306097": "Note",
-  "b8280dcc9dac7ca8": "Title",
-  "d6a09e7ed0fbbb2d": "One line that tells an agent when this note matters",
-  "e73eb069acce4b24": "Body",
-  "6345fa1e1439b60a": "Type",
-  "8de89493e87a4ccf": "Save",
-  "4b809238e23ca1f6": "Preference",
-  "8ab5eb6aa1f4a1cf": "Fact",
   "24a80b5b89852823": "Deleted",
-  "cdb78a9b3e4b314f": "Ask Onicode to update",
-  "f37060b3ad39d329": "What should change?",
-  "322ed48ed9c5fc55": "e.g. Update this fact, verify it, or forget it…",
   "05997971fe3d210f": "Ask Onicode",
-  "0d71b46167ed165d": "Confirmed",
-  "4ac0d1ab829e23c1": "Looks right",
-  "9d58e2251747351c": "Tap to remove confirmation.",
-  "118abc24c34c9113": "Mark that you checked this preference.",
-  "e49303776b6dd93a": "Could not change note",
-  "1d9d3be050cc4702": "Delete forever",
-  "65ee336724282cd6": "Delete this note forever?",
-  "b08be70619de48a5": "The note and all of its history are removed. This cannot be undone.",
+  "51dc73d682be0192": "Open a draft thread to update or forget this note.",
   "34eb59d0956c8bd9": "On webhook",
   "da84d6f85d459480": ["Once at ", ["time"]],
   "6b3d4217064fa954": ["Daily at ", ["time"]],
-  "9885179d7635238b": "Before a save",
-  "8acac05ee01f8915": "Before an edit",
-  "08785b4c59814337": "Before it was deleted",
-  "8c58981aef178b97": "Before a restore",
-  "935d7f5eefbe0952": "Before an import",
-  "33c571062ac792b6": "Before confirming",
+  "91b7a93f9b0c1444": "Read-only view of what Onicode remembers across threads. Ask Onicode in any thread to update or forget a note.",
   "33b1f00f6d37788e": "No repository notes yet",
-  "2ccc1f1c4a6c3644": "Agents add notes as they learn your preferences and repositories.",
-  "fb3824a627896904": "Stored memory folders with no active project on this environment. Open a folder to review or forget its notes.",
+  "a51d305f40b45f01": "Agents save notes here as they learn your preferences and repositories.",
+  "24d11b741566b790": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Stored in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "9c4b6636071e3d40": [
+    "Stored in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "95eacff42ca7943a": "Stored memory folders with no active project on this environment.",
   "157894a45511421d": "Loading memory folders…",
   "b2b7060944e3a789": "Loading memory…",
   "f1d3e7f7f7ee0abd": "Turn index is full",
-  "50038baf6f214358": "This note has no body beyond its summary description.",
+  "25ac75280bca45a6": "Loading note…",
+  "839a96d38050dcd8": "This note has no additional details beyond its summary.",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "55e1dbf06069a49a": "Tab order",
@@ -12769,6 +12743,7 @@
   "73d44d409110de05": "The sign-in couldn't continue. Try again.",
   "22061afc7cad5f74": "Address of the page your browser opened",
   "08ace06c89b1257e": "Finish sign-in",
+  "702686f194689cec": "Don't ask again",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "03f491b712fb39ed": "Could not undo the memory save",
   "68ffae44a05d622b": "Open saved memory in Settings",
@@ -13130,6 +13105,7 @@
   "721cb639ea5ceb9c": "Provider-managed agent. Its work appears in the transcript.",
   "80c7d5ba3fa1bc47": "Opens this agent's thread",
   "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
+  "2a61b633ec5035a5": "No agents yet",
   "f633934087f0e639": "Pinned",
   "ea787f86d6102a07": "Active",
   "0cf13c0cce4c25bc": "Snoozed",
@@ -13611,7 +13587,6 @@
     ]
   ],
   "ad759f5617a56aad": "Its thread is not available yet",
-  "2a61b633ec5035a5": "No agents yet",
   "16b4c53c12aac779": "Choose folder",
   "73ec94623d406aa9": "Continue without project",
   "498701a5b08b60f0": "Move thread to project",
@@ -14984,43 +14959,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
-  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "b997cb14745821fe": ["Onicode on ", ["host"], " did not receive this device's sign-in"],
-  "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
-  "296de0abdaad2844": [
-    "This device's session on ",
-    ["host"],
-    " expired. Pair it again with a new pairing link from ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "This device's access to ",
-    ["host"],
-    " was revoked. Pair it again with a new pairing link from ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Check whether a reverse proxy in front of ",
-    ["host"],
-    " is stripping the Authorization header, or pair this device again with a new pairing link from ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "This device's sign-in to ",
-    ["host"],
-    " does not grant the required access. Pair it again with a pairing link from ",
-    ["host"],
-    " that grants the needed permissions."
-  ],
-  "57b997ea239b01eb": "The environment did not receive credentials for this request.",
-  "4e35f20768655e8d": "The environment session has expired.",
-  "3db2fe8775c0c11c": "The environment session was revoked.",
-  "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
-  "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
-  "702686f194689cec": "Don't ask again"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

@@ -1702,13 +1702,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "memory-deleted",
-    title: msg("Deleted memory notes"),
-    to: "/settings/memory",
-    targetId: "memory",
-    searchTerms: [msg("restore revision history undo delete forever purge")],
-  },
-  {
     id: "memory-consolidation",
     title: msg("Tidy memory nightly"),
     to: "/settings/memory",

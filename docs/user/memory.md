@@ -41,26 +41,18 @@ deleted in Onicode is not copied in again.
 
 When an agent saves or updates a note, its row in the transcript shows **Memory saved** with
 **Undo**. Undo puts the note back the way it was, or removes it if the agent created it. If the
-note changed again since that save, Undo leaves it as it is; its **History** keeps every version.
+note changed again since that save, Undo leaves it as it is.
 
 ## Settings → Memory
 
-**Settings → Memory**, also in the command palette, lets you search and review what Onicode
-remembers across **Everywhere** (notes shared across all projects), your **Active repositories**,
-and **Other folders** (stored notes not currently attached to a project). Clicking a **Memory
-saved** notice in a thread opens the saved note (or the matching scope when several notes were saved
-together).
+**Settings → Memory**, also in the command palette, is a read-only view of what Onicode remembers
+across **Everywhere** (notes shared across all projects), your **Active repositories**, and **Other
+folders** (stored notes not currently attached to a project). Clicking a **Memory saved** notice in
+a thread opens the saved note (or the matching scope when several notes were saved together).
 
 Inside a repository, notes are grouped into **Preferences** (`About you` and `Feedback`) and
-**Facts** (`Project` and `Reference`). Opening a note lets you:
-
-- **Ask Onicode** to update, verify, or forget it — Onicode opens a pre-filled draft thread in that
-  repository so you can review and send the request;
-- mark **Looks right** on a preference you checked (an agent's later edit clears the mark);
-- **Move to instructions** (turns the note into a standing instruction for the project, or the
-  environment for **Everywhere**, and removes it from memory), inspect **History** and **Restore**
-  an earlier version, **Edit manually**, or **Delete** it (restorable from **Recently deleted**, or
-  removed permanently with **Delete forever**).
+**Facts** (`Project` and `Reference`). To add, update, or forget a note, ask Onicode in any thread
+— or open a note and choose **Ask Onicode** to start a draft thread referencing it.
 
 Notes are stored as Markdown files in `userdata/memory` inside the Onicode home.
 

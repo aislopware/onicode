@@ -3413,7 +3413,11 @@
   "061db4286660c980": "Dieses Gerät ist offline",
   "39815d187e40e09b": [["host"], " verwendet eine ältere Onicode-Version"],
   "bd4cc54e0b51e479": ["Unter der Adresse von ", ["host"], " antwortet ein anderes Onicode"],
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "b997cb14745821fe": ["Onicode auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
   "0e7c41f9168ff3d4": "Dieses Gerät konnte die Verbindung nicht vorbereiten",
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "a3cef4dfb271a459": ["Onicode auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "775c496e0a449680": ["Keine Verbindung zu Onicode auf ", ["host"]],
   "a631a1a00876b7ac": ["Onicode auf ", ["host"], " hat nicht geantwortet"],
@@ -3428,10 +3432,38 @@
     ["host"],
     " und kopple es erneut."
   ],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
     " von diesem Gerät und füge es erneut hinzu."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
   ],
   "a13e24621d73dee1": [
     "Die Anmeldung dieses Geräts bei ",
@@ -3456,6 +3488,9 @@
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
   "bf4c2c7d2c36677e": "Unter dieser Adresse antwortet eine andere Onicode-Installation.",
   "49e6b7ec1a79408a": "Dieser Rechner meldet dieses Gerät nicht über das Tailnet an. Kopple es stattdessen mit einem Code von diesem Rechner.",
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
   "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
   "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
   "b554ce38015db36b": "Die Umgebung hat die Authentifizierungsanfrage abgelehnt.",
@@ -3973,6 +4008,8 @@
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "4c754cb7b77914db": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende Onicode und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
@@ -7626,6 +7663,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
+  "1157f537c401b4c1": "Subagenten anzeigen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "d9bbb9ad8b910a4f": "Deine nächste Nachricht startet den Agenten neu. Diese Unterhaltung bleibt erhalten.",
@@ -8625,12 +8663,14 @@
   "8bd90cda18ebade3": "Der Branch dieses Threads hat noch keinen Pull Request.",
   "a6eca6c52b605d23": "Dieser Thread hat keine verknüpften Elemente.",
   "7c0ef22b4d86d3b2": "Geräte sind nur aus einem Thread verfügbar.",
+  "812a2837be6f89a7": "Dieser Thread hat noch keine Subagenten.",
   "55c60f20f43cc38d": "Nur in der Desktop-App verfügbar.",
   "867cd06c54968cc5": "Verfügbar, wenn ein Projekt geöffnet ist.",
   "087a6522627d7159": "Verfügbar für Git-Repositorys.",
   "73b40c54f292b3df": "Noch kein Pull Request auf diesem Branch.",
   "e5fd2e5bc474f6f6": "Keine verknüpften Elemente verfügbar.",
   "386a6a7a91f8971f": "Aus einem Thread verfügbar.",
+  "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
   "a431afada3e32d25": "Nach der ersten Nachricht verfügbar.",
   "e16e8202786b7d0a": "Tab-Ton einschalten",
   "b9a80f392159f169": "Tab stummschalten",
@@ -8641,6 +8681,8 @@
   "3b14d39c5094189f": "Verknüpfte Elemente",
   "1764defd1d3b1deb": "Gerät",
   "c3117cc485d775d5": "Einen iOS-Simulator oder Android-Emulator ansehen.",
+  "9a471246c0b75e69": "Subagenten",
+  "87c43dba480dd8e0": "Subagenten beobachten und öffnen, die für diesen Thread laufen.",
   "e00d3a5841d2ccdc": "Stelle eine Nebenfrage, während dieser Thread weiterarbeitet.",
   "39727ba5f67a4a40": ["Thread auf ", ["label"]],
   "f95dc5670367329e": "Genehmigung nötig",
@@ -10773,6 +10815,13 @@
     " gelesen …"
   ],
   "c3e8cd9bf44e2f43": "Angezeigt wird, was zuvor gelesen wurde.",
+  "df5fdc7a4d8c2be3": [
+    "auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Sprache: ", ["language"]],
   "851e344cd1d660bb": "Zeilenumbruch deaktivieren",
   "7680872380257a67": "Zeilen umbrechen",
@@ -10843,8 +10892,10 @@
     },
     " kann nicht geladen werden"
   ],
+  "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
   "83be7aade7ff6360": "Angemeldet",
   "ec21b232e0eacd4a": "Anmelden",
+  "7833bb766b06f6d4": "Nicht mehr fragen",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "1433798d6416fb4a": [["server"], " braucht eine Anmeldung in Onicode"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
@@ -11239,13 +11290,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Zurück zu Subagenten",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
   "a64b88f40d61fcbb": "Dadurch wird sein Gesprächsverlauf dauerhaft gelöscht.",
   "a35ead4a249eb413": "Der Nebenchat konnte nicht gelöscht werden",
+  "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
+  "4366cec76d6e7174": "Subagent konnte nicht gestoppt werden",
   "1c6364f171ad0ff0": "Fügt diesen Nebenchat der nächsten Nachricht des Haupt-Threads hinzu.",
   "45c215da3febd92d": "Nebenchat löschen",
   "62f78eb2a68beddf": "Nebenchat schließen",
+  "8d085c9ed0273724": "Gesamten Workflow stoppen",
+  "e7f34f4a3a1ad8ad": "Subagent stoppen",
   "a5e57fdfde50aade": "Zum Chat hinzufügen",
+  "70821a606b7a7b4f": "Gesamten Workflow stoppen",
+  "3237699bd13dd4bb": "Subagent stoppen",
   "492a438bf9dbd45d": "Dieser Nebenchat wurde gelöscht.",
   "255a537ab23ddd2d": "Dieser Thread ist nicht mehr verfügbar.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -11692,7 +11750,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Gesamten Workflow stoppen",
   "14172f88d51d8511": "Fehlgeschlagen",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "46a1f59b084a6fbe": "Startet",
@@ -11730,8 +11787,6 @@
   "2f1833ad03b2c8e2": "Frühere Agenten",
   "a5e8accd9ab1ecdd": "Zurückführen fehlgeschlagen",
   "23d9cb78e50a71b5": "Agentensitzung konnte nicht getrennt werden",
-  "4366cec76d6e7174": "Subagent konnte nicht gestoppt werden",
-  "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "7816664d19416de2": ["In ", ["parentTitle"], " zurückführen"],
   "4573882893fc6858": "In die Quellunterhaltung zurückführen",
   "7de8abc5df9004cc": "Schließe einen Lauf in diesem Fork ab, bevor du ihn zurückführst",
@@ -11745,6 +11800,7 @@
   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
   "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
   "205aebd39280171b": "Abstammung",
+  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
@@ -11754,14 +11810,6 @@
       "v": "v"
     },
     " fehlgeschlagen"
-  ],
-  "3237699bd13dd4bb": "Subagent stoppen",
-  "df5fdc7a4d8c2be3": [
-    "auf ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "075398ac562d74b0": "Agentensitzung trennen",
   "dc702d4d869058ac": [["name"], " konnte nicht hinzugefügt werden"],
@@ -11804,6 +11852,9 @@
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
   "3c7763243445b28d": "Server stoppen",
+  "ab3eb29c2afd79f9": "Eingabe erforderlich",
+  "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
+  "56a3cb02e961194c": "Noch keine Subagenten",
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
   "16a8dea865f34121": "Zielprojekt",
@@ -18363,102 +18414,33 @@
   "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
   "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
-  "d9c879efbd5f1fa0": "Bevor ein Agent sie überschrieben hat",
-  "8acac05ee01f8915": "Vor einer Bearbeitung",
-  "08785b4c59814337": "Vor dem Löschen",
-  "8c58981aef178b97": "Vor einer Wiederherstellung",
-  "935d7f5eefbe0952": "Vor einem Import",
-  "4d833dde8892fc5e": "Vor der Bestätigung",
-  "8aee23987f89a680": "Neue Notiz",
-  "73e52fdcf58d33cc": ["Verlauf · ", ["title"]],
+  "850be5871b726e45": "Überall",
   "109e1e57a230ca20": "Thread zum Aktualisieren dieser Notiz konnte nicht geöffnet werden",
-  "74625896611f4db0": "Öffne zuerst ein Projekt in dieser Umgebung, damit Onicode diese Notiz bearbeiten kann.",
+  "e08dcda12bac961b": "Öffne zuerst ein Projekt in dieser Umgebung, damit Onicode diese Notiz aktualisieren kann.",
   "9c963087a14a2aad": "Neuer Thread konnte nicht geöffnet werden.",
-  "2f2ea701220e5166": ["Aktualisiert ", ["time"]],
-  "7db550208d444509": "Onicode bitten, diese Notiz zu aktualisieren",
-  "996f761029e8de18": "Onicode bitten, diese Notiz zu aktualisieren, zu prüfen oder zu vergessen…",
-  "752d62d5ec57bd05": "Weitere Notizaktionen",
-  "297f415036fbc412": "Verlauf",
   "f00d7aef855de9f8": [["title"], " (archiviert)"],
-  "d4d03aab85351445": "Version konnte nicht wiederhergestellt werden.",
-  "4885dce2603b73f5": [
-    "Sie wird Teil der Anweisungen von ",
-    ["project"],
-    ", die jeder Thread dort befolgt, und wird aus dem Gedächtnis entfernt."
-  ],
-  "75de69a1c43caf92": ["", ["title"], " endgültig löschen?"],
-  "68196abfc18026cb": "Präferenz",
-  "6bb82148b1197bac": "Fakt",
   "d6c8fad26b565faa": "Gelöscht",
-  "50038baf6f214358": "Diese Notiz hat keinen Text über ihre Kurzbeschreibung hinaus.",
+  "839a96d38050dcd8": "Diese Notiz enthält keine weiteren Details über die Zusammenfassung hinaus.",
+  "165b1e80e7911320": "Wird geöffnet…",
   "60bf6caa4302c829": "Onicode fragen",
-  "9b0060a7582bddfe": "Bestätigt",
-  "7611dd11b9c280aa": "Sieht richtig aus",
-  "191733cdbbea0571": "Mehr",
-  "faf37da55b06d0e8": "In Anweisungen verschieben…",
-  "4f87a0ed0dc2aa9c": "Manuell bearbeiten",
-  "46a657fe52944e57": "Notiz löschen",
-  "4fc630d6b2bf647f": "Wiederherstellen",
-  "1634284963571239": "Verlauf",
-  "e6c1109fa39e2f8d": "Endgültig löschen",
-  "ef6a0cc9208d15dc": "Wird angezeigt",
-  "5f6f945bcbdb9943": "Ansehen",
-  "d4fe0fc14ecc247e": "Zurück zur Notiz",
-  "040c4ff1f68297da": "Diese Version wiederherstellen",
-  "3ac8ed47fe50bd34": "Titel",
-  "35dfd187a3f73c68": "Art",
-  "6c95f544aeab1b7c": "Die eine Zeile, die jeder Thread in seinem Gedächtnisindex sieht.",
-  "16062ac4bcd9ab9e": "Notiz",
-  "4e3fc0fd5484575f": "Notiz hinzufügen",
-  "17f2f29bd6264a1d": "In Anweisungen verschieben?",
-  "1f3e43c9417b9fff": "Sie wird Teil der Anweisungen dieser Umgebung, die jeder Thread in jedem Projekt befolgt, und wird aus dem Gedächtnis entfernt.",
-  "80d58a3fd4e4212a": "Projekt",
-  "672e5e7b00d63e8d": "In Anweisungen verschieben",
-  "1914cc84f43d91eb": "Die Notiz und alle ihre früheren Versionen werden entfernt. Das kann nicht rückgängig gemacht werden.",
   "3a3ae2f4f40d974f": "Gedächtnis konnte nicht geladen werden",
-  "f8394ba539158d3c": ["„", ["title"], "“ gelöscht"],
-  "5ae6f8418341bf7d": "Du kannst sie unter „Zuletzt gelöscht“ wiederherstellen.",
-  "43706c14eeb1bb77": ["„", ["title"], "“ konnte nicht wiederhergestellt werden"],
   "cfda9bd75efbf07a": "Gesamtes Gedächtnis",
-  "1d5257cdb4a5c923": "Ordnerpfad kopiert",
   "79e8f76fda024093": "Ordnerpfad konnte nicht kopiert werden",
-  "73c5f9b210c8aef2": "Speicherordner und Aktionen",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Notiz"],
+        "other": [["count"], " Notizen"]
+      }
+    ]
+  ],
   "c4119dc5135ee61b": "Bereiche oder Notizen durchsuchen",
   "30ace1d1f40a393f": "Repositories oder Notizen durchsuchen…",
   "7396d44bd1e6a2d7": "Suche leeren",
-  "7678fa3ca3724a17": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Notiz",
-        "other": "Notizen"
-      }
-    ]
-  ],
-  "d5ebfe1149c7bea8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Präferenz",
-        "other": "Präferenzen"
-      }
-    ]
-  ],
-  "55b2f0454a3e94a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "aktives Repository",
-        "other": "aktive Repositories"
-      }
-    ]
-  ],
   "db54cc84af3c4999": "Aktive Repositories",
-  "62884fe59e2efa2d": [
-    "Kein aktives Projekt · ",
+  "7ad760331c9ae2b1": [
     [
       "folders",
       "plural",
@@ -18479,8 +18461,7 @@
     " · ",
     ["size"]
   ],
-  "9ffeb007807ddab6": [
-    "Kein aktives Projekt · ",
+  "931e64593c7370c4": [
     [
       "folders",
       "plural",
@@ -18499,6 +18480,8 @@
       }
     ]
   ],
+  "1d5257cdb4a5c923": "Ordnerpfad kopiert",
+  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
   "1732c4811bf5821b": "Projektübergreifend geteilt",
   "ebcc2a224b549e1c": [
     [
@@ -18519,13 +18502,23 @@
       }
     ]
   ],
-  "3a1479134548dc43": [
+  "574efde545dc2b93": [
     [
-      "count",
+      "preferences",
       "plural",
       {
-        "one": [["count"], " gelöschte Notiz"],
-        "other": [["count"], " gelöschte Notizen"]
+        "one": [["preferences"], " Präferenz"],
+        "other": [["preferences"], " Präferenzen"]
+      }
+    ]
+  ],
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " Fakt"],
+        "other": [["facts"], " Fakten"]
       }
     ]
   ],
@@ -18544,16 +18537,15 @@
   "63ef8658a24c37c4": "Passende Repositories",
   "2468f5bc4c19fe12": "Passende Notizen",
   "5ec2b576c38f7e47": ["Alle ", ["count"], " passenden Notizen anzeigen"],
-  "850be5871b726e45": "Überall",
+  "f51150868613c9c1": "Projektübergreifend geteilt.",
+  "e83528b339ed6d35": "Lokaler Ordner ohne aktives Projekt.",
+  "b1c98476f1f6b1d4": "Kein aktives Projekt verknüpft.",
+  "dd69244e001e978d": "Lokaler Ordner ohne Git-Remote.",
   "f013408af7f516d5": "Nächtliches Aufräumen konnte nicht aktualisiert werden.",
   "e6c9590ac9bcc8ac": "Aufräumen konnte nicht gestartet werden.",
   "b377294f316c50e5": "Es konnte gerade kein Aufräum-Thread gestartet werden.",
   "6b3c7f2a60e9a7c9": ["Räume Gedächtnis auf für ", ["scope"]],
   "71002213f8e6514a": "Ein Agent prüft Notizen auf Duplikate und veraltete Fakten.",
-  "8d310750adabab46": ["Notizen aus ", ["scope"], " nach „Zuletzt gelöscht“ verschoben"],
-  "849c07cacbd0e917": "Einige Notizen konnten nicht gelöscht werden",
-  "9ab79d71105f1bb5": ["Gelöschte Notizen für ", ["scope"], " wiederhergestellt"],
-  "0dd74b6dda3b10c6": "Einige Notizen konnten nicht wiederhergestellt werden",
   "02323d982e107760": [["schedule"], " · Letzter Lauf fehlgeschlagen (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Letzter Lauf fehlgeschlagen (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Zuletzt aufgeräumt ", ["when"]],
@@ -18561,7 +18553,6 @@
   "dcc1fd7621bafbf5": [["schedule"], " mit dem Standardmodell des Projekts."],
   "ed974b84d9d782ee": "Automatisch geplant mit dem Standardmodell des Projekts.",
   "c006e221e02b6479": "Führt doppelte Notizen zusammen und korrigiert oder entfernt veraltete Fakten mit dem Standardmodell des Projekts.",
-  "465a122f05c99e26": "Weitere Repository-Aktionen",
   "62f2db47f10293ca": "Gedächtnis jede Nacht aufräumen",
   "a8576614213993a3": [
     [
@@ -18639,69 +18630,31 @@
   ],
   "9b7d8b3ce2300065": "Notizen in diesem Repository filtern",
   "53e8ddc846f5b8d0": "Notizen filtern…",
-  "c71af6bb89783277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Notiz"],
-        "other": [["count"], " Notizen"]
-      }
-    ],
-    " · ",
-    ["size"]
-  ],
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Notiz"],
-        "other": [["count"], " Notizen"]
-      }
-    ]
-  ],
-  "ebcf9e0f8ec593eb": ["Alle Notizen in ", ["scope"], " vergessen?"],
-  "1f19cb77c8202193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Diese Notiz wird in „Kürzlich gelöscht“ verschoben, wo du sie weiterhin wiederherstellen oder endgültig löschen kannst.",
-        "other": [
-          "Alle ",
-          ["count"],
-          " Notizen werden in „Kürzlich gelöscht“ verschoben, wo du sie weiterhin wiederherstellen oder endgültig löschen kannst."
-        ]
-      }
-    ]
-  ],
+  "66f913e97eedb754": "Filter löschen",
   "a9a2220a7676e90e": "Keine Umgebung verbunden",
   "2e22fea5e4c74f16": "Verbinde eine Umgebung, um die Notizen zu sehen, die ihre Agenten gespeichert haben.",
   "511b55e2fad87d1d": "Gedächtnis braucht einen neueren Server",
   "258eef79490398d5": "Der Server dieser Umgebung führt kein Gedächtnis. Aktualisiere Onicode dort, um es zu nutzen.",
   "972c996d8cad1f5a": "Notiz in diesem Bereich nicht verfügbar",
   "3d576f2a52b7bf40": "Die angeforderte Speicher-Notiz gehört zu einem anderen Repository außerhalb des aktuellen Filters.",
-  "1d9f5ac433c74f87": "Notizen, die sich Onicode über Threads und Anbieter hinweg merkt. Öffne ein Repository, um sie zu prüfen oder Onicode um Änderungen zu bitten.",
-  "d14524394068bdfd": "Globale Notiz manuell hinzufügen",
-  "6793bd16fe9e2283": "Speicherordner ausblenden",
-  "c243b92be2863705": "Speicherordner anzeigen",
-  "46f41f7c79b36bc7": "Ordnerpfad kopieren",
-  "0cf736e2dba720db": "nächtliches Aufräumen aktiv",
-  "7245d8521ab7822d": "gelöscht",
-  "90567527ce7fbc9e": "Gespeichert in",
-  "ffd3cdd328e21c9d": "Kopieren",
+  "91b7a93f9b0c1444": "Schreibgeschützte Ansicht dessen, was Onicode threadübergreifend speichert. Bitte Onicode in einem beliebigen Thread, eine Notiz zu aktualisieren oder zu vergessen.",
   "33b1f00f6d37788e": "Noch keine Repository-Notizen",
-  "2ccc1f1c4a6c3644": "Agenten fügen Notizen hinzu, während sie deine Vorlieben und Repositories kennenlernen.",
+  "a51d305f40b45f01": "Agenten speichern hier Notizen, während sie deine Vorlieben und Repositories kennenlernen.",
+  "8d36ca86a3d24753": [
+    "Gespeichert in",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "c5083991a9051fa7": "Überall",
-  "9eda62107551fc6d": "Alle Projekte",
-  "a8d78bdbfe6e44d1": "Lokaler Ordner",
   "8204875f905524ef": "Keine passenden Notizen",
   "838f58d9d0334a60": "Versuche ein anderes Stichwort, einen Projektnamen oder eine Präferenz.",
-  "7547c9860749fed4": "Notiz manuell hinzufügen",
-  "d0afcce21027a499": "Speicherordner-Pfad kopieren",
-  "c3868273e7661879": "Alle Notizen im Ordner vergessen…",
-  "c55120a680cd85a2": "Kein aktives Projekt",
   "9c006fd1364b8929": "Automatisches Aufräumen",
   "bba1e3a22505b87f": "Wird gestartet…",
   "5dc9a57b98e848bc": "Jetzt aufräumen",
@@ -18714,10 +18667,6 @@
   "10cb28cd1c3312d2": "Leere den Filter oder wechsle den Tab.",
   "360052ddc40fbe71": "Präferenzen halten fest, wie Agenten arbeiten sollen und welche Korrekturen du gegeben hast.",
   "f8b7ba317f93870c": "Fakten erfassen Besonderheiten und Verweise im Repository, die Agenten bei Bedarf erneut prüfen.",
-  "7a8ec4ce7cf50dc7": "Zuletzt gelöscht",
-  "3492c705b7857371": "Alle wiederherstellen",
-  "8cadc2eb228de841": "Wird vergessen…",
-  "96eefd49e6c18b38": "Alle Notizen vergessen",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
   "77ed3a8ee4c895f3": [["name"], " nach oben verschieben"],
   "efea9381e4240de0": [["name"], " nach unten verschieben"],
@@ -19848,6 +19797,7 @@
   "b1c1013f48732aec": ["Gib diese URL einem Agenten, der diese Umgebung erreichen kann: ", ["url"]],
   "579a261154e2db62": "MCP-URL kopieren",
   "4a1e6124e121d54f": "Trace-ID kopieren",
+  "ffd3cdd328e21c9d": "Kopieren",
   "903d91cbbe864b52": "Keine gespeicherten Remote-Umgebungen",
   "942ef46648d0a37b": "Klicke auf „Umgebung hinzufügen“, um eine weitere Umgebung zu koppeln.",
   "b7ea7dfbb8ca647c": "So",
@@ -20249,6 +20199,7 @@
   "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
   "7ab7e47220db2448": "Standardzustand von Diff-Dateien",
   "705185649eb930eb": "Leerzeichenänderungen im Diff",
+  "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "086390aaf8ac8864": "Skills im Slash-Menü anzeigen",
   "a8b9148b7c375981": "Rich-Text-Eingabefeld",
   "707775b217e0ff0b": "Tastenkürzel zum Senden",
@@ -20360,6 +20311,7 @@
   "ff16061e72d7207b": "Standardzustand von Diff-Dateien auf Standard zurücksetzen",
   "2af9803f8d97f2e2": "Eingeklappt",
   "0f2f621b14cb9594": "Ausgeklappt",
+  "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "d0f59e3bd18a620a": "Wann ein inaktiver Claude-Thread über 200.000 Tokens komprimiert wird: nach deiner Rückkehr, kurz bevor sein Prompt-Cache abläuft, oder nie. Jeder Claude-Anbieter kann das überschreiben.",
   "c4187917b1a58a7f": "Inaktive Threads komprimieren auf Standard zurücksetzen",
@@ -21366,6 +21318,7 @@
   "bd4222786f070821": "Gespeicherte Browser-Aufnahmen nach so vielen Tagen löschen. Ältere Aufnahme-Links öffnen sich dann nicht mehr.",
   "2c7c50c2fa083703": "Alte rotierte Logs löschen",
   "9b4cb2120752a649": "Inaktive rotierte Log-Dateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
+  "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Ordner",
   "ada7b9a4d96959d2": "Thread",
   "3c0300c97b7abfeb": [
@@ -22308,6 +22261,7 @@
   "70b8c36ffa9244b8": "diff leerzeichen ignorieren bearbeitungen standard",
   "3d6868c98d7d9bc1": "eingeklappt ausgeklappt einklappen ausklappen dateien pull request pr code tab",
   "569646fa8c570d95": "untereinander nebeneinander geteilt vereinheitlicht inline ansicht",
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",
@@ -22427,8 +22381,6 @@
   "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
   "32649709cb8bbe90": "notizen merken agenten gespeichert vorlieben feedback claude code codex gedächtnis import",
-  "5a17fb9548c7e5bf": "Gelöschte Gedächtnisnotizen",
-  "915fb035d2bbc10b": "wiederherstellen version verlauf rückgängig endgültig löschen bereinigen",
   "9a4d81660c8f61be": "konsolidieren zusammenführen doppelt duplikate veraltet notizen geplante aufgabe",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
@@ -23950,59 +23902,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
-  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "b997cb14745821fe": ["Onicode auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
-  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
-  "296de0abdaad2844": [
-    "Die Sitzung dieses Geräts auf ",
-    ["host"],
-    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "Der Zugriff dieses Geräts auf ",
-    ["host"],
-    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Prüfe, ob ein Reverse-Proxy vor ",
-    ["host"],
-    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "Die Anmeldung dieses Geräts bei ",
-    ["host"],
-    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
-    ["host"],
-    ", der die benötigten Berechtigungen enthält."
-  ],
-  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
-  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
-  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
-  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
-  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
-  "1157f537c401b4c1": "Subagenten anzeigen",
-  "812a2837be6f89a7": "Dieser Thread hat noch keine Subagenten.",
-  "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
-  "9a471246c0b75e69": "Subagenten",
-  "87c43dba480dd8e0": "Subagenten beobachten und öffnen, die für diesen Thread laufen.",
-  "37369a29116b293b": "Zurück zu Subagenten",
-  "8d085c9ed0273724": "Gesamten Workflow stoppen",
-  "e7f34f4a3a1ad8ad": "Subagent stoppen",
-  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
-  "ab3eb29c2afd79f9": "Eingabe erforderlich",
-  "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
-  "56a3cb02e961194c": "Noch keine Subagenten",
-  "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
-  "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
-  "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
-  "7833bb766b06f6d4": "Nicht mehr fragen"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

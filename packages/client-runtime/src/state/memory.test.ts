@@ -153,6 +153,25 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     expect(legacy.totalBytes).toBeNull();
     expect(legacy.activeBytes).toBeNull();
 
+    const deletedOnlyScope: MemoryScopeSummary = {
+      scope: MemoryScopeId.make("repo:local:/deleted-only"),
+      label: "deleted-only",
+      projectIds: [],
+      notes: [],
+      deleted: [
+        {
+          name: "gone",
+          type: "project",
+          title: "Gone note",
+          description: "Previously deleted",
+          writer: "agent",
+          sizeBytes: 120,
+        },
+      ],
+    };
+    expect(partitionMemoryScopes([deletedOnlyScope]).other).toEqual([]);
+    expect(searchMemoryScopes([deletedOnlyScope], "deleted-only").scopes).toEqual([]);
+
     const scheduledUnattached = partitionMemoryScopes([
       {
         scope: MemoryScopeId.make("repo:local:/scheduled/empty"),
@@ -180,12 +199,12 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     expect(
       searchMemoryScopes(scopes, "everywhere vietnamese").notes.map((hit) => hit.note.name),
     ).toEqual(["prefs"]);
-    expect(
-      buildAskOnicodeMemoryPrompt({
-        scope: scopes[1]!,
-        note: scopes[1]!.notes[0]!,
-        instruction: "Mention pnpm too",
-      }),
-    ).toContain("Mention pnpm too");
+    const prompt = buildAskOnicodeMemoryPrompt({
+      scope: scopes[1]!,
+      note: scopes[1]!.notes[0]!,
+    });
+    expect(prompt).toContain("`bunx`");
+    expect(prompt).toContain("acme/app");
+    expect(prompt).toContain('`scope: "project"`');
   });
 });

@@ -3392,7 +3392,11 @@
   "061db4286660c980": "Este dispositivo está offline",
   "39815d187e40e09b": [["host"], " usa uma versão antiga do Onicode"],
   "bd4cc54e0b51e479": ["Outro Onicode responde no endereço de ", ["host"]],
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "b997cb14745821fe": ["O Onicode em ", ["host"], " não recebeu o login deste dispositivo"],
   "0e7c41f9168ff3d4": "Este dispositivo não conseguiu preparar a conexão",
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "a3cef4dfb271a459": ["O Onicode em ", ["host"], " não aceitou este dispositivo"],
   "775c496e0a449680": ["Não foi possível conectar ao Onicode em ", ["host"]],
   "a631a1a00876b7ac": ["O Onicode em ", ["host"], " não respondeu"],
@@ -3407,10 +3411,38 @@
     ["host"],
     " e pareie de novo."
   ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Se continuar falhando, remova ",
     ["host"],
     " deste dispositivo e adicione-o novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
   ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
@@ -3435,6 +3467,9 @@
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
   "bf4c2c7d2c36677e": "Outra instalação do Onicode responde neste endereço.",
   "49e6b7ec1a79408a": "Essa máquina não autentica este dispositivo pela tailnet. Pareie-o com um código dessa máquina.",
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -3954,6 +3989,8 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "4c754cb7b77914db": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o Onicode.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -7587,6 +7624,7 @@
   "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
+  "1157f537c401b4c1": "Mostrar subagentes",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
   "9f8126ae246984b2": "A sessão do agente será reiniciada",
   "d9bbb9ad8b910a4f": "Sua próxima mensagem reinicia o agente. Esta conversa é mantida.",
@@ -8597,12 +8635,14 @@
   "8bd90cda18ebade3": "O branch desta thread ainda não tem pull request.",
   "a6eca6c52b605d23": "Esta thread não tem itens vinculados.",
   "7c0ef22b4d86d3b2": "Os dispositivos só estão disponíveis a partir de uma thread.",
+  "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
   "55c60f20f43cc38d": "Disponível só no app para desktop.",
   "867cd06c54968cc5": "Disponível com um projeto aberto.",
   "087a6522627d7159": "Disponível para repositórios Git.",
   "73b40c54f292b3df": "Ainda não há pull request neste branch.",
   "e5fd2e5bc474f6f6": "Nenhum item vinculado disponível.",
   "386a6a7a91f8971f": "Disponível a partir de uma thread.",
+  "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
   "a431afada3e32d25": "Disponível após a primeira mensagem.",
   "e16e8202786b7d0a": "Ativar som da aba",
   "b9a80f392159f169": "Silenciar aba",
@@ -8613,6 +8653,8 @@
   "3b14d39c5094189f": "Itens vinculados",
   "1764defd1d3b1deb": "Dispositivo",
   "c3117cc485d775d5": "Acompanhe um iOS Simulator ou Android Emulator.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
   "e00d3a5841d2ccdc": "Faça uma pergunta paralela enquanto esta thread continua trabalhando.",
   "39727ba5f67a4a40": ["Thread em ", ["label"]],
   "f95dc5670367329e": "precisa de aprovação",
@@ -10752,6 +10794,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Mostrando o que foi lido antes.",
+  "df5fdc7a4d8c2be3": [
+    "em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Linguagem: ", ["language"]],
   "851e344cd1d660bb": "Desativar quebra de linha",
   "7680872380257a67": "Quebrar linhas",
@@ -10821,8 +10870,10 @@
       "v": "v"
     }
   ],
+  "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
   "83be7aade7ff6360": "Conectado",
   "ec21b232e0eacd4a": "Entrar",
+  "7833bb766b06f6d4": "Não perguntar novamente",
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "1433798d6416fb4a": [["server"], " precisa de login no Onicode"],
   "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
@@ -11201,13 +11252,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Voltar para subagentes",
   "c4e024a0269050de": ["Excluir o chat paralelo \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Isso apaga permanentemente o histórico dele.",
   "a35ead4a249eb413": "Não foi possível excluir o chat paralelo",
+  "82da957e7e4f0b27": "Não foi possível parar o workflow",
+  "4366cec76d6e7174": "Não foi possível parar o subagente",
   "1c6364f171ad0ff0": "Adiciona este chat paralelo à próxima mensagem da thread principal.",
   "45c215da3febd92d": "Excluir chat paralelo",
   "62f78eb2a68beddf": "Fechar chat paralelo",
+  "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
+  "e7f34f4a3a1ad8ad": "Parar subagente",
   "a5e57fdfde50aade": "Adicionar ao chat",
+  "70821a606b7a7b4f": "Parar todo o workflow",
+  "3237699bd13dd4bb": "Parar subagente",
   "492a438bf9dbd45d": "Este chat paralelo foi excluído.",
   "255a537ab23ddd2d": "Esta thread não está mais disponível.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -11630,7 +11688,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Parar todo o workflow",
   "14172f88d51d8511": "Com falha",
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "46a1f59b084a6fbe": "Iniciando",
@@ -11668,8 +11725,6 @@
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "a5e8accd9ab1ecdd": "Não foi possível mesclar de volta",
   "23d9cb78e50a71b5": "Não foi possível desconectar a sessão do agente",
-  "4366cec76d6e7174": "Não foi possível parar o subagente",
-  "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "7816664d19416de2": ["Mesclar de volta em ", ["parentTitle"]],
   "4573882893fc6858": "Mesclar de volta na conversa de origem",
   "7de8abc5df9004cc": "Conclua uma execução neste fork antes de mesclá-lo de volta",
@@ -11679,6 +11734,7 @@
   "74a75caba8d196d3": "Mesclar esta conversa de volta na origem",
   "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
   "205aebd39280171b": "Linhagem",
+  "06dea1c0b1c820eb": "Abrir subagentes no painel",
   "e9cc11706d0f04d4": "Mais ações da thread",
   "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
   "f3867dc4375508d8": "Chats paralelos",
@@ -11688,14 +11744,6 @@
       "v": "v"
     },
     " falhou"
-  ],
-  "3237699bd13dd4bb": "Parar subagente",
-  "df5fdc7a4d8c2be3": [
-    "em ",
-    {
-      "i": 1,
-      "v": "v"
-    }
   ],
   "075398ac562d74b0": "Desconectar a sessão do agente",
   "dc702d4d869058ac": ["Não foi possível adicionar ", ["name"]],
@@ -11738,6 +11786,9 @@
   ],
   "92347683e33e9f02": "Encaminhar para esta máquina, para qualquer app aqui",
   "3c7763243445b28d": "Parar servidor",
+  "ab3eb29c2afd79f9": "Precisa de resposta",
+  "bb587c71ad619254": "Não foi possível carregar os subagentes",
+  "56a3cb02e961194c": "Nenhum subagente ainda",
   "98221e86b713e652": "Verificando…",
   "82bae19370780d87": "Verificar novamente",
   "16a8dea865f34121": "Projeto de destino",
@@ -18343,102 +18394,33 @@
   "25a4a012dd886310": "Este nome já está em uso acima.",
   "00d8e3b4b0df9b81": "Digite um valor ou remova-o.",
   "5528dc2da8d80128": "Secreto",
-  "d9c879efbd5f1fa0": "Antes de um agente salvar por cima",
-  "8acac05ee01f8915": "Antes de uma edição",
-  "08785b4c59814337": "Antes de ser excluída",
-  "8c58981aef178b97": "Antes de uma restauração",
-  "935d7f5eefbe0952": "Antes de uma importação",
-  "4d833dde8892fc5e": "Antes de ser confirmada",
-  "8aee23987f89a680": "Nova nota",
-  "73e52fdcf58d33cc": ["Histórico · ", ["title"]],
+  "850be5871b726e45": "Em todo lugar",
   "109e1e57a230ca20": "Não foi possível abrir um tópico para atualizar esta nota",
-  "74625896611f4db0": "Abra primeiro um projeto neste ambiente para que o Onicode possa editar esta nota.",
+  "e08dcda12bac961b": "Abra primeiro um projeto neste ambiente para que o Onicode possa atualizar esta nota.",
   "9c963087a14a2aad": "Não foi possível abrir um novo tópico.",
-  "2f2ea701220e5166": ["Atualizada ", ["time"]],
-  "7db550208d444509": "Pedir ao Onicode para atualizar esta nota",
-  "996f761029e8de18": "Peça ao Onicode para atualizar, verificar ou esquecer esta nota…",
-  "752d62d5ec57bd05": "Mais ações da nota",
-  "297f415036fbc412": "Histórico",
   "f00d7aef855de9f8": [["title"], " (arquivado)"],
-  "d4d03aab85351445": "Não foi possível restaurar a versão.",
-  "4885dce2603b73f5": [
-    "Ela entra nas instruções de ",
-    ["project"],
-    ", que todas as threads de lá seguem, e sai da memória."
-  ],
-  "75de69a1c43caf92": ["Excluir ", ["title"], " para sempre?"],
-  "68196abfc18026cb": "Preferência",
-  "6bb82148b1197bac": "Fato",
   "d6c8fad26b565faa": "Excluída",
-  "50038baf6f214358": "Esta nota não tem conteúdo além da descrição resumida.",
+  "839a96d38050dcd8": "Esta nota não tem detalhes adicionais além do resumo.",
+  "165b1e80e7911320": "Abrindo…",
   "60bf6caa4302c829": "Pedir ao Onicode",
-  "9b0060a7582bddfe": "Confirmada",
-  "7611dd11b9c280aa": "Parece certo",
-  "191733cdbbea0571": "Mais",
-  "faf37da55b06d0e8": "Mover para instruções…",
-  "4f87a0ed0dc2aa9c": "Editar manualmente",
-  "46a657fe52944e57": "Excluir nota",
-  "4fc630d6b2bf647f": "Restaurar",
-  "1634284963571239": "Histórico",
-  "e6c1109fa39e2f8d": "Excluir para sempre",
-  "ef6a0cc9208d15dc": "Visualizando",
-  "5f6f945bcbdb9943": "Inspecionar",
-  "d4fe0fc14ecc247e": "Voltar à nota",
-  "040c4ff1f68297da": "Restaurar esta versão",
-  "3ac8ed47fe50bd34": "Título",
-  "35dfd187a3f73c68": "Tipo",
-  "6c95f544aeab1b7c": "A linha que toda thread vê no seu índice de memória.",
-  "16062ac4bcd9ab9e": "Nota",
-  "4e3fc0fd5484575f": "Adicionar nota",
-  "17f2f29bd6264a1d": "Mover para instruções?",
-  "1f3e43c9417b9fff": "Ela entra nas instruções deste ambiente, que todas as threads de todos os projetos seguem, e sai da memória.",
-  "80d58a3fd4e4212a": "Projeto",
-  "672e5e7b00d63e8d": "Mover para instruções",
-  "1914cc84f43d91eb": "A nota e todas as versões anteriores dela serão removidas. Isso não pode ser desfeito.",
   "3a3ae2f4f40d974f": "Não foi possível carregar a memória",
-  "f8394ba539158d3c": ["“", ["title"], "” excluída"],
-  "5ae6f8418341bf7d": "Você ainda pode restaurá-la em Excluídas recentemente.",
-  "43706c14eeb1bb77": ["Não foi possível restaurar \"", ["title"], "\""],
   "cfda9bd75efbf07a": "Toda a memória",
-  "1d5257cdb4a5c923": "Caminho da pasta copiado",
   "79e8f76fda024093": "Não foi possível copiar o caminho da pasta",
-  "73c5f9b210c8aef2": "Pasta e ações de memória",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
+      }
+    ]
+  ],
   "c4119dc5135ee61b": "Pesquisar escopos ou notas",
   "30ace1d1f40a393f": "Pesquisar repositórios ou notas…",
   "7396d44bd1e6a2d7": "Limpar pesquisa",
-  "7678fa3ca3724a17": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "nota",
-        "other": "notas"
-      }
-    ]
-  ],
-  "d5ebfe1149c7bea8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "preferência",
-        "other": "preferências"
-      }
-    ]
-  ],
-  "55b2f0454a3e94a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "repositório ativo",
-        "other": "repositórios ativos"
-      }
-    ]
-  ],
   "db54cc84af3c4999": "Repositórios ativos",
-  "62884fe59e2efa2d": [
-    "Sem projeto ativo · ",
+  "7ad760331c9ae2b1": [
     [
       "folders",
       "plural",
@@ -18459,8 +18441,7 @@
     " · ",
     ["size"]
   ],
-  "9ffeb007807ddab6": [
-    "Sem projeto ativo · ",
+  "931e64593c7370c4": [
     [
       "folders",
       "plural",
@@ -18479,6 +18460,8 @@
       }
     ]
   ],
+  "1d5257cdb4a5c923": "Caminho da pasta copiado",
+  "bffc0568e5a8a02f": "Copiar caminho da pasta",
   "1732c4811bf5821b": "Compartilhada em todos os projetos",
   "ebcc2a224b549e1c": [
     [
@@ -18499,17 +18482,27 @@
       }
     ]
   ],
-  "3a1479134548dc43": [
+  "574efde545dc2b93": [
     [
-      "count",
+      "preferences",
       "plural",
       {
-        "one": [["count"], " nota excluída"],
-        "other": [["count"], " notas excluídas"]
+        "one": [["preferences"], " preferência"],
+        "other": [["preferences"], " preferências"]
       }
     ]
   ],
-  "bbbd136830f44c8a": "Ainda sem notas",
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fato"],
+        "other": [["facts"], " fatos"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Nenhuma nota ainda",
   "15d861f29849d0a2": [
     [
       "count",
@@ -18524,16 +18517,15 @@
   "63ef8658a24c37c4": "Repositórios correspondentes",
   "2468f5bc4c19fe12": "Notas correspondentes",
   "5ec2b576c38f7e47": ["Mostrar todas as ", ["count"], " notas correspondentes"],
-  "850be5871b726e45": "Em todo lugar",
+  "f51150868613c9c1": "Compartilhada em todos os projetos.",
+  "e83528b339ed6d35": "Pasta local sem projeto ativo.",
+  "b1c98476f1f6b1d4": "Nenhum projeto ativo vinculado.",
+  "dd69244e001e978d": "Pasta local sem remoto Git.",
   "f013408af7f516d5": "Não foi possível atualizar a organização noturna.",
   "e6c9590ac9bcc8ac": "Não foi possível iniciar a organização.",
   "b377294f316c50e5": "Não foi possível iniciar um tópico de organização agora.",
   "6b3c7f2a60e9a7c9": ["Organizando memória de ", ["scope"]],
   "71002213f8e6514a": "Um agente está verificando duplicatas e fatos desatualizados.",
-  "8d310750adabab46": ["Notas de ", ["scope"], " movidas para Excluídas recentemente"],
-  "849c07cacbd0e917": "Algumas notas não puderam ser excluídas",
-  "9ab79d71105f1bb5": ["Notas excluídas restauradas para ", ["scope"]],
-  "0dd74b6dda3b10c6": "Não foi possível restaurar algumas notas",
   "02323d982e107760": [["schedule"], " · Última execução falhou (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Última execução falhou (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Última organização ", ["when"]],
@@ -18541,7 +18533,6 @@
   "dcc1fd7621bafbf5": [["schedule"], " no modelo padrão do projeto."],
   "ed974b84d9d782ee": "Agendado automaticamente no modelo padrão do projeto.",
   "c006e221e02b6479": "Mescla notas duplicadas e corrige ou remove fatos desatualizados no modelo padrão do projeto.",
-  "465a122f05c99e26": "Mais ações do repositório",
   "62f2db47f10293ca": "Organizar a memória toda noite",
   "a8576614213993a3": [
     [
@@ -18619,69 +18610,31 @@
   ],
   "9b7d8b3ce2300065": "Filtrar notas neste repositório",
   "53e8ddc846f5b8d0": "Filtrar notas…",
-  "c71af6bb89783277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nota"],
-        "other": [["count"], " notas"]
-      }
-    ],
-    " · ",
-    ["size"]
-  ],
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nota"],
-        "other": [["count"], " notas"]
-      }
-    ]
-  ],
-  "ebcf9e0f8ec593eb": ["Esquecer todas as notas em ", ["scope"], "?"],
-  "1f19cb77c8202193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Esta nota vai para Excluídas recentemente, onde você ainda pode restaurá-la ou excluí-la permanentemente.",
-        "other": [
-          "Todas as ",
-          ["count"],
-          " notas vão para Excluídas recentemente, onde você ainda pode restaurá-las ou excluí-las permanentemente."
-        ]
-      }
-    ]
-  ],
+  "66f913e97eedb754": "Limpar filtro",
   "a9a2220a7676e90e": "Nenhum ambiente conectado",
   "2e22fea5e4c74f16": "Conecte um ambiente para ver as notas que os agentes dele salvaram.",
   "511b55e2fad87d1d": "A memória precisa de um servidor mais novo",
   "258eef79490398d5": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
   "972c996d8cad1f5a": "Nota indisponível neste escopo",
   "3d576f2a52b7bf40": "A nota de memória solicitada pertence a outro repositório fora do filtro atual.",
-  "1d9f5ac433c74f87": "Notas que o Onicode lembra entre tópicos e provedores. Abra um repositório para revisar ou pedir ao Onicode para atualizar.",
-  "d14524394068bdfd": "Adicionar nota global manualmente",
-  "6793bd16fe9e2283": "Ocultar pasta de armazenamento",
-  "c243b92be2863705": "Mostrar pasta de armazenamento",
-  "46f41f7c79b36bc7": "Copiar caminho da pasta",
-  "0cf736e2dba720db": "organização noturna ativa",
-  "7245d8521ab7822d": "excluídas",
-  "90567527ce7fbc9e": "Armazenado em",
-  "ffd3cdd328e21c9d": "Copiar",
+  "91b7a93f9b0c1444": "Visualização somente leitura do que o Onicode lembra entre conversas. Peça ao Onicode em qualquer conversa para atualizar ou esquecer uma nota.",
   "33b1f00f6d37788e": "Ainda não há notas de repositórios",
-  "2ccc1f1c4a6c3644": "Os agentes adicionam notas à medida que aprendem suas preferências e repositórios.",
+  "a51d305f40b45f01": "Os agentes salvam notas aqui conforme aprendem suas preferências e repositórios.",
+  "8d36ca86a3d24753": [
+    "Armazenado em",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "c5083991a9051fa7": "Em todo lugar",
-  "9eda62107551fc6d": "Todos os projetos",
-  "a8d78bdbfe6e44d1": "Pasta local",
   "8204875f905524ef": "Nenhuma memória correspondente",
   "838f58d9d0334a60": "Tente outra palavra-chave, nome de projeto ou preferência.",
-  "7547c9860749fed4": "Adicionar nota manualmente",
-  "d0afcce21027a499": "Copiar caminho da pasta de memória",
-  "c3868273e7661879": "Esquecer todas as notas da pasta…",
-  "c55120a680cd85a2": "Sem projeto ativo",
   "9c006fd1364b8929": "Organização automática",
   "bba1e3a22505b87f": "Iniciando…",
   "5dc9a57b98e848bc": "Organizar agora",
@@ -18694,10 +18647,6 @@
   "10cb28cd1c3312d2": "Limpe o filtro ou troque de aba.",
   "360052ddc40fbe71": "Preferências registram como você quer que os agentes trabalhem e correções feitas.",
   "f8b7ba317f93870c": "Fatos registram detalhes e referências do repositório que os agentes conferem quando necessário.",
-  "7a8ec4ce7cf50dc7": "Excluídas recentemente",
-  "3492c705b7857371": "Restaurar tudo",
-  "8cadc2eb228de841": "Esquecendo…",
-  "96eefd49e6c18b38": "Esquecer todas as notas",
   "cf6dd5eb5d624b4b": "Microfones, preferido primeiro",
   "77ed3a8ee4c895f3": ["Mover ", ["name"], " para cima"],
   "efea9381e4240de0": ["Mover ", ["name"], " para baixo"],
@@ -19833,6 +19782,7 @@
   "b1c1013f48732aec": ["Forneça esta URL a um agente que possa acessar este ambiente: ", ["url"]],
   "579a261154e2db62": "Copiar URL do MCP",
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
+  "ffd3cdd328e21c9d": "Copiar",
   "903d91cbbe864b52": "Nenhum ambiente remoto salvo",
   "942ef46648d0a37b": "Clique em “Adicionar ambiente” para parear outro ambiente.",
   "b7ea7dfbb8ca647c": "Do",
@@ -20235,6 +20185,7 @@
   "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "7ab7e47220db2448": "Estado padrão dos arquivos no diff",
   "705185649eb930eb": "Alterações de espaço em branco no diff",
+  "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "086390aaf8ac8864": "Mostrar skills no menu de barra",
   "a8b9148b7c375981": "Editor de texto formatado",
   "707775b217e0ff0b": "Atalho de envio",
@@ -20346,6 +20297,7 @@
   "ff16061e72d7207b": "Redefinir o estado padrão dos arquivos no diff para o padrão",
   "2af9803f8d97f2e2": "Recolhido",
   "0f2f621b14cb9594": "Expandido",
+  "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
   "04f0afcb696860e0": "Redefinir os painéis proativos para o padrão",
   "d0f59e3bd18a620a": "Quando compactar uma thread do Claude ociosa com mais de 200.000 tokens: depois que você voltar, logo antes de o cache do prompt expirar ou nunca. Cada provedor Claude pode substituir isso.",
   "c4187917b1a58a7f": "Redefinir a compactação de threads ociosas para o padrão",
@@ -21348,6 +21300,7 @@
   "bd4222786f070821": "Exclui as capturas do navegador salvas após esta quantidade de dias. Links de capturas mais antigas deixarão de abrir.",
   "2c7c50c2fa083703": "Excluir logs rotacionados antigos",
   "9b4cb2120752a649": "Exclui os arquivos de log rotacionados inativos após esta quantidade de dias. Os logs atuais são mantidos.",
+  "80d58a3fd4e4212a": "Projeto",
   "de770505be25f1ff": "Pasta",
   "ada7b9a4d96959d2": "Thread",
   "3c0300c97b7abfeb": [
@@ -22285,6 +22238,7 @@
   "70b8c36ffa9244b8": "diff ignorar espaços edições padrão",
   "3d6868c98d7d9bc1": "recolhido expandido recolher expandir arquivos pull request pr aba código",
   "569646fa8c570d95": "empilhado dividido lado a lado unificado inline visualização",
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
   "4a474a930795b92a": "menu de comandos cifrão $ barra /",
   "6f260bda07e34519": "editor de mensagens rich text tiptap negrito itálico markdown estilizado wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl várias linhas prompt nova linha editor de mensagens",
@@ -22404,8 +22358,6 @@
   "1530004d22f67c92": "Adicionar provedor de segredos",
   "f1d6eafab620f7a8": "novo 1password cofre op cli conta",
   "32649709cb8bbe90": "notas lembrar agentes salvas preferências feedback claude code codex memória importar",
-  "5a17fb9548c7e5bf": "Notas de memória excluídas",
-  "915fb035d2bbc10b": "restaurar revisão histórico desfazer excluir para sempre apagar",
   "9a4d81660c8f61be": "consolidar mesclar duplicadas desatualizadas notas tarefa agendada",
   "3ef2f40a87c9dfca": "Threads arquivadas",
   "bdf0ae3b21ae39bf": "restaurar reabrir excluídos histórico projetos",
@@ -23928,59 +23880,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
-  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
-  "b997cb14745821fe": ["O Onicode em ", ["host"], " não recebeu o login deste dispositivo"],
-  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
-  "296de0abdaad2844": [
-    "A sessão deste dispositivo em ",
-    ["host"],
-    " expirou. Pareie-o novamente com um novo link de pareamento de ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "O acesso deste dispositivo a ",
-    ["host"],
-    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Verifique se um proxy reverso na frente de ",
-    ["host"],
-    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "O login deste dispositivo em ",
-    ["host"],
-    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
-    ["host"],
-    " que conceda as permissões necessárias."
-  ],
-  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
-  "4e35f20768655e8d": "A sessão do ambiente expirou.",
-  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
-  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
-  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
-  "1157f537c401b4c1": "Mostrar subagentes",
-  "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
-  "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
-  "9a471246c0b75e69": "Subagentes",
-  "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
-  "37369a29116b293b": "Voltar para subagentes",
-  "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
-  "e7f34f4a3a1ad8ad": "Parar subagente",
-  "06dea1c0b1c820eb": "Abrir subagentes no painel",
-  "ab3eb29c2afd79f9": "Precisa de resposta",
-  "bb587c71ad619254": "Não foi possível carregar os subagentes",
-  "56a3cb02e961194c": "Nenhum subagente ainda",
-  "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
-  "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
-  "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
-  "7833bb766b06f6d4": "Não perguntar novamente"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

@@ -3407,7 +3407,11 @@
   "061db4286660c980": "Cet appareil est hors ligne",
   "39815d187e40e09b": [["host"], " utilise une ancienne version de Onicode"],
   "bd4cc54e0b51e479": ["Un autre Onicode répond à l’adresse de ", ["host"]],
+  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
+  "b997cb14745821fe": ["Onicode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
+  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
   "a3cef4dfb271a459": ["Onicode sur ", ["host"], " n’a pas accepté cet appareil"],
   "775c496e0a449680": ["Impossible de se connecter à Onicode sur ", ["host"]],
   "a631a1a00876b7ac": ["Onicode sur ", ["host"], " n’a pas répondu"],
@@ -3422,10 +3426,38 @@
     ["host"],
     " et associez-le à nouveau."
   ],
+  "296de0abdaad2844": [
+    "La session de cet appareil sur ",
+    ["host"],
+    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "L’accès de cet appareil à ",
+    ["host"],
+    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Vérifiez si un proxy inverse devant ",
+    ["host"],
+    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
+  ],
+  "be9c037310085460": [
+    "La connexion de cet appareil à ",
+    ["host"],
+    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
+    ["host"],
+    " qui accorde les permissions nécessaires."
   ],
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
@@ -3454,6 +3486,9 @@
   ],
   "bf4c2c7d2c36677e": "Une autre installation d’Onicode répond à cette adresse.",
   "49e6b7ec1a79408a": "Cette machine n'authentifie pas cet appareil depuis le tailnet. Associez-le plutôt avec un code de cette machine.",
+  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
+  "4e35f20768655e8d": "La session de l’environnement a expiré.",
+  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "0a923bdf389555ac": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
   "b554ce38015db36b": "L’environnement a rejeté la demande d’authentification.",
@@ -3965,6 +4000,8 @@
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
+  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
+  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "4c754cb7b77914db": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Onicode.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
@@ -9095,6 +9132,7 @@
   "c994fd04f92ed6ed": "Sur cette machine",
   "abd95723403df0ca": ["Nouveau fil dans ", ["project"]],
   "8253bf01dd74b3f5": "Aller au fichier",
+  "ee4d104c54e60bd3": "Agents",
   "b0fa7077d63b1b71": "Ouvrir le terminal",
   "e5303c69b96c06dc": "Vérifier les modifications",
   "d06b4f34bb41ab30": "Copier le lien de la PR ou le fil",
@@ -11105,7 +11143,6 @@
   "764828e4b7507466": "Bureau à distance",
   "880078d5909f2abe": "Voir l'écran",
   "9ab5c295738af58a": "Regardez et contrôlez cette machine pendant que son app de bureau la partage.",
-  "ee4d104c54e60bd3": "Agents",
   "320deaf240a0a6d1": "Ajoutez, modifiez et connectez-vous aux serveurs MCP disponibles pour chaque agent ici.",
   "f3bf872514930a0b": "Ajoutez, mettez à jour et activez les skills que reçoit chaque agent ici.",
   "034a77be6f19e5b8": "Actualiser les fournisseurs",
@@ -11485,34 +11522,14 @@
       }
     ]
   ],
-  "55673da035cedbb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " préférence"],
-        "other": [["count"], " préférences"]
-      }
-    ]
-  ],
-  "2c07c3b55c33e42e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " dépôt actif"],
-        "other": [["count"], " dépôts actifs"]
-      }
-    ]
-  ],
   "2fd8f7b2b667030c": "Aucun résultat",
   "7b2f5135ddd1655e": "Aucune note correspondante",
   "f3803b909da64f8c": "Essayez un autre mot-clé, un nom de projet ou une préférence.",
   "63ef8658a24c37c4": "Dépôts correspondants",
   "2468f5bc4c19fe12": "Notes correspondantes",
+  "850be5871b726e45": "Partout",
   "5ec2b576c38f7e47": ["Afficher les ", ["count"], " notes correspondantes"],
   "db54cc84af3c4999": "Dépôts actifs",
-  "d3bac0e5f028524a": "Aucun projet actif",
   "9d83a31eea8780ee": [
     [
       "count",
@@ -11520,6 +11537,16 @@
       {
         "one": [["count"], " dossier"],
         "other": [["count"], " dossiers"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " préférence"],
+        "other": [["count"], " préférences"]
       }
     ]
   ],
@@ -11533,8 +11560,8 @@
       }
     ]
   ],
+  "bbbd136830f44c8a": "Aucune note pour l’instant",
   "33cce66e80e65723": "Rangement nocturne",
-  "850be5871b726e45": "Partout",
   "1732c4811bf5821b": "Partagée dans tous les projets",
   "3b57d69490ac0b76": "Aucun autre dossier",
   "aff00f62902889c1": "Toute la mémoire enregistrée appartient à vos projets actifs.",
@@ -11544,35 +11571,14 @@
   "b377294f316c50e5": "Impossible de démarrer un fil de rangement pour le moment.",
   "ae95ba69141733e1": "Nettoyage de la mémoire",
   "71002213f8e6514a": "Un agent vérifie les doublons et les faits obsolètes.",
-  "ebcf9e0f8ec593eb": ["Oublier toutes les notes dans ", ["scope"], " ?"],
-  "56ff165240bbb77b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Cette note sera déplacée dans Supprimées récemment, où vous pourrez encore la restaurer.",
-        "other": [
-          "Les ",
-          ["count"],
-          " notes seront déplacées dans Supprimées récemment, où vous pourrez encore les restaurer."
-        ]
-      }
-    ]
-  ],
-  "76b1a278aaf03da2": "Tout oublier",
-  "40e4174b04c6b5df": "Impossible d’oublier les notes",
-  "475f672350320558": "Impossible de restaurer les notes",
   "02323d982e107760": [["schedule"], " · Dernière exécution échouée (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Dernière exécution échouée (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Dernier nettoyage ", ["when"]],
   "876d547fdffef3f8": ["Dernier nettoyage ", ["when"]],
   "dcc1fd7621bafbf5": [["schedule"], " avec le modèle par défaut du projet."],
   "c006e221e02b6479": "Fusionne les doublons et corrige ou supprime les faits obsolètes sur le modèle par défaut du projet.",
-  "cbc8c349c33c0b8b": "Plus",
-  "f4f3d46e7e3bae1b": "Ajouter une note manuellement",
-  "bffc0568e5a8a02f": "Copier le chemin du dossier",
-  "c2e6f91c11998f93": "Oublier toutes les notes du dossier…",
   "53e8ddc846f5b8d0": "Filtrer les notes…",
+  "d3bac0e5f028524a": "Aucun projet actif",
   "e9a6ee1559823ad1": "Rangement automatique",
   "62f2db47f10293ca": "Ranger la mémoire chaque nuit",
   "a223179a7330b897": "Impossible de modifier le rangement nocturne",
@@ -11628,79 +11634,47 @@
   "7fa92316c8559803": "Effacez le filtre ou changez d’onglet.",
   "daddb725943be1dc": "Les préférences consignent comment vous voulez que les agents travaillent et vos corrections.",
   "a4b3948317ecc18a": "Les faits enregistrent les particularités et références du dépôt que les agents revérifient au besoin.",
-  "a6aad44d2a223a87": ["Supprimées récemment (", ["count"], ")"],
-  "15164e861c8feaa6": "Ouvrez une note supprimée pour la restaurer ou la supprimer définitivement.",
-  "eaa44c884905fdbc": "Tout restaurer",
-  "a204db1afdee729c": "Confirmée",
   "f00d7aef855de9f8": [["title"], " (archivé)"],
   "a5d6d67660dba773": "Fil d’origine",
-  "836ea91e7a814dae": "Impossible d’enregistrer la note",
-  "2502094cd1639ed2": "Impossible de restaurer la note",
   "170a65c89426fe11": "Impossible de démarrer le fil",
   "563b7873be3bc844": "Aucun projet disponible",
-  "74625896611f4db0": "Ouvrez d’abord un projet dans cet environnement pour qu’Onicode puisse modifier cette note.",
+  "e08dcda12bac961b": "Ouvrez d’abord un projet dans cet environnement pour qu’Onicode puisse mettre à jour cette note.",
   "ec4ec70cdccf87ed": "Impossible d’ouvrir le fil",
   "bd3eb121e41826a9": "Les brouillons n’ont pas pu être chargés.",
   "fbc93ccd5af5f6cd": "Mettre à jour la mémoire",
-  "8aee23987f89a680": "Nouvelle note",
-  "297f415036fbc412": "Historique",
-  "775c5b060cbd7631": "Déplacer vers les instructions ?",
-  "3351e445fcd08158": "La note devient une instruction et quitte la mémoire. Vous pouvez la restaurer depuis « Supprimées ».",
-  "aa8f176288a20ba1": [
-    "La note devient une instruction de ",
-    ["project"],
-    " et quitte la mémoire. Vous pouvez la restaurer depuis « Supprimées »."
-  ],
-  "c9403ff5411abf38": "Impossible de déplacer la note",
-  "defd4746199af13a": ["Déplacer vers ", ["project"]],
-  "a3a3da10069a858f": "Déplacer vers les instructions…",
-  "a8dba5d260fb035d": ["Historique (", ["count"], ")"],
-  "d4c9cf3787545f93": "Modifier manuellement",
-  "ca5f9da157b9e762": "Supprimer la note",
-  "f5f5efe1b07459b8": "Impossible de supprimer la note",
-  "43fcfd1dcb02d09d": "Versions",
-  "e9b744743c641bd0": "Restaurer une version conserve la version actuelle dans l’historique.",
-  "8b4f6a1d2f589a51": "Retour à la note",
-  "b840360edbb64d6b": "Restaurer cette version",
-  "01924a7ad03745c7": "Restaurer cette version ?",
-  "38cff4f1fa314e4a": "Restaurer",
-  "bfc2ae6dff306097": "Note",
-  "b8280dcc9dac7ca8": "Titre",
-  "d6a09e7ed0fbbb2d": "Une ligne qui indique à un agent quand cette note compte",
-  "e73eb069acce4b24": "Contenu",
-  "6345fa1e1439b60a": "Type",
-  "8de89493e87a4ccf": "Enregistrer",
-  "4b809238e23ca1f6": "Préférence",
-  "8ab5eb6aa1f4a1cf": "Fait",
   "24a80b5b89852823": "Supprimées",
-  "cdb78a9b3e4b314f": "Demander à Onicode de modifier",
-  "f37060b3ad39d329": "Que faut-il changer ?",
-  "322ed48ed9c5fc55": "ex. Mettre à jour, vérifier ou oublier cette note…",
   "05997971fe3d210f": "Demander à Onicode",
-  "0d71b46167ed165d": "Confirmée",
-  "4ac0d1ab829e23c1": "Semble exact",
-  "9d58e2251747351c": "Touchez pour retirer la confirmation.",
-  "118abc24c34c9113": "Indiquez que vous avez vérifié cette préférence.",
-  "e49303776b6dd93a": "Impossible de modifier la note",
-  "1d9d3be050cc4702": "Supprimer définitivement",
-  "65ee336724282cd6": "Supprimer définitivement cette note ?",
-  "b08be70619de48a5": "La note et tout son historique seront supprimés. Cette action est irréversible.",
+  "51dc73d682be0192": "Ouvrir un brouillon de fil pour mettre à jour ou oublier cette note.",
   "34eb59d0956c8bd9": "Sur webhook",
   "da84d6f85d459480": ["Une fois à ", ["time"]],
   "6b3d4217064fa954": ["Tous les jours à ", ["time"]],
-  "9885179d7635238b": "Avant un enregistrement",
-  "8acac05ee01f8915": "Avant une modification",
-  "08785b4c59814337": "Avant sa suppression",
-  "8c58981aef178b97": "Avant une restauration",
-  "935d7f5eefbe0952": "Avant une importation",
-  "33c571062ac792b6": "Avant la confirmation",
+  "91b7a93f9b0c1444": "Vue en lecture seule de ce qu’Onicode retient d’un fil à l’autre. Demandez à Onicode dans n’importe quel fil de mettre à jour ou d’oublier une note.",
   "33b1f00f6d37788e": "Aucune note de dépôt pour l’instant",
-  "2ccc1f1c4a6c3644": "Les agents ajoutent des notes à mesure qu’ils apprennent vos préférences et vos dépôts.",
-  "fb3824a627896904": "Dossiers mémoire sans projet actif sur cet environnement. Ouvrez un dossier pour consulter ou oublier ses notes.",
+  "a51d305f40b45f01": "Les agents enregistrent des notes ici à mesure qu’ils apprennent vos préférences et vos dépôts.",
+  "24d11b741566b790": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Enregistré dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "9c4b6636071e3d40": [
+    "Enregistré dans ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "95eacff42ca7943a": "Dossiers de mémoire enregistrés sans projet actif dans cet environnement.",
   "157894a45511421d": "Chargement des dossiers de mémoire…",
   "b2b7060944e3a789": "Chargement de la mémoire…",
   "f1d3e7f7f7ee0abd": "Index plein",
-  "50038baf6f214358": "Cette note n’a pas de contenu au-delà de sa description résumée.",
+  "25ac75280bca45a6": "Chargement de la note…",
+  "839a96d38050dcd8": "Cette note ne contient aucun détail supplémentaire au-delà de son résumé.",
   "594e7e2af13a8e52": "Les téléphones affichent les quatre premières sections activées ; les barres latérales des tablettes Android affichent toutes les sections activées. Les sections restantes apparaissent en haut des Paramètres. Les sections masquées n’apparaissent qu’ici. Paramètres reste toujours en dernier. Enregistré sur cet appareil.",
   "e4ae57e5f7524e2b": "Choisissez les liens de navigation. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "55e1dbf06069a49a": "Ordre des onglets",
@@ -12964,6 +12938,7 @@
   "73d44d409110de05": "Impossible de poursuivre la connexion. Réessayez.",
   "22061afc7cad5f74": "Adresse de la page ouverte par votre navigateur",
   "08ace06c89b1257e": "Terminer la connexion",
+  "702686f194689cec": "Ne plus demander",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "03f491b712fb39ed": "Impossible d’annuler l’enregistrement en mémoire",
   "68ffae44a05d622b": "Ouvrir la mémoire enregistrée dans Réglages",
@@ -13338,6 +13313,7 @@
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "2a61b633ec5035a5": "Pas encore d’agent",
   "f633934087f0e639": "Épinglés",
   "ea787f86d6102a07": "Actifs",
   "0cf13c0cce4c25bc": "Reportés",
@@ -13821,7 +13797,6 @@
     ]
   ],
   "ad759f5617a56aad": "Son fil n’est pas encore disponible",
-  "2a61b633ec5035a5": "Pas encore d’agent",
   "16b4c53c12aac779": "Choisir un dossier",
   "73ec94623d406aa9": "Continuer sans projet",
   "498701a5b08b60f0": "Déplacer la conversation vers un projet",
@@ -15208,43 +15183,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
-  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "b997cb14745821fe": ["Onicode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
-  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "296de0abdaad2844": [
-    "La session de cet appareil sur ",
-    ["host"],
-    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "L’accès de cet appareil à ",
-    ["host"],
-    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Vérifiez si un proxy inverse devant ",
-    ["host"],
-    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "La connexion de cet appareil à ",
-    ["host"],
-    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
-    ["host"],
-    " qui accorde les permissions nécessaires."
-  ],
-  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
-  "4e35f20768655e8d": "La session de l’environnement a expiré.",
-  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
-  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
-  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
-  "702686f194689cec": "Ne plus demander"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

@@ -20,7 +20,6 @@ import {
 import {
   MEMORY_INDEX_MAX_BYTES,
   type EnvironmentId,
-  type MemoryNoteRef,
   type MemoryNoteSummary,
   type MemoryScopeId,
   type MemoryScopeSummary,
@@ -28,7 +27,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { part, plural, T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -36,15 +35,10 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
-  EllipsisIcon,
-  FolderIcon,
   GlobeIcon,
   MoonIcon,
-  PlusIcon,
   RefreshCwIcon,
-  RotateCcwIcon,
   SearchIcon,
-  Trash2Icon,
   TriangleAlertIcon,
   XIcon,
 } from "~/icons";
@@ -60,19 +54,9 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
@@ -86,7 +70,7 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 
-type OpenNote = { readonly scope: MemoryScopeSummary; readonly name: string | null };
+type OpenNote = { readonly scope: MemoryScopeSummary; readonly name: string };
 type NoteTab = "preferences" | "facts";
 
 const SEARCH_NOTES_INITIAL_LIMIT = 30;
@@ -179,13 +163,9 @@ function EnvironmentMemory({
     offered ? memoryEnvironment.list({ environmentId, input: {} }) : null,
     messages,
   );
-  const canEdit = useAtomValue(memoryEnvironment.write.permissionAtom(environmentId));
-  const restoreNote = useAtomCommand(memoryEnvironment.restore, { reportFailure: false });
   const [localScopeId, setLocalScopeId] = useState<MemoryScopeId | null>(null);
   const [localOpen, setLocalOpen] = useState<OpenNote | null>(null);
-  const [creatingIn, setCreatingIn] = useState<MemoryScopeSummary | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showFolder, setShowFolder] = useState(false);
   const intro = setting("memory");
 
   if (!offered) {
@@ -194,7 +174,9 @@ function EnvironmentMemory({
         <SettingsRow
           title={<T>Memory needs a newer server</T>}
           description={
-            <T>This environment's server does not keep memory. Update Onicode on it to use it.</T>
+            <T>
+              This environment&apos;s server does not keep memory. Update Onicode on it to use it.
+            </T>
           }
         />
       </SettingsSection>
@@ -253,7 +235,6 @@ function EnvironmentMemory({
 
   const selectScope = (scopeId: MemoryScopeId | undefined) => {
     setLocalOpen(null);
-    setCreatingIn(null);
     if (onRouteChange !== undefined) {
       onRouteChange({ scope: scopeId, note: undefined });
     } else {
@@ -261,12 +242,7 @@ function EnvironmentMemory({
     }
   };
 
-  const openNote = (scope: MemoryScopeSummary, name: string | null) => {
-    if (name === null) {
-      setCreatingIn(scope);
-      return;
-    }
-    setCreatingIn(null);
+  const openNote = (scope: MemoryScopeSummary, name: string) => {
     if (
       activeScope !== undefined &&
       activeScope.scope === scope.scope &&
@@ -285,44 +261,10 @@ function EnvironmentMemory({
   };
 
   const closeNote = () => {
-    setCreatingIn(null);
     setLocalOpen(null);
     if (routeNote !== undefined) {
       onRouteChange?.({ scope: routeScope, note: undefined, replace: true });
     }
-  };
-
-  const handleDeletedNote = (
-    ref: MemoryNoteRef,
-    title: string,
-    revisionId?: string,
-    stillOpen = true,
-  ) => {
-    if (stillOpen) closeNote();
-    const toastId = toastManager.add({
-      type: "info",
-      title: gt`Deleted "${{ title }}"`,
-      description: gt`You can still restore it from Recently deleted.`,
-      ...(revisionId !== undefined
-        ? {
-            actionProps: {
-              children: gt`Undo`,
-              onClick: () => {
-                toastManager.close(toastId);
-                void restoreNote({ environmentId, input: { ...ref, revisionId } }).then((res) => {
-                  if (res._tag === "Failure") {
-                    toastManager.add({
-                      type: "error",
-                      title: gt`Could not restore "${{ title }}"`,
-                      description: failureText(res, messages, gt`The request failed.`),
-                    });
-                  }
-                });
-              },
-            },
-          }
-        : {}),
-    });
   };
 
   const explicitRouteScope =
@@ -343,13 +285,11 @@ function EnvironmentMemory({
           ))
       : undefined;
   const activeDialog: OpenNote | null =
-    creatingIn !== null
-      ? { scope: creatingIn, name: null }
-      : localOpen !== null
-        ? localOpen
-        : routeNote !== undefined && routeOpenScope !== undefined
-          ? { scope: routeOpenScope, name: routeNote }
-          : null;
+    localOpen !== null
+      ? localOpen
+      : routeNote !== undefined && routeOpenScope !== undefined
+        ? { scope: routeOpenScope, name: routeNote }
+        : null;
 
   return (
     <>
@@ -375,9 +315,7 @@ function EnvironmentMemory({
           key={activeScope.scope}
           environmentId={environmentId}
           scope={activeScope}
-          directory={list.directory}
           selectedProjectIds={projectIds}
-          canEdit={canEdit}
           globalScope={projectIds !== null && activeScope.scope !== "global" ? globalScope : null}
           canGoBack={projectIds === null || activeScope.scope === "global"}
           backLabel={
@@ -402,26 +340,19 @@ function EnvironmentMemory({
           introTitle={intro.title}
           scopes={visibleScopes}
           directory={list.directory}
-          canEdit={canEdit}
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
-          showFolder={showFolder}
-          onToggleShowFolder={() => setShowFolder((value) => !value)}
           onSelectScope={(scopeId) => selectScope(scopeId)}
           onOpenNote={openNote}
         />
       )}
       {activeDialog !== null ? (
         <MemoryNoteDialog
-          key={`${activeDialog.scope.scope}/${activeDialog.name ?? "__new__"}`}
+          key={`${activeDialog.scope.scope}/${activeDialog.name}`}
           environmentId={environmentId}
           scope={activeDialog.scope}
           name={activeDialog.name}
-          canEdit={canEdit}
-          promoteAvailable={list.promoteAvailable}
           selectedProjectIds={projectIds}
-          onOpen={(name) => openNote(activeDialog.scope, name)}
-          onDeleted={handleDeletedNote}
           onClose={closeNote}
         />
       ) : null}
@@ -434,11 +365,8 @@ function MemoryOverviewView({
   introTitle,
   scopes,
   directory,
-  canEdit,
   searchQuery,
   onSearchQueryChange,
-  showFolder,
-  onToggleShowFolder,
   onSelectScope,
   onOpenNote,
 }: {
@@ -446,21 +374,15 @@ function MemoryOverviewView({
   readonly introTitle: string;
   readonly scopes: ReadonlyArray<MemoryScopeSummary>;
   readonly directory: string;
-  readonly canEdit: boolean;
   readonly searchQuery: string;
   readonly onSearchQueryChange: (value: string) => void;
-  readonly showFolder: boolean;
-  readonly onToggleShowFolder: () => void;
   readonly onSelectScope: (scopeId: MemoryScopeId) => void;
-  readonly onOpenNote: (scope: MemoryScopeSummary, name: string | null) => void;
+  readonly onOpenNote: (scope: MemoryScopeSummary, name: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const { copyToClipboard } = useCopyToClipboard({
-    onCopy: () => {
-      toastManager.add({ type: "success", title: gt`Copied folder path` });
-    },
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
     onError: (error) => {
       toastManager.add({
         type: "error",
@@ -480,152 +402,61 @@ function MemoryOverviewView({
   return (
     <div id={introId} tabIndex={-1} className="flex min-w-0 flex-col gap-6 outline-none">
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-sm font-medium tracking-tight text-foreground">{introTitle}</h2>
             <p className="text-xs text-muted-foreground">
-              <T>
-                Notes Onicode remembers across threads and providers. Open any repository to review
-                or ask Onicode to update them.
-              </T>
+              <span className="tabular-nums">
+                {gt`${plural({ count: partition.totalNotes }, { one: part`${{ count: partition.totalNotes }} note`, other: part`${{ count: partition.totalNotes }} notes` })}`}
+              </span>
+              {totalSizeLabel !== null && partition.totalNotes > 0 ? (
+                <>
+                  {" · "}
+                  <span className="tabular-nums">{totalSizeLabel}</span>
+                </>
+              ) : null}
             </p>
           </div>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button size="icon-sm" variant="ghost" aria-label={gt`Memory folder and actions`} />
-              }
-            >
-              <EllipsisIcon className="size-4" aria-hidden />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {canEdit && partition.global !== null ? (
-                <MenuItem onClick={() => onOpenNote(partition.global!.scope, null)}>
-                  <PlusIcon className="size-3.5" aria-hidden />
-                  <T>Add global note manually</T>
-                </MenuItem>
-              ) : null}
-              <MenuItem onClick={onToggleShowFolder}>
-                <FolderIcon className="size-3.5" aria-hidden />
-                {showFolder ? <T>Hide storage folder</T> : <T>Show storage folder</T>}
-              </MenuItem>
-              <MenuItem
-                onClick={() => {
-                  copyToClipboard(directory);
-                }}
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Read-only view of what Onicode remembers across threads. Ask Onicode in any thread to
+              update or forget a note.
+            </T>
+          </p>
+        </div>
+
+        <InputGroup>
+          <InputGroupAddon>
+            <SearchIcon className="size-3.5" aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label={gt`Search scopes or notes`}
+            placeholder={gt`Search repositories or notes…`}
+            role="searchbox"
+            type="text"
+            value={searchQuery}
+            onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
+              if (searchQuery.length === 0) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onSearchQueryChange("");
+            }}
+          />
+          {isSearching ? (
+            <InputGroupAddon align="inline-end">
+              <Button
+                size="icon-micro"
+                variant="ghost-muted"
+                aria-label={gt`Clear search`}
+                onClick={() => onSearchQueryChange("")}
               >
-                <CopyIcon className="size-3.5" aria-hidden />
-                <T>Copy folder path</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <InputGroup>
-              <InputGroupAddon>
-                <SearchIcon className="size-3.5" aria-hidden />
-              </InputGroupAddon>
-              <InputGroupInput
-                aria-label={gt`Search scopes or notes`}
-                placeholder={gt`Search repositories or notes…`}
-                role="searchbox"
-                type="text"
-                value={searchQuery}
-                onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
-                  if (searchQuery.length === 0) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onSearchQueryChange("");
-                }}
-              />
-              {isSearching ? (
-                <InputGroupAddon align="inline-end">
-                  <Button
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    aria-label={gt`Clear search`}
-                    onClick={() => onSearchQueryChange("")}
-                  >
-                    <XIcon className="size-3" aria-hidden />
-                  </Button>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-          <span>
-            <strong className="font-medium tabular-nums text-foreground">
-              {partition.totalNotes}
-            </strong>{" "}
-            {gt`${plural({ count: partition.totalNotes }, { one: "note", other: "notes" })}`}
-          </span>
-          {totalSizeLabel !== null ? (
-            <>
-              <span aria-hidden>·</span>
-              <span className="font-medium tabular-nums text-foreground">{totalSizeLabel}</span>
-            </>
+                <XIcon className="size-3" aria-hidden />
+              </Button>
+            </InputGroupAddon>
           ) : null}
-          <span aria-hidden>·</span>
-          <span>
-            <strong className="font-medium tabular-nums text-foreground">
-              {partition.totalPreferences}
-            </strong>{" "}
-            {gt`${plural({ count: partition.totalPreferences }, { one: "preference", other: "preferences" })}`}
-          </span>
-          <span aria-hidden>·</span>
-          <span>
-            <strong className="font-medium tabular-nums text-foreground">
-              {partition.active.length}
-            </strong>{" "}
-            {gt`${plural({ count: partition.active.length }, { one: "active repository", other: "active repositories" })}`}
-          </span>
-          {partition.nightlyTidyCount > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span>
-                <strong className="font-medium tabular-nums text-foreground">
-                  {partition.nightlyTidyCount}
-                </strong>{" "}
-                <T>nightly tidy on</T>
-              </span>
-            </>
-          ) : null}
-          {partition.totalDeleted > 0 ? (
-            <>
-              <span aria-hidden>·</span>
-              <span>
-                <span className="tabular-nums">{partition.totalDeleted}</span> <T>deleted</T>
-              </span>
-            </>
-          ) : null}
-        </div>
-
-        {showFolder ? (
-          <SettingsGroup>
-            <SettingsRow
-              title={<T>Stored in</T>}
-              description={<span className="font-mono wrap-anywhere">{directory}</span>}
-              control={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    copyToClipboard(directory);
-                  }}
-                >
-                  <CopyIcon className="size-3" aria-hidden />
-                  <T>Copy</T>
-                </Button>
-              }
-            />
-          </SettingsGroup>
-        ) : null}
+        </InputGroup>
       </div>
 
       {isSearching && searchResults !== null ? (
@@ -649,22 +480,24 @@ function MemoryOverviewView({
           <SettingsSection
             title={gt`Active repositories`}
             headerAction={
-              <span className="text-xs text-muted-foreground">
-                <span className="tabular-nums">{partition.active.length}</span>
-                {activeSizeLabel !== null ? (
-                  <>
-                    {" · "}
-                    <span className="tabular-nums">{activeSizeLabel}</span>
-                  </>
-                ) : null}
-              </span>
+              partition.active.length > 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  <span className="tabular-nums">{partition.active.length}</span>
+                  {activeSizeLabel !== null ? (
+                    <>
+                      {" · "}
+                      <span className="tabular-nums">{activeSizeLabel}</span>
+                    </>
+                  ) : null}
+                </span>
+              ) : null
             }
           >
             {partition.active.length === 0 ? (
               <SettingsRow
                 title={<T>No repository notes yet</T>}
                 description={
-                  <T>Agents add notes as they learn your preferences and repositories.</T>
+                  <T>Agents save notes here as they learn your preferences and repositories.</T>
                 }
               />
             ) : (
@@ -684,7 +517,7 @@ function MemoryOverviewView({
               title={<T>Other folders</T>}
               summary={
                 otherSizeLabel !== null
-                  ? gt`No active project · ${plural(
+                  ? gt`${plural(
                       { folders: partition.other.length },
                       {
                         one: part`${{ folders: partition.other.length }} folder`,
@@ -697,7 +530,7 @@ function MemoryOverviewView({
                         other: part`${{ notes: partition.otherNotes }} notes`,
                       },
                     )} · ${{ size: otherSizeLabel }}`
-                  : gt`No active project · ${plural(
+                  : gt`${plural(
                       { folders: partition.other.length },
                       {
                         one: part`${{ folders: partition.other.length }} folder`,
@@ -721,6 +554,29 @@ function MemoryOverviewView({
               ))}
             </FoldedSettingsSection>
           ) : null}
+
+          <div className="flex min-w-0 items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
+            <p className="min-w-0 truncate">
+              <T>
+                Stored in{" "}
+                <span className="font-mono text-foreground/80">
+                  <Var>{directory}</Var>
+                </span>
+              </T>
+            </p>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={isCopied ? gt`Copied folder path` : gt`Copy folder path`}
+              onClick={() => copyToClipboard(directory)}
+            >
+              {isCopied ? (
+                <CheckIcon className="size-3.5" aria-hidden />
+              ) : (
+                <CopyIcon className="size-3.5" aria-hidden />
+              )}
+            </Button>
+          </div>
         </div>
       )}
     </div>
@@ -742,21 +598,28 @@ function ScopeOverviewRow({
   const subParts: Array<string> = [];
   if (stats.isGlobal) {
     subParts.push(gt`Shared across every project`);
-  } else if (stats.latestUpdatedAt !== null) {
-    subParts.push(
-      gt`Updated ${{ time: formatRelativeTimeLabel(stats.latestUpdatedAt, undefined, messages) }}`,
-    );
+  } else if (stats.isLocal) {
+    subParts.push(gt`Local folder`);
   }
   if (stats.totalNotes > 0) {
-    subParts.push(
-      gt`${plural({ preferences: stats.preferenceCount }, { one: part`${{ preferences: stats.preferenceCount }} preference`, other: part`${{ preferences: stats.preferenceCount }} preferences` })}, ${plural({ facts: stats.factCount }, { one: part`${{ facts: stats.factCount }} fact`, other: part`${{ facts: stats.factCount }} facts` })}`,
-    );
-  } else if (stats.deletedCount > 0) {
-    subParts.push(
-      gt`${plural({ count: stats.deletedCount }, { one: part`${{ count: stats.deletedCount }} deleted note`, other: part`${{ count: stats.deletedCount }} deleted notes` })}`,
-    );
+    if (stats.preferenceCount > 0 && stats.factCount > 0) {
+      subParts.push(
+        gt`${plural({ preferences: stats.preferenceCount }, { one: part`${{ preferences: stats.preferenceCount }} preference`, other: part`${{ preferences: stats.preferenceCount }} preferences` })}, ${plural({ facts: stats.factCount }, { one: part`${{ facts: stats.factCount }} fact`, other: part`${{ facts: stats.factCount }} facts` })}`,
+      );
+    } else if (stats.preferenceCount > 0) {
+      subParts.push(
+        gt`${plural({ preferences: stats.preferenceCount }, { one: part`${{ preferences: stats.preferenceCount }} preference`, other: part`${{ preferences: stats.preferenceCount }} preferences` })}`,
+      );
+    } else {
+      subParts.push(
+        gt`${plural({ facts: stats.factCount }, { one: part`${{ facts: stats.factCount }} fact`, other: part`${{ facts: stats.factCount }} facts` })}`,
+      );
+    }
   } else {
     subParts.push(gt`No notes yet`);
+  }
+  if (!stats.isGlobal && stats.latestUpdatedAt !== null) {
+    subParts.push(formatRelativeTimeLabel(stats.latestUpdatedAt, undefined, messages));
   }
 
   return (
@@ -770,20 +633,9 @@ function ScopeOverviewRow({
           <GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-ui font-medium text-foreground">
-              {stats.isGlobal ? <T>Everywhere</T> : label}
-            </span>
-            {stats.isGlobal ? (
-              <Badge size="sm" variant="secondary">
-                <T>All projects</T>
-              </Badge>
-            ) : stats.isLocal ? (
-              <Badge size="sm" variant="outline">
-                <T>Local folder</T>
-              </Badge>
-            ) : null}
-          </div>
+          <p className="truncate text-ui font-medium text-foreground">
+            {stats.isGlobal ? <T>Everywhere</T> : label}
+          </p>
           <p className="truncate text-xs text-muted-foreground">{subParts.join(" · ")}</p>
         </div>
       </div>
@@ -810,13 +662,18 @@ function ScopeOverviewRow({
             <MoonIcon className="size-3.5" aria-hidden />
           </SharedTooltipTrigger>
         ) : null}
-        {sizeLabel !== null && stats.totalNotes > 0 ? (
-          <span className="tabular-nums">{sizeLabel}</span>
-        ) : null}
-        <Badge size="sm" variant="secondary">
-          <span className="tabular-nums">{stats.totalNotes}</span>
-        </Badge>
-        <ChevronRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
+        <span className="whitespace-nowrap">
+          <span className="tabular-nums">
+            {gt`${plural({ count: stats.totalNotes }, { one: part`${{ count: stats.totalNotes }} note`, other: part`${{ count: stats.totalNotes }} notes` })}`}
+          </span>
+          {sizeLabel !== null && stats.totalNotes > 0 ? (
+            <>
+              {" · "}
+              <span className="tabular-nums">{sizeLabel}</span>
+            </>
+          ) : null}
+        </span>
+        <ChevronRightIcon className="size-3.5 text-subtle-foreground" aria-hidden />
       </div>
     </button>
   );
@@ -881,7 +738,9 @@ function MemorySearchResults({
             <CompactNoteRow
               key={`${scope.scope}:${note.name}`}
               note={note}
-              scopeLabel={memoryScopeLabel(scope, messages)}
+              scopeLabel={
+                scope.scope === "global" ? gt`Everywhere` : memoryScopeLabel(scope, messages)
+              }
               onOpen={() => onOpenNote(scope, note.name)}
             />
           ))}
@@ -903,9 +762,7 @@ function MemorySearchResults({
 function MemoryScopeDetailView({
   environmentId,
   scope,
-  directory,
   selectedProjectIds,
-  canEdit,
   globalScope,
   canGoBack,
   backLabel,
@@ -916,15 +773,13 @@ function MemoryScopeDetailView({
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: MemoryScopeSummary;
-  readonly directory: string;
   readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
-  readonly canEdit: boolean;
   readonly globalScope: MemoryScopeSummary | null;
   readonly canGoBack: boolean;
   readonly backLabel: string;
   readonly onBack: () => void;
   readonly onSwitchScope: (scopeId: MemoryScopeId) => void;
-  readonly onOpenNote: (name: string | null) => void;
+  readonly onOpenNote: (name: string) => void;
   readonly onRefreshList: () => void;
 }) {
   const gt = useGT();
@@ -932,18 +787,6 @@ function MemoryScopeDetailView({
   const locale = useFormattingLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();
-  const { copyToClipboard } = useCopyToClipboard({
-    onCopy: () => {
-      toastManager.add({ type: "success", title: gt`Copied folder path` });
-    },
-    onError: (error) => {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy folder path`,
-        description: error.message,
-      });
-    },
-  });
   const scheduledTasksQuery = useEnvironmentQuery(
     scope.consolidationTaskId !== undefined
       ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
@@ -960,9 +803,6 @@ function MemoryScopeDetailView({
   const activeTab: NoteTab =
     selectedTab ?? (preferences.length > 0 || facts.length === 0 ? "preferences" : "facts");
   const [filter, setFilter] = useState("");
-  const [forgetTargets, setForgetTargets] = useState<ReadonlyArray<MemoryNoteSummary> | null>(null);
-  const [forgetting, setForgetting] = useState(false);
-  const [restoringAll, setRestoringAll] = useState(false);
 
   const canSchedule = useAtomValue(
     memoryEnvironment.setConsolidation.permissionAtom(environmentId),
@@ -979,8 +819,6 @@ function MemoryScopeDetailView({
   const runScheduledNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     reportFailure: false,
   });
-  const removeQuiet = useAtomCommand(memoryEnvironment.removeQuiet, { reportFailure: false });
-  const restoreQuiet = useAtomCommand(memoryEnvironment.restoreQuiet, { reportFailure: false });
 
   const [togglingNightly, setTogglingNightly] = useState(false);
   const [tidyingNow, setTidyingNow] = useState(false);
@@ -1009,6 +847,15 @@ function MemoryScopeDetailView({
 
   const projectId = memoryConsolidationProjectId(scope, selectedProjectIds);
   const scopeTitle = stats.isGlobal ? gt`Everywhere` : memoryScopeLabel(scope, messages);
+  const scopeSubtitle = stats.isGlobal
+    ? gt`Shared across every project.`
+    : !stats.isActive
+      ? isLocalMemoryScope(scope.scope)
+        ? gt`Local folder with no active project.`
+        : gt`No active project attached.`
+      : isLocalMemoryScope(scope.scope)
+        ? gt`Local folder without a Git remote.`
+        : null;
   const totalSizeLabel = formatSize(stats.bytes, locale, messages);
   const indexSizeLabel = formatSize(stats.indexBytes, locale, messages);
   const indexCapLabel = formatSize(MEMORY_INDEX_MAX_BYTES, locale, messages);
@@ -1023,8 +870,6 @@ function MemoryScopeDetailView({
         );
   const shownBytes = memoryNotesTotalBytes(tabNotes);
   const shownSizeLabel = formatSize(shownBytes, locale, messages);
-  const deletedBytes = memoryNotesTotalBytes(scope.deleted);
-  const deletedSizeLabel = formatSize(deletedBytes, locale, messages);
 
   const useMemoryTidyRpc = tidyOffered && canRunTidyRpc;
   const useScheduledRunNow =
@@ -1101,74 +946,6 @@ function MemoryScopeDetailView({
     });
   };
 
-  const forgetFolder = async () => {
-    const targets = forgetTargets;
-    if (targets === null || targets.length === 0) {
-      setForgetTargets(null);
-      return;
-    }
-    setForgetting(true);
-    let failed = 0;
-    for (const note of targets) {
-      const result = await removeQuiet({
-        environmentId,
-        input: { scope: scope.scope, name: note.name },
-      });
-      if (result._tag === "Failure") failed += 1;
-    }
-    onRefreshList();
-    setForgetting(false);
-    setForgetTargets(null);
-    if (failed === 0) {
-      toastManager.add({
-        type: "info",
-        title: gt`Moved notes from ${{ scope: scopeTitle }} to Recently deleted`,
-      });
-    } else {
-      toastManager.add({
-        type: "error",
-        title: gt`Some notes could not be deleted`,
-      });
-    }
-  };
-
-  const restorableDeleted = scope.deleted.filter(
-    (note): note is MemoryNoteSummary & { readonly latestRevisionId: string } =>
-      note.latestRevisionId !== undefined,
-  );
-
-  const restoreAllDeleted = async () => {
-    if (restoringAll || restorableDeleted.length === 0) return;
-    const targets = [...restorableDeleted];
-    setRestoringAll(true);
-    let failed = 0;
-    for (const note of targets) {
-      const result = await restoreQuiet({
-        environmentId,
-        input: {
-          scope: scope.scope,
-          name: note.name,
-          revisionId: note.latestRevisionId,
-          onlyIfDeleted: true,
-        },
-      });
-      if (result._tag === "Failure") failed += 1;
-    }
-    onRefreshList();
-    setRestoringAll(false);
-    if (failed === 0) {
-      toastManager.add({
-        type: "success",
-        title: gt`Restored deleted notes for ${{ scope: scopeTitle }}`,
-      });
-    } else {
-      toastManager.add({
-        type: "error",
-        title: gt`Some notes could not be restored`,
-      });
-    }
-  };
-
   const configuredSchedule =
     consolidationTask === undefined
       ? null
@@ -1204,16 +981,16 @@ function MemoryScopeDetailView({
   return (
     <div id="memory" tabIndex={-1} className="flex min-w-0 flex-col gap-6 outline-none">
       <div className="flex min-w-0 flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="-ms-2 flex min-w-0 items-center gap-2">
-            {canGoBack ? (
-              <Button size="xs" variant="ghost" onClick={onBack}>
-                <ArrowLeftIcon className="size-3.5" aria-hidden />
-                <span className="max-w-40 truncate">{backLabel}</span>
-              </Button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-1.5">
+        {canGoBack || globalScope !== null ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="-ms-2 flex min-w-0 items-center">
+              {canGoBack ? (
+                <Button size="xs" variant="ghost" onClick={onBack}>
+                  <ArrowLeftIcon className="size-3.5" aria-hidden />
+                  <span className="max-w-48 truncate">{backLabel}</span>
+                </Button>
+              ) : null}
+            </div>
             {globalScope !== null ? (
               <Button size="xs" variant="outline" onClick={() => onSwitchScope(globalScope.scope)}>
                 <GlobeIcon className="size-3.5" aria-hidden />
@@ -1225,78 +1002,29 @@ function MemoryScopeDetailView({
                 </span>
               </Button>
             ) : null}
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button size="icon-sm" variant="ghost" aria-label={gt`More repository actions`} />
-                }
-              >
-                <EllipsisIcon className="size-4" aria-hidden />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {canEdit ? (
-                  <MenuItem onClick={() => onOpenNote(null)}>
-                    <PlusIcon className="size-3.5" aria-hidden />
-                    <T>Add note manually</T>
-                  </MenuItem>
-                ) : null}
-                <MenuItem
-                  onClick={() => {
-                    copyToClipboard(directory);
-                  }}
-                >
-                  <CopyIcon className="size-3.5" aria-hidden />
-                  <T>Copy memory folder path</T>
-                </MenuItem>
-                {canEdit && !stats.isGlobal && !stats.isActive && scope.notes.length > 0 ? (
-                  <>
-                    <MenuSeparator />
-                    <MenuItem
-                      variant="destructive"
-                      onClick={() => {
-                        setForgetTargets([...scope.notes]);
-                      }}
-                    >
-                      <Trash2Icon className="size-3.5" aria-hidden />
-                      <T>Forget all notes in folder…</T>
-                    </MenuItem>
-                  </>
-                ) : null}
-              </MenuPopup>
-            </Menu>
           </div>
-        </div>
+        ) : null}
 
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="truncate text-base font-medium tracking-tight text-foreground">
               {scopeTitle}
             </h2>
-            {stats.isGlobal ? (
-              <Badge size="sm" variant="secondary">
-                <T>All projects</T>
-              </Badge>
-            ) : isLocalMemoryScope(scope.scope) ? (
-              <Badge size="sm" variant="outline">
-                <T>Local folder</T>
-              </Badge>
-            ) : null}
-            {!stats.isGlobal && !stats.isActive ? (
-              <Badge size="sm" variant="outline">
-                <T>No active project</T>
-              </Badge>
-            ) : null}
+            <p className="text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                {gt`${plural({ count: stats.totalNotes }, { one: part`${{ count: stats.totalNotes }} note`, other: part`${{ count: stats.totalNotes }} notes` })}`}
+              </span>
+              {totalSizeLabel !== null && stats.totalNotes > 0 ? (
+                <>
+                  {" · "}
+                  <span className="tabular-nums">{totalSizeLabel}</span>
+                </>
+              ) : null}
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            <span className="tabular-nums">{stats.totalNotes}</span>{" "}
-            {gt`${plural({ count: stats.totalNotes }, { one: "note", other: "notes" })}`}
-            {totalSizeLabel !== null ? (
-              <>
-                {" · "}
-                <span className="tabular-nums">{totalSizeLabel}</span>
-              </>
-            ) : null}
-          </p>
+          {scopeSubtitle !== null ? (
+            <p className="text-xs text-muted-foreground">{scopeSubtitle}</p>
+          ) : null}
         </div>
       </div>
 
@@ -1420,7 +1148,26 @@ function MemoryScopeDetailView({
                     type="text"
                     value={filter}
                     onChange={(event) => setFilter(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
+                      if (filter.length === 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setFilter("");
+                    }}
                   />
+                  {filter.length > 0 ? (
+                    <InputGroupAddon align="inline-end">
+                      <Button
+                        size="icon-micro"
+                        variant="ghost-muted"
+                        aria-label={gt`Clear filter`}
+                        onClick={() => setFilter("")}
+                      >
+                        <XIcon className="size-3" aria-hidden />
+                      </Button>
+                    </InputGroupAddon>
+                  ) : null}
                 </InputGroup>
               </div>
             ) : null}
@@ -1460,82 +1207,6 @@ function MemoryScopeDetailView({
           )}
         </SettingsGroup>
       </div>
-
-      {scope.deleted.length > 0 ? (
-        <FoldedSettingsSection
-          id="memory-deleted"
-          title={<T>Recently deleted</T>}
-          summary={
-            deletedSizeLabel !== null
-              ? gt`${plural(
-                  { count: scope.deleted.length },
-                  {
-                    one: part`${{ count: scope.deleted.length }} note`,
-                    other: part`${{ count: scope.deleted.length }} notes`,
-                  },
-                )} · ${{ size: deletedSizeLabel }}`
-              : gt`${plural(
-                  { count: scope.deleted.length },
-                  {
-                    one: part`${{ count: scope.deleted.length }} note`,
-                    other: part`${{ count: scope.deleted.length }} notes`,
-                  },
-                )}`
-          }
-        >
-          {scope.deleted.map((note) => (
-            <CompactNoteRow
-              key={`deleted-${note.name}`}
-              note={note}
-              deleted
-              onOpen={() => onOpenNote(note.name)}
-            />
-          ))}
-          {canEdit && restorableDeleted.length > 1 ? (
-            <div className="flex justify-end px-4 py-2.5">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={restoringAll}
-                onClick={() => void restoreAllDeleted()}
-              >
-                <RotateCcwIcon className="size-3" aria-hidden />
-                {restoringAll ? <T>Restoring…</T> : <T>Restore all</T>}
-              </Button>
-            </div>
-          ) : null}
-        </FoldedSettingsSection>
-      ) : null}
-
-      <AlertDialog
-        open={forgetTargets !== null}
-        onOpenChange={(open) => {
-          if (!forgetting && !open) setForgetTargets(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Forget all notes in ${{ scope: scopeTitle }}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {gt`${plural(
-                { count: forgetTargets?.length ?? 0 },
-                {
-                  one: part`This note moves to Recently deleted, where you can still restore it or delete it forever.`,
-                  other: part`All ${{ count: forgetTargets?.length ?? 0 }} notes move to Recently deleted, where you can still restore them or delete them forever.`,
-                },
-              )}`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose disabled={forgetting} render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button variant="destructive" disabled={forgetting} onClick={() => void forgetFolder()}>
-              {forgetting ? <T>Forgetting…</T> : <T>Forget all notes</T>}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
     </div>
   );
 }
@@ -1543,12 +1214,10 @@ function MemoryScopeDetailView({
 function CompactNoteRow({
   note,
   scopeLabel,
-  deleted = false,
   onOpen,
 }: {
   readonly note: MemoryNoteSummary;
   readonly scopeLabel?: string | undefined;
-  readonly deleted?: boolean;
   readonly onOpen: () => void;
 }) {
   const messages = useMessages();
@@ -1566,25 +1235,11 @@ function CompactNoteRow({
       className="flex w-full min-w-0 items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors duration-100 first:rounded-t-lg last:rounded-b-lg hover:bg-accent/60 focus-visible:outline-ring-inset"
     >
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`truncate text-ui font-medium ${
-              deleted ? "text-muted-foreground" : "text-foreground"
-            }`}
-          >
-            {note.title}
-          </span>
-          {note.confirmed === true && !deleted ? (
-            <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
-          ) : null}
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-ui font-medium text-foreground">{note.title}</span>
           {scopeLabel !== undefined ? (
             <Badge size="sm" variant="secondary">
               <span className="max-w-44 truncate">{scopeLabel}</span>
-            </Badge>
-          ) : null}
-          {deleted ? (
-            <Badge size="sm" variant="outline">
-              <T>Deleted</T>
             </Badge>
           ) : null}
         </div>
@@ -1592,10 +1247,11 @@ function CompactNoteRow({
           <p className="truncate text-xs text-muted-foreground">{note.description}</p>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
         {sizeLabel !== null ? <span className="tabular-nums">{sizeLabel}</span> : null}
+        {sizeLabel !== null && timeLabel !== null ? <span aria-hidden>·</span> : null}
         {timeLabel !== null ? <span className="whitespace-nowrap">{timeLabel}</span> : null}
-        <ChevronRightIcon className="size-3.5 text-muted-foreground" aria-hidden />
+        <ChevronRightIcon className="size-3.5 text-subtle-foreground" aria-hidden />
       </div>
     </button>
   );
