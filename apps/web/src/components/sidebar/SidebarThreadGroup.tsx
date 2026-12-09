@@ -172,12 +172,22 @@ export function useSidebarOutlines(input: {
     input.projects,
     input.settledThreads,
   );
-  // The route can arrive before its thread loads, so it stays pending until its row is listed.
-  const [previousRoute, setPreviousRoute] = useState<string | null>(null);
-  if (previousRoute !== routeKey) {
-    const outline = routeKey ? outlines.get(routeKey) : null;
-    if (outline?.collapsed) setRevealedKey(collapseKey(outline.section, outline.group.id));
-    if (routeKey === null || outline || threadKeys.includes(routeKey)) setPreviousRoute(routeKey);
+  // The route can arrive before its thread loads, and an open thread can move sections when it wakes.
+  const [previousRouteLocation, setPreviousRouteLocation] = useState<string | null>(null);
+  const activeOutline = routeKey ? outlines.get(routeKey) : null;
+  const routeLocation =
+    routeKey === null
+      ? null
+      : activeOutline
+        ? `${routeKey}:${activeOutline.section}`
+        : threadKeys.includes(routeKey)
+          ? routeKey
+          : undefined;
+  if (routeLocation !== undefined && previousRouteLocation !== routeLocation) {
+    if (activeOutline?.collapsed) {
+      setRevealedKey(collapseKey(activeOutline.section, activeOutline.group.id));
+    }
+    setPreviousRouteLocation(routeLocation);
   }
   return {
     /** By thread key. */
