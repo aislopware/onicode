@@ -276,6 +276,8 @@ const make = Effect.gen(function* () {
   const connecting = new Map<
     string,
     {
+      readonly server: string;
+      readonly generation: number;
       readonly stdio: boolean;
       readonly connected: Deferred.Deferred<Connection, McpClientError.McpClientError>;
     }
@@ -577,11 +579,16 @@ const make = Effect.gen(function* () {
     const key = connectionKey(threadId, entry);
     const open = connections.get(key);
     if (open !== undefined && !open.retired) return open;
+    const serverGen = serverGenerationOf(server);
     const pending = connecting.get(key);
-    if (pending !== undefined) return yield* Deferred.await(pending.connected);
+    if (pending !== undefined && pending.generation === serverGen) {
+      return yield* Deferred.await(pending.connected);
+    }
     const stdio = entry.server.transport.type === "stdio";
     // Registered before anything yields: a caller arriving meanwhile joins it, and the cap counts it.
     const opening = {
+      server,
+      generation: serverGen,
       stdio,
       connected: Deferred.makeUnsafe<Connection, McpClientError.McpClientError>(),
     };
@@ -590,8 +597,9 @@ const make = Effect.gen(function* () {
       Effect.andThen(establish(threadId, entry, cwd)),
       Effect.tap((connection) =>
         Effect.suspend(() => {
-          // The thread may have moved on while this connected.
+          // The thread or server credentials may have moved on while this connected.
           const still =
+            serverGenerationOf(server) === serverGen &&
             threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
           if (!still) return close(connection);
           connections.set(key, connection);
@@ -1036,6 +1044,9 @@ const make = Effect.gen(function* () {
     serverGenerations.set(name, serverGenerationOf(name) + 1);
     for (const [key, entry] of authBlocked) {
       if (entry.server === name) authBlocked.delete(key);
+    }
+    for (const [key, pending] of connecting) {
+      if (pending.server === name) connecting.delete(key);
     }
     for (const connection of connections.values()) {
       if (connection.server === name) yield* retire(connection);

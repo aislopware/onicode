@@ -198,6 +198,23 @@ describe("compactResult", () => {
       },
       "{items?: {id}[]}",
     ],
+    [
+      "a recursive array field referencing its own root",
+      {
+        $ref: "#/$defs/Tree",
+        $defs: {
+          Tree: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              children: { type: "array", items: { $ref: "#/$defs/Tree" } },
+            },
+            required: ["id"],
+          },
+        },
+      },
+      "{id, children?: {id, children?}[]}",
+    ],
   ])("writes %s", (_, schema, expected) => {
     expect(compactResult(schema)).toBe(expected);
   });

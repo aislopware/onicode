@@ -299,7 +299,7 @@ export const makeRuns = Effect.gen(function* () {
     "browser.page.goForward": navigation("forward"),
     "browser.page.close": (ctx, args) => {
       const input = args as PageInput<"close">;
-      // Closing the last tab shuts down the browser, so browser_closed / tab_not_found is success.
+      // Closing the last tab shuts down the browser, and an already-closed tab is also a no-op.
       return onPage(ctx, input.root, (driver, tab) =>
         driver.closeTab(tab).pipe(
           Effect.catchIf(
@@ -307,6 +307,11 @@ export const makeRuns = Effect.gen(function* () {
             () => Effect.void,
           ),
           Effect.as(null),
+        ),
+      ).pipe(
+        Effect.catchIf(
+          (error) => error.reason === "tab_not_found",
+          () => Effect.succeed(null),
         ),
       );
     },

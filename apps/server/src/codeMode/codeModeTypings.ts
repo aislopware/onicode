@@ -725,7 +725,8 @@ export const compactResult = (schema: JsonObject): string => {
     const name = `${propertyKey(key)}${required ? "" : "?"}`;
     const resolved = branches(value, seen);
     const array = resolved.find((branch) => branch.node.type === "array");
-    const items = array !== undefined ? branches(array.node.items, seen)[0]?.node : undefined;
+    // Fresh seen set: keyList is shallow (never descends), so recursive item refs keep their keys.
+    const items = array !== undefined ? branches(array.node.items)[0]?.node : undefined;
     if (listsKeys(items)) return `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]`;
     if (resolved.length === 1) {
       const only = resolved[0]!.node;
