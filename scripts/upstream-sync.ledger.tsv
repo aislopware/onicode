@@ -7836,3 +7836,4 @@ bbe358e01e	take	clean port
 941fd1456d	take	rebranded "oni-v2-incremental-" in initializeV2Database.test.ts
 80b3674e0d	take	kept @onicode/contracts and ~/icons; adapted folder-project-pull-request-link-shows-hover-card.e2e.ts to ./onicode.ts with case-insensitive octocat/hello-world #1 WebSocket mock and reversible try/finally cleanup
 906f376a72	take	clean port
+ffddbaeced	take	kept Onicode's HTML_LINK_RE/LINK_TAG_RE and ICON_HREF_RE (0bf82a3f8ae/07bae52d09e: raw-text/attribute-comment HTML safety and escaped-href handling) while adopting upstream's maskJsComments JS/JSX lexer
