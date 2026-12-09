@@ -132,7 +132,6 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { isImeKeyDown } from "../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -338,14 +337,8 @@ function surfaceShortcutTargetsTypingContext(
   );
 }
 
-// Base UI's tooltip: the shared one stays shut on a `disabled` trigger, and this explains one.
 function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={props.trigger} />
-      <TooltipPopup side="top">{props.reason}</TooltipPopup>
-    </Tooltip>
-  );
+  return <SharedTooltipTrigger render={props.trigger} label={props.reason} disabled={false} />;
 }
 
 function SurfaceMenuItem(props: {

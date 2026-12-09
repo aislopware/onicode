@@ -248,6 +248,24 @@ describe("decodePipelineStageChecksJson", () => {
             status: "manual",
             jobs: { nodes: [{ name: "release", status: "MANUAL", webPath: "/acme/web/-/jobs/7" }] },
           },
+          {
+            name: "external",
+            status: "success",
+            jobs: {
+              nodes: [
+                {
+                  id: "gid://gitlab/GenericCommitStatus/9",
+                  name: "Workers Builds: web",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/9",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "https://dash.cloudflare.com/account/workers/builds/abc",
+                  },
+                },
+              ],
+            },
+          },
         ]),
         "https://gitlab.example.com",
       ),
@@ -264,8 +282,64 @@ describe("decodePipelineStageChecksJson", () => {
       ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["test / flaky", "neutral", "https://gitlab.example.com/acme/web/-/jobs/8"],
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
+      [
+        "external / Workers Builds: web",
+        "success",
+        "https://dash.cloudflare.com/account/workers/builds/abc",
+      ],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
+  });
+
+  it("validates external detailsPath URLs and falls back to webPath when unusable", () => {
+    const stages = expectSuccess(
+      decodePipelineStageChecksJson(
+        stagesJson([
+          {
+            name: "external",
+            status: "success",
+            jobs: {
+              nodes: [
+                {
+                  name: "uppercase scheme",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/10",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "HTTPS://ci.example.org/runs/10",
+                  },
+                },
+                {
+                  name: "malformed url",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/11",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "https://bad host/runs/11",
+                  },
+                },
+                {
+                  name: "unsafe scheme",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/12",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "javascript:alert(1)",
+                  },
+                },
+              ],
+            },
+          },
+        ]),
+        "https://gitlab.example.com",
+      ),
+    );
+
+    expect(stages?.checks.map((check) => [check.name, check.url])).toEqual([
+      ["external / uppercase scheme", "https://ci.example.org/runs/10"],
+      ["external / malformed url", "https://gitlab.example.com/acme/web/-/jobs/11"],
+      ["external / unsafe scheme", "https://gitlab.example.com/acme/web/-/jobs/12"],
+    ]);
   });
 });
 

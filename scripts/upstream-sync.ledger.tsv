@@ -7963,3 +7963,13 @@ bb3d32f7cd	take	clean port
 d21f9b5936	take	ported 21 Kotlin files across 6 oni-* modules (omitted removed T3DpopKeys.kt; adapted SocksListener.kt & OniTunnelWebView.kt); vp run lint:mobile clean
 ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runners
 3044b8ba5b	take	clean 1:1 port of schemaJson.{ts,test.ts}
+685b2416d7	take	adopted SharedTooltipTrigger disabled={false} over Base UI Tooltip workarounds in RightPanelTabs, ModelListRow, PullRequestCompactFilterMenu, PullRequestListFilters; preserved shortcut/description in shared-tooltip.tsx
+fb376a2d72	take	clean 1:1 port of fileContextMenu.{ts,test.ts}
+04b3b6b2b9	take	ported client-runtime, web, and classic RN mobile subagent preview fixes (omitted removed apps/mobile-nitro; preserved currentSubagentModel in SubagentRow.tsx and non-backtracking link regex in subagentDisplay.ts)
+b5038e5b58	take	clean 1:1 port of threadNotifications.ts
+178dc2a877	take	kept Onicode markdownFrontmatter imports alongside markdownLinkDestinationScanner in markdownChunks.ts
+3afb99af90	take	omitted absent primaryAuth.resolveInitialServerAuthGateState in Sidebar.search.browser.test.tsx
+d8438c9b60	take	preserved hover ? forward() branch while passing sessionId into holdFocus in DesktopBrowserHost.ts
+3437fda0c3	take	omitted removed apps/mobile-nitro; preserved withoutDisabledSkills in use-composer-command-menu.ts
+d96c89a827	take	clean port
+028ca7b818	take	clean port

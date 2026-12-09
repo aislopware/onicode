@@ -5,7 +5,7 @@ import { CheckIcon, StarIcon } from "~/icons";
 import { memo, type ComponentProps } from "react";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { getDisplayModelName } from "./providerIconUtils";
 
@@ -187,13 +187,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
     return row;
   }
 
-  // Base UI's tooltip: the shared trigger stays shut on a disabled row, and this one explains why.
   return (
-    <Tooltip>
-      <TooltipTrigger render={row} />
-      <TooltipPopup side="left" align="center">
-        {props.disabledReason}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={row}
+      label={props.disabledReason}
+      side="left"
+      align="center"
+      disabled={false}
+    />
   );
 });

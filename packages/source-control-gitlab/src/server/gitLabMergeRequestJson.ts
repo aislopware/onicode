@@ -377,7 +377,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
             detailedStatus { label detailsPath }
             jobs(first: 100) {
               nodes {
-                id name status allowFailure retried webPath detailedStatus { label }
+                id name status allowFailure retried webPath detailedStatus { label detailsPath }
                 downstreamPipeline { status path }
               }
               pageInfo { hasNextPage }
@@ -399,7 +399,9 @@ const RawStageJobSchema = Schema.Struct({
   allowFailure: Schema.optional(Schema.NullOr(Schema.Boolean)),
   retried: Schema.optional(Schema.NullOr(Schema.Boolean)),
   webPath: OptionalString,
-  detailedStatus: Schema.optional(Schema.NullOr(Schema.Struct({ label: OptionalString }))),
+  detailedStatus: Schema.optional(
+    Schema.NullOr(Schema.Struct({ label: OptionalString, detailsPath: OptionalString })),
+  ),
   downstreamPipeline: Schema.optional(
     Schema.NullOr(Schema.Struct({ status: OptionalString, path: OptionalString })),
   ),
@@ -496,7 +498,20 @@ export function decodePipelineStageChecksJson(
   ) {
     return Result.succeed(null);
   }
-  const link = (path: string | null) => (path?.startsWith("/") ? `${origin}${path}` : null);
+  // GitLab job pages are relative (`/group/project/-/jobs/1`). External commit statuses
+  // put the other system's URL on detailedStatus.detailsPath as an absolute http(s) link.
+  const link = (path: string | null) => {
+    if (path === null) return null;
+    if (/^https?:\/\//i.test(path)) {
+      try {
+        const parsed = new URL(path);
+        return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
+      } catch {
+        return null;
+      }
+    }
+    return path.startsWith("/") && !path.startsWith("//") ? `${origin}${path}` : null;
+  };
   const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
   const checks: Array<ProviderCheck> = [];
   const unlistedStages: Array<string> = [];
@@ -514,7 +529,7 @@ export function decodePipelineStageChecksJson(
         name,
         status: toPipelineStatus(stage.status),
         description: trimmed(stage.detailedStatus?.label),
-        url: link(trimmed(stage.detailedStatus?.detailsPath) ?? trimmed(pipeline?.path)),
+        url: link(trimmed(stage.detailedStatus?.detailsPath)) ?? link(trimmed(pipeline?.path)),
       });
       continue;
     }
@@ -530,7 +545,9 @@ export function decodePipelineStageChecksJson(
         name: `${name} / ${trimmed(job.name)}`,
         status: allowedFailureStatus(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
-        url: link(trimmed(downstream ? downstream.path : job.webPath)),
+        url: downstream
+          ? link(trimmed(downstream.path))
+          : (link(trimmed(job.detailedStatus?.detailsPath)) ?? link(trimmed(job.webPath))),
         ...(downstream || projectId === undefined || jobId === undefined
           ? {}
           : { nativeId: `${projectId}/${jobId}` }),
