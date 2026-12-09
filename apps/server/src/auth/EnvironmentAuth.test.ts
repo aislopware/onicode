@@ -607,6 +607,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .authenticateHttpRequest(makeBearerRequest(revoked.token))
           .pipe(Effect.flip);
         expect(revokedErr._tag).toBe("ServerAuthInvalidCredentialError");
+        if (!EnvironmentAuth.isServerAuthCredentialError(revokedErr)) {
+          throw new Error(`Expected credential error, got ${revokedErr._tag}`);
+        }
         expect(EnvironmentAuth.serverAuthCredentialFailureReason(revokedErr)).toBe(
           "session_revoked",
         );
@@ -616,6 +619,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .authenticateHttpRequest(makeBearerRequest(expired.token))
           .pipe(Effect.flip);
         expect(expiredErr._tag).toBe("ServerAuthInvalidCredentialError");
+        if (!EnvironmentAuth.isServerAuthCredentialError(expiredErr)) {
+          throw new Error(`Expected credential error, got ${expiredErr._tag}`);
+        }
         expect(EnvironmentAuth.serverAuthCredentialFailureReason(expiredErr)).toBe(
           "session_expired",
         );
@@ -624,6 +630,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .authenticateHttpRequest(makeBearerRequest("forged.token"))
           .pipe(Effect.flip);
         expect(forgedErr._tag).toBe("ServerAuthInvalidCredentialError");
+        if (!EnvironmentAuth.isServerAuthCredentialError(forgedErr)) {
+          throw new Error(`Expected credential error, got ${forgedErr._tag}`);
+        }
         expect(EnvironmentAuth.serverAuthCredentialFailureReason(forgedErr)).toBeUndefined();
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),

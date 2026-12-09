@@ -694,7 +694,7 @@ export function deriveThreadSubagentsOverview(input: {
         childShell,
         workflowGroup,
         stopTarget: resolveOverviewSubagentStopTarget({
-          subagent: projected,
+          subagent: projected?.remoteChild !== undefined ? reconciled : projected,
           childThreadId,
           childShell,
           active,

@@ -367,6 +367,50 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it("checks rawInput absolute_path reads against read roots and denies command-subject reads", () => {
+    const stateDir = "/tmp/onicode-state";
+    const ownThreadId = ThreadId.make("thread-own");
+    const otherSpills = codeModeThreadDirs(stateDir, ThreadId.make("thread-other")).spills;
+    const readScope = {
+      cwd: "/workspace/repo",
+      threadId: ownThreadId,
+      readRoots: ["/workspace/repo"],
+      stateDir,
+    };
+    const policy = { cwd: "/workspace/repo", runtimeMode: "auto-accept-edits" as const };
+    const viewFile = (
+      absolutePath: string,
+      subject?: EffectAcpSchema.RequestPermissionRequest["subject"],
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      ...(subject !== undefined ? { subject } : {}),
+      toolCall: {
+        toolCallId: "view-1",
+        kind: "read",
+        title: "client_view_file",
+        rawInput: { absolute_path: absolutePath },
+      },
+      options: [],
+    });
+
+    expect(
+      antigravityPermissionDisposition(policy, viewFile(`${otherSpills}/secret.txt`), readScope),
+    ).toBe("deny");
+    expect(
+      antigravityPermissionDisposition(policy, viewFile("/workspace/repo/README.md"), readScope),
+    ).toBe("allow");
+    expect(
+      antigravityPermissionDisposition(
+        policy,
+        viewFile("/workspace/repo/README.md", {
+          type: "command",
+          command: "rm -rf /workspace/repo",
+        }),
+        readScope,
+      ),
+    ).toBe("ask");
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

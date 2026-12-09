@@ -2525,7 +2525,7 @@ export const layer: Layer.Layer<
           runId,
           reason: uncertainDelivery
             ? "uncertain_history_delivery"
-            : nativeSessionLacksKeptTurns
+            : nativeSessionLacksKeptTurns && !nativeSessionUnprompted
               ? "native_session_lacks_kept_turns"
               : nativeSessionLostImport
                 ? "native_session_lost_import"

@@ -1385,6 +1385,49 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
+
+  it("caps permission approval prompts at 20 paths and drops malformed tracked entries", () => {
+    const locations = Array.from({ length: 23 }, (_, index) => ({
+      path: `/workspace/file-${index + 1}.ts`,
+    }));
+    const parsed = parsePermissionRequest({
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "edit-many",
+        kind: "edit",
+        locations,
+      },
+      options: [],
+    } satisfies EffectAcpSchema.RequestPermissionRequest);
+    const lines = parsed.detail?.split("\n") ?? [];
+    expect(lines).toHaveLength(21);
+    expect(lines[0]).toBe("/workspace/file-1.ts");
+    expect(lines[19]).toBe("/workspace/file-20.ts");
+    expect(lines[20]).toBe("+3 more");
+
+    const tracked: AcpToolCallState = {
+      toolCallId: "bad-tracked",
+      kind: "edit",
+      title: "Edit",
+      status: "inProgress",
+      changedPaths: "unknown",
+      data: {
+        locations: [null, {}, { path: 5 }, { path: "/workspace/valid.ts" }],
+        content: [null, {}, { type: "diff", path: "/workspace/valid.ts" }],
+      },
+    };
+    const merged = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        toolCall: { toolCallId: "bad-tracked", kind: "edit" },
+        options: [],
+      },
+      tracked,
+    );
+    expect(merged.toolCall.locations).toEqual([{ path: "/workspace/valid.ts" }]);
+    expect(merged.toolCall.content).toEqual([{ type: "diff", path: "/workspace/valid.ts" }]);
+    expect(parsePermissionRequest(merged).detail).toBe("/workspace/valid.ts");
+  });
 });
 
 describe("isOnicodeRunCodeRequest", () => {

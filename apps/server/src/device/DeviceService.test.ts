@@ -2534,6 +2534,7 @@ describe("agentBinding", () => {
                 physical: false,
               })),
             ],
+            detail: undefined,
             available: { ios: true, android: false },
           })),
           boot: (device) =>

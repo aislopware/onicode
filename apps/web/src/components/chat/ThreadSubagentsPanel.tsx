@@ -280,11 +280,11 @@ function SubagentRowLayout(props: {
       style={{ paddingLeft: `${0.5 + clampedDepth * 1.25}rem` }}
     >
       {props.rail ? (
-        <span aria-hidden className="-ml-2 h-7 w-px shrink-0 bg-border/70" />
+        <span aria-hidden className="-ml-2 h-7 w-px shrink-0 bg-border" />
       ) : clampedDepth > 0 ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-0 h-1/2 w-2 rounded-bl-sm border-b border-l border-border/70"
+          className="pointer-events-none absolute top-0 h-1/2 w-2 rounded-bl-sm border-b border-l border-border"
           style={{ left: `${1.25 + (clampedDepth - 1) * 1.25}rem` }}
         />
       ) : null}
@@ -364,6 +364,15 @@ function RemoteSubagentRow(props: {
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
   const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  const stopTarget = resolvePanelSubagentStopTarget({
+    subagent,
+    childThreadId: null,
+    childThread: null,
+    active: row.active,
+    canOperate: ctx.canOperate,
+    canOperateWorkflow: ctx.canOperateWorkflow,
+  });
+  const stopKey = subagent.id;
 
   return (
     <li className="list-none">
@@ -400,7 +409,7 @@ function RemoteSubagentRow(props: {
             <span
               className={cn(
                 "min-w-0 flex-1 truncate",
-                row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
+                row.status === "failed" ? "text-destructive" : "text-muted-foreground",
               )}
             >
               {preview}
@@ -432,6 +441,28 @@ function RemoteSubagentRow(props: {
                 : gt`Open on ${{ label: remoteChild.label }}`}
             </span>
           </TooltipPopup>
+        }
+        actions={
+          stopTarget !== null ? (
+            <RowActionButton
+              label={
+                stopTarget.kind === "workflow"
+                  ? gt`Stop entire workflow`
+                  : gt`Stop subagent ${{ threadTitle: title }}`
+              }
+              tooltip={
+                stopTarget.kind === "workflow" ? <T>Stop entire workflow</T> : <T>Stop subagent</T>
+              }
+              disabled={ctx.stoppingId !== null}
+              onClick={() => ctx.stopTarget(stopKey, stopTarget)}
+            >
+              {ctx.stoppingId === stopKey ? (
+                <Spinner size="xs" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current text-destructive" />
+              )}
+            </RowActionButton>
+          ) : null
         }
       />
     </li>
@@ -527,7 +558,7 @@ function SubagentRowItem(props: {
       : null;
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
-      <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
+      <span className="size-1.5 shrink-0 rounded-full bg-primary" />
     ) : null;
 
   const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>) => (
@@ -578,7 +609,7 @@ function SubagentRowItem(props: {
                     <span
                       className={cn(
                         "min-w-0 flex-1 truncate",
-                        memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
+                        memberFailed ? "text-destructive" : "text-muted-foreground",
                       )}
                     >
                       {detail}
@@ -642,7 +673,7 @@ function SubagentRowItem(props: {
               status={status}
             />
           ) : (
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
               <ThreadRelationshipIcon
                 driver={driver}
                 provider={provider}
@@ -687,7 +718,7 @@ function SubagentRowItem(props: {
                 <span
                   className={cn(
                     "min-w-0 flex-1 truncate",
-                    failed ? "text-destructive/90" : "text-muted-foreground/85",
+                    failed ? "text-destructive" : "text-muted-foreground",
                   )}
                 >
                   {modelLabel || branchLabel ? `· ${preview}` : preview}
@@ -734,7 +765,7 @@ function SubagentRowItem(props: {
           )
         }
         endAccessory={
-          workflowGroup !== null ? (
+          workflowGroup !== null && providerInstanceId ? (
             <Button
               variant="ghost"
               size="icon-micro"
@@ -809,7 +840,7 @@ function SubagentRowItem(props: {
                   style={{ paddingLeft: `${0.5 + Math.min(depth + 1, 3) * 1.25}rem` }}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                 >
-                  <span aria-hidden className="-ml-2 h-5 w-px shrink-0 bg-border/70" />
+                  <span aria-hidden className="-ml-2 h-5 w-px shrink-0 bg-border" />
                   <ChevronDownIcon
                     aria-hidden
                     className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
@@ -926,7 +957,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           </>
         ) : (
           <>
-            <BotIcon aria-hidden className="size-6 text-muted-foreground/60" />
+            <BotIcon aria-hidden className="size-6 text-muted-foreground" />
             <p className="text-sm font-medium">
               {familyReadState === "failed" ? (
                 <T>Could not load subagents</T>
@@ -981,7 +1012,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 ))}
               </ul>
               {familyReadState === "failed" ? (
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     <T>Could not load subagents</T>
                   </span>
@@ -997,7 +1028,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             </div>
           </ScrollArea>
 
-          <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
+          <footer className="flex items-center justify-between border-t border-border px-2.5 py-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 truncate tabular-nums">
               {summarizeSubagentStatuses(overview.statuses, m)}
               {" · "}

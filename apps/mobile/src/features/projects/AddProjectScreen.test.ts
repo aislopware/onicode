@@ -144,6 +144,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
 vi.mock("../../state/projectClones", () => ({
   listedCloneStarts: () => new Set<string>(),
+  useMountEnvironmentProjectClones: () => {},
   waitForHandoffClone: vi.fn(),
 }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));

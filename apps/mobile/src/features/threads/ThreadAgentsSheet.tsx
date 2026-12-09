@@ -103,7 +103,9 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     target === null
       ? EMPTY_THREAD_SHELL_ATOM
       : environmentThreadShells.quietThreadShellAtom(target),
-    (shell) => (shell?.runningSubagentCount ?? 0) > 0,
+    (shell) =>
+      (shell?.runningSubagentCount ?? 0) > 0 ||
+      (shell?.pendingBackgroundTasks.some((task) => task.kind === "subagent") ?? false),
   );
   if (target === null) return false;
   if (hasRunningSubagent) return true;

@@ -87,7 +87,11 @@ import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
-import { listedCloneStarts, waitForHandoffClone } from "../../state/projectClones";
+import {
+  listedCloneStarts,
+  useMountEnvironmentProjectClones,
+  waitForHandoffClone,
+} from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -1740,6 +1744,7 @@ export function AddProjectDestinationScreen(props: {
   });
   const navigation = useNavigation();
   const environment = useEnvironmentFromParam(props.environmentId);
+  useMountEnvironmentProjectClones(environment?.environmentId ?? null);
   const canWriteSourceControl = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthSourceControlWriteScope,

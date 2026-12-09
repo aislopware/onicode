@@ -803,7 +803,7 @@ const ANTIGRAVITY_EDIT_PATH_KEYS = [
   "absolute_path",
   "Path",
 ] as const;
-const ANTIGRAVITY_READ_PATH_KEYS = [
+export const ANTIGRAVITY_READ_PATH_KEYS = [
   "AbsolutePath",
   "absolute_path",
   "Path",

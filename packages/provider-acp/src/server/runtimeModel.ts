@@ -1374,6 +1374,26 @@ function isEmptyRecord(value: unknown): boolean {
   return isRecord(value) && Object.keys(value).length === 0;
 }
 
+function isAcpToolCallLocation(value: unknown): value is EffectAcpSchema.ToolCallLocation {
+  return isRecord(value) && typeof value.path === "string" && value.path.trim().length > 0;
+}
+
+function isAcpToolCallContent(value: unknown): value is EffectAcpSchema.ToolCallContent {
+  if (!isRecord(value)) return false;
+  switch (value.type) {
+    case "diff":
+      return typeof value.path === "string" || Array.isArray(value.changes);
+    case "content":
+      return isRecord(value.content) && typeof value.content.type === "string";
+    case "terminal":
+      return typeof value.terminalId === "string";
+    case "_oni_unknown":
+      return typeof value.originalType === "string";
+    default:
+      return false;
+  }
+}
+
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
@@ -1390,14 +1410,20 @@ export function withTrackedPermissionToolCall(
     kind === undefined &&
     tracked.kind !== undefined &&
     (params.subject?.type !== "command" || tracked.kind === "execute");
+  const inheritedLocations =
+    locations === undefined && Array.isArray(tracked.data.locations)
+      ? tracked.data.locations.filter(isAcpToolCallLocation)
+      : [];
   // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
   const inheritedContent =
     content === undefined && Array.isArray(tracked.data.content)
-      ? tracked.data.content.filter(
-          (entry) =>
-            tracked.changedPaths === "unknown" ||
-            acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
-        )
+      ? tracked.data.content
+          .filter(isAcpToolCallContent)
+          .filter(
+            (entry) =>
+              tracked.changedPaths === "unknown" ||
+              acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+          )
       : [];
   return {
     ...params,
@@ -1410,14 +1436,8 @@ export function withTrackedPermissionToolCall(
       ...(missingRawInput && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
         : {}),
-      ...(locations === undefined &&
-      Array.isArray(tracked.data.locations) &&
-      tracked.data.locations.length > 0
-        ? { locations: tracked.data.locations as ReadonlyArray<EffectAcpSchema.ToolCallLocation> }
-        : {}),
-      ...(inheritedContent.length > 0
-        ? { content: inheritedContent as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
-        : {}),
+      ...(inheritedLocations.length > 0 ? { locations: inheritedLocations } : {}),
+      ...(inheritedContent.length > 0 ? { content: inheritedContent } : {}),
     },
   };
 }
@@ -1645,6 +1665,15 @@ export function extractPermissionFilePaths(
   return entries;
 }
 
+const MAX_PERMISSION_LOCATION_LINES = 20;
+
+export function joinPermissionPaths(paths: ReadonlyArray<string>, prefix = ""): string {
+  const lines = paths.slice(0, MAX_PERMISSION_LOCATION_LINES).map((path) => `${prefix}${path}`);
+  const remaining = paths.length - lines.length;
+  if (remaining > 0) lines.push(`+${remaining} more`);
+  return lines.join("\n");
+}
+
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionRequest {
@@ -1689,7 +1718,7 @@ export function parsePermissionRequest(
     titleNamesReadPath(sentTitle, readPaths[0]!)
       ? sentTitle
       : readPaths.length > 0
-        ? readPaths.map((path) => `Read ${path}`).join("\n")
+        ? joinPermissionPaths(readPaths, "Read ")
         : undefined;
   const specificPresentationTitle =
     toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
@@ -1703,7 +1732,7 @@ export function parsePermissionRequest(
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
-    (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
+    (fileChangePaths.length > 0 ? joinPermissionPaths(fileChangePaths) : undefined) ??
     readDetail ??
     specificPresentationTitle ??
     sentTitle ??

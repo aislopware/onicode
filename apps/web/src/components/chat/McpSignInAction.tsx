@@ -6,7 +6,7 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
-import { type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -47,6 +47,7 @@ export function McpSignInAction({
     serverEnvironment.settingsValueAtom(environmentId),
   )?.dismissedMcpSignIns;
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const [dismissing, setDismissing] = useState(false);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
@@ -88,12 +89,15 @@ export function McpSignInAction({
           {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
             <InlineButton
               aria-label={gt`Don't ask to sign in to ${{ server }} again`}
+              disabled={dismissing}
               onClick={(event) => {
                 event.stopPropagation();
+                if (dismissing) return;
+                setDismissing(true);
                 void updateSettings({
                   environmentId,
                   input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
-                });
+                }).finally(() => setDismissing(false));
               }}
               onKeyDown={stopRowToggle}
             >

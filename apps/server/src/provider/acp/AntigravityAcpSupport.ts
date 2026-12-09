@@ -31,6 +31,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
+  ACP_RAW_INPUT_PATH_KEYS,
   acpCanonicalPathForContainment,
   acpPathIsWithinRoot,
   acpPermissionDisposition,
@@ -47,7 +48,10 @@ import {
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  ANTIGRAVITY_READ_PATH_KEYS,
+  normalizeAntigravitySessionUpdate,
+} from "./AntigravityProtocol.ts";
 import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -264,18 +268,26 @@ export interface AntigravityReadScope {
   readonly stateDir: string;
 }
 
+const ANTIGRAVITY_ALL_READ_PATH_KEYS = [
+  ...ANTIGRAVITY_READ_PATH_KEYS,
+  ...ACP_RAW_INPUT_PATH_KEYS,
+] as const;
+
 /**
- * Every path a read request names: its locations and agy's `rawInput.Path`, canonical, a relative
- * one from `cwd`. Undefined for one that can't be resolved.
+ * Every path a read request names: its locations and agy/ACP `rawInput` path keys, canonical, a
+ * relative one from `cwd`. Undefined for one that can't be resolved.
  */
 export function antigravityReadPaths(
   request: EffectAcpSchema.RequestPermissionRequest,
   cwd?: string | null,
 ) {
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const rawPaths =
+    rawInput === undefined ? [] : ANTIGRAVITY_ALL_READ_PATH_KEYS.map((key) => rawInput[key]);
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
-    unknownRecord(request.toolCall.rawInput)?.Path,
-  ].filter((path): path is string => typeof path === "string" && path.length > 0);
+    ...rawPaths,
+  ].filter((path): path is string => typeof path === "string" && path.trim().length > 0);
   return named.map((path) => acpCanonicalPathForContainment(path, cwd ?? undefined));
 }
 
@@ -312,7 +324,9 @@ export function antigravityPermissionDisposition(
 ): AcpPermissionDisposition {
   // In Auto agy reads without asking, so the client file system's roots are the real boundary.
   const read =
-    readScope !== undefined && request.toolCall.kind === "read"
+    readScope !== undefined &&
+    request.subject?.type !== "command" &&
+    request.toolCall.kind === "read"
       ? antigravityReadDisposition(request, readScope)
       : undefined;
   if (read !== undefined) return read;

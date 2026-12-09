@@ -41,18 +41,32 @@ const snapshot = (
   sequence: 0,
 });
 
-it("waits for the new clone when the reused project still lists its failed attempt", async () => {
+it("waits for the new clone on live stream updates when the reused project still lists its failed attempt", async () => {
   const backing = clones.backing!;
   const setClones = (list: ReadonlyArray<ProjectCloneSnapshot>) =>
-    appAtomRegistry.set(backing, AsyncResult.success(list));
+    appAtomRegistry.set(backing, AsyncResult.success(list, { waiting: true }));
   setClones([snapshot("failed", "2026-12-09T10:00:00.000Z")]);
   const earlierStarts = listedCloneStarts(environmentId);
 
   const waited = waitForHandoffClone(environmentId, projectId, earlierStarts);
-  // Stale refresh still carrying the failed attempt must not resolve early.
+  // Stale refresh still carrying the failed attempt or an unrelated empty snapshot must not resolve early.
   setClones([snapshot("failed", "2026-12-09T10:00:00.000Z")]);
+  setClones([]);
   setClones([snapshot("running", "2026-12-09T10:05:00.000Z")]);
   setClones([snapshot("done", "2026-12-09T10:05:00.000Z")]);
 
   await expect(waited).resolves.toMatchObject({ phase: "done" });
+});
+
+it("resolves null when a seen running clone is removed before finishing", async () => {
+  const backing = clones.backing!;
+  const setClones = (list: ReadonlyArray<ProjectCloneSnapshot>) =>
+    appAtomRegistry.set(backing, AsyncResult.success(list, { waiting: true }));
+  setClones([]);
+
+  const waited = waitForHandoffClone(environmentId, projectId, new Set());
+  setClones([snapshot("running", "2026-12-09T10:10:00.000Z")]);
+  setClones([]);
+
+  await expect(waited).resolves.toBeNull();
 });

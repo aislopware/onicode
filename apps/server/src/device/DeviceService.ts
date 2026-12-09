@@ -1434,12 +1434,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   )(function* (input) {
     const { state } = yield* SynchronizedRef.get(stateRef);
     const sessions = state.sessions.filter((session) => session.threadId === input.threadId);
-    const matched = sessionsOpenedBy(sessions, input.deviceId);
-    if (matched.length > 0 || sessions.some((session) => session.openedAs === input.deviceId)) {
+    const scoped =
+      input.hostId === undefined
+        ? sessions
+        : sessions.filter((session) => session.hostId === input.hostId);
+    const matched = sessionsOpenedBy(scoped, input.deviceId);
+    if (matched.length > 0 || scoped.some((session) => session.openedAs === input.deviceId)) {
       return yield* locate(state, input, matched);
     }
     // An AVD opened by serial still answers to its AVD name.
-    const byAvdName = sessions.filter((session) =>
+    const byAvdName = scoped.filter((session) =>
       state.devices.some(
         (device) =>
           device.hostId === session.hostId &&
@@ -1449,7 +1453,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           device.name === input.deviceId,
       ),
     );
-    return yield* locate(state, input, byAvdName);
+    if (byAvdName.length > 0 || input.hostId === undefined) {
+      return yield* locate(state, input, byAvdName);
+    }
+    return yield* locate(state, input, sessionsOpenedBy(sessions, input.deviceId));
   });
 
   /** The daemon that reaches a device, before any CLI config is written for it. */
