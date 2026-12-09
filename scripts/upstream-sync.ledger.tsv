@@ -7882,3 +7882,4 @@ a39ddcb5df	take	Ported cross-device dismissal of move failures and MCP sign-in n
 be3879c8fc	take	Preserved #324 /80 and no-failed-dim while switching sidebar titles and groups to text-sidebar-foreground
 7704d2534a	take	Rebranded @onicode/shared/path import
 cab1b91f40	skip	mobile-nitro only; classic RN AppearancePreferencesProvider.tsx already memoizes on raw nullable preferences
+3c996cd180	take	Preserved nativeSessionLostImport alongside nativeSessionUnprompted in ProviderTurnStartService.ts
