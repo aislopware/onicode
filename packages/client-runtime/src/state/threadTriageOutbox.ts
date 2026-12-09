@@ -60,6 +60,10 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   ]);
 }
 
+const matchesSeenState = (thread: OrchestrationV2ThreadShell, entry: PendingThreadTriage) =>
+  // A change stored before order keys were compared has none, so it matches without them.
+  seenState(thread) === entry.seen || seenState(thread, false) === entry.seen;
+
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
@@ -156,8 +160,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
-        // A change stored before order keys were compared has none, so it matches without them.
-        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+        matchesSeenState(thread, entry) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
@@ -175,15 +178,40 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
-  // Another tab's change arrives only through storage; the next shell status would be too late.
+  const mountedEnvironments = new Set<EnvironmentId>();
+  const mountEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      mountedEnvironments.add(environmentId);
+      get.addFinalizer(() => {
+        mountedEnvironments.delete(environmentId);
+      });
+    }),
+  );
+  // Another tab's change arrives only through storage; live environments replay it so stale
+  // entries are dropped instead of overlaying newer state, while offline ones refresh read-only.
   const storeChangesAtom = input.runtime.atom((get) =>
     Effect.gen(function* () {
       const store = yield* ThreadTriageOutboxStore;
-      yield* Stream.runForEach(store.changes, () => Effect.ignore(read(get.registry)));
+      yield* Stream.runForEach(store.changes, () =>
+        Effect.gen(function* () {
+          let needsReadOnlyRefresh = mountedEnvironments.size === 0;
+          for (const environmentId of mountedEnvironments) {
+            if (get.registry.get(input.shellStatusAtom(environmentId)) === "live") {
+              get.registry.refresh(syncAtom(environmentId));
+            } else {
+              needsReadOnlyRefresh = true;
+            }
+          }
+          if (needsReadOnlyRefresh) {
+            yield* Effect.ignore(read(get.registry));
+          }
+        }),
+      );
     }),
   );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
+      get.mount(mountEnvironmentAtom(environmentId));
       get.mount(syncAtom(environmentId));
       get.mount(storeChangesAtom);
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
@@ -200,7 +228,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         ...snapshot,
         threads: snapshot.threads.map((thread) => {
           const entry = byThread.get(thread.id);
-          return entry === undefined ? thread : input.apply(thread, entry.action, entry.queuedAt);
+          return entry === undefined || !matchesSeenState(thread, entry)
+            ? thread
+            : input.apply(thread, entry.action, entry.queuedAt);
         }),
       };
     }),

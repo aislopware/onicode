@@ -1,11 +1,16 @@
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+  TerminalProcessChangedError,
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
-import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@onicode/client-runtime/state/runtime";
 import { abortTerminalPlainWrite } from "@onicode/client-runtime/state/terminal";
+import * as Schema from "effect/Schema";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@onicode/shared/projectScripts";
 import { nextTerminalId } from "@onicode/shared/terminalLabels";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -25,6 +30,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
 import { terminalInputWriter } from "./terminalInputWriter";
+
+const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
 export interface TerminalLaunchLocation {
@@ -143,9 +150,14 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   };
 
   /** Splits input longer than one `terminal.write`, queued behind input typed into the drawer. */
-  const writeToTerminal = async (terminalId: string, data: string) => {
+  const writeToTerminal = async (
+    terminalId: string,
+    data: string,
+    options?: { readonly expectedPid?: number },
+  ) => {
     if (!threadRef || !canWrite()) return null;
     const { environmentId, threadId } = threadRef;
+    const pidGuard = options?.expectedPid === undefined ? {} : { expectedPid: options.expectedPid };
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
     let aborted = false;
     await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
@@ -153,25 +165,43 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       async (chunk, framing) => {
         const result = await writeTerminal({
           environmentId,
-          input: { threadId, terminalId, data: chunk, ...framing },
+          input: { threadId, terminalId, data: chunk, ...framing, ...pidGuard },
         });
+        if (result._tag === "Success") {
+          results.push(result);
+          return true;
+        }
+        if (isTerminalProcessChanged(squashAtomCommandFailure(result))) {
+          aborted = true;
+          return "not-dispatched";
+        }
         results.push(result);
-        return result._tag === "Success";
+        return false;
       },
       async (bracketed) => {
         aborted = true;
         if (bracketed) {
           const result = await writeTerminal({
             environmentId,
-            input: { threadId, terminalId, data: "\x1b[201~", bracketedPaste: "abort" },
+            input: {
+              threadId,
+              terminalId,
+              data: "\x1b[201~",
+              bracketedPaste: "abort",
+              ...pidGuard,
+            },
           });
-          return result._tag === "Success";
+          return (
+            result._tag === "Success" || isTerminalProcessChanged(squashAtomCommandFailure(result))
+          );
         }
         const result = await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
           environmentId,
-          input: { threadId, terminalId },
+          input: { threadId, terminalId, ...pidGuard },
         });
-        return result._tag === "Success";
+        return (
+          result._tag === "Success" || isTerminalProcessChanged(squashAtomCommandFailure(result))
+        );
       },
     );
     const failure = results.find((result) => result._tag === "Failure");

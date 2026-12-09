@@ -114,7 +114,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly client?: Record<string, unknown>;
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
-  readonly storage?: { value: string | null };
+  readonly storage?: { value: string | null; onWrite?: (value: string | null) => void };
+  readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -156,10 +157,16 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
-  const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
-      storage.value = next(storage.value) ?? storage.value;
-    }),
+  const store = makeThreadTriageOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        const updated = next(storage.value);
+        if (updated !== null) {
+          storage.value = updated;
+          storage.onWrite?.(updated);
+        }
+      }),
+    options?.changes,
   );
   const runtime = Atom.runtime(
     Layer.mergeAll(
@@ -696,6 +703,107 @@ describe("settle and snooze while the environment is offline", () => {
       });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
+    }),
+  );
+
+  it.effect(
+    "reconciles cross-tab storage changes on a live shell without overlaying stale entries",
+    () =>
+      Effect.gen(function* () {
+        const cleared = yield* Deferred.make<void>();
+        const storage = {
+          value: null as string | null,
+          onWrite: (raw: string | null) => {
+            if (raw === JSON.stringify({ entries: [] })) {
+              Deferred.doneUnsafe(cleared, Exit.void);
+            }
+          },
+        };
+        const changes = yield* Queue.unbounded<void>();
+        const olderSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-1"),
+              itemCount: 2,
+            },
+          ],
+        };
+        const newerSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-2"),
+              itemCount: 4,
+            },
+          ],
+        };
+
+        const liveTab = yield* makeHarness({
+          connected: true,
+          storage,
+          changes: Stream.fromQueue(changes),
+        });
+        liveTab.registry.set(liveTab.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
+        // Mount liveTab while storage is empty so initial syncAtom completes before Tab A writes.
+        let sawStaleSettle = false;
+        const unsubscribe = liveTab.registry.subscribe(liveTab.visibleAtom, (snapshot) => {
+          if (snapshot?.threads[0]?.settledOverride === "settled") sawStaleSettle = true;
+        });
+        try {
+          expect(liveTab.registry.get(liveTab.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+          expect(yield* queued(liveTab)).toEqual([]);
+
+          const offlineTab = yield* makeHarness({ connected: false, storage });
+          offlineTab.registry.set(offlineTab.snapshotAtom(ENVIRONMENT_ID), olderSnapshot);
+          yield* Effect.exit(offlineTab.commands.settle.run(offlineTab.registry, target));
+          expect(yield* queued(offlineTab)).toHaveLength(1);
+
+          // Deliver the cross-tab storage change after liveTab is already live and settled.
+          yield* Queue.offer(changes, undefined);
+          yield* Deferred.await(cleared);
+          expect(yield* queued(liveTab)).toEqual([]);
+          expect(sawStaleSettle).toBe(false);
+          expect(liveTab.registry.get(liveTab.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+          yield* expectNothingSent(liveTab);
+        } finally {
+          unsubscribe();
+        }
+      }),
+  );
+
+  it.effect("replays a matching cross-tab settle on a live shell when storage changes", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const liveTab = yield* makeHarness({
+        connected: true,
+        storage,
+        changes: Stream.fromQueue(changes),
+      });
+      // Mount live tab before the other tab queues.
+      expect(liveTab.registry.get(liveTab.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+
+      const offlineTab = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(offlineTab.commands.settle.run(offlineTab.registry, target));
+      const [entry] = yield* queued(offlineTab);
+      expect(entry).toBeDefined();
+
+      yield* Queue.offer(changes, undefined);
+      const request = yield* Queue.take(liveTab.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        threadId: THREAD_ID,
+        commandId: entry!.commandId,
+      });
+      yield* Deferred.succeed(request.reply, { sequence: 3 });
+      yield* nothingPending(liveTab);
+      expect(yield* queued(liveTab)).toEqual([]);
     }),
   );
 
