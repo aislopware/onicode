@@ -414,11 +414,12 @@ function xml(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
           // Namespace declarations keep only their full key, so `xmlns:val` cannot shadow w:val;
-          // a foreign attribute must not shadow a declaration, an XHTML table span or an XLSX
-          // column's attributes either.
+          // a foreign attribute must not shadow a declaration, an XHTML table span, a PowerPoint
+          // start number, or an XLSX column's attributes either.
           return local === "xmlns" ||
             key.startsWith("xmlns:") ||
             (extension === ".epub" && (local === "colspan" || local === "rowspan")) ||
+            (extension === ".pptx" && local === "firstSlideNum") ||
             (xlsx && name === "col")
             ? [[key, String(value)]]
             : [
@@ -932,6 +933,12 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
       return value;
   }
   return slide.attrs["r:id"] ?? slide.attrs.id;
+}
+
+function pptxFirstSlideNumber(value: string | undefined) {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return 1;
+  const number = Number(value);
+  return number >= -2_147_483_648 && number <= 2_147_483_647 ? number : 1;
 }
 
 function retainCompatibilityFallback(parent: XmlNode, fallback: XmlNode): boolean {
@@ -2431,6 +2438,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const [presentation] = children(read(presentationPath));
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
+      const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
       let index = 0;
       for (const slide of children(slideList).filter((node) => node.name === "sldId")) {
         yield `\n\n## Slide ${++index}\n`;
@@ -2446,7 +2454,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           if (field.attrs.type === "slidenum")
             for (const run of children(field))
               if (run.name === "t" && run.children.join("") === "<number>")
-                run.children = [String(index)];
+                run.children = [String(index + slideNumberOffset)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);
