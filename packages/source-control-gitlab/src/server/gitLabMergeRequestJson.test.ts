@@ -248,6 +248,24 @@ describe("decodePipelineStageChecksJson", () => {
             status: "manual",
             jobs: { nodes: [{ name: "release", status: "MANUAL", webPath: "/acme/web/-/jobs/7" }] },
           },
+          {
+            name: "external",
+            status: "success",
+            jobs: {
+              nodes: [
+                {
+                  id: "gid://gitlab/GenericCommitStatus/9",
+                  name: "Workers Builds: web",
+                  status: "SUCCESS",
+                  webPath: "/acme/web/-/jobs/9",
+                  detailedStatus: {
+                    label: "passed",
+                    detailsPath: "https://dash.cloudflare.com/account/workers/builds/abc",
+                  },
+                },
+              ],
+            },
+          },
         ]),
         "https://gitlab.example.com",
       ),
@@ -264,6 +282,11 @@ describe("decodePipelineStageChecksJson", () => {
       ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
       ["test / flaky", "neutral", "https://gitlab.example.com/acme/web/-/jobs/8"],
       ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
+      [
+        "external / Workers Builds: web",
+        "success",
+        "https://dash.cloudflare.com/account/workers/builds/abc",
+      ],
     ]);
     expect(checks?.[0]?.description).toBe("passed");
   });
