@@ -121,10 +121,10 @@ describe("isOpWithheld", () => {
         withheld,
         `${server} ${op} with ${capabilities.join(",")}`,
       );
-      // A browser, device or computer op hidden for its capability names the setting that grants it.
+      // Every withheld op names the setting or surface that replaces it.
       assert.strictEqual(
-        hiddenOpHint(new Set(capabilities), { op, server }) !== undefined,
-        withheld && (server === "browser" || server === "computer" || op.startsWith("device.")),
+        hiddenOpHint(new Set(capabilities), { op, server, tool: op }) !== undefined,
+        withheld,
         `hint for ${server} ${op} with ${capabilities.join(",")}`,
       );
     }

@@ -3201,7 +3201,7 @@ effectIt.effect("a turn with no instructions to deliver still counts its deliver
     );
 
     expect(planDelivery).not.toHaveBeenCalled();
-    expect(deliveries).toEqual([expect.objectContaining({ outcome: "none", oversize: false })]);
+    expect(deliveries).toEqual([expect.objectContaining({ outcome: "none", oversize: "false" })]);
   }),
 );
 

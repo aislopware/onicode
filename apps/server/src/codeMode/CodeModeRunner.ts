@@ -31,7 +31,7 @@ import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { type ExecContext, ScriptCallAbort } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
-import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
+import { codeModeExecTag, codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
 import { registerCodeModePid, unregisterCodeModePid } from "./codeModeProcesses.ts";
 import { MCP_TOOLS_ENV, makeCodeModePreload } from "./codeModePreload.ts";
 import { spillQuota } from "./CodeModeSpills.ts";
@@ -75,7 +75,7 @@ export interface ExecInput {
 export interface RunLog {
   /** stdout and stderr in arrival order, cut to head and tail when long, mapped to `script.ts`. */
   readonly text: string;
-  /** The whole log, `<spills>/<execId>.log`. */
+  /** The whole log, `<spills>/<tag>.log`. */
   readonly path: string;
   readonly cut: boolean;
 }
@@ -131,6 +131,7 @@ type ScriptError =
     };
 
 type ChildMessage =
+  | { readonly t: "ready" }
   | { readonly t: "call"; readonly seq: number; readonly op: string; readonly args: string }
   | { readonly t: "cancel"; readonly seq: number }
   /** The script called `process.exit` before it finished; the exit code says with what. */
@@ -160,6 +161,8 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const childMessage = (value: unknown): ChildMessage | undefined => {
   if (!isRecord(value)) return undefined;
   switch (value.t) {
+    case "ready":
+      return { t: "ready" };
     case "call":
       return typeof value.seq === "number" &&
         typeof value.op === "string" &&
@@ -758,7 +761,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       const log = yield* makeLogSink(
         NodePath.join(
           codeModeThreadDirs(config.stateDir, input.threadId).spills,
-          `${input.execId}.log`,
+          `${codeModeExecTag(input.execId)}.log`,
         ),
         roots,
         enforceQuota,
@@ -914,6 +917,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           }
           const message = event.message;
           switch (message.t) {
+            case "ready":
+              break;
             case "call": {
               // The preload sends JSON; anything else becomes null and fails the op's decode.
               const args = Option.getOrNull(decodeJsonOption(message.args));

@@ -17,6 +17,8 @@ import { FRONTMATTER_PATTERN } from "../provider/Drivers/ClaudeSkillDispatch.ts"
 const MAX_SKILL_FILES = 2_000;
 const MAX_SKILL_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_FILE_BYTES = 256 * 1024;
+const SKIPPED_SKILL_ENTRY_NAMES: ReadonlySet<string> = new Set([".git", ".DS_Store", "__MACOSX"]);
+const DEPENDENCY_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", ".venv", "__pycache__"]);
 
 export interface SkillTreeFile {
   /** Relative to the skill folder, with `/` separators. */
@@ -162,7 +164,11 @@ const ioError = (message: string) => (cause: unknown) =>
  */
 export const readSkillTree = Effect.fn("SkillTree.read")(function* (
   directory: string,
-  options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+  options?: {
+    readonly preservedExecPaths?: ReadonlySet<string>;
+    /** Omit dependency/cache dirs when scanning in-place plugin trees for hashing/frontmatter. */
+    readonly skipDependencyDirs?: boolean;
+  },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -177,7 +183,8 @@ export const readSkillTree = Effect.fn("SkillTree.read")(function* (
       .readDirectory(absolute)
       .pipe(Effect.mapError(ioError(`Couldn't read ${absolute}.`)));
     for (const entry of entries.toSorted()) {
-      if (entry === ".git" || entry === ".DS_Store" || entry === "__MACOSX") continue;
+      if (SKIPPED_SKILL_ENTRY_NAMES.has(entry)) continue;
+      if (options?.skipDependencyDirs === true && DEPENDENCY_DIR_NAMES.has(entry)) continue;
       const child = relative === "" ? entry : `${relative}/${entry}`;
       const info = yield* fs
         .lstat(path.join(directory, child))
@@ -252,7 +259,7 @@ export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
       .pipe(Effect.mapError(ioError(`Couldn't read ${absolute}.`)));
     for (const entry of entries.toSorted()) {
       if (files.length >= MAX_SKILL_FILES) return;
-      if (entry === ".git" || entry === ".DS_Store" || entry === "__MACOSX") continue;
+      if (SKIPPED_SKILL_ENTRY_NAMES.has(entry)) continue;
       const child = relative === "" ? entry : `${relative}/${entry}`;
       const info = yield* fs.lstat(path.join(root, child)).pipe(Effect.option);
       if (Option.isNone(info)) continue;

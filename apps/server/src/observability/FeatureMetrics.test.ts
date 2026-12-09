@@ -254,4 +254,39 @@ describe("FeatureMetrics", () => {
     assert.strictEqual(FeatureMetrics.profileSyncEntryClass("skill"), "b");
     assert.strictEqual(FeatureMetrics.profileSyncEntryClass("unknown-future-ns"), "opaque");
   });
+
+  it.effect(
+    "serializes boolean metric attributes as strings so Sentry tracemetrics indexes them",
+    () =>
+      Effect.gen(function* () {
+        const { api, sent } = fakeSentry();
+        yield* FeatureMetrics.sample(FeatureMetrics.codeModeResultBytes, 4096, {
+          provider: "antigravity",
+          spilled: true,
+        }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, api));
+        assert.deepStrictEqual(sent, [
+          {
+            type: "distribution",
+            name: "code_mode.run.result_bytes",
+            value: 4096,
+            unit: "byte",
+            attributes: { provider: "antigravity", spilled: "true" },
+          },
+        ]);
+        assert.deepStrictEqual(
+          FeatureMetrics.sentryMetricBeforeSend({
+            name: "code_mode.run.result_bytes",
+            attributes: { provider: "antigravity", spilled: false } as Record<string, unknown>,
+          })?.attributes,
+          { provider: "antigravity", spilled: "false" },
+        );
+        assert.deepStrictEqual(
+          FeatureMetrics.sentryMetricBeforeSend({
+            name: "code_mode.run.result_bytes",
+            attributes: { provider: "antigravity", spilled: "true" },
+          })?.attributes,
+          { provider: "antigravity", spilled: "true" },
+        );
+      }),
+  );
 });

@@ -474,7 +474,7 @@ describe("CodeModeService.run", () => {
         { provider: "codex", runtimeMode: "approval-required", outcome: "ok" },
       ]);
       assert.deepStrictEqual(approvedMetrics.named("code_mode.run.result_bytes"), [
-        { provider: "codex", spilled: false },
+        { provider: "codex", spilled: "false" },
       ]);
       // Codex's adapter never takes the envelope back, so none is kept.
       assert.deepEqual(approved.recorded, []);

@@ -44,6 +44,7 @@ import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 
 export const IDLE_CLOSE = Duration.minutes(10);
 const LIST_TTL_MS = 10 * 60_000;
+const AUTH_BLOCKED_TTL_MS = 5 * 60_000;
 export const MAX_STDIO_PROCESSES = 16;
 const LANE_PERMITS = 12;
 
@@ -275,11 +276,21 @@ const make = Effect.gen(function* () {
   const connecting = new Map<
     string,
     {
+      readonly server: string;
+      readonly generation: number;
       readonly stdio: boolean;
       readonly connected: Deferred.Deferred<Connection, McpClientError.McpClientError>;
     }
   >();
   const listings = new Map<string, Listing>();
+  const authBlocked = new Map<
+    string,
+    {
+      readonly server: string;
+      readonly error: McpClientError.McpClientError;
+      readonly at: number;
+    }
+  >();
   const resourceListings = new Map<string, ResourceListing>();
   /** By fingerprint, as `listings`: threads on one config share one listing. */
   const listingInFlight = new Map<
@@ -293,6 +304,17 @@ const make = Effect.gen(function* () {
   /** Bumped by `serverChanged`: a listing begun before it neither publishes nor reports. */
   const generations = new Map<string, number>();
   const generationOf = (fingerprint: string) => generations.get(fingerprint) ?? 0;
+  /** Bumped by `serverChanged(name)` even when no thread currently holds `name`. */
+  const serverGenerations = new Map<string, number>();
+  const serverGenerationOf = (server: string) => serverGenerations.get(server) ?? 0;
+  const fingerprintHeld = (fingerprint: string) => {
+    for (const thread of threads.values()) {
+      for (const entry of thread.servers.values()) {
+        if (entry.fingerprint === fingerprint) return true;
+      }
+    }
+    return false;
+  };
   const statuses = new Map<string, { readonly status: UpstreamStatus; readonly error?: string }>();
   const lanes = new Map<string, Semaphore.Semaphore>();
   const versions = new Map<string, Protocol>();
@@ -557,11 +579,16 @@ const make = Effect.gen(function* () {
     const key = connectionKey(threadId, entry);
     const open = connections.get(key);
     if (open !== undefined && !open.retired) return open;
+    const serverGen = serverGenerationOf(server);
     const pending = connecting.get(key);
-    if (pending !== undefined) return yield* Deferred.await(pending.connected);
+    if (pending !== undefined && pending.generation === serverGen) {
+      return yield* Deferred.await(pending.connected);
+    }
     const stdio = entry.server.transport.type === "stdio";
     // Registered before anything yields: a caller arriving meanwhile joins it, and the cap counts it.
     const opening = {
+      server,
+      generation: serverGen,
       stdio,
       connected: Deferred.makeUnsafe<Connection, McpClientError.McpClientError>(),
     };
@@ -570,8 +597,9 @@ const make = Effect.gen(function* () {
       Effect.andThen(establish(threadId, entry, cwd)),
       Effect.tap((connection) =>
         Effect.suspend(() => {
-          // The thread may have moved on while this connected.
+          // The thread or server credentials may have moved on while this connected.
           const still =
+            serverGenerationOf(server) === serverGen &&
             threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
           if (!still) return close(connection);
           connections.set(key, connection);
@@ -667,7 +695,10 @@ const make = Effect.gen(function* () {
 
   const list = (threadId: ThreadId, server: string, entry: ServerEntry) => {
     const generation = generationOf(entry.fingerprint);
-    const current = () => generationOf(entry.fingerprint) === generation;
+    const serverGeneration = serverGenerationOf(server);
+    const current = () =>
+      generationOf(entry.fingerprint) === generation &&
+      serverGenerationOf(server) === serverGeneration;
     const stillHeld = () =>
       threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
     return withConnection(threadId, server, (connection) =>
@@ -685,14 +716,25 @@ const make = Effect.gen(function* () {
       Effect.flatMap((listed) =>
         Effect.gen(function* () {
           const listing: Listing = { ...listed, fetchedAt: yield* Clock.currentTimeMillis };
-          if (!current()) return listing.tools;
+          if (!current() || !fingerprintHeld(entry.fingerprint)) return listing.tools;
+          authBlocked.delete(entry.fingerprint);
           listings.set(entry.fingerprint, listing);
           yield* publishListing(entry.fingerprint, listing);
           return listing.tools;
         }),
       ),
       Effect.tapError((error) =>
-        current() && stillHeld() ? listingFailed(threadId, server, error) : Effect.void,
+        Effect.gen(function* () {
+          if (!current()) return;
+          if (statusOfError(error) === "needs-auth" && fingerprintHeld(entry.fingerprint)) {
+            authBlocked.set(entry.fingerprint, {
+              server,
+              error,
+              at: yield* Clock.currentTimeMillis,
+            });
+          }
+          if (stillHeld()) yield* listingFailed(threadId, server, error);
+        }),
       ),
     );
   };
@@ -715,6 +757,17 @@ const make = Effect.gen(function* () {
         yield* setStatus(threadId, server, "connected");
       }
       return cached.tools;
+    }
+    const blocked = authBlocked.get(entry.fingerprint);
+    if (
+      blocked !== undefined &&
+      options?.refresh !== true &&
+      now - blocked.at < AUTH_BLOCKED_TTL_MS
+    ) {
+      if (statuses.get(threadServerKey(threadId, server))?.status !== "needs-auth") {
+        yield* listingFailed(threadId, server, blocked.error);
+      }
+      return yield* blocked.error;
     }
     const key = entry.fingerprint;
     const inFlight = listingInFlight.get(key);
@@ -774,7 +827,7 @@ const make = Effect.gen(function* () {
     for (const thread of threads.values()) {
       for (const entry of thread.servers.values()) used.add(entry.fingerprint);
     }
-    for (const known of [listings, resourceListings, versions]) {
+    for (const known of [listings, authBlocked, resourceListings, versions]) {
       for (const fingerprint of known.keys()) if (!used.has(fingerprint)) known.delete(fingerprint);
     }
   };
@@ -988,6 +1041,13 @@ const make = Effect.gen(function* () {
   );
 
   const serverChanged = Effect.fn("UpstreamMcpPool.serverChanged")(function* (name: string) {
+    serverGenerations.set(name, serverGenerationOf(name) + 1);
+    for (const [key, entry] of authBlocked) {
+      if (entry.server === name) authBlocked.delete(key);
+    }
+    for (const [key, pending] of connecting) {
+      if (pending.server === name) connecting.delete(key);
+    }
     for (const connection of connections.values()) {
       if (connection.server === name) yield* retire(connection);
     }
@@ -996,6 +1056,7 @@ const make = Effect.gen(function* () {
       const entry = thread.servers.get(name);
       if (entry === undefined) continue;
       users.push(threadId);
+      authBlocked.delete(entry.fingerprint);
       resourceListings.delete(entry.fingerprint);
       // Its listing ran on the connection just retired.
       listingInFlight.delete(entry.fingerprint);

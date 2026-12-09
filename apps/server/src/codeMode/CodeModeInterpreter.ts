@@ -328,7 +328,8 @@ const make = Effect.gen(function* () {
     const exit = yield* dispatch(ctx, call, state).pipe(Effect.exit);
     const ended = yield* Clock.currentTimeMillis;
     let result: Uint8Array | undefined;
-    if (exit._tag === "Success" && call.op !== IMAGE_GATE_OP) {
+    // Skip raw binary replies (e.g. oni.images.bytes already backed by code-mode-media on disk).
+    if (exit._tag === "Success" && call.op !== IMAGE_GATE_OP && exit.value._tag !== "Bytes") {
       const bytes = recordedResult(exit.value);
       if (
         bytes.byteLength <= STATE_CALL_RESULT_BYTES &&

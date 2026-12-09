@@ -46,7 +46,7 @@ export const isOpWithheld = (
 /** The setting behind an op `isOpWithheld` hides for a missing capability, as its direct tool names it. */
 export const hiddenOpHint = (
   capabilities: ReadonlySet<string>,
-  op: { readonly op: string; readonly server: string },
+  op: { readonly op: string; readonly server: string; readonly tool: string },
 ) => {
   if (op.server === "browser" && !capabilities.has("browser-use"))
     return "“Agents browse with obu” is off in Settings → Integrations; `oni.preview.*` works the Browser panel.";
@@ -54,5 +54,11 @@ export const hiddenOpHint = (
     return "Agent device access is off. The user turns on the Device hub and Agent device access in Settings → Integrations → Devices; it applies when a session next starts, such as in a new thread.";
   if (op.server === "computer" && !capabilities.has("computer"))
     return "“Agent computer access” is off in Settings → Integrations → Computer; it applies when a session next starts, such as in a new thread.";
+  if (
+    op.server === "onicode" &&
+    capabilities.has("preview-driver") &&
+    DRIVEN_PAGE_TOOLS.has(op.tool)
+  )
+    return "This thread drives Browser panel pages through `browser.*` (`browser.page()`, `browser.obu`). Use `browser.*` instead of `oni.preview.*` for navigation, snapshots, clicks, and evaluation.";
   return undefined;
 };

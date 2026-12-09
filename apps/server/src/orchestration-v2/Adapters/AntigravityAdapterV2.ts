@@ -38,7 +38,11 @@ import {
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
-import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
+import {
+  codeModeRoots,
+  codeModeThreadDirs,
+  legacyCodeModeThreadDirs,
+} from "../../codeMode/codeModePaths.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
 import type * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import {
@@ -50,6 +54,7 @@ import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
 import {
   antigravityAppendsSystemPrompt,
+  antigravityDeniedCodeModeThreadDirs,
   antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
@@ -335,13 +340,13 @@ export function makeAntigravityAcpAdapterFlavor(
     const roots = codeModeRoots(options.host.paths.stateDir);
     return [roots.spills, roots.media, roots.mcpDocs];
   };
-  const readPermission = (input: {
+  const readPermission = Effect.fn("AntigravityAdapterV2.readPermission")(function* (input: {
     readonly threadId: ThreadId;
     readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
-  }): Effect.Effect<OnicodePermissionDecision> => {
+  }): Effect.fn.Return<OnicodePermissionDecision> {
     const { threadId, policy, request } = input;
-    const inside = antigravityReadDisposition(request, {
+    const readScope = {
       cwd: policy.cwd,
       threadId,
       readRoots: [
@@ -349,14 +354,36 @@ export function makeAntigravityAcpAdapterFlavor(
         ...(approvedReads.get(threadId) ?? []),
       ],
       stateDir: options.host.paths.stateDir,
-    });
-    if (inside === "deny") return Effect.succeed({ _tag: "Deny" });
-    if (inside === "allow" || readsAnywhere(policy)) return Effect.succeed({ _tag: "Allow" });
+    };
+    const inside = antigravityReadDisposition(request, readScope);
+    if (inside === "deny") {
+      // A typoed thread segment does not exist on disk; let read_file fail cleanly instead of
+      // replying reject_once, which makes agy abort the whole turn and cancel parallel run_code.
+      const candidates = antigravityDeniedCodeModeThreadDirs(
+        request,
+        readScope,
+        readsAnywhere(policy),
+        options.path,
+      );
+      if (candidates !== undefined) {
+        const anyExists = yield* Effect.forEach(candidates, (dir) =>
+          options.fileSystem.lstat(dir).pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.succeed(!(error._tag === "PlatformError" && error.reason._tag === "NotFound")),
+            ),
+          ),
+        ).pipe(Effect.map((flags) => flags.some(Boolean)));
+        if (!anyExists) return { _tag: "Allow" };
+      }
+      return { _tag: "Deny" };
+    }
+    if (inside === "allow" || readsAnywhere(policy)) return { _tag: "Allow" };
     const named = antigravityReadPaths(request, policy.cwd);
     const paths = named.filter((path): path is string => path !== undefined);
     // A path Onicode can't resolve could be approved only by a name that isn't the file's.
-    if (paths.length < named.length) return Effect.succeed({ _tag: "Deny" });
-    return Effect.succeed({
+    if (paths.length < named.length) return { _tag: "Deny" };
+    return {
       _tag: "Ask",
       card: {
         prompt: `Let Antigravity read ${paths.length === 1 ? paths[0] : `${paths.length} files`} outside this thread's folders?`,
@@ -368,8 +395,8 @@ export function makeAntigravityAcpAdapterFlavor(
           for (const path of paths) approved.add(path);
           approvedReads.set(threadId, approved);
         }),
-    });
-  };
+    };
+  });
   const rawRuntimes = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AcpSessionRuntime.AcpSessionRuntime["Service"]
@@ -404,6 +431,7 @@ export function makeAntigravityAcpAdapterFlavor(
     threadId: ThreadId,
   ) => {
     const threadDirs = codeModeThreadDirs(options.host.paths.stateDir, threadId);
+    const legacyDirs = legacyCodeModeThreadDirs(options.host.paths.stateDir, threadId);
     return [
       ...(cwd === null ? [] : [cwd]),
       ...extraRoots,
@@ -416,6 +444,9 @@ export function makeAntigravityAcpAdapterFlavor(
       threadDirs.spills,
       threadDirs.media,
       threadDirs.mcpDocs,
+      legacyDirs.spills,
+      legacyDirs.media,
+      legacyDirs.mcpDocs,
       // Onicode's skills: agy follows the view's links into the store, plugins and other
       // providers' folders, and reads the rest of each plugin from Onicode's copy in its profile.
       ...(skillDelivery === undefined ? [] : [skillDelivery.storeRoot, skillDelivery.viewsRoot]),
@@ -943,7 +974,10 @@ export function makeAntigravityAcpAdapterFlavor(
           readAnywhere: readsAnywhere(policy),
           approved: [...(approvedReads.get(threadId) ?? [])],
           // A spill is one long JSON line; a line window would hand agy all of it.
-          lineSliceRoots: [codeModeThreadDirs(options.host.paths.stateDir, threadId).spills],
+          lineSliceRoots: [
+            codeModeThreadDirs(options.host.paths.stateDir, threadId).spills,
+            legacyCodeModeThreadDirs(options.host.paths.stateDir, threadId).spills,
+          ],
           request,
         }),
     },

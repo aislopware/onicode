@@ -333,5 +333,7 @@ Bun.plugin({
     build.module("onicode", () => ({ exports: { ...api, default: api }, loader: "object" }));
   },
 });
+// Signal startup before user code runs so spawn latency excludes script execution time.
+try { send({ t: "ready" }); } catch {}
 `;
 };

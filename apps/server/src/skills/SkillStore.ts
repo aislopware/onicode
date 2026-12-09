@@ -340,7 +340,10 @@ const make = Effect.gen(function* () {
     );
   const readTree = (
     directory: string,
-    options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+    options?: {
+      readonly preservedExecPaths?: ReadonlySet<string>;
+      readonly skipDependencyDirs?: boolean;
+    },
   ) => withFs(readSkillTree(directory, options));
   const writeTree = (directory: string, files: ReadonlyArray<SkillTreeFile>) =>
     withFs(writeSkillTree(directory, files));
@@ -941,7 +944,8 @@ const make = Effect.gen(function* () {
     const slugs = new Set<string>();
     const stored = yield* Effect.forEach(skills, (skill) =>
       Effect.gen(function* () {
-        const files = yield* readTree(skill.directory);
+        // Plugin skills stay in place; skip dependency/cache dirs so hashing doesn't blow the cap.
+        const files = yield* readTree(skill.directory, { skipDependencyDirs: true });
         const skillFile = files.find((file) => isSkillEntry(file.path));
         const front =
           skillFile === undefined

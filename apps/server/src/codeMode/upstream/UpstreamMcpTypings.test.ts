@@ -92,7 +92,10 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     // The turn note carries listed servers' signatures; one still loading is left to its file.
     const note = yield* typings.note(thread);
     assert.include(note, `in ${dir}. Their tools`);
-    assert.include(note, 'mcp.linear:\n  ["list-issues"]({ team }) → {count?} // Lists issues.');
+    assert.include(
+      note,
+      'mcp.linear:\n  ["list-issues"]({ team }) → {count?: number} // Lists issues.',
+    );
     assert.notInclude(note, "$secret");
     assert.include(note, "Read the files for servers not listed here;");
     // The first listing after prime is not news: the index line already pointed the model here.

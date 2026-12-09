@@ -222,8 +222,8 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     assert.strictEqual(yield* oauth.status(server), "signedIn");
     assert.deepStrictEqual(stages, [
       "started",
-      "failed McpClientOAuthError",
-      "failed McpClientOAuthError",
+      "failed McpSignInFailed",
+      "failed McpSignInFailed",
       "completed",
     ]);
 

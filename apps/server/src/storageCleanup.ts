@@ -44,6 +44,7 @@ import {
   codeModeOldBuildPaths,
   codeModeRoots,
   codeModeThreadSegment,
+  legacyCodeModeThreadSegment,
 } from "./codeMode/codeModePaths.ts";
 import {
   archivedThreadsWithState,
@@ -2357,7 +2358,12 @@ const make = Effect.gen(function* () {
       SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
       WHERE deleted_at IS NULL
     `.pipe(NodeSqliteClient.readOnly);
-    const live = new Set(rows.map((row) => codeModeThreadSegment(row.threadId)));
+    const live = new Set(
+      rows.flatMap((row) => [
+        codeModeThreadSegment(row.threadId),
+        legacyCodeModeThreadSegment(row.threadId),
+      ]),
+    );
     const roots = codeModeRoots(config.stateDir);
     const threads = new Set<string>();
     const total = { files: 0, bytes: 0 };

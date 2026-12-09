@@ -161,6 +161,60 @@ describe("compactResult", () => {
     ],
     ["a type JSON Schema does not name", { type: "\uD800" }, "unknown"],
     ["a root without a type", { properties: { id: { type: "string" } }, required: ["id"] }, "{id}"],
+    [
+      "number fields and nested non-recursive objects",
+      {
+        type: "object",
+        properties: {
+          unresolvedThreads: { type: "integer" },
+          conversation: {
+            type: "object",
+            properties: {
+              reviewThreads: { type: "array", items: { type: "string" } },
+              comments: { type: "array", items: { type: "string" } },
+              truncated: { type: "boolean" },
+              nextCursor: { anyOf: [{ type: "string" }, { type: "null" }] },
+            },
+            required: ["truncated", "nextCursor"],
+          },
+        },
+      },
+      "{unresolvedThreads?: number, conversation?: {reviewThreads?, comments?, truncated, nextCursor}}",
+    ],
+    [
+      "a list whose item union references a null def first",
+      {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: { anyOf: [{ $ref: "#/$defs/N" }, { $ref: "#/$defs/I" }] },
+          },
+        },
+        $defs: {
+          N: { type: "null" },
+          I: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+        },
+      },
+      "{items?: {id}[]}",
+    ],
+    [
+      "a recursive array field referencing its own root",
+      {
+        $ref: "#/$defs/Tree",
+        $defs: {
+          Tree: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              children: { type: "array", items: { $ref: "#/$defs/Tree" } },
+            },
+            required: ["id"],
+          },
+        },
+      },
+      "{id, children?: {id, children?}[]}",
+    ],
   ])("writes %s", (_, schema, expected) => {
     expect(compactResult(schema)).toBe(expected);
   });

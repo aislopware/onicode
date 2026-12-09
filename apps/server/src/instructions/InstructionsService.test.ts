@@ -225,12 +225,12 @@ layer("InstructionsService", (it) => {
       assert.deepStrictEqual(metrics.sent, [
         {
           name: "instructions.delivery",
-          attributes: { provider: "claudeAgent", outcome: "sent", oversize: false },
+          attributes: { provider: "claudeAgent", outcome: "sent", oversize: "false" },
         },
         { name: "context.bytes", attributes: { provider: "claudeAgent", part: "instructions" } },
         {
           name: "instructions.delivery",
-          attributes: { provider: "claudeAgent", outcome: "unchanged", oversize: false },
+          attributes: { provider: "claudeAgent", outcome: "unchanged", oversize: "false" },
         },
         {
           name: "instructions.delivery",

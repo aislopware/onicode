@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
-import { codeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeExecTag, codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
 
 const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
 const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
@@ -144,10 +144,10 @@ const make = Effect.gen(function* () {
 
   const enforceQuota = spillQuota(fs, path);
 
-  // The counter leads the name, so spills written in the same millisecond still age in order.
+  // Leading counter ages same-millisecond spills in order; 8-char hash avoids collisions across restarts.
   const nextBase = (owner: SpillOwner) => {
     counter += 1;
-    return `${String(counter).padStart(10, "0")}-${owner.execId}`;
+    return `${String(counter).padStart(6, "0")}-${codeModeExecTag(owner.execId)}`;
   };
 
   const spill = Effect.fn("CodeModeSpills.spill")(
@@ -184,7 +184,9 @@ const make = Effect.gen(function* () {
     spill,
     writeText,
     purge: Effect.fn("CodeModeSpills.purge")(function* (threadId) {
+      const legacyDir = legacyCodeModeThreadDirs(config.stateDir, threadId).spills;
       yield* fs.remove(dirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
+      yield* fs.remove(legacyDir, { recursive: true, force: true }).pipe(Effect.ignore);
     }),
   });
 });
