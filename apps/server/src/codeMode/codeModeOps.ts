@@ -16,6 +16,7 @@ import { PreviewControlsToolkit } from "../mcp/toolkits/previewControls/tools.ts
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { PullRequestsToolkit } from "../mcp/toolkits/pullRequests/tools.ts";
 import { SkillsToolkit } from "../mcp/toolkits/skills/tools.ts";
+import { SyncToolkit } from "../mcp/toolkits/sync/tools.ts";
 import { ThemeToolkit } from "../mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
@@ -36,6 +37,7 @@ export const CODE_MODE_BUILT_IN_TOOLS: Readonly<Record<string, Tool.Any>> = {
   ...ProjectToolkit.tools,
   ...PullRequestsToolkit.tools,
   ...SkillsToolkit.tools,
+  ...SyncToolkit.tools,
   ...ThemeToolkit.tools,
   ...ThreadToolkit.tools,
   ...WorktreeToolkit.tools,
@@ -350,6 +352,11 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.plugins.uninstall", "oni_plugin_uninstall"),
   read("oni.theme.read", "oni_theme_read"),
   write("oni.theme.set", "oni_theme_set"),
+  // Profile sync (read-only inspection + reconcile trigger; never approvals or membership writes)
+  read("oni.sync.status", "sync_status"),
+  read("oni.sync.members", "sync_members"),
+  read("oni.sync.pendingApprovals", "sync_pending_approvals"),
+  write("oni.sync.reconcile", "sync_reconcile"),
   // Memory
   read("oni.memory.read", "oni_memory_read"),
   read("oni.memory.search", "oni_memory_search"),

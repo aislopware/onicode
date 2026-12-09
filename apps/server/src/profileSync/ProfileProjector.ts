@@ -1,0 +1,2473 @@
+import {
+  type DefaultAppearancePreference,
+  type DefaultThemePreference,
+  DEFAULT_SERVER_SETTINGS,
+  type KeybindingRule,
+  type ManagedPolicySummary,
+  type McpServerConfig,
+  type McpServerOAuth,
+  type McpServerTransport,
+  type McpServerVariable,
+  MemoryScopeId,
+  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+  PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES,
+  PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
+  type PluginId,
+  type ProfileMemberId,
+  type ProfileSyncHeldReason,
+  type ProfileSyncPendingApproval,
+  type ProjectSettingsOverrides,
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  type ScheduledTaskId,
+  type SecretReference,
+  SERVER_SETTINGS_SYNC,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  isManagedDriverAllowed,
+  isManagedSettingPath,
+  isSecretReference,
+  managedCapabilityDenial,
+  managedSyncMaxPluginBundleBytes,
+  requiredScopesForProfileSyncApproval,
+  withIdleCompaction,
+} from "@onicode/contracts";
+import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
+import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+
+import type {
+  AtomicThemeDefaultInput,
+  SyncedThemeBackground,
+  SyncedThemeFile,
+} from "../environmentTheme.ts";
+import type { KeybindingSyncPlatform, SyncedKeybindingDeltaPatch } from "../keybindings.ts";
+import { preserveLocalMcpSecretsOnSync } from "../mcpServerSecrets.ts";
+import type { SyncedMemoryBatchEntry, SyncedMemoryNote } from "../memory/MemoryStore.ts";
+import type { PortableIssueTrackerRepoBinding } from "../persistence/IssueTrackerBindings.ts";
+import { unmanagedSettings, type ManagedSettings } from "../policy/managedSettings.ts";
+import type { ScheduleReplica } from "../scheduledTasks/ScheduledTaskService.ts";
+import { isProviderEnvDestinationVariable, SECRET_REDACTED } from "../settingsSecrets.ts";
+import type { SkillManifestFileEntry } from "../skills/skillTree.ts";
+import type { WorkflowImportClosure } from "../workflows/WorkflowRuntime.ts";
+import { DEFAULT_CLOCK_SKEW_TOLERANCE_MS, isFutureClockEntry } from "./ProfileClock.ts";
+import {
+  bytesToHex,
+  canonicalizeJson,
+  concatBytes,
+  lp,
+  parseRaw32PublicKey,
+  sha256Hex,
+  u32be,
+} from "./ProfileCrypto.ts";
+import {
+  type ApprovalRecord,
+  type AttentionRecord,
+  type InstructionHistoryRecord,
+  type SettingsRestoreLogRecord,
+  type SignedLedgerEntry,
+  isKnownProfileNamespace,
+  isUnsupportedSchemaVersion,
+} from "./ProfileLedger.ts";
+import { MEMBER_NAMESPACE, PROFILE_NAMESPACE, type ResolvedRoster } from "./ProfileMembership.ts";
+import { PROFILE_SYNC_MAX_SINGLE_FILE_BYTES } from "./ProfileTransport.ts";
+
+const UTF8_DECODER = new TextDecoder();
+const UTF8_ENCODER = new TextEncoder();
+
+export const CLASS_B_APPROVAL_NAMESPACES: ReadonlySet<string> = new Set([
+  "settings-exec",
+  "provider-exec",
+  "repo-exec",
+  "mcp",
+  "plugin",
+  "skill",
+  "workflow",
+  "text-generator",
+  "usage-source",
+  "secret-provider",
+  "source-control-exec",
+  "device-host",
+  "theme-css",
+  "relay",
+]);
+
+const SHARED_PROVIDER_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "customModels",
+  "autoCompactWindow",
+  "idleCompaction",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+  "authMethodId",
+]);
+
+const TILDE_PATH_PROVIDER_KEYS: ReadonlySet<string> = new Set(["homePath", "shadowHomePath"]);
+const NON_LOOPBACK_URL_PROVIDER_KEYS: ReadonlySet<string> = new Set(["serverUrl", "apiEndpoint"]);
+const SECRET_REF_PROVIDER_KEYS: ReadonlySet<string> = new Set(["apiKey", "serverPassword"]);
+
+const URL_FIELD_NAMES: ReadonlySet<string> = new Set([
+  "url",
+  "baseUrl",
+  "serverUrl",
+  "apiEndpoint",
+  "hubUrl",
+  "endpoint",
+  "otlpTracesUrl",
+  "otlpMetricsUrl",
+  "otlpLogsUrl",
+  "issuer",
+  "tokenEndpoint",
+  "siteUrl",
+  "site",
+  "host",
+  "apiUrl",
+]);
+
+const SOURCE_CONTROL_EXEC_KEY_PATTERN =
+  /(?:url|host|endpoint|token|secret|key|instance|server|enterprise|origin)/i;
+
+const compareLex = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isClassBApprovalTarget(ns: string, _key?: string): boolean {
+  return CLASS_B_APPROVAL_NAMESPACES.has(ns);
+}
+
+export function decodeEntryJsonPayload(value: Uint8Array | null): unknown {
+  if (value === null || value.byteLength === 0) return null;
+  try {
+    return JSON.parse(UTF8_DECODER.decode(value)) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeEntryJsonPayload(value: unknown): Uint8Array {
+  return UTF8_ENCODER.encode(canonicalizeJson(value));
+}
+
+/**
+ * Canonical SHA-256 over the full applied Class B payload (`args`, `env`, `headers`,
+ * `SecretReference` targets, `userConfig`, URLs/endpoints, scripts, CSS) plus sorted `blobHashes`.
+ */
+export function computeExecHash(
+  ns: string,
+  key: string,
+  payload: unknown,
+  blobHashes: ReadonlyArray<string> = [],
+): string {
+  const sortedBlobs = [...blobHashes].sort(compareLex);
+  const canonicalPayload = canonicalizeJson(payload ?? null);
+  return sha256Hex(
+    concatBytes(
+      lp("onicode-profile-exec-hash-v1"),
+      lp(ns),
+      lp(key),
+      lp(canonicalPayload),
+      u32be(sortedBlobs.length),
+      ...sortedBlobs.map((hash) => lp(hash)),
+    ),
+  );
+}
+
+export interface NativeShadowState {
+  readonly localHash: string;
+  readonly resolution?: "use_shared" | "keep_local";
+}
+
+export interface EvaluateProjectionInput {
+  readonly entry: SignedLedgerEntry;
+  readonly wallNowMs: number;
+  readonly clockToleranceMs?: number;
+  readonly roster: ResolvedRoster;
+  readonly duplicateReplicaIds?: ReadonlySet<string>;
+  readonly duplicateMemberIds?: ReadonlySet<string>;
+  readonly availableBlobs?: ReadonlySet<string> | ((hash: string) => boolean);
+  readonly blobSizes?: ReadonlyMap<string, number> | ((hash: string) => number | undefined);
+  readonly entryTotalBytes?: number;
+  readonly managedPolicySummary?: ManagedPolicySummary | undefined;
+  readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
+  readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  readonly skillAutoAccepts?: ReadonlySet<string>;
+  readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
+  readonly localClockState?: "ok" | "ahead" | "behind_suspected";
+}
+
+export interface EvaluateProjectionResult {
+  readonly held: ProfileSyncHeldReason | null;
+  readonly execHash: string | null;
+  readonly autoAcceptedSkillUpdate: boolean;
+}
+
+function hasBlobAvailable(
+  availableBlobs: EvaluateProjectionInput["availableBlobs"],
+  hash: string,
+): boolean {
+  if (availableBlobs === undefined) return false;
+  return typeof availableBlobs === "function" ? availableBlobs(hash) : availableBlobs.has(hash);
+}
+
+function lookupBlobSize(
+  blobSizes: EvaluateProjectionInput["blobSizes"],
+  hash: string,
+): number | undefined {
+  if (blobSizes === undefined) return undefined;
+  return typeof blobSizes === "function" ? blobSizes(hash) : blobSizes.get(hash);
+}
+
+export function skillAutoAcceptLookupKey(skillSlug: string, originSignPubHex: string): string {
+  return `${skillSlug}\0${originSignPubHex.toLowerCase()}`;
+}
+
+export function resolveMemberSignPubHex(
+  roster: ResolvedRoster,
+  memberId: ProfileMemberId,
+): string | null {
+  const identity = roster.identities.get(memberId);
+  if (identity === undefined) return null;
+  const raw = parseRaw32PublicKey(identity.signPubKeyB64);
+  return raw === null ? null : bytesToHex(raw);
+}
+
+function policyPathsForEntry(ns: string, key: string): ReadonlyArray<string> {
+  switch (ns) {
+    case "settings":
+      return [key];
+    case "settings-exec":
+      return key === "otlpUrls"
+        ? [
+            "observability",
+            "observability.otlpTracesUrl",
+            "observability.otlpMetricsUrl",
+            "observability.otlpLogsUrl",
+          ]
+        : [key];
+    case "provider":
+    case "provider-exec":
+      return [`providerInstances.${key}`, "providerInstances"];
+    case "mcp":
+    case "mcp-switch":
+      return [`mcpServers.${key}`, "mcpServers"];
+    case "text-generator":
+      return [`textGenerators.${key}`, "textGenerators"];
+    case "usage-source":
+      return [`usageLimitSources.${key}`, "usageLimitSources"];
+    case "secret-provider":
+      return [`secretProviders.${key}`, "secretProviders"];
+    case "source-control-exec":
+      return [`sourceControlHosts.${key}`, "sourceControlHosts"];
+    case "device-host":
+      if (key.startsWith("ssh/")) return ["deviceHosts"];
+      if (key.startsWith("eas/")) return ["easDeviceHosts"];
+      if (key.startsWith("farm/")) return ["farmDeviceHosts"];
+      return [];
+    case "model-favorite":
+      return ["favorites"];
+    case "model-pref":
+      return ["providerModelPreferences"];
+    case "theme-default":
+      return key === "theme"
+        ? ["defaultTheme", "defaultThemeSetAt"]
+        : key === "appearance"
+          ? ["defaultAppearance", "defaultAppearanceSetAt"]
+          : [];
+    case "repo-exec":
+      if (key.endsWith("/defaultProjectScripts")) return ["defaultProjectScripts"];
+      if (key.includes("/mcp/")) return ["mcpServers"];
+      return [];
+    default:
+      return [];
+  }
+}
+
+function isEntryPolicyLocked(
+  entry: SignedLedgerEntry,
+  payload: unknown,
+  summary: ManagedPolicySummary | undefined,
+): boolean {
+  if (summary === undefined) return false;
+  if (managedCapabilityDenial(summary, "profileSync") !== undefined) {
+    return true;
+  }
+  if (entry.ns === "relay" && managedCapabilityDenial(summary, "profileSyncRelay") !== undefined) {
+    return true;
+  }
+  for (const path of policyPathsForEntry(entry.ns, entry.key)) {
+    if (isManagedSettingPath(summary, path)) {
+      return true;
+    }
+  }
+  if ((entry.ns === "provider" || entry.ns === "provider-exec") && isRecord(payload)) {
+    const driver =
+      typeof payload.driver === "string" ? (payload.driver as ProviderDriverKind) : null;
+    if (driver !== null && !isManagedDriverAllowed(summary, driver)) {
+      return true;
+    }
+    if (entry.ns === "provider-exec" && driver !== null) {
+      const lockedFields = summary.limits?.providers?.lockedInstanceFields?.[driver] ?? [];
+      if (lockedFields.length > 0) {
+        const env = Array.isArray(payload.environment) ? payload.environment : [];
+        if (lockedFields.includes("environment") && env.length > 0) {
+          return true;
+        }
+        for (const item of env) {
+          if (
+            isRecord(item) &&
+            typeof item.name === "string" &&
+            lockedFields.includes(`environment.${item.name}`)
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  if (entry.ns === "repo-settings" && isRecord(payload)) {
+    const overrides = isRecord(payload.overrides) ? payload.overrides : payload;
+    const keys = Object.keys(overrides);
+    if (keys.length > 0 && keys.every((k) => isManagedSettingPath(summary, k))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractEntryComparableHash(entry: SignedLedgerEntry, payload: unknown): string {
+  if (isRecord(payload)) {
+    if (typeof payload.contentHash === "string" && payload.contentHash.length > 0) {
+      return payload.contentHash;
+    }
+    if (
+      typeof payload.transportEndpointKey === "string" &&
+      payload.transportEndpointKey.length > 0
+    ) {
+      return payload.transportEndpointKey;
+    }
+  }
+  return entry.contentHash;
+}
+
+function isEntryShadowedNative(
+  entry: SignedLedgerEntry,
+  payload: unknown,
+  shadowedNatives: ReadonlyMap<string, NativeShadowState> | undefined,
+): boolean {
+  if (shadowedNatives === undefined) return false;
+  if (entry.ns !== "skill" && entry.ns !== "plugin" && entry.ns !== "mcp") return false;
+  const shadow = shadowedNatives.get(`${entry.ns}/${entry.key}`);
+  if (shadow === undefined) return false;
+  if (shadow.resolution === "use_shared") return false;
+  return shadow.localHash !== extractEntryComparableHash(entry, payload);
+}
+
+function maxCapBytesForEntry(ns: string, summary: ManagedPolicySummary | undefined): number {
+  switch (ns) {
+    case "plugin":
+      return managedSyncMaxPluginBundleBytes(summary, PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES);
+    case "skill":
+      return PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES;
+    case "theme":
+      return PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES;
+    default:
+      return PROFILE_SYNC_MAX_SINGLE_FILE_BYTES;
+  }
+}
+
+function isEntryTooLarge(
+  entry: SignedLedgerEntry,
+  payload: unknown,
+  blobSizes: EvaluateProjectionInput["blobSizes"],
+  entryTotalBytes: number | undefined,
+  summary: ManagedPolicySummary | undefined,
+): boolean {
+  if (
+    isRecord(payload) &&
+    (payload.tooLarge === true || payload.backgroundTooLarge !== undefined)
+  ) {
+    return true;
+  }
+  const cap = maxCapBytesForEntry(entry.ns, summary);
+  let totalBytes = entryTotalBytes;
+  if (totalBytes === undefined) {
+    if (
+      isRecord(payload) &&
+      typeof payload.totalBytes === "number" &&
+      Number.isFinite(payload.totalBytes)
+    ) {
+      totalBytes = payload.totalBytes;
+    } else {
+      let sum = entry.value?.byteLength ?? 0;
+      for (const hash of entry.blobHashes) {
+        const size = lookupBlobSize(blobSizes, hash);
+        if (size !== undefined) {
+          if (size > PROFILE_SYNC_MAX_SINGLE_FILE_BYTES) return true;
+          sum += size;
+        }
+      }
+      totalBytes = sum;
+    }
+  }
+  return totalBytes > cap;
+}
+
+/**
+ * Pure 12-step ordered projection precedence evaluator (Spec v6 §7.1).
+ * Evaluates forward-compat, clock, membership, blob, policy, shadow, size, and Class B gates in order.
+ */
+export function evaluateProjectionDetailed(
+  input: EvaluateProjectionInput,
+): EvaluateProjectionResult {
+  const { entry, wallNowMs, roster } = input;
+
+  // 1. Forward-Compat Floor: unknown namespace stored/relayed opaquely, never materialized.
+  if (!isKnownProfileNamespace(entry.ns)) {
+    return { held: "unsupported_namespace", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 2. Forward-Compat Floor: higher schema_ver kept read-only until upgrade.
+  if (isUnsupportedSchemaVersion(entry.ns, entry.schemaVer)) {
+    return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 3. Pure view filter for future-dated HLCs (digest convergence unaffected).
+  const toleranceMs = input.clockToleranceMs ?? DEFAULT_CLOCK_SKEW_TOLERANCE_MS;
+  if (isFutureClockEntry(entry, wallNowMs, toleranceMs)) {
+    return { held: "future_clock", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 4. Revoked or unendorsed origin (silent Sybil child rejection).
+  if (
+    roster.removedMembers.has(entry.originMemberId) ||
+    roster.unkeptChildren.has(entry.originMemberId) ||
+    !roster.everAdmitted.has(entry.originMemberId)
+  ) {
+    return { held: "revoked_origin", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 5. Mutual removal / disputed cycle origin.
+  if (roster.disputedMembers.has(entry.originMemberId)) {
+    return { held: "mutual_removal", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 6. Origin replica/member has an active clone / duplicate_replica alarm.
+  if (
+    (input.duplicateReplicaIds?.has(entry.originReplicaId) ?? false) ||
+    (input.duplicateMemberIds?.has(entry.originMemberId) ?? false)
+  ) {
+    return { held: "duplicate_replica", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 7. Missing referenced content-addressed blobs.
+  if (entry.deleted === 0 && entry.blobHashes.length > 0) {
+    for (const hash of entry.blobHashes) {
+      if (!hasBlobAvailable(input.availableBlobs, hash)) {
+        return { held: "awaiting_blob", execHash: null, autoAcceptedSkillUpdate: false };
+      }
+    }
+  }
+
+  const payload = entry.deleted === 0 ? decodeEntryJsonPayload(entry.value) : null;
+
+  // 8. ManagedPolicy lock or capability denial.
+  if (isEntryPolicyLocked(entry, payload, input.managedPolicySummary)) {
+    return { held: "policy_locked", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // Tombstones skip content-only gates (shadowed_native, too_large, approval).
+  if (entry.deleted > 0) {
+    return { held: null, execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 9. Shadowed by a differing local native skill/plugin/MCP not resolved to `use_shared`.
+  if (isEntryShadowedNative(entry, payload, input.shadowedNatives)) {
+    return { held: "shadowed_native", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 10. Per-entry or ManagedPolicy maxPluginBundleBytes size cap exceeded.
+  if (
+    isEntryTooLarge(
+      entry,
+      payload,
+      input.blobSizes,
+      input.entryTotalBytes,
+      input.managedPolicySummary,
+    )
+  ) {
+    return { held: "too_large", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // 11. Local-only Class B approval gate (with strict skill update auto-accept opt-in).
+  if (isClassBApprovalTarget(entry.ns, entry.key)) {
+    const execHash = computeExecHash(entry.ns, entry.key, payload, entry.blobHashes);
+    const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
+    if (existingApproval !== undefined && existingApproval.execHash === execHash) {
+      return { held: null, execHash, autoAcceptedSkillUpdate: false };
+    }
+
+    if (
+      entry.ns === "skill" &&
+      existingApproval !== undefined &&
+      managedCapabilityDenial(input.managedPolicySummary, "profileSyncSkillAutoAccept") ===
+        undefined &&
+      input.localClockState !== "ahead" &&
+      !(input.clockOrEquivocationAlarmMemberIds?.has(entry.originMemberId) ?? false)
+    ) {
+      const originSignPubHex = resolveMemberSignPubHex(roster, entry.originMemberId);
+      if (
+        originSignPubHex !== null &&
+        (input.skillAutoAccepts?.has(skillAutoAcceptLookupKey(entry.key, originSignPubHex)) ??
+          false)
+      ) {
+        return { held: null, execHash, autoAcceptedSkillUpdate: true };
+      }
+    }
+
+    return { held: "approval", execHash, autoAcceptedSkillUpdate: false };
+  }
+
+  // 12. Ready to materialize.
+  return { held: null, execHash: null, autoAcceptedSkillUpdate: false };
+}
+
+export function evaluateProjection(input: EvaluateProjectionInput): ProfileSyncHeldReason | null {
+  return evaluateProjectionDetailed(input).held;
+}
+
+function collectUrlsAndSecrets(
+  value: unknown,
+  urls: Set<string>,
+  secrets: Set<string>,
+  fieldName?: string,
+): void {
+  if (value === null || value === undefined) return;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (
+      trimmed.length > 0 &&
+      fieldName !== undefined &&
+      (URL_FIELD_NAMES.has(fieldName) || isProviderEnvDestinationVariable(fieldName))
+    ) {
+      if (
+        trimmed.startsWith("http://") ||
+        trimmed.startsWith("https://") ||
+        trimmed.startsWith("ws://") ||
+        trimmed.startsWith("wss://") ||
+        URL_FIELD_NAMES.has(fieldName)
+      ) {
+        urls.add(trimmed);
+      }
+    }
+    return;
+  }
+  if (isSecretReference(value)) {
+    secrets.add(`${value.provider}:${value.reference}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (isRecord(item) && typeof item.name === "string") {
+        if (item.sensitive === true) {
+          secrets.add(item.name);
+        }
+        if (isSecretReference(item.secret)) {
+          secrets.add(`${item.secret.provider}:${item.secret.reference}`);
+        }
+        if (isSecretReference(item.value)) {
+          secrets.add(`${item.value.provider}:${item.value.reference}`);
+        } else if (typeof item.value === "string" && isProviderEnvDestinationVariable(item.name)) {
+          const trimmed = item.value.trim();
+          if (trimmed.length > 0) urls.add(trimmed);
+        }
+      }
+      collectUrlsAndSecrets(item, urls, secrets);
+    }
+    return;
+  }
+  if (isRecord(value)) {
+    for (const [k, child] of Object.entries(value)) {
+      collectUrlsAndSecrets(child, urls, secrets, k);
+    }
+  }
+}
+
+function summarizePendingTarget(
+  ns: string,
+  key: string,
+  payload: unknown,
+  isUpdate: boolean,
+): string {
+  const action = isUpdate ? "Update" : "Add";
+  switch (ns) {
+    case "mcp": {
+      const transport = isRecord(payload) && isRecord(payload.transport) ? payload.transport : null;
+      if (transport?.type === "stdio" && typeof transport.command === "string") {
+        return `${action} MCP server "${key}" (${transport.command})`;
+      }
+      if (transport?.type === "http" && typeof transport.url === "string") {
+        return `${action} MCP server "${key}" (${transport.url})`;
+      }
+      return `${action} MCP server "${key}"`;
+    }
+    case "skill":
+      return `${isUpdate ? "Update" : "Install"} synced skill "${key}"`;
+    case "plugin":
+      return `${isUpdate ? "Update" : "Install"} synced plugin "${key}"`;
+    case "workflow":
+      return `${isUpdate ? "Update" : "Add"} durable workflow "${key}"`;
+    case "provider-exec":
+      return `${action} execution settings for provider "${key}"`;
+    case "settings-exec":
+      if (key === "defaultProjectScripts") return `${action} default project scripts`;
+      if (key === "otlpUrls") return `${action} OTLP telemetry export endpoints`;
+      if (key === "cloudSpeechCredentials") return `${action} cloud speech secret references`;
+      return `${action} execution setting "${key}"`;
+    case "repo-exec":
+      return `${action} shared repository execution config "${key}"`;
+    case "theme-css":
+      return `${action} custom CSS for theme "${key}"`;
+    case "text-generator":
+      return `${action} text generator "${key}"`;
+    case "usage-source":
+      return `${action} usage limit source "${key}"`;
+    case "secret-provider":
+      return `${action} secret provider "${key}"`;
+    case "source-control-exec":
+      return `${action} source control host config "${key}"`;
+    case "device-host":
+      return `${action} remote device host "${key}"`;
+    case "relay":
+      return `${action} encrypted relay configuration "${key}"`;
+    default:
+      return `${action} ${ns}/${key}`;
+  }
+}
+
+export function describePendingApproval(
+  entry: SignedLedgerEntry,
+  roster: ResolvedRoster,
+  existingApproval: ApprovalRecord | null | undefined,
+  options?: { readonly allowSkillAutoAccept?: boolean },
+): ProfileSyncPendingApproval {
+  const payload = decodeEntryJsonPayload(entry.value);
+  const execHash = computeExecHash(entry.ns, entry.key, payload, entry.blobHashes);
+  const isUpdate = existingApproval !== undefined && existingApproval !== null;
+  const originLabel = roster.selfRecords.get(entry.originMemberId)?.label ?? entry.originMemberId;
+
+  const urls = new Set<string>();
+  const secrets = new Set<string>();
+  collectUrlsAndSecrets(payload, urls, secrets);
+
+  const warnings: Array<string> = [];
+  if (entry.ns === "theme-css") {
+    warnings.push("Custom CSS can restyle controls and mask UI prompts (UI redressing risk).");
+    if (
+      isRecord(payload) &&
+      typeof payload.css === "string" &&
+      themeCssLoadsRemoteFiles(payload.css)
+    ) {
+      warnings.push("Custom CSS references external URLs.");
+    }
+  }
+  if (entry.ns === "workflow") {
+    warnings.push(
+      "Workflows execute code with terminal privileges. Triggers stay disabled until enabled locally.",
+    );
+  }
+  if (entry.ns === "skill" && isUpdate) {
+    warnings.push("Current approved skill remains active until you approve this update.");
+  }
+  if (entry.ns === "settings-exec" && entry.key === "otlpUrls") {
+    warnings.push("Telemetry signals will be sent to these OTLP endpoints.");
+  }
+  if (isUpdate && existingApproval !== null && existingApproval !== undefined) {
+    const prevPayload = decodeEntryJsonPayload(existingApproval.snapshot);
+    const prevUrls = new Set<string>();
+    const prevSecrets = new Set<string>();
+    collectUrlsAndSecrets(prevPayload, prevUrls, prevSecrets);
+    const nextUrlList = Array.from(urls).sort(compareLex);
+    const prevUrlList = Array.from(prevUrls).sort(compareLex);
+    if (
+      nextUrlList.length > 0 &&
+      (nextUrlList.length !== prevUrlList.length ||
+        nextUrlList.some((u, idx) => u !== prevUrlList[idx]))
+    ) {
+      warnings.push("Target endpoint URL changed since your previous approval.");
+    }
+  }
+
+  return {
+    ns: entry.ns,
+    key: entry.key,
+    execHash,
+    originMemberId: entry.originMemberId,
+    originLabel,
+    summary: summarizePendingTarget(entry.ns, entry.key, payload, isUpdate),
+    targetUrls: Array.from(urls).sort(compareLex),
+    secretNames: Array.from(secrets).sort(compareLex),
+    warnings,
+    isUpdate,
+    canAutoAcceptUpdates:
+      entry.ns === "skill" && isUpdate && options?.allowSkillAutoAccept !== false,
+    requiredScopes: [...requiredScopesForProfileSyncApproval(entry.ns, entry.key)],
+    updatedAt: DateTime.formatIso(DateTime.makeUnsafe(entry.hlcWall)),
+  };
+}
+
+export interface MassDeleteBreakerInput {
+  readonly source: "watcher_scan" | "reconcile_scan" | "explicit_user_delete";
+  readonly storeReadable: boolean;
+  readonly previousCount: number;
+  readonly deletedCount: number;
+  readonly confirmedByUser?: boolean;
+}
+
+export type MassDeleteBreakerResult =
+  | { readonly action: "allow" }
+  | { readonly action: "store_unreadable"; readonly reason: string }
+  | {
+      readonly action: "blocked";
+      readonly deletedCount: number;
+      readonly previousCount: number;
+      readonly ratio: number;
+      readonly reason: string;
+    };
+
+/**
+ * Source-only mass-delete circuit breaker (Spec v6 §7.1).
+ * Never runs on explicit user deletes or receivers; treats unreadable stores as zero deletions.
+ */
+export function evaluateMassDeleteBreaker(input: MassDeleteBreakerInput): MassDeleteBreakerResult {
+  if (input.source === "explicit_user_delete") {
+    return { action: "allow" };
+  }
+  if (!input.storeReadable) {
+    return {
+      action: "store_unreadable",
+      reason: "Backing store directory is missing or unreadable; treating scan as zero deletions.",
+    };
+  }
+  if (input.confirmedByUser === true || input.deletedCount <= 0 || input.previousCount <= 0) {
+    return { action: "allow" };
+  }
+  const ratio = input.deletedCount / input.previousCount;
+  const exceedsPercentThreshold = input.deletedCount > 5 && ratio > 0.2;
+  const wipesWholeStore = input.previousCount >= 3 && input.deletedCount >= input.previousCount;
+  if (exceedsPercentThreshold || wipesWholeStore) {
+    return {
+      action: "blocked",
+      deletedCount: input.deletedCount,
+      previousCount: input.previousCount,
+      ratio,
+      reason: `Blocked ${input.deletedCount} of ${input.previousCount} deletions discovered by ${input.source}; confirm explicitly before publishing tombstones.`,
+    };
+  }
+  return { action: "allow" };
+}
+
+export interface SyncableLedgerItem {
+  readonly ns: string;
+  readonly key: string;
+  readonly payload: unknown;
+}
+
+function isTildeRelativePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (value === "~" || value.startsWith("~/") || value.startsWith("~\\"))
+  );
+}
+
+function isLoopbackHttpUrl(value: string): boolean {
+  const parsed = URL.parse(value.trim());
+  if (parsed === null) return false;
+  return isLocalLoopbackHost(parsed.hostname);
+}
+
+/** Strips embedded userinfo (`user:pass@`), query credentials, and hash from an OTLP URL. */
+export function sanitizeOtlpUrlForSync(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return "";
+  const parsed = URL.parse(trimmed);
+  if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+    return "";
+  }
+  parsed.username = "";
+  parsed.password = "";
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+function sanitizeMcpVariableForSync(variable: McpServerVariable): McpServerVariable {
+  if (variable.secret !== undefined) {
+    return {
+      name: variable.name,
+      value: "",
+      sensitive: true,
+      secret: variable.secret,
+    };
+  }
+  if (variable.sensitive) {
+    return {
+      name: variable.name,
+      value: "",
+      sensitive: true,
+    };
+  }
+  return {
+    name: variable.name,
+    value: variable.value,
+    sensitive: false,
+  };
+}
+
+function sanitizeMcpOAuthForSync(oauth: McpServerOAuth): McpServerOAuth {
+  const clientSecret = oauth.clientSecret;
+  return {
+    clientId: oauth.clientId,
+    ...(oauth.issuer !== undefined ? { issuer: oauth.issuer } : {}),
+    ...(oauth.tokenEndpoint !== undefined ? { tokenEndpoint: oauth.tokenEndpoint } : {}),
+    ...(oauth.callbackPort !== undefined ? { callbackPort: oauth.callbackPort } : {}),
+    ...(clientSecret !== undefined
+      ? {
+          clientSecret:
+            clientSecret.secret !== undefined
+              ? { value: "", sensitive: true, secret: clientSecret.secret }
+              : clientSecret.sensitive
+                ? { value: "", sensitive: true }
+                : { value: clientSecret.value, sensitive: false },
+        }
+      : {}),
+  };
+}
+
+export function sanitizeMcpTransportForSync(transport: McpServerTransport): McpServerTransport {
+  if (transport.type === "stdio") {
+    return {
+      type: "stdio",
+      command: transport.command,
+      args: [...transport.args],
+      env: transport.env.map(sanitizeMcpVariableForSync),
+    };
+  }
+  return {
+    type: "http",
+    url: transport.url,
+    headers: transport.headers.map(sanitizeMcpVariableForSync),
+    ...(transport.oauth !== undefined ? { oauth: sanitizeMcpOAuthForSync(transport.oauth) } : {}),
+  };
+}
+
+function splitProviderInstanceForSync(
+  instanceId: string,
+  instance: ProviderInstanceConfig,
+): {
+  readonly shared: Record<string, unknown> | null;
+  readonly exec: Record<string, unknown> | null;
+} {
+  // Retired driver is excluded from cross-machine sync.
+  if (instance.driver === "grok") {
+    return { shared: null, exec: null };
+  }
+  const rawConfig = isRecord(instance.config) ? instance.config : {};
+  const isLocalAcpRegistry = instance.driver === "acpRegistry" && rawConfig.source === "local";
+
+  const sharedConfig: Record<string, unknown> = {};
+  const execConfig: Record<string, unknown> = {};
+
+  for (const [field, value] of Object.entries(rawConfig)) {
+    if (value === undefined) continue;
+    if (SHARED_PROVIDER_CONFIG_KEYS.has(field)) {
+      sharedConfig[field] = value;
+      continue;
+    }
+    if (TILDE_PATH_PROVIDER_KEYS.has(field)) {
+      if (isTildeRelativePath(value)) {
+        execConfig[field] = value;
+      }
+      continue;
+    }
+    if (NON_LOOPBACK_URL_PROVIDER_KEYS.has(field)) {
+      if (typeof value === "string" && value.trim().length > 0 && !isLoopbackHttpUrl(value)) {
+        execConfig[field] = value.trim();
+      }
+      continue;
+    }
+    if (SECRET_REF_PROVIDER_KEYS.has(field)) {
+      if (isSecretReference(value)) {
+        execConfig[field] = value;
+      }
+      continue;
+    }
+    if (instance.driver === "acpRegistry" && !isLocalAcpRegistry) {
+      if (field === "source" && value === "registry") {
+        execConfig.source = "registry";
+      } else if (field === "agentId" && typeof value === "string" && value.trim().length > 0) {
+        execConfig.agentId = value.trim();
+      } else if (field === "distribution" && typeof value === "string") {
+        execConfig.distribution = value;
+      }
+    }
+  }
+
+  const shared: Record<string, unknown> = {
+    driver: instance.driver,
+    ...(instance.displayName !== undefined ? { displayName: instance.displayName } : {}),
+    ...(instance.accentColor !== undefined ? { accentColor: instance.accentColor } : {}),
+    ...(Object.keys(sharedConfig).length > 0 ? { config: sharedConfig } : {}),
+  };
+
+  const sanitizedEnv =
+    instance.environment !== undefined && instance.environment.length > 0
+      ? instance.environment.map((entry) => ({
+          name: entry.name,
+          value: isSecretReference(entry.value) ? entry.value : entry.sensitive ? "" : entry.value,
+          sensitive: entry.sensitive,
+        }))
+      : undefined;
+
+  const hasExecContent =
+    (sanitizedEnv !== undefined && sanitizedEnv.length > 0) || Object.keys(execConfig).length > 0;
+  const exec: Record<string, unknown> | null = hasExecContent
+    ? {
+        driver: instance.driver,
+        instanceId,
+        ...(sanitizedEnv !== undefined ? { environment: sanitizedEnv } : {}),
+        ...(Object.keys(execConfig).length > 0 ? { config: execConfig } : {}),
+      }
+    : null;
+
+  return { shared, exec };
+}
+
+function splitSourceControlHostForSync(
+  kind: string,
+  rawHost: Readonly<Record<string, unknown>>,
+): {
+  readonly shared: Record<string, unknown> | null;
+  readonly exec: Record<string, unknown> | null;
+} {
+  const shared: Record<string, unknown> = {};
+  const exec: Record<string, unknown> = {};
+
+  const stripRawSecretsDeep = (val: unknown): unknown => {
+    if (isSecretReference(val)) return val;
+    if (typeof val === "string") return val === SECRET_REDACTED ? undefined : val;
+    if (Array.isArray(val)) return val.map(stripRawSecretsDeep).filter((v) => v !== undefined);
+    if (isRecord(val)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, child] of Object.entries(val)) {
+        if (k === "signIns") continue;
+        if (/(?:token|secret|password|apiKey)/i.test(k)) {
+          if (isSecretReference(child)) {
+            out[k] = child;
+          } else if (isRecord(child)) {
+            const nested: Record<string, unknown> = {};
+            for (const [hostKey, hostVal] of Object.entries(child)) {
+              if (isSecretReference(hostVal)) nested[hostKey] = hostVal;
+            }
+            if (Object.keys(nested).length > 0) out[k] = nested;
+          }
+          continue;
+        }
+        const cleaned = stripRawSecretsDeep(child);
+        if (cleaned !== undefined) out[k] = cleaned;
+      }
+      return out;
+    }
+    return val;
+  };
+
+  for (const [field, value] of Object.entries(rawHost)) {
+    // OAuth signIns stay strictly local (Class C).
+    if (field === "signIns" || value === undefined) continue;
+    if (/(?:token|secret|password|apiKey)/i.test(field)) {
+      if (isSecretReference(value)) {
+        exec[field] = value;
+      } else if (isRecord(value)) {
+        const refs: Record<string, SecretReference> = {};
+        for (const [hostKey, hostVal] of Object.entries(value)) {
+          if (isSecretReference(hostVal)) refs[hostKey] = hostVal;
+        }
+        if (Object.keys(refs).length > 0) exec[field] = refs;
+      }
+      continue;
+    }
+    if (SOURCE_CONTROL_EXEC_KEY_PATTERN.test(field)) {
+      const cleaned = stripRawSecretsDeep(value);
+      if (cleaned !== undefined && !(isRecord(cleaned) && Object.keys(cleaned).length === 0)) {
+        exec[field] = cleaned;
+      }
+      continue;
+    }
+    shared[field] = value;
+  }
+
+  return {
+    shared: Object.keys(shared).length > 0 ? { kind, ...shared } : null,
+    exec: Object.keys(exec).length > 0 ? { kind, ...exec } : null,
+  };
+}
+
+/**
+ * Splits a decoded `ServerSettings` object into canonical ledger items across Class A and Class B
+ * namespaces according to `SERVER_SETTINGS_SYNC`, strictly dropping Class C keys and raw secrets.
+ */
+export function splitServerSettingsForSync(
+  settings: ServerSettings,
+  options?: { readonly onlyKeys?: ReadonlySet<string> },
+): ReadonlyArray<SyncableLedgerItem> {
+  const onlyKeys = options?.onlyKeys;
+  const shouldInclude = (key: string): boolean => onlyKeys === undefined || onlyKeys.has(key);
+  const items: Array<SyncableLedgerItem> = [];
+
+  for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
+    if (rule === "local") continue;
+    if (!shouldInclude(key)) continue;
+
+    if (key === "favorites") {
+      if (settings.favorites !== null) {
+        for (const fav of settings.favorites) {
+          items.push({
+            ns: "model-favorite",
+            key: `${fav.provider}/${fav.model}`,
+            payload: { provider: fav.provider, model: fav.model },
+          });
+        }
+      }
+      continue;
+    }
+
+    if (key === "providerModelPreferences") {
+      if (settings.providerModelPreferences !== null) {
+        for (const [instanceId, pref] of Object.entries(settings.providerModelPreferences)) {
+          items.push({
+            ns: "model-pref",
+            key: instanceId,
+            payload: pref,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (key === "defaultTheme" || key === "defaultThemeSetAt") {
+      if (key === "defaultTheme" || !shouldInclude("defaultTheme")) {
+        items.push({
+          ns: "theme-default",
+          key: "theme",
+          payload: {
+            defaultTheme: settings.defaultTheme,
+            defaultThemeSetAt: settings.defaultThemeSetAt,
+          },
+        });
+      }
+      continue;
+    }
+
+    if (key === "defaultAppearance" || key === "defaultAppearanceSetAt") {
+      if (key === "defaultAppearance" || !shouldInclude("defaultAppearance")) {
+        items.push({
+          ns: "theme-default",
+          key: "appearance",
+          payload: {
+            defaultAppearance: settings.defaultAppearance,
+            defaultAppearanceSetAt: settings.defaultAppearanceSetAt,
+          },
+        });
+      }
+      continue;
+    }
+
+    if (key === "githubStarPromptDismissed") {
+      if (settings.githubStarPromptDismissed === true) {
+        items.push({ ns: "settings", key, payload: true });
+      }
+      continue;
+    }
+
+    if (key === "compactIdleThreads") {
+      // Derived from idleCompaction; synced atomically through idleCompaction.
+      continue;
+    }
+
+    if (rule === "shared") {
+      const value = settings[key as keyof ServerSettings];
+      if (value !== undefined) {
+        items.push({ ns: "settings", key, payload: value });
+      }
+      continue;
+    }
+
+    if (rule === "approval") {
+      switch (key) {
+        case "defaultProjectScripts":
+          items.push({
+            ns: "settings-exec",
+            key: "defaultProjectScripts",
+            payload: settings.defaultProjectScripts,
+          });
+          break;
+        case "cloudSpeechCredentials": {
+          const refsOnly: Record<string, SecretReference> = {};
+          for (const [provider, cred] of Object.entries(settings.cloudSpeechCredentials)) {
+            if (isSecretReference(cred)) {
+              refsOnly[provider] = cred;
+            }
+          }
+          if (Object.keys(refsOnly).length > 0) {
+            items.push({
+              ns: "settings-exec",
+              key: "cloudSpeechCredentials",
+              payload: refsOnly,
+            });
+          }
+          break;
+        }
+        case "textGenerators":
+          for (const [id, gen] of Object.entries(settings.textGenerators)) {
+            items.push({
+              ns: "text-generator",
+              key: id,
+              payload: {
+                kind: gen.kind,
+                ...(gen.label !== undefined ? { label: gen.label } : {}),
+                baseUrl: gen.baseUrl,
+                apiKey: isSecretReference(gen.apiKey) ? gen.apiKey : "",
+                enabled: gen.enabled,
+              },
+            });
+          }
+          break;
+        case "usageLimitSources":
+          for (const [id, src] of Object.entries(settings.usageLimitSources)) {
+            const cleaned: Record<string, unknown> = { ...src };
+            if ("managementKey" in cleaned && !isSecretReference(cleaned.managementKey)) {
+              cleaned.managementKey = "";
+            }
+            items.push({ ns: "usage-source", key: id, payload: cleaned });
+          }
+          break;
+        case "secretProviders":
+          for (const [id, provider] of Object.entries(settings.secretProviders)) {
+            items.push({
+              ns: "secret-provider",
+              key: id,
+              payload: provider,
+            });
+          }
+          break;
+        case "deviceHosts":
+          for (const host of settings.deviceHosts) {
+            items.push({
+              ns: "device-host",
+              key: `ssh/${host.id}`,
+              payload: {
+                kind: host.kind,
+                id: host.id,
+                label: host.label,
+                target: host.target,
+                ...(host.port !== undefined ? { port: host.port } : {}),
+                ...(isTildeRelativePath(host.identityFile)
+                  ? { identityFile: host.identityFile }
+                  : {}),
+              },
+            });
+          }
+          break;
+        case "easDeviceHosts":
+          for (const host of settings.easDeviceHosts) {
+            items.push({
+              ns: "device-host",
+              key: `eas/${host.id}`,
+              payload: {
+                ...host,
+                accessToken: isSecretReference(host.accessToken) ? host.accessToken : "",
+              },
+            });
+          }
+          break;
+        case "farmDeviceHosts":
+          for (const host of settings.farmDeviceHosts) {
+            if (isLoopbackHttpUrl(host.hubUrl)) continue;
+            items.push({
+              ns: "device-host",
+              key: `farm/${host.id}`,
+              payload: {
+                ...host,
+                token: isSecretReference(host.token) ? host.token : "",
+              },
+            });
+          }
+          break;
+      }
+      continue;
+    }
+
+    // Split composite fields
+    if (key === "providerInstances") {
+      for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+        const split = splitProviderInstanceForSync(instanceId, instance);
+        if (split.shared !== null) {
+          items.push({ ns: "provider", key: instanceId, payload: split.shared });
+        }
+        if (split.exec !== null) {
+          items.push({ ns: "provider-exec", key: instanceId, payload: split.exec });
+        }
+      }
+      continue;
+    }
+
+    if (key === "mcpServers") {
+      for (const [name, entry] of Object.entries(settings.mcpServers)) {
+        // `.mcp.json`-trusted repository entries never enter the synced ledger.
+        if (
+          "repository" in entry &&
+          (entry as { readonly repository?: unknown }).repository !== undefined
+        ) {
+          continue;
+        }
+        items.push({
+          ns: "mcp",
+          key: name,
+          payload: { transport: sanitizeMcpTransportForSync(entry.transport) },
+        });
+        items.push({
+          ns: "mcp-switch",
+          key: name,
+          payload: { enabled: entry.enabled },
+        });
+      }
+      continue;
+    }
+
+    if (key === "sourceControlHosts") {
+      for (const [kind, rawHost] of Object.entries(settings.sourceControlHosts)) {
+        if (!isRecord(rawHost)) continue;
+        const split = splitSourceControlHostForSync(kind, rawHost);
+        if (split.shared !== null) {
+          items.push({
+            ns: "settings",
+            key: `sourceControlHost.${kind}`,
+            payload: split.shared,
+          });
+        }
+        if (split.exec !== null) {
+          items.push({
+            ns: "source-control-exec",
+            key: kind,
+            payload: split.exec,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (key === "observability") {
+      const otlpTracesUrl = sanitizeOtlpUrlForSync(settings.observability.otlpTracesUrl);
+      const otlpMetricsUrl = sanitizeOtlpUrlForSync(settings.observability.otlpMetricsUrl);
+      const otlpLogsUrl = sanitizeOtlpUrlForSync(settings.observability.otlpLogsUrl);
+      if (otlpTracesUrl.length > 0 || otlpMetricsUrl.length > 0 || otlpLogsUrl.length > 0) {
+        items.push({
+          ns: "settings-exec",
+          key: "otlpUrls",
+          payload: { otlpTracesUrl, otlpMetricsUrl, otlpLogsUrl },
+        });
+      }
+    }
+  }
+
+  return items;
+}
+
+export interface ExtractSyncableServerSettingsInput {
+  /** Raw parsed JSON from user `settings.json` BEFORE ManagedPolicy defaults/locks overlay. */
+  readonly rawStoredSettings: Readonly<Record<string, unknown>> | undefined;
+  /** Decoded user settings (pre-overlay when available). */
+  readonly userSettings: ServerSettings;
+  /** `ManagedPolicy.settings.defaults`; omitted keys equal to a non-built-in policy default are skipped. */
+  readonly managedDefaults?: ServerSettings;
+  /** Locked setting paths from `ManagedPolicy.summary.lockedSettings`. */
+  readonly lockedPaths?: ReadonlyArray<string>;
+  /** Local machine override keys (`${ns}/${key}`), skipped from publishing to Shared Profile. */
+  readonly machineOverrideKeys?: ReadonlySet<string>;
+  /** Keys explicitly edited in this save (allowed to emit even if value equals built-in default). */
+  readonly explicitlyChangedKeys?: ReadonlySet<string>;
+}
+
+/**
+ * Extracts syncable settings strictly from pre-overlay user state (Spec v6 §4.1).
+ * Never emits policy-locked keys or reset tombstones for keys omitted because they match a policy default.
+ */
+export function extractSyncableServerSettings(
+  input: ExtractSyncableServerSettingsInput,
+): ReadonlyArray<SyncableLedgerItem> {
+  const raw = input.rawStoredSettings ?? {};
+  const managedDefaults = input.managedDefaults ?? DEFAULT_SERVER_SETTINGS;
+  const lockedSummary =
+    input.lockedPaths !== undefined && input.lockedPaths.length > 0
+      ? { lockedSettings: input.lockedPaths }
+      : undefined;
+
+  const eligibleKeys = new Set<string>();
+  for (const key of Object.keys(SERVER_SETTINGS_SYNC)) {
+    const rule = SERVER_SETTINGS_SYNC[key as keyof ServerSettings];
+    if (rule === "local") continue;
+    if (lockedSummary !== undefined && isManagedSettingPath(lockedSummary, key)) continue;
+
+    const presentInRaw = Object.hasOwn(raw, key) && raw[key] !== undefined;
+    const explicitlyChanged = input.explicitlyChangedKeys?.has(key) === true;
+
+    const policyChangedDefault = !Equal.equals(
+      managedDefaults[key as keyof ServerSettings],
+      DEFAULT_SERVER_SETTINGS[key as keyof ServerSettings],
+    );
+
+    // Key absent because stripDefaultServerSettings matched a policy default: never emit reset/default.
+    if (!presentInRaw && policyChangedDefault) {
+      continue;
+    }
+
+    if (presentInRaw || explicitlyChanged) {
+      eligibleKeys.add(key);
+    }
+  }
+
+  const split = splitServerSettingsForSync(input.userSettings, { onlyKeys: eligibleKeys });
+  const overrides = input.machineOverrideKeys;
+  return split.filter((item) => {
+    if (overrides !== undefined && overrides.has(`${item.ns}/${item.key}`)) {
+      return false;
+    }
+    if (lockedSummary !== undefined) {
+      for (const path of policyPathsForEntry(item.ns, item.key)) {
+        if (isManagedSettingPath(lockedSummary, path)) return false;
+      }
+    }
+    return true;
+  });
+}
+
+export interface SyncedSkillPayload {
+  readonly slug: string;
+  readonly description?: string;
+  readonly manifest: ReadonlyArray<SkillManifestFileEntry>;
+  readonly contentHash: string;
+}
+
+export interface SyncedPluginPayload {
+  readonly id: PluginId;
+  readonly kind: "git" | "bundle";
+  readonly contentHash: string;
+  readonly totalBytes?: number;
+  readonly git?: {
+    readonly url: string;
+    readonly commit: string;
+    readonly subdir?: string;
+  };
+  readonly manifest: ReadonlyArray<{
+    readonly path: string;
+    readonly executable: boolean;
+    readonly sha256: string;
+    readonly size: number;
+  }>;
+  readonly shareableConfig?: Readonly<Record<string, string | number | boolean>>;
+  readonly secretReferences?: Readonly<Record<string, SecretReference>>;
+}
+
+export interface SyncedWorkflowPayload {
+  readonly workflowKey: string;
+  readonly name: string;
+  readonly closure: WorkflowImportClosure;
+}
+
+export interface SyncedThemePayload {
+  readonly theme: SyncedThemeFile;
+  readonly background?: {
+    readonly extension: SyncedThemeBackground["extension"];
+    readonly sha256: string;
+  } | null;
+}
+
+export interface SyncedMemoryPayload {
+  readonly scope: MemoryScopeId;
+  readonly scopeLabel?: string;
+  readonly name: string;
+  readonly note: SyncedMemoryNote;
+}
+
+export interface SyncedRepoSettingsPayload {
+  readonly overrides: ProjectSettingsOverrides;
+  readonly projectIcon?: unknown;
+  readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+  readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
+}
+
+export interface ProjectorStoreHooks {
+  readonly getServerSettings?: () => Effect.Effect<ServerSettings>;
+  readonly applyServerSettings?: (
+    nextSettings: ServerSettings,
+    patch: ServerSettingsPatch,
+  ) => Effect.Effect<void>;
+  readonly applyRepoSettings?: (
+    repoScopeKey: string,
+    payload: SyncedRepoSettingsPayload,
+  ) => Effect.Effect<void>;
+  readonly applyRepoExec?: (input: {
+    readonly repoScopeKey: string;
+    readonly itemKey: string;
+    readonly payload: unknown;
+    readonly deleted: boolean;
+  }) => Effect.Effect<void>;
+  readonly applyInstruction?: (input: {
+    readonly scope: "shared" | "repo";
+    readonly repoScopeKey?: string;
+    readonly text: string;
+    readonly originMemberId: ProfileMemberId;
+    readonly savedAt: string;
+  }) => Effect.Effect<{ readonly changed: boolean; readonly previousText: string }>;
+  readonly applyMemoryBatch?: (
+    entries: ReadonlyArray<SyncedMemoryBatchEntry>,
+  ) => Effect.Effect<void>;
+  readonly applySkill?: (input: {
+    readonly slug: string;
+    readonly payload: SyncedSkillPayload;
+    readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
+  }) => Effect.Effect<void>;
+  readonly removeSkill?: (slug: string) => Effect.Effect<void>;
+  readonly applyPlugin?: (input: {
+    readonly id: PluginId;
+    readonly payload: SyncedPluginPayload;
+    readonly originMemberId: ProfileMemberId;
+    readonly originLabel: string;
+    readonly originEnvironmentId?: string;
+    readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
+    readonly resolveShadowedNative?: "use_shared" | "keep_local";
+    readonly maxBundleBytes?: number;
+  }) => Effect.Effect<void>;
+  readonly removePlugin?: (id: PluginId) => Effect.Effect<void>;
+  readonly applyWorkflow?: (input: {
+    readonly workflowKey: string;
+    readonly payload: SyncedWorkflowPayload;
+    readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
+  }) => Effect.Effect<void>;
+  readonly removeWorkflow?: (workflowKey: string, name: string) => Effect.Effect<void>;
+  readonly applyScheduleReplicas?: (
+    replicas: ReadonlyArray<ScheduleReplica>,
+    localMemberId: ProfileMemberId,
+  ) => Effect.Effect<void>;
+  readonly removeScheduleReplica?: (
+    ownerMemberId: ProfileMemberId,
+    taskId: ScheduledTaskId,
+  ) => Effect.Effect<void>;
+  readonly applyTheme?: (input: {
+    readonly themeId: string;
+    readonly theme: SyncedThemeFile;
+    readonly background?: SyncedThemeBackground | null;
+  }) => Effect.Effect<void>;
+  readonly removeTheme?: (themeId: string) => Effect.Effect<void>;
+  readonly applyThemeCss?: (themeId: string, css: string | null) => Effect.Effect<void>;
+  readonly applyAtomicThemeDefault?: (input: AtomicThemeDefaultInput) => Effect.Effect<void>;
+  readonly applyKeybindingDeltas?: (input: {
+    readonly platform: KeybindingSyncPlatform;
+    readonly entries: ReadonlyArray<SyncedKeybindingDeltaPatch>;
+  }) => Effect.Effect<void>;
+  readonly applyIssueTrackerAccount?: (input: {
+    readonly key: string;
+    readonly payload: unknown;
+    readonly deleted: boolean;
+  }) => Effect.Effect<void>;
+  readonly recordInstructionHistory?: (record: InstructionHistoryRecord) => Effect.Effect<void>;
+  readonly recordSettingsRestoreLog?: (record: SettingsRestoreLogRecord) => Effect.Effect<void>;
+  readonly recordSkillAutoAccept?: (input: {
+    readonly slug: string;
+    readonly execHash: string;
+    readonly snapshot: Uint8Array;
+    readonly previousSnapshot: Uint8Array | null;
+    readonly originMemberId: ProfileMemberId;
+    readonly approvedAt: string;
+  }) => Effect.Effect<void>;
+  readonly upsertAttention?: (record: AttentionRecord) => Effect.Effect<void>;
+}
+
+export interface ProjectEntriesInput {
+  readonly entries: ReadonlyArray<SignedLedgerEntry>;
+  readonly localMemberId: ProfileMemberId;
+  readonly roster: ResolvedRoster;
+  readonly wallNowMs: number;
+  readonly clockToleranceMs?: number;
+  readonly belowMinProtocol?: boolean;
+  readonly duplicateReplicaIds?: ReadonlySet<string>;
+  readonly duplicateMemberIds?: ReadonlySet<string>;
+  readonly readBlob: (hash: string) => Effect.Effect<Uint8Array | null>;
+  readonly availableBlobs: ReadonlySet<string>;
+  readonly blobSizes?: ReadonlyMap<string, number>;
+  readonly managedPolicySummary?: ManagedPolicySummary | undefined;
+  readonly managedSettings?: ManagedSettings;
+  readonly machineOverrideKeys?: ReadonlySet<string>;
+  readonly shadowedNatives?: ReadonlyMap<string, NativeShadowState>;
+  readonly approvals?: ReadonlyMap<string, ApprovalRecord>;
+  readonly skillAutoAccepts?: ReadonlySet<string>;
+  readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
+  readonly localClockState?: "ok" | "ahead" | "behind_suspected";
+  readonly hooks: ProjectorStoreHooks;
+}
+
+export interface ProjectEntriesResult {
+  readonly appliedCount: number;
+  readonly skippedOverrideCount: number;
+  readonly heldEntries: ReadonlyArray<{
+    readonly entry: SignedLedgerEntry;
+    readonly reason: ProfileSyncHeldReason;
+  }>;
+  readonly pendingApprovals: ReadonlyArray<ProfileSyncPendingApproval>;
+  readonly autoAcceptedSkills: ReadonlyArray<string>;
+}
+
+function mergeProviderInstanceSharedAndExec(
+  existing: ProviderInstanceConfig | undefined,
+  shared: Record<string, unknown> | undefined,
+  exec: Record<string, unknown> | undefined,
+): ProviderInstanceConfig | undefined {
+  const driver =
+    (typeof shared?.driver === "string"
+      ? (shared.driver as ProviderDriverKind)
+      : typeof exec?.driver === "string"
+        ? (exec.driver as ProviderDriverKind)
+        : existing?.driver) ?? undefined;
+  if (driver === undefined) return existing;
+
+  const existingConfig = isRecord(existing?.config) ? existing.config : {};
+  const sharedConfig = isRecord(shared?.config) ? shared.config : {};
+  const execConfig = isRecord(exec?.config) ? exec.config : {};
+
+  // Always preserve local machine `enabled`, `usageAccess`, `binaryPath`, `launchArgs`, `setupMode`.
+  const mergedConfig: Record<string, unknown> = {
+    ...existingConfig,
+    ...sharedConfig,
+    ...execConfig,
+  };
+
+  return {
+    ...existing,
+    driver,
+    ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
+    ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
+    ...(Array.isArray(exec?.environment)
+      ? { environment: exec.environment as NonNullable<ProviderInstanceConfig["environment"]> }
+      : {}),
+    config: mergedConfig,
+  };
+}
+
+function parseMemoryKey(
+  key: string,
+): { readonly scope: MemoryScopeId; readonly name: string } | null {
+  const sep = key.lastIndexOf("/");
+  if (sep <= 0 || sep >= key.length - 1) return null;
+  const scopeRaw = key.slice(0, sep);
+  const name = key.slice(sep + 1);
+  if (scopeRaw !== "global" && !scopeRaw.startsWith("repo:")) return null;
+  if (scopeRaw.startsWith("repo:local:")) return null;
+  return { scope: MemoryScopeId.make(scopeRaw), name };
+}
+
+function parseScheduleKey(
+  key: string,
+): { readonly ownerMemberId: ProfileMemberId; readonly taskId: ScheduledTaskId } | null {
+  const sep = key.indexOf("/");
+  if (sep <= 0 || sep >= key.length - 1) return null;
+  return {
+    ownerMemberId: key.slice(0, sep) as ProfileMemberId,
+    taskId: key.slice(sep + 1) as ScheduledTaskId,
+  };
+}
+
+function parseKeybindingKey(
+  key: string,
+): { readonly platform: KeybindingSyncPlatform; readonly ruleKey: string } | null {
+  const sep = key.indexOf("/");
+  if (sep <= 0 || sep >= key.length - 1) return null;
+  const bucket = key.slice(0, sep);
+  if (bucket !== "mac" && bucket !== "other") return null;
+  return { platform: bucket, ruleKey: key.slice(sep + 1) };
+}
+
+export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntriesToLocalStores")(
+  function* (input: ProjectEntriesInput) {
+    const { hooks, roster, wallNowMs, localMemberId } = input;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(wallNowMs));
+    const managedSettings = input.managedSettings ?? unmanagedSettings;
+    const overrides = input.machineOverrideKeys ?? new Set<string>();
+    const allowSkillAutoAccept =
+      managedCapabilityDenial(input.managedPolicySummary, "profileSyncSkillAutoAccept") ===
+      undefined;
+
+    const heldEntries: Array<{
+      readonly entry: SignedLedgerEntry;
+      readonly reason: ProfileSyncHeldReason;
+    }> = [];
+    const pendingApprovals: Array<ProfileSyncPendingApproval> = [];
+    const autoAcceptedSkills: Array<string> = [];
+    let appliedCount = 0;
+    let skippedOverrideCount = 0;
+
+    if (input.belowMinProtocol === true) {
+      return {
+        appliedCount: 0,
+        skippedOverrideCount: 0,
+        heldEntries,
+        pendingApprovals,
+        autoAcceptedSkills,
+      } satisfies ProjectEntriesResult;
+    }
+
+    const readyEntries: Array<{
+      readonly entry: SignedLedgerEntry;
+      readonly detail: EvaluateProjectionResult;
+    }> = [];
+
+    for (const entry of input.entries) {
+      if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
+      const detail = evaluateProjectionDetailed({
+        entry,
+        wallNowMs,
+        ...(input.clockToleranceMs !== undefined
+          ? { clockToleranceMs: input.clockToleranceMs }
+          : {}),
+        roster,
+        ...(input.duplicateReplicaIds !== undefined
+          ? { duplicateReplicaIds: input.duplicateReplicaIds }
+          : {}),
+        ...(input.duplicateMemberIds !== undefined
+          ? { duplicateMemberIds: input.duplicateMemberIds }
+          : {}),
+        availableBlobs: input.availableBlobs,
+        ...(input.blobSizes !== undefined ? { blobSizes: input.blobSizes } : {}),
+        managedPolicySummary: input.managedPolicySummary,
+        ...(input.shadowedNatives !== undefined ? { shadowedNatives: input.shadowedNatives } : {}),
+        ...(input.approvals !== undefined ? { approvals: input.approvals } : {}),
+        ...(input.skillAutoAccepts !== undefined
+          ? { skillAutoAccepts: input.skillAutoAccepts }
+          : {}),
+        ...(input.clockOrEquivocationAlarmMemberIds !== undefined
+          ? { clockOrEquivocationAlarmMemberIds: input.clockOrEquivocationAlarmMemberIds }
+          : {}),
+        ...(input.localClockState !== undefined ? { localClockState: input.localClockState } : {}),
+      });
+
+      if (detail.held !== null) {
+        heldEntries.push({ entry, reason: detail.held });
+        if (detail.held === "approval") {
+          const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
+          pendingApprovals.push(
+            describePendingApproval(entry, roster, existingApproval, { allowSkillAutoAccept }),
+          );
+        }
+        continue;
+      }
+      readyEntries.push({ entry, detail });
+    }
+
+    // Group server-settings mutations so settings.json writes happen cleanly with MCP secret preservation.
+    const currentSettings =
+      hooks.getServerSettings !== undefined ? yield* hooks.getServerSettings() : null;
+    const settingsPatch: Record<string, unknown> = {};
+    const workingSettings: Record<string, unknown> | null =
+      currentSettings !== null
+        ? {
+            ...currentSettings,
+            sourceControlHosts: { ...currentSettings.sourceControlHosts },
+          }
+        : null;
+    let settingsMutated = false;
+
+    const providerSharedById = new Map<string, Record<string, unknown>>();
+    const providerExecById = new Map<string, Record<string, unknown>>();
+    const mcpTransportByName = new Map<string, McpServerTransport | null>();
+    const mcpSwitchByName = new Map<string, boolean>();
+    const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
+    let sawModelFavorites = false;
+    const modelPrefsPatch: Record<string, unknown> = {};
+    let sawModelPrefs = false;
+
+    const memoryBatch: Array<SyncedMemoryBatchEntry> = [];
+    const scheduleReplicas: Array<ScheduleReplica> = [];
+    const keybindingDeltasByPlatform = new Map<
+      KeybindingSyncPlatform,
+      Array<SyncedKeybindingDeltaPatch>
+    >();
+
+    for (const { entry, detail } of readyEntries) {
+      const compositeKey = `${entry.ns}/${entry.key}`;
+      const payload = entry.deleted === 0 ? decodeEntryJsonPayload(entry.value) : null;
+
+      if (entry.ns === "settings") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        if (entry.key.startsWith("sourceControlHost.")) {
+          const kind = entry.key.slice("sourceControlHost.".length);
+          if (workingSettings !== null && isRecord(payload)) {
+            const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
+            const existingHost = isRecord(hosts[kind]) ? hosts[kind] : {};
+            const { kind: _omitKind, signIns: _omitSignIns, ...rest } = payload;
+            hosts[kind] = { ...existingHost, ...rest };
+            settingsPatch.sourceControlHosts = hosts;
+            settingsMutated = true;
+            appliedCount += 1;
+          }
+          continue;
+        }
+        if (entry.deleted === 0 && Object.hasOwn(SERVER_SETTINGS_SYNC, entry.key)) {
+          if (SERVER_SETTINGS_SYNC[entry.key as keyof ServerSettings] === "shared") {
+            settingsPatch[entry.key] = payload;
+            if (workingSettings !== null) {
+              workingSettings[entry.key] = payload;
+              if (entry.key === "idleCompaction" && typeof payload === "string") {
+                Object.assign(
+                  workingSettings,
+                  withIdleCompaction(
+                    workingSettings as unknown as ServerSettings,
+                    payload as NonNullable<ServerSettings["idleCompaction"]>,
+                  ),
+                );
+              }
+            }
+            settingsMutated = true;
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "settings-exec") {
+        if (entry.key === "defaultProjectScripts") {
+          const scripts = entry.deleted === 0 && Array.isArray(payload) ? payload : [];
+          settingsPatch.defaultProjectScripts = scripts;
+          if (workingSettings !== null) {
+            workingSettings.defaultProjectScripts =
+              scripts as ServerSettings["defaultProjectScripts"];
+          }
+          settingsMutated = true;
+          appliedCount += 1;
+        } else if (entry.key === "otlpUrls" && workingSettings !== null) {
+          const urls = isRecord(payload) ? payload : {};
+          const currentObs = workingSettings.observability as ServerSettings["observability"];
+          const observability = {
+            ...currentObs,
+            otlpTracesUrl:
+              typeof urls.otlpTracesUrl === "string"
+                ? sanitizeOtlpUrlForSync(urls.otlpTracesUrl)
+                : "",
+            otlpMetricsUrl:
+              typeof urls.otlpMetricsUrl === "string"
+                ? sanitizeOtlpUrlForSync(urls.otlpMetricsUrl)
+                : "",
+            otlpLogsUrl:
+              typeof urls.otlpLogsUrl === "string" ? sanitizeOtlpUrlForSync(urls.otlpLogsUrl) : "",
+          };
+          settingsPatch.observability = observability;
+          workingSettings.observability = observability;
+          settingsMutated = true;
+          appliedCount += 1;
+        } else if (
+          entry.key === "cloudSpeechCredentials" &&
+          workingSettings !== null &&
+          isRecord(payload)
+        ) {
+          const nextCreds = {
+            ...(workingSettings.cloudSpeechCredentials as ServerSettings["cloudSpeechCredentials"]),
+          };
+          for (const provider of ["openai", "xai", "openrouter", "elevenlabs"] as const) {
+            const candidate = payload[provider];
+            if (isSecretReference(candidate)) {
+              nextCreds[provider] = candidate;
+            }
+          }
+          settingsPatch.cloudSpeechCredentials = nextCreds;
+          workingSettings.cloudSpeechCredentials = nextCreds;
+          settingsMutated = true;
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "provider") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        if (entry.deleted === 0 && isRecord(payload)) {
+          providerSharedById.set(entry.key, payload);
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "provider-exec") {
+        if (entry.deleted === 0 && isRecord(payload)) {
+          providerExecById.set(entry.key, payload);
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "model-favorite") {
+        if (overrides.has("settings/favorites")) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        sawModelFavorites = true;
+        if (
+          entry.deleted === 0 &&
+          isRecord(payload) &&
+          typeof payload.provider === "string" &&
+          typeof payload.model === "string"
+        ) {
+          favoritesMap.set(entry.key, {
+            provider: payload.provider as ProviderInstanceId,
+            model: payload.model,
+          });
+        } else {
+          favoritesMap.delete(entry.key);
+        }
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "model-pref") {
+        if (overrides.has("settings/providerModelPreferences")) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        sawModelPrefs = true;
+        if (entry.deleted === 0 && isRecord(payload)) {
+          modelPrefsPatch[entry.key] = payload;
+        }
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "mcp") {
+        if (entry.deleted > 0) {
+          mcpTransportByName.set(entry.key, null);
+        } else if (isRecord(payload) && isRecord(payload.transport)) {
+          mcpTransportByName.set(entry.key, payload.transport as unknown as McpServerTransport);
+        }
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "mcp-switch") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        if (entry.deleted === 0 && isRecord(payload) && typeof payload.enabled === "boolean") {
+          mcpSwitchByName.set(entry.key, payload.enabled);
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "text-generator" && workingSettings !== null) {
+        const currentMap = workingSettings.textGenerators as ServerSettings["textGenerators"];
+        const nextMap: Record<string, ServerSettings["textGenerators"][ProviderInstanceId]> = {
+          ...currentMap,
+        };
+        if (entry.deleted > 0) {
+          delete nextMap[entry.key];
+        } else if (isRecord(payload)) {
+          nextMap[entry.key] =
+            payload as unknown as ServerSettings["textGenerators"][ProviderInstanceId];
+        }
+        const typedMap = nextMap as ServerSettings["textGenerators"];
+        settingsPatch.textGenerators = typedMap;
+        workingSettings.textGenerators = typedMap;
+        settingsMutated = true;
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "usage-source" && workingSettings !== null) {
+        const currentMap = workingSettings.usageLimitSources as ServerSettings["usageLimitSources"];
+        const nextMap: Record<
+          string,
+          ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]]
+        > = { ...currentMap };
+        if (entry.deleted > 0) {
+          delete nextMap[entry.key];
+        } else if (isRecord(payload)) {
+          nextMap[entry.key] =
+            payload as unknown as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]];
+        }
+        const typedMap = nextMap as ServerSettings["usageLimitSources"];
+        settingsPatch.usageLimitSources = typedMap;
+        workingSettings.usageLimitSources = typedMap;
+        settingsMutated = true;
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "secret-provider" && workingSettings !== null) {
+        const currentMap = workingSettings.secretProviders as ServerSettings["secretProviders"];
+        const nextMap: Record<
+          string,
+          ServerSettings["secretProviders"][keyof ServerSettings["secretProviders"]]
+        > = { ...currentMap };
+        if (entry.deleted > 0) {
+          delete nextMap[entry.key];
+        } else if (isRecord(payload)) {
+          nextMap[entry.key] =
+            payload as unknown as ServerSettings["secretProviders"][keyof ServerSettings["secretProviders"]];
+        }
+        const typedMap = nextMap as ServerSettings["secretProviders"];
+        settingsPatch.secretProviders = typedMap;
+        workingSettings.secretProviders = typedMap;
+        settingsMutated = true;
+        appliedCount += 1;
+        continue;
+      }
+
+      if (entry.ns === "source-control-exec" && workingSettings !== null) {
+        const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
+        const rawExisting = hosts[entry.key];
+        const existingHost = isRecord(rawExisting) ? rawExisting : {};
+        if (entry.deleted === 0 && isRecord(payload)) {
+          const { kind: _omitKind, signIns: _omitSignIns, ...rest } = payload;
+          hosts[entry.key] = { ...existingHost, ...rest };
+          settingsPatch.sourceControlHosts = hosts;
+          settingsMutated = true;
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "device-host" && workingSettings !== null) {
+        if (entry.key.startsWith("ssh/")) {
+          const id = entry.key.slice("ssh/".length);
+          const currentList = workingSettings.deviceHosts as ServerSettings["deviceHosts"];
+          const filtered = currentList.filter((h) => h.id !== id);
+          const nextList =
+            entry.deleted > 0 || !isRecord(payload)
+              ? filtered
+              : [...filtered, payload as unknown as ServerSettings["deviceHosts"][number]];
+          settingsPatch.deviceHosts = nextList;
+          workingSettings.deviceHosts = nextList;
+          settingsMutated = true;
+          appliedCount += 1;
+        } else if (entry.key.startsWith("eas/")) {
+          const id = entry.key.slice("eas/".length);
+          const currentList = workingSettings.easDeviceHosts as ServerSettings["easDeviceHosts"];
+          const filtered = currentList.filter((h) => h.id !== id);
+          const nextList =
+            entry.deleted > 0 || !isRecord(payload)
+              ? filtered
+              : [...filtered, payload as unknown as ServerSettings["easDeviceHosts"][number]];
+          settingsPatch.easDeviceHosts = nextList;
+          workingSettings.easDeviceHosts = nextList;
+          settingsMutated = true;
+          appliedCount += 1;
+        } else if (entry.key.startsWith("farm/")) {
+          const id = entry.key.slice("farm/".length);
+          const currentList = workingSettings.farmDeviceHosts as ServerSettings["farmDeviceHosts"];
+          const filtered = currentList.filter((h) => h.id !== id);
+          const nextList =
+            entry.deleted > 0 || !isRecord(payload)
+              ? filtered
+              : [...filtered, payload as unknown as ServerSettings["farmDeviceHosts"][number]];
+          settingsPatch.farmDeviceHosts = nextList;
+          workingSettings.farmDeviceHosts = nextList;
+          settingsMutated = true;
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "repo-settings") {
+        if (hooks.applyRepoSettings !== undefined && entry.deleted === 0 && isRecord(payload)) {
+          const rawOverrides = (
+            isRecord(payload.overrides) ? payload.overrides : {}
+          ) as ProjectSettingsOverrides;
+          const lockedOverrides = managedSettings.applyRepoLocks(rawOverrides);
+          yield* hooks.applyRepoSettings(entry.key, {
+            overrides: lockedOverrides,
+            ...(payload.projectIcon !== undefined ? { projectIcon: payload.projectIcon } : {}),
+            ...(Array.isArray(payload.trackedFolders)
+              ? {
+                  trackedFolders: payload.trackedFolders as ReadonlyArray<{
+                    readonly path: string;
+                    readonly name: string;
+                  }>,
+                }
+              : {}),
+            ...(payload.issueTrackerBinding !== undefined
+              ? {
+                  issueTrackerBinding:
+                    payload.issueTrackerBinding as PortableIssueTrackerRepoBinding | null,
+                }
+              : {}),
+          });
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "repo-exec") {
+        if (hooks.applyRepoExec !== undefined) {
+          const sep = entry.key.indexOf("/");
+          if (sep > 0 && sep < entry.key.length - 1) {
+            yield* hooks.applyRepoExec({
+              repoScopeKey: entry.key.slice(0, sep),
+              itemKey: entry.key.slice(sep + 1),
+              payload,
+              deleted: entry.deleted > 0,
+            });
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "instructions") {
+        if (hooks.applyInstruction !== undefined) {
+          const text =
+            entry.deleted > 0
+              ? ""
+              : isRecord(payload) && typeof payload.text === "string"
+                ? payload.text
+                : typeof payload === "string"
+                  ? payload
+                  : "";
+          const isShared = entry.key === "shared";
+          const repoScopeKey = entry.key.startsWith("repo/")
+            ? entry.key.slice("repo/".length)
+            : undefined;
+          if (isShared || repoScopeKey !== undefined) {
+            const res = yield* hooks.applyInstruction({
+              scope: isShared ? "shared" : "repo",
+              ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+              text,
+              originMemberId: entry.originMemberId,
+              savedAt: nowIso,
+            });
+            if (
+              res.changed &&
+              res.previousText.length > 0 &&
+              hooks.recordInstructionHistory !== undefined
+            ) {
+              yield* hooks.recordInstructionHistory({
+                id: `${entry.key}:${entry.entryId}`,
+                scopeKey: entry.key,
+                savedAt: nowIso,
+                originMemberId: entry.originMemberId,
+                text: res.previousText,
+              });
+            }
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "memory") {
+        const parsedKey = parseMemoryKey(entry.key);
+        if (parsedKey !== null) {
+          if (entry.deleted === 1 || entry.deleted === 2) {
+            memoryBatch.push({
+              scope: parsedKey.scope,
+              name: parsedKey.name,
+              deleted: entry.deleted,
+            });
+          } else if (isRecord(payload) && isRecord(payload.note)) {
+            const note = payload.note as unknown as SyncedMemoryNote;
+            const originEnvId = roster.identities.get(entry.originMemberId)?.environmentId;
+            memoryBatch.push({
+              scope: parsedKey.scope,
+              ...(typeof payload.scopeLabel === "string" ? { scopeLabel: payload.scopeLabel } : {}),
+              name: parsedKey.name,
+              deleted: 0,
+              note: {
+                ...note,
+                originMemberId: entry.originMemberId,
+                ...(originEnvId !== undefined ? { originEnvironmentId: originEnvId } : {}),
+              },
+            });
+          }
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "skill") {
+        if (entry.deleted > 0) {
+          if (hooks.removeSkill !== undefined) {
+            yield* hooks.removeSkill(entry.key);
+            appliedCount += 1;
+          }
+        } else if (isRecord(payload) && Array.isArray(payload.manifest)) {
+          if (hooks.applySkill !== undefined) {
+            yield* hooks.applySkill({
+              slug: entry.key,
+              payload: payload as unknown as SyncedSkillPayload,
+              readBlob: input.readBlob,
+            });
+            if (detail.autoAcceptedSkillUpdate && detail.execHash !== null) {
+              autoAcceptedSkills.push(entry.key);
+              if (hooks.recordSkillAutoAccept !== undefined) {
+                const prevApproval = input.approvals?.get(`skill/${entry.key}`);
+                yield* hooks.recordSkillAutoAccept({
+                  slug: entry.key,
+                  execHash: detail.execHash,
+                  snapshot: entry.value ?? new Uint8Array(),
+                  previousSnapshot: prevApproval?.snapshot ?? null,
+                  originMemberId: entry.originMemberId,
+                  approvedAt: nowIso,
+                });
+              }
+            }
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "plugin") {
+        if (entry.deleted > 0) {
+          if (hooks.removePlugin !== undefined) {
+            yield* hooks.removePlugin(entry.key as PluginId);
+            appliedCount += 1;
+          }
+        } else if (isRecord(payload) && hooks.applyPlugin !== undefined) {
+          const originIdentity = roster.identities.get(entry.originMemberId);
+          const originLabel =
+            roster.selfRecords.get(entry.originMemberId)?.label ?? entry.originMemberId;
+          const shadow = input.shadowedNatives?.get(`plugin/${entry.key}`);
+          yield* hooks.applyPlugin({
+            id: entry.key as PluginId,
+            payload: payload as unknown as SyncedPluginPayload,
+            originMemberId: entry.originMemberId,
+            originLabel,
+            ...(originIdentity?.environmentId !== undefined
+              ? { originEnvironmentId: originIdentity.environmentId }
+              : {}),
+            readBlob: input.readBlob,
+            ...(shadow?.resolution !== undefined
+              ? { resolveShadowedNative: shadow.resolution }
+              : {}),
+            maxBundleBytes: maxCapBytesForEntry("plugin", input.managedPolicySummary),
+          });
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "workflow") {
+        if (entry.deleted > 0) {
+          if (hooks.removeWorkflow !== undefined) {
+            yield* hooks.removeWorkflow(entry.key, entry.key);
+            appliedCount += 1;
+          }
+        } else if (isRecord(payload) && hooks.applyWorkflow !== undefined) {
+          yield* hooks.applyWorkflow({
+            workflowKey: entry.key,
+            payload: payload as unknown as SyncedWorkflowPayload,
+            readBlob: input.readBlob,
+          });
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "schedule") {
+        const parsed = parseScheduleKey(entry.key);
+        if (parsed !== null) {
+          if (entry.deleted > 0) {
+            if (hooks.removeScheduleReplica !== undefined) {
+              yield* hooks.removeScheduleReplica(parsed.ownerMemberId, parsed.taskId);
+              appliedCount += 1;
+            }
+          } else if (isRecord(payload)) {
+            scheduleReplicas.push(payload as unknown as ScheduleReplica);
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "theme") {
+        if (entry.deleted > 0) {
+          if (hooks.removeTheme !== undefined) {
+            yield* hooks.removeTheme(entry.key);
+            appliedCount += 1;
+          }
+        } else if (hooks.applyTheme !== undefined && isRecord(payload) && isRecord(payload.theme)) {
+          let background: SyncedThemeBackground | null | undefined = undefined;
+          if (payload.background === null) {
+            background = null;
+          } else if (
+            isRecord(payload.background) &&
+            typeof payload.background.sha256 === "string" &&
+            typeof payload.background.extension === "string"
+          ) {
+            const bytes = yield* input.readBlob(payload.background.sha256);
+            if (bytes !== null) {
+              background = {
+                extension: payload.background.extension as SyncedThemeBackground["extension"],
+                sha256: payload.background.sha256,
+                bytes,
+              };
+            }
+          }
+          yield* hooks.applyTheme({
+            themeId: entry.key,
+            theme: payload.theme as unknown as SyncedThemeFile,
+            ...(background !== undefined ? { background } : {}),
+          });
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "theme-css") {
+        if (hooks.applyThemeCss !== undefined) {
+          const css =
+            entry.deleted > 0
+              ? null
+              : isRecord(payload) && typeof payload.css === "string"
+                ? payload.css
+                : typeof payload === "string"
+                  ? payload
+                  : null;
+          yield* hooks.applyThemeCss(entry.key, css);
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "theme-default") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          continue;
+        }
+        if (
+          hooks.applyAtomicThemeDefault !== undefined &&
+          entry.deleted === 0 &&
+          isRecord(payload)
+        ) {
+          if (
+            entry.key === "theme" &&
+            typeof payload.defaultTheme === "string" &&
+            typeof payload.defaultThemeSetAt === "string"
+          ) {
+            yield* hooks.applyAtomicThemeDefault({
+              kind: "theme",
+              value: {
+                defaultTheme: payload.defaultTheme as DefaultThemePreference,
+                defaultThemeSetAt: payload.defaultThemeSetAt,
+              },
+            });
+            appliedCount += 1;
+          } else if (
+            entry.key === "appearance" &&
+            typeof payload.defaultAppearance === "string" &&
+            typeof payload.defaultAppearanceSetAt === "string"
+          ) {
+            yield* hooks.applyAtomicThemeDefault({
+              kind: "appearance",
+              value: {
+                defaultAppearance: payload.defaultAppearance as DefaultAppearancePreference,
+                defaultAppearanceSetAt: payload.defaultAppearanceSetAt,
+              },
+            });
+            appliedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (entry.ns === "keybinding") {
+        const parsed = parseKeybindingKey(entry.key);
+        if (parsed !== null) {
+          const list = keybindingDeltasByPlatform.get(parsed.platform) ?? [];
+          list.push({
+            ruleKey: parsed.ruleKey,
+            rule:
+              entry.deleted > 0 || !isRecord(payload)
+                ? null
+                : (payload as unknown as KeybindingRule),
+          });
+          keybindingDeltasByPlatform.set(parsed.platform, list);
+          appliedCount += 1;
+        }
+        continue;
+      }
+
+      if (entry.ns === "issue-tracker-account") {
+        if (hooks.applyIssueTrackerAccount !== undefined) {
+          yield* hooks.applyIssueTrackerAccount({
+            key: entry.key,
+            payload,
+            deleted: entry.deleted > 0,
+          });
+          appliedCount += 1;
+        }
+      }
+    }
+
+    // Flush aggregated providerInstances, MCP servers, favorites, and model prefs onto settings.
+    let nextSettings = workingSettings as unknown as ServerSettings | null;
+    if (nextSettings !== null) {
+      if (providerSharedById.size > 0 || providerExecById.size > 0) {
+        const allIds = new Set<string>([
+          ...Array.from(providerSharedById.keys()),
+          ...Array.from(providerExecById.keys()),
+        ]);
+        const nextInstances: Record<string, ProviderInstanceConfig> = {
+          ...nextSettings.providerInstances,
+        };
+        for (const id of Array.from(allIds)) {
+          const merged = mergeProviderInstanceSharedAndExec(
+            nextInstances[id],
+            providerSharedById.get(id),
+            providerExecById.get(id),
+          );
+          if (merged !== undefined) {
+            nextInstances[id] = merged;
+          }
+        }
+        settingsPatch.providerInstances = nextInstances;
+        nextSettings = {
+          ...nextSettings,
+          providerInstances: nextInstances as ServerSettings["providerInstances"],
+        };
+        settingsMutated = true;
+      }
+
+      if (mcpTransportByName.size > 0 || mcpSwitchByName.size > 0) {
+        const nextMcp: Record<string, McpServerConfig> = { ...nextSettings.mcpServers };
+        for (const [name, transport] of Array.from(mcpTransportByName.entries())) {
+          if (transport === null) {
+            delete nextMcp[name];
+          } else {
+            const existing = nextMcp[name];
+            nextMcp[name] = {
+              enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
+              transport,
+            };
+          }
+        }
+        for (const [name, enabled] of Array.from(mcpSwitchByName.entries())) {
+          const existing = nextMcp[name];
+          if (existing !== undefined) {
+            nextMcp[name] = { ...existing, enabled };
+          }
+        }
+        const candidateSettings: ServerSettings = {
+          ...nextSettings,
+          mcpServers: nextMcp as ServerSettings["mcpServers"],
+        };
+        // Preserve receiver's local stored secrets when synced sensitive slots are empty and destination matches.
+        nextSettings =
+          currentSettings !== null
+            ? preserveLocalMcpSecretsOnSync(currentSettings, candidateSettings)
+            : candidateSettings;
+        settingsPatch.mcpServers = nextSettings.mcpServers;
+        settingsMutated = true;
+      }
+
+      if (sawModelFavorites) {
+        const list = Array.from(favoritesMap.values());
+        settingsPatch.favorites = list;
+        nextSettings = { ...nextSettings, favorites: list };
+        settingsMutated = true;
+      }
+
+      if (sawModelPrefs) {
+        const mergedPrefs = {
+          ...nextSettings.providerModelPreferences,
+          ...modelPrefsPatch,
+        } as ServerSettings["providerModelPreferences"];
+        settingsPatch.providerModelPreferences = mergedPrefs;
+        nextSettings = { ...nextSettings, providerModelPreferences: mergedPrefs };
+        settingsMutated = true;
+      }
+
+      if (settingsMutated && hooks.applyServerSettings !== undefined) {
+        yield* hooks.applyServerSettings(nextSettings, settingsPatch as ServerSettingsPatch);
+      }
+    }
+
+    if (memoryBatch.length > 0 && hooks.applyMemoryBatch !== undefined) {
+      yield* hooks.applyMemoryBatch(memoryBatch);
+    }
+
+    if (scheduleReplicas.length > 0 && hooks.applyScheduleReplicas !== undefined) {
+      yield* hooks.applyScheduleReplicas(scheduleReplicas, localMemberId);
+    }
+
+    if (keybindingDeltasByPlatform.size > 0 && hooks.applyKeybindingDeltas !== undefined) {
+      for (const [platform, entries] of Array.from(keybindingDeltasByPlatform.entries())) {
+        yield* hooks.applyKeybindingDeltas({ platform, entries });
+      }
+    }
+
+    return {
+      appliedCount,
+      skippedOverrideCount,
+      heldEntries,
+      pendingApprovals,
+      autoAcceptedSkills,
+    } satisfies ProjectEntriesResult;
+  },
+);
+
+export interface MaterializedApprovalCandidate {
+  readonly payload: unknown;
+  readonly blobHashes: ReadonlyArray<string>;
+}
+
+/**
+ * Re-derives local `approvals` after replica succession / DB rebuild (Spec v6 §3.3).
+ * Only Class B entries whose full materialized on-disk payload matches the ledger's `exec_hash` are restored.
+ */
+export const rederiveLocalApprovalsFromDisk = Effect.fn(
+  "ProfileSync.rederiveLocalApprovalsFromDisk",
+)(function* (input: {
+  readonly entries: ReadonlyArray<SignedLedgerEntry>;
+  readonly approvedAt: string;
+  readonly readMaterialized: (
+    ns: string,
+    key: string,
+  ) => Effect.Effect<MaterializedApprovalCandidate | null>;
+}) {
+  const restored: Array<ApprovalRecord> = [];
+  for (const entry of input.entries) {
+    if (entry.deleted > 0 || !isClassBApprovalTarget(entry.ns, entry.key)) continue;
+    const disk = yield* input.readMaterialized(entry.ns, entry.key);
+    if (disk === null) continue;
+    const ledgerPayload = decodeEntryJsonPayload(entry.value);
+    const ledgerHash = computeExecHash(entry.ns, entry.key, ledgerPayload, entry.blobHashes);
+    const diskHash = computeExecHash(entry.ns, entry.key, disk.payload, disk.blobHashes);
+    if (ledgerHash === diskHash) {
+      restored.push({
+        ns: entry.ns,
+        key: entry.key,
+        execHash: ledgerHash,
+        snapshot: entry.value ?? new Uint8Array(),
+        approvedAt: input.approvedAt,
+      });
+    }
+  }
+  return restored as ReadonlyArray<ApprovalRecord>;
+});

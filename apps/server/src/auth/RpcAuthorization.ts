@@ -10,6 +10,8 @@ import {
   AuthAccessWriteScope,
   ServerSettingsPatch,
   ProviderInstanceMutation,
+  ProfileSyncApproveInput,
+  requiredScopesForProfileSyncApproval,
   requiredScopesForServerSettingsUpdate,
   requiredScopesForProjectMutation,
   ProjectMutation,
@@ -170,6 +172,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.scheduledTasksListRemote]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncMembers]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncPendingApprovals]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncAttention]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncHistory]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMachineOverrides]: AuthOrchestrationReadScope,
+  [WS_METHODS.repoBindingsList]: AuthOrchestrationReadScope,
   [WS_METHODS.memoryList]: AuthOrchestrationReadScope,
   [WS_METHODS.memoryRead]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
@@ -177,6 +187,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsAbout]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGetDefinition]: AuthFilesystemReadScope,
+  [WS_METHODS.workflowsGetControlState]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.publicAccessSubscribeStatus]: AuthOrchestrationReadScope,
   // Only those who may approve a sign-in see it waiting.
@@ -341,6 +352,7 @@ const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpda
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
 const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
+const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;
@@ -408,6 +420,10 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
+  }
+  if (method === WS_METHODS.profileSyncApprove) {
+    const approval = decodeProfileSyncApproveInput(payload);
+    return requiredScopesForProfileSyncApproval(approval.ns, approval.key);
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];

@@ -1,0 +1,645 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type ManagedPolicyDocument,
+  type McpServerName,
+  MemoryScopeId,
+  type ProfileMemberId,
+  type ServerSettings,
+} from "@onicode/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+
+import { SyncToolkit } from "../mcp/toolkits/sync/tools.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import {
+  generateMemberKeys,
+  type MemberKeyPair,
+  ProfileCrypto,
+  sha256Hex,
+} from "./ProfileCrypto.ts";
+import { openProfileLedger, ProfileLedger } from "./ProfileLedger.ts";
+import { resolveRoster } from "./ProfileMembership.ts";
+import { type SyncedSkillPayload } from "./ProfileProjector.ts";
+import {
+  makeReconcileGateLayer,
+  makeWithOptions,
+  ProfileSyncService,
+  type ProfileSyncServiceOptions,
+} from "./ProfileSyncService.ts";
+
+const UTF8_ENCODER = new TextEncoder();
+
+const makeMemoryCrypto = () =>
+  Effect.gen(function* () {
+    const keysRef = yield* Ref.make<Option.Option<MemberKeyPair>>(Option.none());
+    return ProfileCrypto.of({
+      loadMemberKeys: () => Ref.get(keysRef),
+      ensureMemberKeys: () =>
+        Effect.gen(function* () {
+          const existing = yield* Ref.get(keysRef);
+          if (Option.isSome(existing)) return existing.value;
+          const created = generateMemberKeys();
+          yield* Ref.set(keysRef, Option.some(created));
+          return created;
+        }),
+      rotateMemberKeys: () =>
+        Effect.gen(function* () {
+          const created = generateMemberKeys();
+          yield* Ref.set(keysRef, Option.some(created));
+          return created;
+        }),
+      deleteMemberKeys: () => Ref.set(keysRef, Option.none()),
+    });
+  });
+
+const makeNode = (input: {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly initialSettings?: ServerSettings;
+  readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
+  readonly managedPolicyDoc?: ManagedPolicyDocument;
+  readonly options?: Omit<
+    ProfileSyncServiceOptions,
+    "environmentId" | "label" | "platform" | "readRawUserSettings"
+  >;
+}) =>
+  Effect.gen(function* () {
+    const ledger = yield* openProfileLedger(":memory:");
+    const crypto = yield* makeMemoryCrypto();
+    const policy = yield* ManagedPolicy.fromDocument(
+      "/test/managed-policy.json",
+      input.managedPolicyDoc,
+    );
+
+    let settings: ServerSettings = input.initialSettings ?? DEFAULT_SERVER_SETTINGS;
+    let rawStored: Readonly<Record<string, unknown>> | undefined = input.rawStoredSettings;
+    const appliedSkills: Array<{ readonly slug: string; readonly contentHash: string }> = [];
+
+    const serviceLayer = Layer.mergeAll(
+      Layer.succeed(ProfileLedger, ledger),
+      Layer.succeed(ProfileCrypto, crypto),
+      Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+    );
+
+    const sync = yield* makeWithOptions({
+      environmentId: EnvironmentId.make(input.environmentId),
+      label: input.label,
+      platform: { os: "darwin", arch: "arm64" },
+      readRawUserSettings: () => Effect.succeed(rawStored),
+      ...input.options,
+      hooks: {
+        getServerSettings: () => Effect.succeed(settings),
+        applyServerSettings: (next) =>
+          Effect.sync(() => {
+            settings = next;
+          }),
+        applySkill: ({ slug, payload }) =>
+          Effect.sync(() => {
+            appliedSkills.push({ slug, contentHash: payload.contentHash });
+          }),
+        ...input.options?.hooks,
+      },
+    }).pipe(Effect.provide(serviceLayer));
+
+    return {
+      sync,
+      ledger,
+      crypto,
+      getSettings: () => settings,
+      setSettings: (next: ServerSettings, nextRaw?: Readonly<Record<string, unknown>>) => {
+        settings = next;
+        rawStored = nextRaw;
+      },
+      appliedSkills,
+    };
+  });
+
+/** Copies all ledger entries and blobs from `src` into `dst` with Ed25519 signature verification. */
+const syncLedgerEntries = Effect.fn("Test.syncLedgerEntries")(function* (
+  src: ProfileLedger["Service"],
+  dst: ProfileLedger["Service"],
+) {
+  const srcProfile = yield* src.getProfile();
+  if (srcProfile === null) return;
+  const allEntries = yield* src.listEntries();
+  const memberEntries = allEntries.filter((e) => e.ns === "member");
+  const roster = resolveRoster(memberEntries, srcProfile.founderMemberId, []);
+  const resolvePubKey = (memberId: ProfileMemberId) =>
+    roster.identities.get(memberId)?.signPubKeyB64 ?? null;
+
+  for (const entry of allEntries) {
+    for (const hash of entry.blobHashes) {
+      const bytes = yield* src.getBlob(hash);
+      if (bytes !== null) {
+        yield* dst.putBlob(bytes, entry.hlcWall);
+      }
+    }
+  }
+  const wallNowMs = yield* Clock.currentTimeMillis;
+  yield* dst.mergeBatch(memberEntries, { wallNowMs, resolveSignPubKey: resolvePubKey });
+  yield* dst.mergeBatch(
+    allEntries.filter((e) => e.ns !== "member"),
+    { wallNowMs, resolveSignPubKey: resolvePubKey },
+  );
+});
+
+describe("ProfileSyncService", () => {
+  it.effect(
+    "createProfile -> prepareJoin -> admitMember -> completeJoin adopts fleet without clobbering and rejects duplicate environmentId",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-macbook",
+          label: "MacBook Pro",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: true,
+            defaultAutoPull: true,
+          },
+          rawStoredSettings: {
+            ghqCloneLayout: true,
+            defaultAutoPull: true,
+          },
+        });
+
+        // Before creating a profile, status cleanly reports enabled: false, profileId: null.
+        const emptyStatus = yield* nodeA.sync.status();
+        expect(emptyStatus.enabled).toBe(false);
+        expect(emptyStatus.profileId).toBeNull();
+
+        const created = yield* nodeA.sync.createProfile({ profileName: "Personal Fleet" });
+        expect(created.enabled).toBe(true);
+        expect(created.profileName).toBe("Personal Fleet");
+        expect(created.memberCount).toBe(1);
+
+        // Node B has colliding ghqCloneLayout=false and local-only reviewGuidesEnabled=true.
+        const nodeB = yield* makeNode({
+          environmentId: "env-linux-box",
+          label: "Linux Workstation",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: false,
+            reviewGuidesEnabled: true,
+          },
+          rawStoredSettings: {
+            ghqCloneLayout: false,
+            reviewGuidesEnabled: true,
+          },
+        });
+
+        const candidate = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate });
+
+        // Duplicate environmentId must be rejected on admitMember.
+        const dupErr = yield* nodeA.sync
+          .admitMember({
+            candidate: {
+              ...candidate,
+              memberId: "mem-duplicate-attempt" as ProfileMemberId,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(dupErr.reason).toBe("duplicate_environment");
+
+        const joinedStatus = yield* nodeB.sync.completeJoin(bundle);
+        expect(joinedStatus.enabled).toBe(true);
+        expect(joinedStatus.profileId).toBe(created.profileId);
+        expect(joinedStatus.memberCount).toBe(2);
+
+        // First-join adopt: Node B kept its colliding ghqCloneLayout as a machine override
+        // without clobbering the fleet's value (true), adopted non-colliding defaultAutoPull=true,
+        // and published its local-only reviewGuidesEnabled=true!
+        const overridesB = yield* nodeB.sync.listMachineOverrides();
+        expect(overridesB.some((o) => o.ns === "settings" && o.key === "ghqCloneLayout")).toBe(
+          true,
+        );
+        expect(nodeB.getSettings().ghqCloneLayout).toBe(false);
+        expect(nodeB.getSettings().defaultAutoPull).toBe(true);
+
+        const fleetGhqOnB = yield* nodeB.ledger.getEntry("settings", "ghqCloneLayout");
+        expect(fleetGhqOnB?.originMemberId).toBe(created.memberId);
+        const fleetReviewOnB = yield* nodeB.ledger.getEntry("settings", "reviewGuidesEnabled");
+        expect(fleetReviewOnB).not.toBeNull();
+      }),
+  );
+
+  it.effect(
+    "enforces Class B exec_hash approval match before materializing synced MCP servers",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-a",
+          label: "Host A",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              ["linear" as McpServerName]: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url: "https://mcp.linear.app/sse",
+                  headers: [],
+                },
+              },
+            },
+          },
+          rawStoredSettings: {
+            mcpServers: {
+              linear: {
+                enabled: true,
+                transport: { type: "http", url: "https://mcp.linear.app/sse", headers: [] },
+              },
+            },
+          },
+        });
+        const nodeB = yield* makeNode({ environmentId: "env-b", label: "Host B" });
+
+        yield* nodeA.sync.createProfile({ profileName: "Approval Test" });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate: candB });
+        yield* nodeB.sync.completeJoin(bundle);
+
+        // Node B holds linear MCP for explicit human approval — NOT materialized yet!
+        expect(nodeB.getSettings().mcpServers["linear" as McpServerName]).toBeUndefined();
+        const pending = yield* nodeB.sync.pendingApprovals();
+        const mcpPending = pending.find((p) => p.ns === "mcp" && p.key === "linear");
+        expect(mcpPending).toBeDefined();
+
+        // Wrong execHash MUST fail with approval_mismatch.
+        const mismatchErr = yield* nodeB.sync
+          .approve({ ns: "mcp", key: "linear", execHash: "0".repeat(64) })
+          .pipe(Effect.flip);
+        expect(mismatchErr.reason).toBe("approval_mismatch");
+        expect(nodeB.getSettings().mcpServers["linear" as McpServerName]).toBeUndefined();
+
+        // Exact execHash approves and materializes immediately.
+        yield* nodeB.sync.approve({
+          ns: "mcp",
+          key: "linear",
+          execHash: mcpPending!.execHash,
+        });
+        expect(nodeB.getSettings().mcpServers["linear" as McpServerName]).toBeDefined();
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).find((p) => p.ns === "mcp" && p.key === "linear"),
+        ).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "enforces unslop trustSkillOrigin guards (refused on new install and under ManagedPolicy), auto-accepts updates, and supports rollbackSkill",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({ environmentId: "env-a", label: "Author" });
+        const nodeB = yield* makeNode({ environmentId: "env-b", label: "Receiver" });
+        const nodePolicyBlocked = yield* makeNode({
+          environmentId: "env-policy",
+          label: "Managed Receiver",
+          managedPolicyDoc: {
+            schemaVersion: 1,
+            organization: "StrictCorp",
+            limits: { sync: { allowSkillAutoAccept: false } },
+          },
+        });
+
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Skills Fleet" });
+        const bundleB = yield* nodeA.sync.admitMember({
+          candidate: yield* nodeB.sync.prepareJoin(),
+        });
+        const bundleP = yield* nodeA.sync.admitMember({
+          candidate: yield* nodePolicyBlocked.sync.prepareJoin(),
+        });
+        yield* nodeB.sync.completeJoin(bundleB);
+        yield* nodePolicyBlocked.sync.completeJoin(bundleP);
+
+        const blobV1 = UTF8_ENCODER.encode("# Skill v1");
+        const hashV1 = sha256Hex(blobV1);
+        const skillV1: SyncedSkillPayload = {
+          slug: "refactor-bot",
+          contentHash: hashV1,
+          manifest: [{ path: "SKILL.md", sha256: hashV1, exec: false }],
+        };
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 0,
+          skills: [{ slug: "refactor-bot", payload: skillV1, blobs: new Map([[hashV1, blobV1]]) }],
+          deletedSlugs: [],
+        });
+
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* syncLedgerEntries(nodeA.ledger, nodePolicyBlocked.ledger);
+
+        // Cannot trustSkillOrigin before manually approving the skill once!
+        const newInstallTrustErr = yield* nodeB.sync
+          .trustSkillOrigin({
+            skillSlug: "refactor-bot",
+            originMemberId: statusA.memberId!,
+            enabled: true,
+          })
+          .pipe(Effect.flip);
+        expect(newInstallTrustErr.reason).toBe("approval_not_found");
+
+        // Manually approve v1 on both receivers.
+        const pendingB = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "skill" && p.key === "refactor-bot",
+        )!;
+        yield* nodeB.sync.approve({
+          ns: "skill",
+          key: "refactor-bot",
+          execHash: pendingB.execHash,
+        });
+        yield* nodePolicyBlocked.sync.approve({
+          ns: "skill",
+          key: "refactor-bot",
+          execHash: pendingB.execHash,
+        });
+        expect(nodeB.appliedSkills.at(-1)?.contentHash).toBe(hashV1);
+
+        // ManagedPolicy allowSkillAutoAccept=false refuses trustSkillOrigin.
+        const policyRefusedErr = yield* nodePolicyBlocked.sync
+          .trustSkillOrigin({
+            skillSlug: "refactor-bot",
+            originMemberId: statusA.memberId!,
+            enabled: true,
+          })
+          .pipe(Effect.flip);
+        expect(policyRefusedErr.reason).toBe("policy_denied");
+
+        // Unmanaged Node B opts into skill auto-accept for Author's signing key.
+        yield* nodeB.sync.trustSkillOrigin({
+          skillSlug: "refactor-bot",
+          originMemberId: statusA.memberId!,
+          enabled: true,
+        });
+
+        // Author publishes v2 -> synced to Node B -> reconcileNow auto-accepts v2!
+        const blobV2 = UTF8_ENCODER.encode("# Skill v2 improved");
+        const hashV2 = sha256Hex(blobV2);
+        const skillV2: SyncedSkillPayload = {
+          slug: "refactor-bot",
+          contentHash: hashV2,
+          manifest: [{ path: "SKILL.md", sha256: hashV2, exec: false }],
+        };
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [{ slug: "refactor-bot", payload: skillV2, blobs: new Map([[hashV2, blobV2]]) }],
+          deletedSlugs: [],
+        });
+
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow();
+        expect(nodeB.appliedSkills.at(-1)?.contentHash).toBe(hashV2);
+
+        // Rollback restores v1 snapshot immediately!
+        yield* nodeB.sync.rollbackSkill({ skillSlug: "refactor-bot" });
+        expect(nodeB.appliedSkills.at(-1)?.contentHash).toBe(hashV1);
+      }),
+  );
+
+  it.effect(
+    "removeMember preserves keepAdmitted children, re-authors entries + tombstones, purges removed origin, and invokes session revocation hook",
+    () =>
+      Effect.gen(function* () {
+        const revokedCalls: Array<{
+          readonly memberId: ProfileMemberId;
+          readonly environmentId: EnvironmentId | undefined;
+        }> = [];
+        const nodeA = yield* makeNode({
+          environmentId: "env-a",
+          label: "Founder A",
+          options: {
+            onRevokeMemberAccess: (info) =>
+              Effect.sync(() => {
+                revokedCalls.push(info);
+              }),
+          },
+        });
+        const nodeB = yield* makeNode({ environmentId: "env-b", label: "Member B" });
+        const nodeC = yield* makeNode({ environmentId: "env-c", label: "Member C" });
+
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Revocation Test" });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        const statusB = yield* nodeB.sync.completeJoin(bundleB);
+
+        const candC = yield* nodeC.sync.prepareJoin();
+        const bundleC = yield* nodeB.sync.admitMember({ candidate: candC });
+        const statusC = yield* nodeC.sync.completeJoin(bundleC);
+
+        // Member B authors a live instruction and a memory tombstone.
+        yield* nodeB.sync.publishLocalSharedInstruction({ scope: "shared", text: "From B" });
+        yield* nodeB.sync.publishLocalMemoryChange({
+          scope: MemoryScopeId.make("global"),
+          name: "obsolete",
+          note: null,
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+
+        const removed = yield* nodeA.sync.removeMember({
+          memberId: statusB.memberId!,
+          keepAdmitted: [statusC.memberId!],
+          reason: "laptop sold",
+        });
+
+        expect(removed.reauthoredCount).toBeGreaterThanOrEqual(2);
+        expect(revokedCalls).toEqual([
+          { memberId: statusB.memberId!, environmentId: EnvironmentId.make("env-b") },
+        ]);
+
+        const membersAfter = yield* nodeA.sync.members();
+        expect(membersAfter.find((m) => m.memberId === statusB.memberId)?.status).toBe("removed");
+        expect(membersAfter.find((m) => m.memberId === statusC.memberId)?.status).toBe("active");
+
+        // Re-authored entries belong to Founder A and preserve tombstones (deleted=1).
+        const instrEntry = yield* nodeA.ledger.getEntry("instructions", "shared");
+        const tombEntry = yield* nodeA.ledger.getEntry("memory", "global/obsolete");
+        expect(instrEntry?.originMemberId).toBe(statusA.memberId);
+        expect(tombEntry?.originMemberId).toBe(statusA.memberId);
+        expect(tombEntry?.deleted).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "resolveDispute writes ONLY to local_decisions (never ledger entries), legacy-client guard & ScheduledTaskReconcileGate release on reconcileNow",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({ environmentId: "env-a", label: "Host A" });
+        const gateLayer = makeReconcileGateLayer.pipe(
+          Layer.provide(Layer.succeed(ProfileSyncService, nodeA.sync)),
+        );
+
+        // Not in profile: legacy client guard is false, gate is immediately reconciled.
+        expect(
+          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
+        ).toBe(false);
+        const gateBeforeProfile = yield* Effect.flatMap(
+          ScheduledTaskService.ScheduledTaskReconcileGate,
+          (g) => g.isReconciled,
+        ).pipe(Effect.provide(gateLayer));
+        expect(gateBeforeProfile).toBe(true);
+
+        yield* nodeA.sync.createProfile({ profileName: "Gate & Dispute" });
+
+        // Before first reconcile: legacy client guard defers; profile-sync-capable client does not; gate is not reconciled.
+        expect(
+          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
+        ).toBe(true);
+        expect(
+          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: true }),
+        ).toBe(false);
+        const gateBeforeReconcile = yield* Effect.flatMap(
+          ScheduledTaskService.ScheduledTaskReconcileGate,
+          (g) => g.isReconciled,
+        ).pipe(Effect.provide(gateLayer));
+        expect(gateBeforeReconcile).toBe(false);
+
+        // resolveDispute writes strictly to local_decisions, leaving ledger entries untouched.
+        const entryCountBefore = (yield* nodeA.ledger.listEntries()).length;
+        yield* nodeA.sync.resolveDispute({
+          targetMemberId: "mem-other" as ProfileMemberId,
+          decision: "keep",
+        });
+        expect((yield* nodeA.ledger.listEntries()).length).toBe(entryCountBefore);
+        const decision = yield* nodeA.ledger.getLocalDecision("mutual_removal", "mem-other");
+        expect(decision?.decision).toBe("reject");
+
+        // After reconcileNow(): legacy guard lifts and ScheduledTaskReconcileGate releases.
+        yield* nodeA.sync.reconcileNow();
+        expect(
+          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
+        ).toBe(false);
+        const gateAfterReconcile = yield* Effect.flatMap(
+          ScheduledTaskService.ScheduledTaskReconcileGate,
+          (g) => g.isReconciled,
+        ).pipe(Effect.provide(gateLayer));
+        expect(gateAfterReconcile).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "supports encrypted backup roundtrip (requiring Class B re-approval), startCleanEpoch, clientPrefs validation, relay SSRF/policy checks, and leaveProfile",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-a",
+          label: "Backup Source",
+          initialSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: true,
+            mcpServers: {
+              ["backup-mcp" as McpServerName]: {
+                enabled: true,
+                transport: { type: "stdio", command: "npx", args: ["-y", "demo"], env: [] },
+              },
+            },
+          },
+          rawStoredSettings: {
+            ghqCloneLayout: true,
+            mcpServers: {
+              "backup-mcp": {
+                enabled: true,
+                transport: { type: "stdio", command: "npx", args: ["-y", "demo"], env: [] },
+              },
+            },
+          },
+        });
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Backup Fleet" });
+
+        // Client prefs: shared keys succeed, local keys fail invalid_input.
+        yield* nodeA.sync.writeClientPrefs({ entries: { diffLayout: "split", wordWrap: true } });
+        const prefs = yield* nodeA.sync.readClientPrefs();
+        expect(prefs).toEqual({ diffLayout: "split", wordWrap: true });
+        const localPrefErr = yield* nodeA.sync
+          .writeClientPrefs({ entries: { fontSizeCode: 16 } })
+          .pipe(Effect.flip);
+        expect(localPrefErr.reason).toBe("invalid_input");
+
+        // S3 relay SSRF protection blocks loopback/private endpoints.
+        const ssrfErr = yield* nodeA.sync
+          .configureRelay({
+            config: {
+              kind: "s3",
+              enabled: true,
+              endpoint: "https://127.0.0.1:9000",
+              bucket: "b",
+              region: "us-east-1",
+              prefix: "",
+              forcePathStyle: true,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(ssrfErr.reason).toBe("relay_error");
+
+        // Export & import encrypted backup onto a fresh node.
+        const exported = yield* nodeA.sync.exportBackup({ passphrase: "correct-horse-battery" });
+        expect(exported.entryCount).toBeGreaterThan(0);
+
+        const nodeRestored = yield* makeNode({ environmentId: "env-restored", label: "Restored" });
+        const imported = yield* nodeRestored.sync.importBackup({
+          bytesBase64: exported.bytesBase64,
+          passphrase: "correct-horse-battery",
+        });
+        expect(imported.profileId).not.toBe(statusA.profileId);
+        // Class A materialized automatically; Class B MCP awaits re-approval after restore!
+        expect(nodeRestored.getSettings().ghqCloneLayout).toBe(true);
+        expect(
+          nodeRestored.getSettings().mcpServers["backup-mcp" as McpServerName],
+        ).toBeUndefined();
+        expect(
+          (yield* nodeRestored.sync.pendingApprovals()).some(
+            (p) => p.ns === "mcp" && p.key === "backup-mcp",
+          ),
+        ).toBe(true);
+
+        // startCleanEpoch rotates profileId cleanly.
+        const epoch = yield* nodeA.sync.startCleanEpoch({ profileName: "Clean Epoch" });
+        expect(epoch.profileId).not.toBe(statusA.profileId);
+        expect((yield* nodeA.sync.status()).profileName).toBe("Clean Epoch");
+
+        // leaveProfile detaches cleanly and clears active status.
+        yield* nodeA.sync.leaveProfile({ flattenToLocal: true });
+        const afterLeave = yield* nodeA.sync.status();
+        expect(afterLeave.enabled).toBe(false);
+        expect(afterLeave.profileId).toBeNull();
+      }),
+  );
+
+  it.effect("enforces ManagedPolicy allowRelay=false on configureRelay", () =>
+    Effect.gen(function* () {
+      const node = yield* makeNode({
+        environmentId: "env-no-relay",
+        label: "No Relay",
+        managedPolicyDoc: {
+          schemaVersion: 1,
+          organization: "NoRelayCorp",
+          limits: { sync: { allowRelay: false } },
+        },
+      });
+      yield* node.sync.createProfile({ profileName: "Corp Profile" });
+      const err = yield* node.sync
+        .configureRelay({
+          config: { kind: "folder", enabled: true, localPath: "/tmp/sync-relay" },
+        })
+        .pipe(Effect.flip);
+      expect(err.reason).toBe("policy_denied");
+    }),
+  );
+
+  it("SyncToolkit exposes strictly the 4 read-only + reconcile tools and zero approval/membership mutation tools", () => {
+    const toolNames = Object.keys(SyncToolkit.tools).sort();
+    expect(toolNames).toEqual([
+      "sync_members",
+      "sync_pending_approvals",
+      "sync_reconcile",
+      "sync_status",
+    ]);
+  });
+});

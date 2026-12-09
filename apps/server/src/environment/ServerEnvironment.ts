@@ -334,6 +334,12 @@ export const make = Effect.gen(function* () {
       hostHardware: true,
       htmlPreviewTheme: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      profileSync: true,
+      profilePipe: true,
+      mcpSecretReferences: true,
+      pluginSecretReferences: true,
+      issueTrackerSecretReferences: true,
+      secretProviderLifecycle: true,
     },
   };
 

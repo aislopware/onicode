@@ -17,6 +17,7 @@ import {
   PullRequestReactionContent,
   PullRequestState,
 } from "./pullRequest.ts";
+import { SecretReference } from "./secretReference.ts";
 
 /**
  * Which tracker an issue lives in. Git hosts reuse their `SourceControlProviderKind` spelling
@@ -745,6 +746,8 @@ export const IssueTrackerConnection = Schema.Struct({
   scopes: Schema.Array(IssueTrackerScope),
   /** What was saved for each of `credential.fields`, so a form can show and resend it. */
   fields: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** Secret provider reference when credentials are backed by a secret provider instead of a stored literal. */
+  secret: Schema.optional(SecretReference),
 });
 export type IssueTrackerConnection = typeof IssueTrackerConnection.Type;
 
@@ -777,6 +780,8 @@ export const IssueTrackerConnectInput = Schema.Struct({
   fields: Schema.optional(
     Schema.Record(Schema.String, TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   ),
+  /** Optional secret provider reference stored in place of a literal token. */
+  secret: Schema.optional(SecretReference),
 });
 export type IssueTrackerConnectInput = typeof IssueTrackerConnectInput.Type;
 

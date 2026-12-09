@@ -8,6 +8,11 @@ import {
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import {
+  isLocalLoopbackHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+} from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import {
@@ -33,6 +38,9 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import { InstructionsService } from "./instructions/InstructionsService.ts";
 
+import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
+import type { SecretProviderOperationError } from "@onicode/secret-provider-core/server/driver";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -83,7 +91,17 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  CLIENT_SETTINGS_SYNC,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
+  ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY,
+  MCP_SECRET_REFERENCES_CAPABILITY,
+  PLUGIN_SECRET_REFERENCES_CAPABILITY,
+  PROFILE_SYNC_CAPABILITY,
+  ProfileSyncError,
+  type ProfileSyncClientPrefEntry,
+  RepoBindingError,
+  SecretProviderLifecycleError,
+  type SecretProviderLifecycleOperation,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
   OrchestrationV2DispatchCommandError,
@@ -170,6 +188,9 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
+import * as RepoBindings from "./persistence/RepoBindings.ts";
+import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import {
   applyShellStreamWireOptions,
@@ -1223,16 +1244,34 @@ const SPLIT_WS_RPC_PREFIXES = [
   "provider",
   "orchestration",
 ] as const;
+const SYNC_WS_RPC_PREFIXES = [
+  "profileSync",
+  "repoBindings",
+  "secretProviders",
+  "instructions",
+  "workflows",
+  "scheduledTasks",
+  "skills",
+  "plugins",
+] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+type SyncWsRpc = Extract<
+  Exclude<ServerWsRpc, SplitWsRpc>,
+  { readonly _tag: `${(typeof SYNC_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | SyncWsRpc>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isSyncWsRpc = (rpc: ServerWsRpc): rpc is SyncWsRpc =>
+  !isSplitWsRpc(rpc) && SYNC_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
+  !isSplitWsRpc(rpc) && !isSyncWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const SyncWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSyncWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -1282,12 +1321,70 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   );
 }
 
-function readSettingsClient(url: URL) {
+export interface WsClientCapabilities extends ServerSettings.SettingsClient {
+  readonly pluginSecretReferences?: boolean;
+  readonly issueTrackerSecretReferences?: boolean;
+  readonly profileSync?: boolean;
+}
+
+const DEFAULT_WS_UNLOCK_TRANSPORT: BitwardenDriver.BitwardenUnlockTransportContext = {
+  isLoopback: true,
+  isTls: false,
+  isTailscale: false,
+};
+
+function readSettingsClient(url: URL): WsClientCapabilities {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
   return {
     secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
     httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
+    mcpSecretReferences: capabilities.includes(MCP_SECRET_REFERENCES_CAPABILITY),
+    pluginSecretReferences: capabilities.includes(PLUGIN_SECRET_REFERENCES_CAPABILITY),
+    issueTrackerSecretReferences: capabilities.includes(ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY),
+    profileSync: capabilities.includes(PROFILE_SYNC_CAPABILITY),
   };
+}
+
+function normalizeSocketIp(address: string | undefined): string {
+  const trimmed = address?.trim() ?? "";
+  if (trimmed.toLowerCase().startsWith("::ffff:")) {
+    return trimmed.slice("::ffff:".length);
+  }
+  return trimmed;
+}
+
+function readWsUnlockTransportContext(
+  request: HttpServerRequest.HttpServerRequest,
+  url: URL,
+  session: EnvironmentAuth.AuthenticatedSession,
+): BitwardenDriver.BitwardenUnlockTransportContext {
+  if (session.subject === "desktop-bootstrap") {
+    return { isLoopback: true, isTls: false, isTailscale: false };
+  }
+  const source = request.source as
+    | { readonly socket?: { readonly remoteAddress?: string; readonly encrypted?: boolean } }
+    | undefined;
+  const peerIp = normalizeSocketIp(source?.socket?.remoteAddress);
+  const directTls =
+    source?.socket?.encrypted === true || url.protocol === "https:" || url.protocol === "wss:";
+  const peerIsLoopback = peerIp.length > 0 && isLocalLoopbackHost(peerIp);
+
+  if (peerIsLoopback) {
+    const forwarded = normalizeSocketIp(request.headers["x-forwarded-for"]?.split(",").at(-1));
+    if (forwarded.length === 0 || isLocalLoopbackHost(forwarded)) {
+      return { isLoopback: true, isTls: directTls, isTailscale: false };
+    }
+    const proxyTls = request.headers["x-forwarded-proto"]?.toLowerCase() === "https";
+    const proxyTailscale =
+      Boolean(request.headers["tailscale-user-login"]) ||
+      isTailnetHost(forwarded) ||
+      isSharedAddressSpaceHost(forwarded);
+    return { isLoopback: false, isTls: directTls || proxyTls, isTailscale: proxyTailscale };
+  }
+
+  const peerTailscale =
+    peerIp.length > 0 && (isTailnetHost(peerIp) || isSharedAddressSpaceHost(peerIp));
+  return { isLoopback: false, isTls: directTls, isTailscale: peerTailscale };
 }
 
 function shouldUseBoundedThreadSnapshot(input: {
@@ -1940,7 +2037,8 @@ export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: ServerSettings.SettingsClient,
+  settingsClient: WsClientCapabilities,
+  unlockTransport: BitwardenDriver.BitwardenUnlockTransportContext = DEFAULT_WS_UNLOCK_TRANSPORT,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2091,6 +2189,46 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const instructions = yield* InstructionsService;
+      const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+      const repoBindingsOpt = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
+      const workflowTriggerControlOpt = yield* Effect.serviceOption(
+        WorkflowTriggerControl.WorkflowTriggerControl,
+      );
+      const requireProfileSync = Effect.fromOption(profileSyncOpt).pipe(
+        Effect.mapError(
+          () =>
+            new ProfileSyncError({
+              reason: "not_in_profile",
+              detail: "Profile sync is not enabled on this server.",
+            }),
+        ),
+      );
+      const requireRepoBindings = Effect.fromOption(repoBindingsOpt).pipe(
+        Effect.mapError(
+          () => new RepoBindingError({ message: "Repository bindings store is not available." }),
+        ),
+      );
+      const toSecretProviderLifecycleError = (error: SecretProviderOperationError) =>
+        new SecretProviderLifecycleError({
+          providerId: error.providerId,
+          operation: error.operation,
+          reason: error.reason,
+          detail: error.detail,
+        });
+      const unsupportedSecretProviderError = (
+        providerId: string,
+        operation: SecretProviderLifecycleOperation,
+      ) =>
+        new SecretProviderLifecycleError({
+          providerId,
+          operation,
+          reason: "unsupported",
+          detail: `This secret provider does not support ${operation}.`,
+        });
+      const supportsPluginSecretRefs = settingsClient.pluginSecretReferences === true;
+      const issueTrackerClient = {
+        issueTrackerSecretReferences: settingsClient.issueTrackerSecretReferences === true,
+      };
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const directorySearch = yield* DirectorySearch.DirectorySearch;
@@ -2391,6 +2529,7 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          profileId,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2402,6 +2541,12 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            profileId: Option.isSome(profileSyncOpt)
+              ? profileSyncOpt.value.status().pipe(
+                  Effect.map((status) => status.profileId),
+                  Effect.orElseSucceed(() => null),
+                )
+              : Effect.succeed(null),
           },
           { concurrency: "unbounded" },
         );
@@ -2511,6 +2656,7 @@ export const layerWsRpc = (
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
+          ...(profileId === null ? {} : { profileId }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
       });
@@ -2626,8 +2772,26 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
-        [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
-        [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
+        [WS_METHODS.issueTrackersList]: () =>
+          issueTrackers.list.pipe(
+            Effect.map((list) =>
+              IssueTrackerConnections.redactIssueTrackerConnectionListForClient(
+                list,
+                issueTrackerClient,
+              ),
+            ),
+          ),
+        [WS_METHODS.issueTrackersConnect]: (input) =>
+          issueTrackers
+            .connect(input)
+            .pipe(
+              Effect.map((connection) =>
+                IssueTrackerConnections.redactIssueTrackerConnectionForClient(
+                  connection,
+                  issueTrackerClient,
+                ),
+              ),
+            ),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) => {
           const dispatchClientCommand = (client: OrchestrationV2Command) =>
@@ -3117,6 +3281,39 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.workflowsGetControlState]: (input) =>
+          Option.isSome(workflowTriggerControlOpt)
+            ? workflowTriggerControlOpt.value.getState(input.workflowName).pipe(
+                Effect.map((state) => ({
+                  workflowName: input.workflowName,
+                  ...state,
+                })),
+              )
+            : Effect.succeed({
+                workflowName: input.workflowName,
+                ...WorkflowTriggerControl.DEFAULT_WORKFLOW_CONTROL_STATE,
+              }),
+        [WS_METHODS.workflowsSetTriggersEnabled]: (input) =>
+          Option.isSome(workflowTriggerControlOpt)
+            ? workflowTriggerControlOpt.value.getState(input.workflowName).pipe(
+                Effect.flatMap((previous) => {
+                  const next = { ...previous, triggersEnabled: input.enabled };
+                  return workflowTriggerControlOpt.value
+                    .setState(input.workflowName, next)
+                    .pipe(Effect.as({ workflowName: input.workflowName, ...next }));
+                }),
+              )
+            : Effect.fail(
+                new WorkflowRequestError({
+                  message: "Workflow trigger control is not available on this server.",
+                }),
+              ),
+        [WS_METHODS.scheduledTasksListRemote]: () =>
+          scheduledTasks.listRemoteSchedules !== undefined
+            ? scheduledTasks
+                .listRemoteSchedules()
+                .pipe(Effect.map((schedules) => ({ schedules: [...schedules] })))
+            : Effect.succeed({ schedules: [] }),
         [WS_METHODS.memoryList]: (_input) => memory.list,
         [WS_METHODS.memoryRead]: (input) => memory.read(input),
         [WS_METHODS.memoryWrite]: (input) => memory.write(input),
@@ -3437,18 +3634,62 @@ export const layerWsRpc = (
         [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
         [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
         [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
-        [WS_METHODS.pluginsSubscribe]: () => plugins.changes,
+        [WS_METHODS.pluginsSubscribe]: () =>
+          plugins.changes.pipe(
+            Stream.map((list) =>
+              PluginService.redactPluginListForClient(list, supportsPluginSecretRefs),
+            ),
+          ),
         [WS_METHODS.pluginsInspect]: (input) => plugins.inspect(input.source),
-        [WS_METHODS.pluginsInstall]: (input) => plugins.install(input),
+        [WS_METHODS.pluginsInstall]: (input) =>
+          plugins
+            .install(input)
+            .pipe(
+              Effect.map((summary) =>
+                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
+              ),
+            ),
         [WS_METHODS.pluginsCheckUpdate]: (input) => plugins.checkUpdate(input.id),
-        [WS_METHODS.pluginsApplyUpdate]: (input) => plugins.applyUpdate(input),
-        [WS_METHODS.pluginsSetEnabled]: (input) => plugins.setEnabled(input),
-        [WS_METHODS.pluginsSetConfig]: (input) => plugins.setConfig(input),
+        [WS_METHODS.pluginsApplyUpdate]: (input) =>
+          plugins
+            .applyUpdate(input)
+            .pipe(
+              Effect.map((summary) =>
+                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
+              ),
+            ),
+        [WS_METHODS.pluginsSetEnabled]: (input) =>
+          plugins
+            .setEnabled(input)
+            .pipe(
+              Effect.map((summary) =>
+                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
+              ),
+            ),
+        [WS_METHODS.pluginsSetConfig]: (input) =>
+          plugins
+            .setConfig(input)
+            .pipe(
+              Effect.map((summary) =>
+                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
+              ),
+            ),
         [WS_METHODS.pluginsUninstall]: (input) => plugins.uninstall(input.id),
         [WS_METHODS.pluginsDiscardStaging]: (input) => plugins.discardStaging(input.stagingId),
         [WS_METHODS.pluginsImportNative]: (input) =>
-          plugins.importNative(input.nativeId, input.provider),
-        [WS_METHODS.pluginsRescanNative]: () => plugins.rescanNative,
+          plugins
+            .importNative(input.nativeId, input.provider)
+            .pipe(
+              Effect.map((summary) =>
+                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
+              ),
+            ),
+        [WS_METHODS.pluginsRescanNative]: () =>
+          plugins.rescanNative.pipe(
+            Effect.map((list) =>
+              PluginService.redactPluginListForClient(list, supportsPluginSecretRefs),
+            ),
+          ),
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(
@@ -3681,6 +3922,340 @@ export const layerWsRpc = (
         [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
         [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
         [WS_METHODS.instructionsSubscribe]: () => Stream.unwrap(instructions.subscribeChanges),
+        [WS_METHODS.instructionsReadShared]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const entry = yield* instructions.readShared(input.scope, input.repoScopeKey);
+            let repoScopeKey = input.repoScopeKey;
+            if (
+              repoScopeKey === undefined &&
+              input.scope.type === "repo" &&
+              Option.isSome(repoBindingsOpt)
+            ) {
+              const binding = yield* repoBindingsOpt.value
+                .get(input.scope.projectId)
+                .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
+              if (Option.isSome(binding) && binding.value.repoScopeKey !== null) {
+                repoScopeKey = binding.value.repoScopeKey;
+              }
+            }
+            return {
+              scope: input.scope,
+              ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+              entry,
+            };
+          }),
+        [WS_METHODS.instructionsWriteShared]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const saved = yield* instructions.writeShared(input);
+            if (Option.isSome(profileSyncOpt)) {
+              let repoScopeKey: string | undefined;
+              if (input.scope.type === "repo" && Option.isSome(repoBindingsOpt)) {
+                const binding = yield* repoBindingsOpt.value
+                  .get(input.scope.projectId)
+                  .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
+                if (Option.isSome(binding) && binding.value.repoScopeKey !== null) {
+                  repoScopeKey = binding.value.repoScopeKey;
+                }
+              }
+              yield* profileSyncOpt.value
+                .publishLocalSharedInstruction({
+                  scope: input.scope.type,
+                  ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+                  text: saved.entry.text,
+                })
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Failed to publish shared instructions to profile sync", {
+                      error,
+                    }),
+                  ),
+                );
+            }
+            return { entry: saved.entry, oversized: saved.oversized };
+          }),
+        [WS_METHODS.profileSyncStatus]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.status())),
+        [WS_METHODS.profileSyncMembers]: () =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) => sync.members()),
+            Effect.map((members) => ({ members: [...members] })),
+          ),
+        [WS_METHODS.profileSyncPendingApprovals]: () =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) => sync.pendingApprovals()),
+            Effect.map((approvals) => ({ approvals: [...approvals] })),
+          ),
+        [WS_METHODS.profileSyncAttention]: () =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) => sync.attentionItems()),
+            Effect.map((items) => ({ items: [...items] })),
+          ),
+        [WS_METHODS.profileSyncHistory]: (input) =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) => sync.history(input)),
+            Effect.map((result) => ({
+              kind: result.kind,
+              ...(result.instructions !== undefined
+                ? { instructions: [...result.instructions] }
+                : {}),
+              ...(result.settings !== undefined ? { settings: [...result.settings] } : {}),
+            })),
+          ),
+        [WS_METHODS.profileSyncReconcile]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.reconcileNow(input))),
+        [WS_METHODS.profileSyncOfferRoute]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.offerRoute(input))),
+        [WS_METHODS.profileSyncCreate]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.createProfile(input))),
+        [WS_METHODS.profileSyncPrepareJoin]: () =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.prepareJoin())),
+        [WS_METHODS.profileSyncAdmit]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.admitMember(input))),
+        [WS_METHODS.profileSyncCompleteJoin]: (input) =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) =>
+              sync.completeJoin(input.bundle, {
+                ...(input.alwaysOn !== undefined ? { alwaysOn: input.alwaysOn } : {}),
+                ...(input.origins !== undefined ? { origins: input.origins } : {}),
+              }),
+            ),
+          ),
+        [WS_METHODS.profileSyncRemoveMember]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.removeMember(input))),
+        [WS_METHODS.profileSyncLeave]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.leaveProfile(input))),
+        [WS_METHODS.profileSyncResolveDispute]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.resolveDispute(input))),
+        [WS_METHODS.profileSyncStartCleanEpoch]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.startCleanEpoch(input))),
+        [WS_METHODS.profileSyncApprove]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.approve(input))),
+        [WS_METHODS.profileSyncRejectApproval]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.rejectApproval(input))),
+        [WS_METHODS.profileSyncTrustSkillOrigin]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.trustSkillOrigin(input))),
+        [WS_METHODS.profileSyncRollbackSkill]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.rollbackSkill(input))),
+        [WS_METHODS.profileSyncDiscardFutureEntry]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.discardFutureEntry(input))),
+        [WS_METHODS.profileSyncSetMachineOverride]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.setMachineOverride(input))),
+        [WS_METHODS.profileSyncResetToShared]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.resetToShared(input))),
+        [WS_METHODS.profileSyncListMachineOverrides]: () =>
+          requireProfileSync.pipe(
+            Effect.flatMap((sync) => sync.listMachineOverrides()),
+            Effect.map((overrides) => ({ overrides: [...overrides] })),
+          ),
+        [WS_METHODS.profileSyncReadClientPrefs]: () =>
+          requireProfileSync.pipe(
+            Effect.flatMap(
+              // Request instrumentation already owns the span.
+              Effect.fnUntraced(function* (sync) {
+                const prefs = yield* sync.readClientPrefs();
+                const ctx = yield* sync.getTransportContext();
+                const hlcByKey = new Map<
+                  string,
+                  { readonly hlcWall: number; readonly hlcCnt: number }
+                >();
+                if (ctx !== null) {
+                  const rawEntries = yield* ctx.ledger
+                    .listEntries("client")
+                    .pipe(Effect.orElseSucceed(() => []));
+                  for (const entry of rawEntries) {
+                    if (entry.deleted === 0) {
+                      hlcByKey.set(entry.key, { hlcWall: entry.hlcWall, hlcCnt: entry.hlcCnt });
+                    }
+                  }
+                }
+                const entries: Record<string, ProfileSyncClientPrefEntry> = {};
+                for (const [key, value] of Object.entries(prefs)) {
+                  const hlc = hlcByKey.get(key);
+                  entries[key] = {
+                    value,
+                    hlcWall: hlc?.hlcWall ?? 0,
+                    hlcCnt: hlc?.hlcCnt ?? 0,
+                  };
+                }
+                return { entries };
+              }),
+            ),
+          ),
+        [WS_METHODS.profileSyncWriteClientPrefs]: (input) =>
+          requireProfileSync.pipe(
+            Effect.flatMap(
+              // Request instrumentation already owns the span.
+              Effect.fnUntraced(function* (sync) {
+                const liveEntries: Record<string, unknown> = {};
+                const deletedKeys: Array<string> = [];
+                for (const item of input.entries) {
+                  if (
+                    !Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) ||
+                    CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] !== "shared"
+                  ) {
+                    return yield* new ProfileSyncError({
+                      reason: "invalid_input",
+                      detail: `Client preference "${item.key}" is machine-local and cannot be synced.`,
+                    });
+                  }
+                  if (item.deleted === true) {
+                    deletedKeys.push(item.key);
+                  } else {
+                    liveEntries[item.key] = item.value;
+                  }
+                }
+                const writtenKeys: Array<string> = [];
+                if (Object.keys(liveEntries).length > 0) {
+                  const result = yield* sync.writeClientPrefs({ entries: liveEntries });
+                  writtenKeys.push(...result.writtenKeys);
+                }
+                if (deletedKeys.length > 0) {
+                  const ctx = yield* sync.getTransportContext();
+                  if (ctx === null) {
+                    return yield* new ProfileSyncError({
+                      reason: "not_in_profile",
+                      detail: "This environment is not part of a Sync Profile.",
+                    });
+                  }
+                  const wallNowMs = yield* Clock.currentTimeMillis;
+                  yield* ctx.ledger
+                    .authorBatch({
+                      items: deletedKeys.map((key) => ({
+                        ns: "client",
+                        key,
+                        value: null,
+                        deleted: 1 as const,
+                      })),
+                      wallNowMs,
+                      signPrivDer: ctx.keys.signPrivDer,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProfileSyncError({
+                            reason: "storage_error",
+                            detail: "Failed to record deleted client preferences.",
+                            cause,
+                          }),
+                      ),
+                    );
+                  writtenKeys.push(...deletedKeys);
+                }
+                return { writtenKeys };
+              }),
+            ),
+          ),
+        [WS_METHODS.profileSyncConfigureRelay]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.configureRelay(input))),
+        [WS_METHODS.profileSyncExportBackup]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.exportBackup(input))),
+        [WS_METHODS.profileSyncImportBackup]: (input) =>
+          requireProfileSync.pipe(Effect.flatMap((sync) => sync.importBackup(input))),
+        [WS_METHODS.repoBindingsList]: () =>
+          requireRepoBindings.pipe(
+            Effect.flatMap((repoBindings) =>
+              repoBindings.list().pipe(
+                Effect.map((bindings) => ({
+                  bindings: bindings.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
+                    projectId,
+                    repoScopeKey,
+                    boundVia,
+                    boundAt,
+                  })),
+                })),
+                Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+              ),
+            ),
+          ),
+        [WS_METHODS.repoBindingsBind]: (input) =>
+          requireRepoBindings.pipe(
+            Effect.flatMap((repoBindings) =>
+              repoBindings
+                .bind({
+                  projectId: input.projectId,
+                  repoScopeKey: input.repoScopeKey,
+                  boundVia: input.boundVia ?? "manual",
+                  ...(input.remoteUrlAtBind !== undefined
+                    ? { remoteUrlAtBind: input.remoteUrlAtBind }
+                    : {}),
+                })
+                .pipe(
+                  Effect.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
+                    projectId,
+                    repoScopeKey,
+                    boundVia,
+                    boundAt,
+                  })),
+                  Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+                ),
+            ),
+          ),
+        [WS_METHODS.repoBindingsUnlink]: (input) =>
+          requireRepoBindings.pipe(
+            Effect.flatMap((repoBindings) =>
+              repoBindings.unlink({ projectId: input.projectId }).pipe(
+                Effect.map(({ projectId, repoScopeKey, boundVia, boundAt }) => ({
+                  projectId,
+                  repoScopeKey,
+                  boundVia,
+                  boundAt,
+                })),
+                Effect.mapError((error) => new RepoBindingError({ message: error.message })),
+              ),
+            ),
+          ),
+        [WS_METHODS.secretProvidersStatus]: (input) =>
+          secretResolver.status !== undefined
+            ? secretResolver
+                .status(input.providerId)
+                .pipe(Effect.mapError(toSecretProviderLifecycleError))
+            : Effect.fail(unsupportedSecretProviderError(input.providerId, "status")),
+        [WS_METHODS.secretProvidersAuthenticate]: (input) =>
+          secretResolver.authenticate !== undefined
+            ? secretResolver
+                .authenticate(input.providerId, {
+                  ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+                  ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
+                })
+                .pipe(Effect.mapError(toSecretProviderLifecycleError))
+            : Effect.fail(unsupportedSecretProviderError(input.providerId, "authenticate")),
+        [WS_METHODS.secretProvidersUnlock]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            const settings = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            const configured = settings?.secretProviders[input.providerId];
+            if (configured?.kind === "bitwarden") {
+              yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+                ...unlockTransport,
+                providerId: input.providerId,
+              }).pipe(Effect.mapError(toSecretProviderLifecycleError));
+            }
+            if (secretResolver.unlock === undefined) {
+              return yield* unsupportedSecretProviderError(input.providerId, "unlock");
+            }
+            yield* secretResolver
+              .unlock(input.providerId, input.masterPassword)
+              .pipe(Effect.mapError(toSecretProviderLifecycleError));
+          }),
+        [WS_METHODS.secretProvidersLock]: (input) =>
+          secretResolver.lock !== undefined
+            ? secretResolver
+                .lock(input.providerId)
+                .pipe(Effect.mapError(toSecretProviderLifecycleError))
+            : Effect.fail(unsupportedSecretProviderError(input.providerId, "lock")),
+        [WS_METHODS.secretProvidersSearchItems]: (input) =>
+          secretResolver.searchItems !== undefined
+            ? secretResolver.searchItems(input.providerId, input.query).pipe(
+                Effect.map((items) => ({
+                  items: items.map((item) => ({ ...item, fields: [...item.fields] })),
+                })),
+                Effect.mapError(toSecretProviderLifecycleError),
+              )
+            : Effect.fail(unsupportedSecretProviderError(input.providerId, "searchItems")),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -3698,6 +4273,31 @@ export const layerWsRpc = (
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+            if (Option.isSome(profileSyncOpt)) {
+              const deferPublish = yield* profileSyncOpt.value
+                .shouldDeferLegacySettingsPublish({
+                  clientSupportsProfileSync: settingsClient.profileSync === true,
+                })
+                .pipe(Effect.orElseSucceed(() => false));
+              if (!deferPublish) {
+                const explicitlyChangedKeys = new Set<string>(Object.keys(nextPatch));
+                if (providerInstanceMutation !== undefined) {
+                  explicitlyChangedKeys.add("providerInstances");
+                }
+                yield* profileSyncOpt.value
+                  .publishLocalSettingsChange({
+                    userSettings: settings,
+                    explicitlyChangedKeys,
+                  })
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning("Failed to publish local settings change to profile sync", {
+                        error,
+                      }),
+                    ),
+                  );
+              }
+            }
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
@@ -4691,10 +5291,13 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const syncHandlers: Pick<typeof handlers, SyncWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* SyncWsRpcGroup.toHandlers(syncHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
@@ -4771,7 +5374,13 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(session, serverBrowser, reportProfiles, readSettingsClient(url.value)).pipe(
+            layerWsRpc(
+              session,
+              serverBrowser,
+              reportProfiles,
+              readSettingsClient(url.value),
+              readWsUnlockTransportContext(request, url.value, session),
+            ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),

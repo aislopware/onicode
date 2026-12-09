@@ -19,8 +19,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -73,6 +76,10 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as RepoBindings from "./persistence/RepoBindings.ts";
+import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
+import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
+import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import * as PluginRepository from "./persistence/Plugins.ts";
 import * as PluginService from "./plugins/PluginService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
@@ -226,6 +233,8 @@ import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
+  SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS,
+  ScheduledTaskReconcileGate,
   ScheduledTaskWebhookOrigin,
   ScheduledTaskWebhookOrigins,
 } from "./scheduledTasks/ScheduledTaskService.ts";
@@ -257,6 +266,7 @@ import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
+import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -445,7 +455,70 @@ const layerPlatformServices = DocumentText.layer.pipe(
   ),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+const layerPersistence = RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+
+const layerWorkflowTriggerControl = Layer.effect(
+  WorkflowTriggerControl.WorkflowTriggerControl,
+  WorkflowTriggerControl.makeInMemoryWorkflowTriggerControl(),
+);
+
+class ReconcileGateSlot extends Context.Service<
+  ReconcileGateSlot,
+  Deferred.Deferred<ScheduledTaskReconcileGate["Service"]>
+>()("onicode/server/ReconcileGateSlot") {}
+
+const layerReconcileGateSlot = Layer.effect(
+  ReconcileGateSlot,
+  Deferred.make<ScheduledTaskReconcileGate["Service"]>(),
+);
+
+const layerScheduledTaskReconcileGate = Layer.effect(
+  ScheduledTaskReconcileGate,
+  Effect.gen(function* () {
+    const slot = yield* ReconcileGateSlot;
+    return ScheduledTaskReconcileGate.of({
+      awaitFirstReconcile: Deferred.await(slot).pipe(
+        Effect.timeoutOption(Duration.millis(SCHEDULED_TASK_RECONCILE_GATE_TIMEOUT_MS)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (gate) => gate.awaitFirstReconcile,
+          }),
+        ),
+      ),
+      isReconciled: Deferred.poll(slot).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(false),
+            onSome: (ready) => Effect.flatMap(ready, (gate) => gate.isReconciled),
+          }),
+        ),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerReconcileGateSlot));
+
+const layerProfileSync = ProfileSyncService.layer.pipe(
+  Layer.provide(ProfileCrypto.layer),
+  Layer.provide(ProfileLedger.layer),
+);
+
+const layerProfileSyncRuntime = Layer.merge(
+  layerProfileSync,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const slot = yield* ReconcileGateSlot;
+      const gate = yield* ScheduledTaskReconcileGate;
+      yield* Deferred.succeed(slot, gate).pipe(Effect.asVoid);
+    }),
+  ).pipe(
+    Layer.provide(ProfileSyncService.makeReconcileGateLayer.pipe(Layer.provide(layerProfileSync))),
+  ),
+).pipe(
+  Layer.provide(PeerLinks.layer),
+  Layer.provide(IssueTrackerBindings.layer),
+  Layer.provide(layerReconcileGateSlot),
+);
 
 const layerPlugins = PluginService.layerInstructionRuleSource.pipe(
   Layer.provideMerge(PluginService.layer),
@@ -700,6 +773,8 @@ const layerScheduledTaskWebhookOrigin = Layer.mergeAll(
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerScheduledTaskReconcileGate),
+  Layer.provide(layerWorkflowTriggerControl),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -988,9 +1063,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(Layer.mergeAll(AssetSigner.layer, WorkspacePreviewRevisions.layer)),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerPublicAccessState),
+  Layer.provideMerge(layerWorkflowTriggerControl),
+  Layer.provideMerge(layerReconcileGateSlot),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerRuntimeDependencies = layerProfileSyncRuntime.pipe(
+  Layer.provideMerge(layerRuntimeCoreDependencies),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -1042,6 +1120,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfilePipeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

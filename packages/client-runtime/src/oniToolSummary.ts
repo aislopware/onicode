@@ -3162,6 +3162,98 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "sync-status": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked profile sync status ${{ count }} time`,
+                other: part`Checked profile sync status ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check profile sync status ${{ count }} time`,
+                other: part`Tried to check profile sync status ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "sync-members": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed synced machines ${{ count }} time`,
+                other: part`Listed synced machines ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list synced machines ${{ count }} time`,
+                other: part`Tried to list synced machines ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "sync-pending-approvals": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed pending sync approvals ${{ count }} time`,
+                other: part`Listed pending sync approvals ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list pending sync approvals ${{ count }} time`,
+                other: part`Tried to list pending sync approvals ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "sync-reconcile": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Reconciled profile sync ${{ count }} time`,
+                other: part`Reconciled profile sync ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to reconcile profile sync ${{ count }} time`,
+                other: part`Tried to reconcile profile sync ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
   }
   return { label, failedCount };
 }
