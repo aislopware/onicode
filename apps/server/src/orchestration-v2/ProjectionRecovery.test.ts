@@ -376,6 +376,240 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         delivery: { generation: 1, messageId: MessageId.make("message:delivery"), taskIds: [] },
       },
     });
+    const unreadDelegated = yield* createThread("unread-delegated");
+    const unreadDelegatedRunId = yield* createRun(unreadDelegated, "interrupted", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    const unreadDelegatedMsgId = MessageId.make("message:recovery:unread-delegated");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-delegated-msg"),
+      type: "message.updated",
+      threadId: unreadDelegated,
+      runId: unreadDelegatedRunId,
+      occurredAt: now,
+      payload: {
+        id: unreadDelegatedMsgId,
+        threadId: unreadDelegated,
+        runId: unreadDelegatedRunId,
+        nodeId: NodeId.make(`node:${unreadDelegatedRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: unreadDelegatedRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:recovery:unread-delegated")],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-delegated-item"),
+      type: "turn-item.updated",
+      threadId: unreadDelegated,
+      runId: unreadDelegatedRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:unread-delegated"),
+        threadId: unreadDelegated,
+        runId: unreadDelegatedRunId,
+        nodeId: NodeId.make(`node:${unreadDelegatedRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task completed",
+        status: "cancelled",
+        summary: "Delegated task completed",
+        source: {
+          kind: "delegated_task",
+          taskIds: [NodeId.make("task:recovery:unread-delegated")],
+        },
+        outcome: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    // Settled requeued task-question notice (no delegatedCompletion message on the ended run)
+    // and closed-cohort cancelled wakes must not be re-scanned on subsequent restarts.
+    const requeuedNotice = yield* createThread("requeued-notice");
+    const requeuedNoticeRunId = yield* createRun(requeuedNotice, "completed");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:requeued-notice-item"),
+      type: "turn-item.updated",
+      threadId: requeuedNotice,
+      runId: requeuedNoticeRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:requeued-notice"),
+        threadId: requeuedNotice,
+        runId: requeuedNoticeRunId,
+        nodeId: NodeId.make(`node:${requeuedNoticeRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task asked a question",
+        status: "cancelled",
+        summary: "Delegated task asked a question",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("task:recovery:question")] },
+        outcome: "updated",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    const closedCohort = yield* createThread("closed-cohort");
+    const closedCohortRunId = yield* createRun(closedCohort, "interrupted", {
+      delegatedCompletion: { disposition: "stopped", nextGeneration: 2, delivery: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:closed-cohort-msg"),
+      type: "message.updated",
+      threadId: closedCohort,
+      runId: closedCohortRunId,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make("message:recovery:closed-cohort"),
+        threadId: closedCohort,
+        runId: closedCohortRunId,
+        nodeId: NodeId.make(`node:${closedCohortRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: closedCohortRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:recovery:closed-cohort")],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:closed-cohort-item"),
+      type: "turn-item.updated",
+      threadId: closedCohort,
+      runId: closedCohortRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:closed-cohort"),
+        threadId: closedCohort,
+        runId: closedCohortRunId,
+        nodeId: NodeId.make(`node:${closedCohortRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task completed",
+        status: "cancelled",
+        summary: "Delegated task completed",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("task:recovery:closed-cohort")] },
+        outcome: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    const stoppedDelegated = yield* createThread("stopped-delegated");
+    const stoppedDelegatedRunId = yield* createRun(stoppedDelegated, "interrupted", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:stopped-delegated-msg"),
+      type: "message.updated",
+      threadId: stoppedDelegated,
+      runId: stoppedDelegatedRunId,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make("message:recovery:stopped-delegated"),
+        threadId: stoppedDelegated,
+        runId: stoppedDelegatedRunId,
+        nodeId: NodeId.make(`node:${stoppedDelegatedRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: stoppedDelegatedRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:recovery:stopped-delegated")],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:stopped-delegated-item"),
+      type: "turn-item.updated",
+      threadId: stoppedDelegated,
+      runId: stoppedDelegatedRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:stopped-delegated"),
+        threadId: stoppedDelegated,
+        runId: stoppedDelegatedRunId,
+        nodeId: NodeId.make(`node:${stoppedDelegatedRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task completed",
+        status: "cancelled",
+        summary: "Delegated task completed",
+        source: {
+          kind: "delegated_task",
+          taskIds: [NodeId.make("task:recovery:stopped-delegated")],
+        },
+        outcome: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:stopped-delegated-stop"),
+      type: "turn-item.updated",
+      threadId: stoppedDelegated,
+      runId: stoppedDelegatedRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:stopped-delegated-stop"),
+        threadId: stoppedDelegated,
+        runId: stoppedDelegatedRunId,
+        nodeId: NodeId.make(`node:${stoppedDelegatedRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "run_interrupt_request",
+        title: "Stopped",
+        status: "completed",
+        message: "User stopped",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
 
     yield* sql`
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
@@ -393,6 +627,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "nodes_live_idx",
       ],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
+      ["unread-delegated-steers", [unreadDelegated], "notification_unread_idx"],
       ["subagent-results", [], "threads_subagent_result_idx"],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];

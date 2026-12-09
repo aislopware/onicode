@@ -226,7 +226,8 @@ export type ProjectionRecoveryKind =
   | "restart-continuations"
   | "subagent-results"
   | "delegated-completions"
-  | "unread-steers";
+  | "unread-steers"
+  | "unread-delegated-steers";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -6492,6 +6493,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE item.type = 'notification' AND item.status = 'pending'
                   AND item.status IN ('pending', 'running', 'waiting')
                   AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+              `;
+            case "unread-delegated-steers":
+              return sql`
+                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
+                -- Drive from the narrow partial index on unread notification steers instead of
+                -- letting SQLite reorder the join to scan every user message.
+                CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+                CROSS JOIN orchestration_v2_projection_messages AS msg
+                  ON msg.run_id = item.run_id
+                  AND msg.role = 'user'
+                CROSS JOIN orchestration_v2_projection_runs AS parent
+                  ON parent.run_id = CASE WHEN json_valid(msg.payload_json)
+                    THEN json_extract(msg.payload_json, '$.delegatedCompletion.parentRunId')
+                    ELSE NULL END
+                WHERE item.type = 'notification'
+                  AND item.status IN ('pending', 'cancelled')
+                  AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+                  AND CASE WHEN json_valid(item.payload_json)
+                    THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
+                    ELSE 0 END
+                  AND CASE WHEN json_valid(parent.payload_json)
+                    THEN json_extract(parent.payload_json, '$.delegatedCompletion.disposition') = 'open'
+                    ELSE 0 END
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items AS stop
+                    WHERE stop.thread_id = item.thread_id
+                      AND stop.run_id = item.run_id
+                      AND stop.type = 'run_interrupt_request'
+                  )
               `;
             case "delegated-completions":
               return sql`

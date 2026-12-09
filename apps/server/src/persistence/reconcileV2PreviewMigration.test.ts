@@ -132,6 +132,7 @@ describe("V2 preview upgrade", () => {
         [151, "StripStoredToolOutputImageBytes"],
         [152, "RepoBindings"],
         [153, "ScheduledTaskMovedFrom"],
+        [154, "UnreadDelegatedSteerRecoveryIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

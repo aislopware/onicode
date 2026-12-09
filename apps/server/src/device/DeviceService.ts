@@ -59,6 +59,7 @@ import {
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -382,6 +383,72 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const lifecycleLock = yield* Semaphore.make(1);
+  // Coordinates failed-boot emulator cleanup against concurrent opens adopting the same serial.
+  const deviceCleanupKey = (hostId: DeviceHostId, deviceId: string) => `${hostId}\0${deviceId}`;
+  let failedBootShutdownSeq = 0;
+  const failedBootShutdownAt = new Map<string, number>();
+  const adoptingDevices = new Map<string, number>();
+  const cleaningUpSerials = new Map<string, Deferred.Deferred<void>>();
+  const releaseAdoption = (key: string) =>
+    lifecycleLock.withPermit(
+      Effect.sync(() => {
+        const next = (adoptingDevices.get(key) ?? 1) - 1;
+        if (next <= 0) adoptingDevices.delete(key);
+        else adoptingDevices.set(key, next);
+      }),
+    );
+  const shutdownUnadoptedFailedBoot =
+    (
+      hostId: DeviceHostId,
+    ): NonNullable<DeviceHost.DeviceOpenContext["shutdownUnadoptedFailedBoot"]> =>
+    (serial, performShutdown) => {
+      const key = deviceCleanupKey(hostId, serial);
+      return Effect.acquireUseRelease(
+        lifecycleLock.withPermit(
+          Effect.gen(function* () {
+            const { state } = yield* SynchronizedRef.get(stateRef);
+            if (
+              state.sessions.some(
+                (session) => session.hostId === hostId && session.deviceId === serial,
+              ) ||
+              (adoptingDevices.get(key) ?? 0) > 0 ||
+              cleaningUpSerials.has(key)
+            ) {
+              return undefined;
+            }
+            const done = yield* Deferred.make<void>();
+            cleaningUpSerials.set(key, done);
+            return done;
+          }),
+        ),
+        (cleanupDone) =>
+          cleanupDone === undefined
+            ? Effect.logInfo(
+                "Skipping failed-boot emulator shutdown because another open adopted the serial",
+                { hostId, serial },
+              )
+            : performShutdown,
+        (cleanupDone) =>
+          cleanupDone === undefined
+            ? Effect.void
+            : lifecycleLock
+                .withPermit(
+                  Effect.gen(function* () {
+                    cleaningUpSerials.delete(key);
+                    failedBootShutdownAt.set(key, ++failedBootShutdownSeq);
+                    yield* publish((current) => ({
+                      ...current,
+                      devices: current.devices.map((candidate) =>
+                        candidate.hostId === hostId && candidate.id === serial
+                          ? { ...candidate, booted: false }
+                          : candidate,
+                      ),
+                    }));
+                  }),
+                )
+                .pipe(Effect.ensuring(Deferred.succeed(cleanupDone, undefined))),
+      );
+    };
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
@@ -1108,13 +1175,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const host = yield* resolveHost(input.hostId);
       yield* ensurePlatform(host, input.platform);
       const ready = yield* readiness(host.id);
-      let state = yield* refresh(ready);
-      let device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
-      if (!device) {
-        return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
-      }
-      // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
-      if (device.platform === "android" && !device.physical && !ready.upstream) {
+      let checkedAndroidEncoders = false;
+      const ensureAndroidEncoders = Effect.fn("DeviceService.ensureAndroidEncoders")(function* (
+        candidate: DeviceSummary,
+      ) {
+        // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
+        if (
+          checkedAndroidEncoders ||
+          candidate.platform !== "android" ||
+          candidate.physical ||
+          ready.upstream
+        ) {
+          return;
+        }
         // Resolve the override on the device host the way its hub does.
         const encoders = yield* ready.run(ready.nodePath, [
           "-e",
@@ -1140,100 +1213,176 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               "Android emulator video needs the libx264 encoder. Install an ffmpeg build that includes libx264 on the device host, then retry opening the emulator. After changing PATH or SERVE_EMU_FFMPEG, turn device support off and on for SSH hosts, or restart the local environment server.",
           });
         }
-      }
-      if (!device.booted && input.boot !== false) {
-        const booting = { ...device, threadId: input.threadId };
-        yield* publish((current) => ({
-          ...current,
-          bootingDevices: [
-            ...(current.bootingDevices ?? []).filter(
-              (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-            ),
-            booting,
-          ],
-        }));
-        const bootedId = yield* ready.devices
-          .boot(device, { ...context, threadId: input.threadId })
-          .pipe(
-            Effect.ensuring(
-              publish((current) => ({
-                ...current,
-                bootingDevices: (current.bootingDevices ?? []).filter(
-                  (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-                ),
-              })),
-            ),
-          );
-        state = yield* refresh(ready);
-        const bootedPlatform = device.platform;
-        const status = state.hostStatuses[host.id];
-        // Retained entries predate the boot, so only a complete listing confirms the booted device.
-        const listed = status?.incompletePlatforms?.includes(bootedPlatform)
-          ? undefined
-          : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
-            ? findDevice(state, host.id, bootedId)
-            : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!listed) {
-          return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
-        }
-        // The hub can report success for an emulator that exits before it comes online,
-        // leaving only the stopped AVD entry, which has no stream to open.
-        if (!listed.booted) {
-          return yield* new DeviceBootError({
+        checkedAndroidEncoders = true;
+      });
+
+      const commitSession = Effect.fn("DeviceService.commitSession")(function* (
+        device: DeviceSummary,
+      ) {
+        if (hosts.get(host.id) !== host)
+          return yield* new DeviceHostUnavailableError({
             hostId: host.id,
-            deviceId: device.id,
-            reason: "launch_failed",
-            diagnostics: `${device.name} was not running after its boot finished.`,
-            cause: listed,
+            hostLabel: host.label,
+            reason: "Host configuration changed. Retry the operation.",
           });
-        }
-        device = listed;
-      } else if (device.booted) {
-        yield* ready.devices.attach(device);
-      }
-      if (hosts.get(host.id) !== host)
-        return yield* new DeviceHostUnavailableError({
+        const openedAt = DateTime.formatIso(yield* DateTime.now);
+        const session: DeviceSession = {
+          threadId: input.threadId,
           hostId: host.id,
-          hostLabel: host.label,
-          reason: "Host configuration changed. Retry the operation.",
-        });
-      const openedAt = DateTime.formatIso(yield* DateTime.now);
-      const session: DeviceSession = {
-        threadId: input.threadId,
-        hostId: host.id,
-        deviceId: device.id,
-        ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
-        platform: device.platform,
-        openedAt,
-      };
-      yield* lifecycleLock.withPermit(
-        Effect.gen(function* () {
-          if (!(yield* readDeviceSettings).enabled)
-            return yield* new DeviceHostUnavailableError({
-              hostId: host.id,
-              hostLabel: host.label,
-              reason: "Device support was turned off while the device was opening.",
+          deviceId: device.id,
+          ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
+          platform: device.platform,
+          openedAt,
+        };
+        yield* lifecycleLock.withPermit(
+          Effect.gen(function* () {
+            if (!(yield* readDeviceSettings).enabled)
+              return yield* new DeviceHostUnavailableError({
+                hostId: host.id,
+                hostLabel: host.label,
+                reason: "Device support was turned off while the device was opening.",
+              });
+            yield* publish((current) => {
+              const replaced = current.sessions.find(
+                (existing) =>
+                  existing.threadId === session.threadId &&
+                  existing.hostId === session.hostId &&
+                  existing.deviceId === session.deviceId,
+              );
+              // Reopening by the booted id keeps the id the device was first opened as.
+              const openedAs = session.openedAs ?? replaced?.openedAs;
+              return {
+                ...current,
+                sessions: [
+                  ...current.sessions.filter((existing) => existing !== replaced),
+                  openedAs === undefined ? session : { ...session, openedAs },
+                ],
+              };
             });
-          yield* publish((current) => {
-            const replaced = current.sessions.find(
-              (existing) =>
-                existing.threadId === session.threadId &&
-                existing.hostId === session.hostId &&
-                existing.deviceId === session.deviceId,
+          }),
+        );
+        return session;
+      });
+
+      for (;;) {
+        const refreshStartSeq = failedBootShutdownSeq;
+        let state = yield* refresh(ready);
+        const device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
+        if (!device) {
+          return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
+        }
+        yield* ensureAndroidEncoders(device);
+        if (!device.booted && input.boot !== false) {
+          const booting = { ...device, threadId: input.threadId };
+          yield* publish((current) => ({
+            ...current,
+            bootingDevices: [
+              ...(current.bootingDevices ?? []).filter(
+                (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
+              ),
+              booting,
+            ],
+          }));
+          const bootedId = yield* ready.devices
+            .boot(device, {
+              ...context,
+              threadId: input.threadId,
+              shutdownUnadoptedFailedBoot: shutdownUnadoptedFailedBoot(host.id),
+            })
+            .pipe(
+              Effect.ensuring(
+                publish((current) => ({
+                  ...current,
+                  bootingDevices: (current.bootingDevices ?? []).filter(
+                    (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
+                  ),
+                })),
+              ),
             );
-            // Reopening by the booted id keeps the id the device was first opened as.
-            const openedAs = session.openedAs ?? replaced?.openedAs;
-            return {
-              ...current,
-              sessions: [
-                ...current.sessions.filter((existing) => existing !== replaced),
-                openedAs === undefined ? session : { ...session, openedAs },
-              ],
-            };
-          });
-        }),
-      );
-      return session;
+          const bootedKey = deviceCleanupKey(host.id, bootedId);
+          // Wait for any in-flight failed-boot cleanup on the same serial before claiming adoption,
+          // so finalizeBooted always runs under an interruption-safe adoption claim.
+          const claimBootedAndFinalize: Effect.Effect<DeviceSession, DeviceError> = Effect.suspend(
+            () =>
+              Effect.acquireUseRelease(
+                lifecycleLock.withPermit(
+                  Effect.sync(() => {
+                    const cleanup = cleaningUpSerials.get(bootedKey);
+                    if (cleanup !== undefined) return { _tag: "wait" as const, cleanup };
+                    adoptingDevices.set(bootedKey, (adoptingDevices.get(bootedKey) ?? 0) + 1);
+                    return { _tag: "adopted" as const };
+                  }),
+                ),
+                (claim) =>
+                  claim._tag === "wait"
+                    ? Deferred.await(claim.cleanup).pipe(Effect.andThen(claimBootedAndFinalize))
+                    : Effect.gen(function* () {
+                        state = yield* refresh(ready);
+                        const bootedPlatform = device.platform;
+                        const status = state.hostStatuses[host.id];
+                        // Retained entries predate the boot, so only a complete listing confirms the booted device.
+                        const listed = status?.incompletePlatforms?.includes(bootedPlatform)
+                          ? undefined
+                          : bootedPlatform === "android" &&
+                              status?.androidDiscoveryIncomplete === true
+                            ? findDevice(state, host.id, bootedId)
+                            : (findDevice(state, host.id, bootedId) ??
+                              findDevice(state, host.id, device.id));
+                        if (!listed) {
+                          return yield* missingAfterRefresh(
+                            state,
+                            host.id,
+                            bootedId,
+                            bootedPlatform,
+                          );
+                        }
+                        // The hub can report success for an emulator that exits before it comes online,
+                        // leaving only the stopped AVD entry, which has no stream to open.
+                        if (!listed.booted) {
+                          return yield* new DeviceBootError({
+                            hostId: host.id,
+                            deviceId: device.id,
+                            reason: "launch_failed",
+                            diagnostics: `${device.name} was not running after its boot finished.`,
+                            cause: listed,
+                          });
+                        }
+                        return yield* commitSession(listed);
+                      }),
+                (claim) => (claim._tag === "adopted" ? releaseAdoption(bootedKey) : Effect.void),
+              ),
+          );
+          return yield* claimBootedAndFinalize;
+        }
+        if (device.booted) {
+          const key = deviceCleanupKey(host.id, device.id);
+          const outcome = yield* Effect.acquireUseRelease(
+            lifecycleLock.withPermit(
+              Effect.sync(() => {
+                const cleanup = cleaningUpSerials.get(key);
+                if (cleanup !== undefined) return { _tag: "wait" as const, cleanup };
+                if ((failedBootShutdownAt.get(key) ?? 0) > refreshStartSeq) {
+                  return { _tag: "retry" as const };
+                }
+                adoptingDevices.set(key, (adoptingDevices.get(key) ?? 0) + 1);
+                return { _tag: "adopted" as const };
+              }),
+            ),
+            (claim) =>
+              claim._tag === "wait"
+                ? Deferred.await(claim.cleanup).pipe(Effect.as(undefined))
+                : claim._tag === "retry"
+                  ? Effect.undefined
+                  : ready.devices.attach(device).pipe(Effect.andThen(commitSession(device))),
+            (claim) => (claim._tag === "adopted" ? releaseAdoption(key) : Effect.void),
+          );
+          if (outcome === undefined) {
+            continue;
+          }
+          return outcome;
+        }
+        return yield* commitSession(device);
+      }
     },
   );
 

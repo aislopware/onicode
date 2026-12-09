@@ -84,6 +84,11 @@ export type HostDevice = Omit<DeviceSummary, "hostId">;
 export interface DeviceOpenContext {
   readonly workspaceRoot?: string | undefined;
   readonly threadId?: ThreadId | undefined;
+  /** Runs failed-boot cleanup for a spawned serial only while no session or open has adopted it. */
+  readonly shutdownUnadoptedFailedBoot?: (
+    deviceId: string,
+    shutdown: Effect.Effect<void, DeviceOperationError>,
+  ) => Effect.Effect<void, DeviceOperationError>;
 }
 
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;
