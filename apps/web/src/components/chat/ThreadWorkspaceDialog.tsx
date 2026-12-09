@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@onicode/contracts";
-import { foldLatinDiacritics } from "@onicode/shared/path";
+import { foldSearchText } from "@onicode/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "~/icons";
 import { useRef, useState } from "react";
@@ -96,13 +96,6 @@ export function ThreadWorkspaceDialogHost() {
   return request === null ? null : (
     <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
   );
-}
-
-function foldSearchText(text: string) {
-  return text
-    .toLowerCase()
-    .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
