@@ -59,6 +59,107 @@ describe("subagent card text", () => {
   it("hides the placeholder a child task ends with", () => {
     const result = "Child task ended with status completed";
     expect(subagentCardDetail(result)).toBeNull();
+    expect(subagentCardDetail(`  ${result}`)).toBeNull();
+    expect(subagentCardDetail(`**${result}**`)).toBeNull();
     expect(subagentCardPreview({ status: "completed", result })).toBeNull();
+    expect(
+      subagentCardPreview({ status: "completed", result: `**${result}**`, progress: "Reading" }),
+    ).toBeNull();
+  });
+
+  it("reads the fallback field lazily in subagentCardPreview", () => {
+    let resultReads = 0;
+    expect(
+      subagentCardPreview({
+        status: "running",
+        progress: "**Reading** files",
+        get result() {
+          resultReads += 1;
+          return "Settled result";
+        },
+      }),
+    ).toBe("Reading files");
+    expect(resultReads).toBe(0);
+
+    let progressReads = 0;
+    expect(
+      subagentCardPreview({
+        status: "completed",
+        result: "## Done\nFixed it",
+        get progress() {
+          progressReads += 1;
+          return "Earlier progress";
+        },
+      }),
+    ).toBe("Done Fixed it");
+    expect(progressReads).toBe(0);
+
+    expect(
+      subagentCardPreview({
+        status: "completed",
+        result: "Child task ended with status completed",
+        get progress() {
+          progressReads += 1;
+          return "Earlier progress";
+        },
+      }),
+    ).toBeNull();
+    expect(progressReads).toBe(0);
+
+    expect(
+      subagentCardPreview({
+        status: "completed",
+        result: "  \n-   \n",
+        get progress() {
+          progressReads += 1;
+          return "**Last** step";
+        },
+      }),
+    ).toBe("Last step");
+    expect(progressReads).toBe(1);
+  });
+
+  it("bounds Markdown stripping safely without splitting graphemes or losing prefix formatting", () => {
+    const longPrefixLink = `[View report](https://example.com/${"p".repeat(120)}) **Ready** ${"x".repeat(5_000)}`;
+    expect(subagentCardPreview({ status: "running", progress: longPrefixLink })).toBe(
+      `View report Ready ${"x".repeat(262)}…`,
+    );
+
+    const leadingWhitespace = `${"\n  ".repeat(1_500)}**Done**`;
+    expect(subagentCardPreview({ status: "completed", result: leadingWhitespace })).toBe("Done");
+    expect(subagentCardDetail(leadingWhitespace)).toBe("Done");
+    expect(subagentCardPreview({ status: "completed", result: "``   hello" })).toBe("hello");
+
+    const flagAtBound = `${"a".repeat(2_047)}🇺🇸${"z".repeat(100)}`;
+    expect(subagentCardDetail(flagAtBound)).toBe("a".repeat(2_047));
+    const zwjAtBound = `${"a".repeat(2_045)}👩‍💻${"z".repeat(100)}`;
+    expect(subagentCardDetail(zwjAtBound)).toBe("a".repeat(2_045));
+    const combiningCluster = `a${"\u0301".repeat(5_000)}`;
+    expect(subagentCardDetail(combiningCluster)).toBe(`a${"\u0301".repeat(2_047)}`);
+  });
+
+  it("handles bold and italic edge cases linearly including pathological unclosed delimiters", () => {
+    expect(subagentCardDetail("***triple*** and **nested *italic* bold**")).toBe(
+      "triple and nested italic bold",
+    );
+    expect(subagentCardDetail("**a**b** and **a ***b***")).toBe("a**b and **a b");
+    expect(subagentCardDetail("**a ***b** c***")).toBe("a ***b c***");
+    expect(subagentCardDetail("***a**")).toBe("***a**");
+    expect(subagentCardDetail("**a***")).toBe("**a***");
+    expect(subagentCardDetail("***a** and **a***")).toBe("a** and **a");
+    expect(subagentCardDetail("**foo\nbar** and \\**escaped**")).toBe(
+      "**foo bar** and \\**escaped**",
+    );
+
+    const repeatedUnclosedBold = "**a ".repeat(10_000);
+    expect(subagentCardPreview({ status: "running", progress: repeatedUnclosedBold })).toBe(
+      `${"**a ".repeat(70).trimEnd()}…`,
+    );
+    expect(subagentCardDetail(repeatedUnclosedBold)).toBe("**a ".repeat(512).trimEnd());
+
+    const repeatedBlockedBold = "**a**b ".repeat(10_000);
+    expect(subagentCardPreview({ status: "failed", result: repeatedBlockedBold })).toBe(
+      `${"**a**b ".repeat(40).trimEnd()}…`,
+    );
   });
 });
