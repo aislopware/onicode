@@ -6553,15 +6553,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   json_extract(parent.payload_json, '$.delegatedCompletion.delivery.messageId') = msg.message_id
                   OR EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_subagents AS task
+                    SELECT 1
+                    FROM json_each(
+                      CASE WHEN json_valid(msg.payload_json)
+                        AND json_type(msg.payload_json, '$.delegatedCompletion.taskIds') = 'array'
+                        THEN json_extract(msg.payload_json, '$.delegatedCompletion.taskIds')
+                        ELSE '[]' END
+                    ) AS task_ref
+                    CROSS JOIN orchestration_v2_projection_subagents AS task
+                      ON task.subagent_id = task_ref.value
                     WHERE task.thread_id = msg.thread_id
                       AND task.run_id = parent.run_id
-                      AND CASE WHEN json_valid(msg.payload_json)
-                        AND json_type(msg.payload_json, '$.delegatedCompletion.taskIds') = 'array'
-                        THEN task.subagent_id IN (
-                          SELECT value FROM json_each(json_extract(msg.payload_json, '$.delegatedCompletion.taskIds'))
-                        )
-                        ELSE 0 END
                       AND CASE WHEN json_valid(task.payload_json)
                         THEN json_extract(task.payload_json, '$.completionDelivery.state') IN ('delivered', 'claimed')
                         ELSE 0 END
