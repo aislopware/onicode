@@ -7965,3 +7965,4 @@ ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runner
 3044b8ba5b	take	clean 1:1 port of schemaJson.{ts,test.ts}
 685b2416d7	take	adopted SharedTooltipTrigger disabled={false} over Base UI Tooltip workarounds in RightPanelTabs, ModelListRow, PullRequestCompactFilterMenu, PullRequestListFilters; preserved shortcut/description in shared-tooltip.tsx
 fb376a2d72	take	clean 1:1 port of fileContextMenu.{ts,test.ts}
+04b3b6b2b9	take	ported client-runtime, web, and classic RN mobile subagent preview fixes (omitted removed apps/mobile-nitro; preserved currentSubagentModel in SubagentRow.tsx and non-backtracking link regex in subagentDisplay.ts)

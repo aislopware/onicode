@@ -4,10 +4,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@onicode/client-runtime/state/provider-instance-display";
-import {
-  resolveSubagentMetadata,
-  subagentCardDetail,
-} from "@onicode/client-runtime/state/subagent-display";
+import { resolveSubagentMetadata } from "@onicode/client-runtime/state/subagent-display";
 import { currentSubagentModel } from "@onicode/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@onicode/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@onicode/contracts";
@@ -54,7 +51,7 @@ export function SubagentRow(props: {
     props.canOpenRemote,
     messages,
   );
-  const detail = subagentCardDetail(presentation.detail);
+  const detail = presentation.detail;
   return (
     <View className="flex-row gap-3">
       <View className="h-5 justify-center">
