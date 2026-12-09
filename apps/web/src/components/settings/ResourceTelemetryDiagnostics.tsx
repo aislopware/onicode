@@ -57,6 +57,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
+  formatCpuPercent,
   formatCpuTime,
   formatHistoryWindowLabel,
   formatSamplingStatus,
@@ -291,7 +292,10 @@ function AggregateCard({
         </div>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <MetricPair label={gt`CPU`} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
+        <MetricPair
+          label={gt`CPU`}
+          value={`${formatCpuPercent(aggregate.currentCpuPercent, locale)}%`}
+        />
         <MetricPair
           label={gt`Memory`}
           value={formatBytes(aggregate.currentRssBytes, locale, messages)}
@@ -438,8 +442,8 @@ function ResourceHistoryChart({
       >
         {buckets.map((bucket, index) => {
           const readings = [
-            gt`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`,
-            gt`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`,
+            gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent, locale) }}%`,
+            gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent, locale) }}%`,
             gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes, locale, messages) }}`,
             gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes, locale, messages) }}`,
           ];
@@ -680,7 +684,7 @@ function ProcessTable({
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.cpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
@@ -809,7 +813,7 @@ function HistoryProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.maxCpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes, locale, messages)}
@@ -1141,7 +1145,7 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={allOni ? `${allOni.currentCpuPercent.toFixed(1)}%` : "..."}
+              value={allOni ? `${formatCpuPercent(allOni.currentCpuPercent, locale)}%` : "..."}
               detail={
                 allOni
                   ? gt`${{ time: formatCpuTime(allOni.cpuTimeMs / 1_000, messages) }} observed CPU time`

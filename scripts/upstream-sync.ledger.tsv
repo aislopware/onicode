@@ -7808,3 +7808,4 @@ f1484a8cba	take	ported cleanly with @onicode/shared/markdownLinks
 e888295a7e	take	omitted absent packages/client-runtime/src/state/threadListV2.ts; remapped threadOrder.ts changes to apps/mobile/src/features/threads/threadOrder.ts
 affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-grouping
 51a2cae15e	take	clean port
+89a929d660	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal (omitted absent apps/web/src/lib/formatBytes.ts); preserved allOni and formatBytes(..., locale, messages)
