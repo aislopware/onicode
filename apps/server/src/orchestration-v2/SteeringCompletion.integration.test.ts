@@ -3632,6 +3632,7 @@ it.effect(
   "keeps a delegated wake undelivered when its acceptance lands after the turn dropped it",
   () =>
     Effect.gen(function* () {
+      const steerEntered = yield* Deferred.make<void>();
       const steerReturns = yield* Deferred.make<void>();
       const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
         "late-delegated-wake-acceptance",
@@ -3640,7 +3641,10 @@ it.effect(
         Effect.void,
         true,
         undefined,
-        () => Deferred.await(steerReturns),
+        () =>
+          Deferred.succeed(steerEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(steerReturns)),
+          ),
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3717,6 +3721,7 @@ it.effect(
         });
         // The steer is still being offered while the provider queues it, drops it and ends the turn.
         const steering = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(steerEntered);
         const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
         yield* Queue.offer(events, {
           type: "steer.updated",
@@ -3756,6 +3761,20 @@ it.effect(
         yield* Deferred.succeed(steerReturns, undefined);
         yield* Fiber.join(steering);
         yield* worker.drain();
+        const throughSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const storedEvents = Array.from(
+          yield* (yield* EventSink.EventSinkV2)
+            .stream({ threadId, throughSequence })
+            .pipe(Stream.runCollect),
+        );
+        assert.isTrue(
+          storedEvents.some(
+            (stored) =>
+              stored.event.type === "thread.metadata-updated" &&
+              stored.commandId?.startsWith("command:mailbox-accepted:") === true,
+          ),
+          "expected the late notification.delivery.accept command to commit as an unread skip",
+        );
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(
           after.subagents.find((task) => task.id === taskId)?.completionDelivery?.state,

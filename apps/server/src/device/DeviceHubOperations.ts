@@ -560,11 +560,12 @@ export const makeDeviceHubOperations = (options: {
                   serial,
                 }),
           ),
-          Effect.catch((cause) =>
+          Effect.catch((error) =>
             Effect.logWarning("Failed to stop the emulator a failed boot left running", {
               hostId,
               serial,
-              cause,
+              operation: error.operation,
+              reason: error.reason,
             }),
           ),
         );
