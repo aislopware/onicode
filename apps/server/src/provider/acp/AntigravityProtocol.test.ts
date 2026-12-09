@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
+import { parseAntigravityLocalHttpPort } from "./AntigravityAcpSupport.ts";
+import { selectAntigravitySteerNowAction } from "./AntigravitySteerControl.ts";
 import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
@@ -12,6 +15,7 @@ import {
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
+  isAntigravitySteerWaitingForInteractionError,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
@@ -908,5 +912,160 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+});
+
+describe("Antigravity steer-now classification and error matching", () => {
+  it("parses the local HTTP port line and rejects out-of-range ports", () => {
+    expect(
+      parseAntigravityLocalHttpPort(
+        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 54321 for HTTP\n",
+      ),
+    ).toBe(54_321);
+    expect(
+      parseAntigravityLocalHttpPort(
+        "I1209 10:00:00.123456 99 server.go:1427] Language server listening on random port at 70000 for HTTP\n",
+      ),
+    ).toBeUndefined();
+    expect(parseAntigravityLocalHttpPort("unrelated log")).toBeUndefined();
+  });
+
+  it("matches only the mid-interaction permission/question steer rejection error", () => {
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32603,
+          errorMessage:
+            "the running prompt is waiting for a permission or question answer; answer it or send session/cancel",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32603,
+          errorMessage: "internal error",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAntigravitySteerWaitingForInteractionError(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/prompt",
+          code: -32600,
+          errorMessage: "waiting for a permission or question answer",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("cancels only foreground blocking steps and preserves daemons, subagents, and background work", () => {
+    const empty = new Set<string>();
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_daemon",
+                name: "run_command",
+                argumentsJson: '{"IsDaemon":true}',
+              },
+            },
+          },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: { id: "call_sub", name: "invoke_subagent", argumentsJson: "{}" },
+            },
+          },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        hasBackgroundWork: true,
+        backgroundToolCallIds: new Set(["call_daemon"]),
+        subagentToolCallIds: new Set(["call_sub"]),
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [5] });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg_offset",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        stepOffset: 200,
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [202] });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_WAITING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "waiting_for_user" });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "interrupt_planner" });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_RUNNING" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_GENERATING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "deferred_background" });
   });
 });

@@ -380,6 +380,22 @@ export const deviceFarmIdentityChecks = counter(
   },
 );
 
+export const antigravitySteerNow = counter(
+  "antigravity.steer_now",
+  "Outcomes of Send now actions on waiting Antigravity steers.",
+  {
+    outcome: [
+      "stopped_run_code",
+      "cancelled_steps",
+      "interrupted_planner",
+      "deferred_waiting",
+      "deferred_background",
+      "already_delivered",
+      "unavailable",
+    ],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -410,6 +426,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   deviceFarmLeases,
   deviceFarmLeaseAcquireMs,
   deviceFarmIdentityChecks,
+  antigravitySteerNow,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

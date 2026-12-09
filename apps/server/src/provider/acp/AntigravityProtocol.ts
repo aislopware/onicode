@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import type * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
@@ -1159,6 +1160,18 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
+const ANTIGRAVITY_STEER_WAITING_FOR_INTERACTION = /waiting for a permission or question answer/i;
+
+export function isAntigravitySteerWaitingForInteractionError(
+  error: EffectAcpErrors.AcpError,
+): boolean {
+  return (
+    error._tag === "AcpRequestError" &&
+    error.code === -32603 &&
+    ANTIGRAVITY_STEER_WAITING_FOR_INTERACTION.test(error.errorMessage)
+  );
+}
+
 /**
  * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
  * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
@@ -1181,12 +1194,23 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ingestsOutput,
       hasPendingSteers,
       hasCompletedPreSteerReply,
+      hasCompletedPreSteerBoundary,
+      hasOpenForegroundTools,
+      isForegroundToolUpdate,
       isKnownToolCall,
     }) => {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
         replyOpen = false;
         return hasPendingSteers ? "mark_reply_complete" : "none";
+      }
+      if (
+        update.sessionUpdate === "tool_call_update" &&
+        isKnownToolCall &&
+        isForegroundToolUpdate !== false &&
+        (update.status === "completed" || update.status === "failed")
+      ) {
+        return hasPendingSteers && hasOpenForegroundTools !== true ? "mark_reply_complete" : "none";
       }
       if (
         !ingestsOutput ||
@@ -1196,7 +1220,18 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         return "none";
       }
       replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+      if (!hasPendingSteers) return "none";
+      if (hasCompletedPreSteerReply) return "release_deferred";
+      const startsPlannerOutput =
+        update.sessionUpdate === "agent_thought_chunk" ||
+        update.sessionUpdate === "agent_message_chunk" ||
+        update.sessionUpdate === "agent_thought" ||
+        update.sessionUpdate === "agent_message";
+      return hasCompletedPreSteerBoundary === true &&
+        hasOpenForegroundTools !== true &&
+        startsPlannerOutput
+        ? "release_deferred"
+        : "none";
     },
     onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
       if (isKnownToolCall) return "none";
