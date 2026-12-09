@@ -7894,3 +7894,4 @@ f8f7ad220b	take	adapted to import carryFanoutSelections and draftFanoutSelection
 d915c2bf39	take	clean port
 2d4fe89052	take	remapped test to assistantCitationNavigation.browser.test.ts
 82c52debf4	take	fix(server): plain directories no longer warn during baseline capture (#51743)
+00b469ab58	take	fix(shared): bare URLs before CJK punctuation in quotes drop an unmatched closing parenthesis (#51740)
