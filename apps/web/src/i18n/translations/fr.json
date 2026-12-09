@@ -3407,7 +3407,11 @@
   "061db4286660c980": "Cet appareil est hors ligne",
   "39815d187e40e09b": [["host"], " utilise une ancienne version de Onicode"],
   "bd4cc54e0b51e479": ["Un autre Onicode répond à l’adresse de ", ["host"]],
+  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
+  "b997cb14745821fe": ["Onicode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
+  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
   "a3cef4dfb271a459": ["Onicode sur ", ["host"], " n’a pas accepté cet appareil"],
   "775c496e0a449680": ["Impossible de se connecter à Onicode sur ", ["host"]],
   "a631a1a00876b7ac": ["Onicode sur ", ["host"], " n’a pas répondu"],
@@ -3422,10 +3426,38 @@
     ["host"],
     " et associez-le à nouveau."
   ],
+  "296de0abdaad2844": [
+    "La session de cet appareil sur ",
+    ["host"],
+    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "L’accès de cet appareil à ",
+    ["host"],
+    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Vérifiez si un proxy inverse devant ",
+    ["host"],
+    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
+  ],
+  "be9c037310085460": [
+    "La connexion de cet appareil à ",
+    ["host"],
+    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
+    ["host"],
+    " qui accorde les permissions nécessaires."
   ],
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
@@ -3454,6 +3486,9 @@
   ],
   "bf4c2c7d2c36677e": "Une autre installation d’Onicode répond à cette adresse.",
   "49e6b7ec1a79408a": "Cette machine n'authentifie pas cet appareil depuis le tailnet. Associez-le plutôt avec un code de cette machine.",
+  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
+  "4e35f20768655e8d": "La session de l’environnement a expiré.",
+  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "0a923bdf389555ac": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
   "b554ce38015db36b": "L’environnement a rejeté la demande d’authentification.",
@@ -3918,6 +3953,7 @@
   "c999fb26bb4191ae": "Importée depuis Claude Code",
   "c293190e82375800": "Importée depuis Codex",
   "b80b9f86f2172c46": "Tous les projets",
+  "850be5871b726e45": "Partout",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -3965,6 +4001,8 @@
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
+  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
+  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "4c754cb7b77914db": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Onicode.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
@@ -7609,6 +7647,7 @@
   "646a8bc95b317f8c": "Copier le fil",
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
+  "1157f537c401b4c1": "Afficher les sous-agents",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "d9bbb9ad8b910a4f": "Votre prochain message redémarre l’agent. Cette conversation est conservée.",
@@ -8620,12 +8659,14 @@
   "8bd90cda18ebade3": "La branche de ce fil n’a pas encore de pull request.",
   "a6eca6c52b605d23": "Ce fil n’a aucun élément associé.",
   "7c0ef22b4d86d3b2": "Les appareils ne sont disponibles que depuis un fil.",
+  "812a2837be6f89a7": "Ce fil n’a pas encore de sous-agents.",
   "55c60f20f43cc38d": "Disponible uniquement dans l’app desktop.",
   "867cd06c54968cc5": "Disponible lorsqu’un projet est ouvert.",
   "087a6522627d7159": "Disponible pour les dépôts Git.",
   "73b40c54f292b3df": "Pas encore de pull request sur cette branche.",
   "e5fd2e5bc474f6f6": "Aucun élément associé disponible.",
   "386a6a7a91f8971f": "Disponible depuis un fil.",
+  "af78759c2937cec5": "Aucun sous-agent dans ce fil pour le moment.",
   "a431afada3e32d25": "Disponible après le premier message.",
   "e16e8202786b7d0a": "Réactiver le son de l’onglet",
   "b9a80f392159f169": "Couper le son de l’onglet",
@@ -8636,6 +8677,8 @@
   "3b14d39c5094189f": "Éléments associés",
   "1764defd1d3b1deb": "Appareil",
   "c3117cc485d775d5": "Regardez un simulateur iOS ou un émulateur Android.",
+  "9a471246c0b75e69": "Sous-agents",
+  "87c43dba480dd8e0": "Suivez et ouvrez les sous-agents en cours pour ce fil.",
   "e00d3a5841d2ccdc": "Posez une question annexe pendant que ce fil continue de travailler.",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
   "f95dc5670367329e": "approbation requise",
@@ -10758,6 +10801,13 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Affichage de ce qui a été lu auparavant.",
+  "df5fdc7a4d8c2be3": [
+    "sur ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "40feda290b02e463": ["Langage : ", ["language"]],
   "851e344cd1d660bb": "Désactiver le retour à la ligne",
   "7680872380257a67": "Retour à la ligne",
@@ -10827,8 +10877,10 @@
       "v": "v"
     }
   ],
+  "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
   "83be7aade7ff6360": "Connecté",
   "ec21b232e0eacd4a": "Se connecter",
+  "7833bb766b06f6d4": "Ne plus demander",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "1433798d6416fb4a": [["server"], " nécessite une connexion dans Onicode"],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
@@ -11222,13 +11274,20 @@
       "v": "v"
     }
   ],
+  "37369a29116b293b": "Retour aux sous-agents",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
   "a64b88f40d61fcbb": "Cela efface définitivement son historique de conversation.",
   "a35ead4a249eb413": "Impossible de supprimer la discussion annexe",
+  "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
+  "4366cec76d6e7174": "Impossible d’arrêter le sous-agent",
   "1c6364f171ad0ff0": "Ajoute cette discussion annexe au prochain message du fil principal.",
   "45c215da3febd92d": "Supprimer la discussion annexe",
   "62f78eb2a68beddf": "Fermer la discussion annexe",
+  "8d085c9ed0273724": "Arrêter tout le flux de travail",
+  "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
   "a5e57fdfde50aade": "Ajouter à la discussion",
+  "70821a606b7a7b4f": "Arrêter tout le workflow",
+  "3237699bd13dd4bb": "Arrêter le sous-agent",
   "492a438bf9dbd45d": "Cette discussion annexe a été supprimée.",
   "255a537ab23ddd2d": "Ce fil n’est plus disponible.",
   "40e1974e273b1144": ["Skill ", ["label"]],
@@ -11652,7 +11711,6 @@
       }
     ]
   ],
-  "70821a606b7a7b4f": "Arrêter tout le workflow",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
   "46a1f59b084a6fbe": "Démarrage",
@@ -11690,8 +11748,6 @@
   "2f1833ad03b2c8e2": "Agents précédents",
   "a5e8accd9ab1ecdd": "Impossible de fusionner en retour",
   "23d9cb78e50a71b5": "Impossible de déconnecter la session de l’agent",
-  "4366cec76d6e7174": "Impossible d’arrêter le sous-agent",
-  "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
   "7816664d19416de2": ["Fusionner dans ", ["parentTitle"]],
   "4573882893fc6858": "Fusionner dans la conversation source",
   "7de8abc5df9004cc": "Terminez une exécution dans ce fork avant de le fusionner en retour",
@@ -11701,19 +11757,12 @@
   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
   "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
   "205aebd39280171b": "Lignée",
+  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "f3867dc4375508d8": "Discussions annexes",
   "89dbdb4e59a009c0": [
     "Échec de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3237699bd13dd4bb": "Arrêter le sous-agent",
-  "df5fdc7a4d8c2be3": [
-    "sur ",
     {
       "i": 1,
       "v": "v"
@@ -11760,6 +11809,9 @@
   ],
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
+  "ab3eb29c2afd79f9": "Réponse requise",
+  "bb587c71ad619254": "Impossible de charger les sous-agents",
+  "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
   "16a8dea865f34121": "Projet de destination",
@@ -18392,102 +18444,35 @@
   "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
   "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
   "5528dc2da8d80128": "Secret",
-  "d9c879efbd5f1fa0": "Avant qu’un agent ne l’écrase",
-  "8acac05ee01f8915": "Avant une modification",
-  "08785b4c59814337": "Avant sa suppression",
-  "8c58981aef178b97": "Avant une restauration",
-  "935d7f5eefbe0952": "Avant une importation",
-  "4d833dde8892fc5e": "Avant sa confirmation",
-  "8aee23987f89a680": "Nouvelle note",
-  "73e52fdcf58d33cc": ["Historique · ", ["title"]],
   "109e1e57a230ca20": "Impossible d’ouvrir un fil pour mettre à jour cette note",
-  "74625896611f4db0": "Ouvrez d’abord un projet dans cet environnement pour qu’Onicode puisse modifier cette note.",
+  "e08dcda12bac961b": "Ouvrez d’abord un projet dans cet environnement pour qu’Onicode puisse mettre à jour cette note.",
   "9c963087a14a2aad": "Impossible d’ouvrir un nouveau fil.",
-  "2f2ea701220e5166": ["Mise à jour ", ["time"]],
-  "7db550208d444509": "Demander à Onicode de mettre à jour cette note",
-  "996f761029e8de18": "Demandez à Onicode de mettre à jour, vérifier ou oublier cette note…",
-  "752d62d5ec57bd05": "Plus d’actions sur la note",
-  "297f415036fbc412": "Historique",
   "f00d7aef855de9f8": [["title"], " (archivé)"],
-  "d4d03aab85351445": "Impossible de restaurer cette version.",
-  "4885dce2603b73f5": [
-    "Elle rejoint les instructions de ",
-    ["project"],
-    ", que suivent tous ses fils, et quitte la mémoire."
-  ],
-  "75de69a1c43caf92": ["Supprimer ", ["title"], " définitivement ?"],
-  "68196abfc18026cb": "Préférence",
-  "6bb82148b1197bac": "Fait",
   "d6c8fad26b565faa": "Supprimées",
-  "50038baf6f214358": "Cette note n’a pas de contenu au-delà de sa description résumée.",
+  "839a96d38050dcd8": "Cette note ne contient aucun détail supplémentaire au-delà de son résumé.",
+  "165b1e80e7911320": "Ouverture…",
   "60bf6caa4302c829": "Demander à Onicode",
-  "9b0060a7582bddfe": "Confirmée",
-  "7611dd11b9c280aa": "Semble exact",
-  "191733cdbbea0571": "Plus",
-  "faf37da55b06d0e8": "Déplacer vers les instructions…",
-  "4f87a0ed0dc2aa9c": "Modifier manuellement",
-  "46a657fe52944e57": "Supprimer la note",
-  "4fc630d6b2bf647f": "Restaurer",
-  "1634284963571239": "Historique",
-  "e6c1109fa39e2f8d": "Supprimer définitivement",
-  "ef6a0cc9208d15dc": "Affichée",
-  "5f6f945bcbdb9943": "Consulter",
-  "d4fe0fc14ecc247e": "Retour à la note",
-  "040c4ff1f68297da": "Restaurer cette version",
-  "3ac8ed47fe50bd34": "Titre",
-  "35dfd187a3f73c68": "Type",
-  "6c95f544aeab1b7c": "La ligne que chaque fil voit dans son index de mémoire.",
-  "16062ac4bcd9ab9e": "Note",
-  "4e3fc0fd5484575f": "Ajouter une note",
-  "17f2f29bd6264a1d": "Déplacer vers les instructions ?",
-  "1f3e43c9417b9fff": "Elle rejoint les instructions de cet environnement, que suivent tous les fils de tous les projets, et quitte la mémoire.",
-  "80d58a3fd4e4212a": "Projet",
-  "672e5e7b00d63e8d": "Déplacer vers les instructions",
-  "1914cc84f43d91eb": "La note et toutes ses versions antérieures seront supprimées. Cette action est irréversible.",
+  "b9d7e57d4ab212e4": "Ajoutez ce dépôt comme projet pour la mettre à jour avec Onicode.",
   "3a3ae2f4f40d974f": "Impossible de charger la mémoire",
-  "f8394ba539158d3c": ["« ", ["title"], " » supprimée"],
-  "5ae6f8418341bf7d": "Vous pouvez encore la restaurer depuis Supprimées récemment.",
-  "43706c14eeb1bb77": ["Impossible de restaurer « ", ["title"], " »"],
   "cfda9bd75efbf07a": "Toute la mémoire",
-  "1d5257cdb4a5c923": "Chemin du dossier copié",
   "79e8f76fda024093": "Impossible de copier le chemin du dossier",
-  "73c5f9b210c8aef2": "Dossier et actions de mémoire",
+  "1d5257cdb4a5c923": "Chemin du dossier copié",
+  "bffc0568e5a8a02f": "Copier le chemin du dossier",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
+      }
+    ]
+  ],
   "c4119dc5135ee61b": "Rechercher des dépôts ou des notes",
   "30ace1d1f40a393f": "Rechercher des dépôts ou des notes…",
   "7396d44bd1e6a2d7": "Effacer la recherche",
-  "7678fa3ca3724a17": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "note",
-        "other": "notes"
-      }
-    ]
-  ],
-  "d5ebfe1149c7bea8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "préférence",
-        "other": "préférences"
-      }
-    ]
-  ],
-  "55b2f0454a3e94a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "dépôt actif",
-        "other": "dépôts actifs"
-      }
-    ]
-  ],
   "db54cc84af3c4999": "Dépôts actifs",
-  "62884fe59e2efa2d": [
-    "Aucun projet actif · ",
+  "7ad760331c9ae2b1": [
     [
       "folders",
       "plural",
@@ -18508,8 +18493,7 @@
     " · ",
     ["size"]
   ],
-  "9ffeb007807ddab6": [
-    "Aucun projet actif · ",
+  "931e64593c7370c4": [
     [
       "folders",
       "plural",
@@ -18548,13 +18532,23 @@
       }
     ]
   ],
-  "3a1479134548dc43": [
+  "574efde545dc2b93": [
     [
-      "count",
+      "preferences",
       "plural",
       {
-        "one": [["count"], " note supprimée"],
-        "other": [["count"], " notes supprimées"]
+        "one": [["preferences"], " préférence"],
+        "other": [["preferences"], " préférences"]
+      }
+    ]
+  ],
+  "3035568a2cd255ef": [
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fait"],
+        "other": [["facts"], " faits"]
       }
     ]
   ],
@@ -18579,16 +18573,14 @@
   "63ef8658a24c37c4": "Dépôts correspondants",
   "2468f5bc4c19fe12": "Notes correspondantes",
   "5ec2b576c38f7e47": ["Afficher les ", ["count"], " notes correspondantes"],
-  "850be5871b726e45": "Partout",
+  "f51150868613c9c1": "Partagée dans tous les projets.",
+  "e83528b339ed6d35": "Dossier local sans projet actif.",
+  "b1c98476f1f6b1d4": "Aucun projet actif associé.",
   "f013408af7f516d5": "Impossible de modifier le rangement nocturne.",
   "e6c9590ac9bcc8ac": "Impossible de lancer le rangement.",
   "b377294f316c50e5": "Impossible de démarrer un fil de rangement pour le moment.",
   "6b3c7f2a60e9a7c9": ["Rangement de la mémoire pour ", ["scope"]],
   "71002213f8e6514a": "Un agent vérifie les doublons et les faits obsolètes.",
-  "8d310750adabab46": ["Notes de ", ["scope"], " déplacées vers Supprimées récemment"],
-  "849c07cacbd0e917": "Certaines notes n’ont pas pu être supprimées",
-  "9ab79d71105f1bb5": ["Notes supprimées restaurées pour ", ["scope"]],
-  "0dd74b6dda3b10c6": "Certaines notes n’ont pas pu être restaurées",
   "02323d982e107760": [["schedule"], " · Dernière exécution échouée (", ["when"], ")"],
   "f1b55f11a1a22ae5": ["Dernière exécution échouée (", ["when"], ")"],
   "1b66010c1f1f7ae4": [["schedule"], " · Dernier nettoyage ", ["when"]],
@@ -18596,7 +18588,6 @@
   "dcc1fd7621bafbf5": [["schedule"], " avec le modèle par défaut du projet."],
   "ed974b84d9d782ee": "Planifié automatiquement avec le modèle par défaut du projet.",
   "c006e221e02b6479": "Fusionne les doublons et corrige ou supprime les faits obsolètes sur le modèle par défaut du projet.",
-  "465a122f05c99e26": "Plus d’actions du dépôt",
   "62f2db47f10293ca": "Ranger la mémoire chaque nuit",
   "a8576614213993a3": [
     [
@@ -18680,69 +18671,31 @@
   ],
   "9b7d8b3ce2300065": "Filtrer les notes de ce dépôt",
   "53e8ddc846f5b8d0": "Filtrer les notes…",
-  "c71af6bb89783277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " note"],
-        "other": [["count"], " notes"]
-      }
-    ],
-    " · ",
-    ["size"]
-  ],
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " note"],
-        "other": [["count"], " notes"]
-      }
-    ]
-  ],
-  "ebcf9e0f8ec593eb": ["Oublier toutes les notes dans ", ["scope"], " ?"],
-  "1f19cb77c8202193": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Cette note sera déplacée dans Supprimées récemment, où vous pourrez encore la restaurer ou la supprimer définitivement.",
-        "other": [
-          "Les ",
-          ["count"],
-          " notes seront déplacées dans Supprimées récemment, où vous pourrez encore les restaurer ou les supprimer définitivement."
-        ]
-      }
-    ]
-  ],
+  "66f913e97eedb754": "Effacer le filtre",
   "a9a2220a7676e90e": "Aucun environnement connecté",
   "2e22fea5e4c74f16": "Connectez un environnement pour voir les notes enregistrées par ses agents.",
   "511b55e2fad87d1d": "La mémoire nécessite un serveur plus récent",
   "258eef79490398d5": "Le serveur de cet environnement ne conserve pas de mémoire. Mettez Onicode à jour dessus pour l’utiliser.",
   "972c996d8cad1f5a": "Note indisponible dans cette portée",
   "3d576f2a52b7bf40": "La note de mémoire demandée appartient à un autre dépôt en dehors du filtre actuel.",
-  "1d9f5ac433c74f87": "Notes qu’Onicode retient entre fils et fournisseurs. Ouvrez un dépôt pour les consulter ou demander à Onicode de les mettre à jour.",
-  "d14524394068bdfd": "Ajouter une note globale manuellement",
-  "6793bd16fe9e2283": "Masquer le dossier de stockage",
-  "c243b92be2863705": "Afficher le dossier de stockage",
-  "46f41f7c79b36bc7": "Copier le chemin du dossier",
-  "0cf736e2dba720db": "rangement nocturne actif",
-  "7245d8521ab7822d": "supprimées",
-  "90567527ce7fbc9e": "Stocké dans",
-  "ffd3cdd328e21c9d": "Copier",
+  "8d36ca86a3d24753": [
+    "Enregistré dans",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "d9b6346615783cb7": "Vue en lecture seule de ce qu’Onicode retient. Demandez à Onicode dans un fil de ce dépôt (ou dans n’importe quel fil pour Partout) de mettre à jour ou d’oublier une note.",
   "33b1f00f6d37788e": "Aucune note de dépôt pour l’instant",
-  "2ccc1f1c4a6c3644": "Les agents ajoutent des notes à mesure qu’ils apprennent vos préférences et vos dépôts.",
+  "a51d305f40b45f01": "Les agents enregistrent des notes ici à mesure qu’ils apprennent vos préférences et vos dépôts.",
   "c5083991a9051fa7": "Partout",
-  "9eda62107551fc6d": "Tous les projets",
-  "a8d78bdbfe6e44d1": "Dossier local",
   "8204875f905524ef": "Aucune note correspondante",
   "838f58d9d0334a60": "Essayez un autre mot-clé, un nom de projet ou une préférence.",
-  "7547c9860749fed4": "Ajouter une note manuellement",
-  "d0afcce21027a499": "Copier le chemin du dossier mémoire",
-  "c3868273e7661879": "Oublier toutes les notes du dossier…",
-  "c55120a680cd85a2": "Aucun projet actif",
   "9c006fd1364b8929": "Rangement automatique",
   "bba1e3a22505b87f": "Démarrage…",
   "5dc9a57b98e848bc": "Ranger maintenant",
@@ -18755,10 +18708,6 @@
   "10cb28cd1c3312d2": "Effacez le filtre ou changez d’onglet.",
   "360052ddc40fbe71": "Les préférences consignent comment vous voulez que les agents travaillent et vos corrections.",
   "f8b7ba317f93870c": "Les faits enregistrent les particularités et références du dépôt que les agents revérifient au besoin.",
-  "7a8ec4ce7cf50dc7": "Supprimées récemment",
-  "3492c705b7857371": "Tout restaurer",
-  "8cadc2eb228de841": "Oubli en cours…",
-  "96eefd49e6c18b38": "Oublier toutes les notes",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
   "efea9381e4240de0": ["Descendre ", ["name"]],
@@ -19912,6 +19861,7 @@
   ],
   "579a261154e2db62": "Copier l’URL MCP",
   "4a1e6124e121d54f": "Copier l’ID de trace",
+  "ffd3cdd328e21c9d": "Copier",
   "903d91cbbe864b52": "Aucun environnement distant enregistré",
   "942ef46648d0a37b": "Cliquez sur « Ajouter un environnement » pour appairer un autre environnement.",
   "b7ea7dfbb8ca647c": "Di",
@@ -20314,6 +20264,7 @@
   "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "7ab7e47220db2448": "État par défaut des fichiers du diff",
   "705185649eb930eb": "Modifications d’espaces dans le diff",
+  "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "086390aaf8ac8864": "Afficher les skills dans le menu slash",
   "a8b9148b7c375981": "Zone de saisie en texte enrichi",
   "707775b217e0ff0b": "Raccourci d’envoi",
@@ -20425,6 +20376,7 @@
   "ff16061e72d7207b": "Réinitialiser l’état par défaut des fichiers du diff à la valeur par défaut",
   "2af9803f8d97f2e2": "Réduits",
   "0f2f621b14cb9594": "Développés",
+  "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
   "04f0afcb696860e0": "Réinitialiser les panneaux proactifs à la valeur par défaut",
   "d0f59e3bd18a620a": "Quand compacter un fil Claude inactif de plus de 200 000 tokens : à votre retour, juste avant l’expiration de son cache de prompt, ou jamais. Chaque fournisseur Claude peut remplacer ce paramètre.",
   "c4187917b1a58a7f": "Réinitialiser le compactage des fils inactifs à la valeur par défaut",
@@ -21431,6 +21383,7 @@
   "bd4222786f070821": "Supprime les captures du navigateur enregistrées après ce nombre de jours. Les liens vers les anciennes captures ne s’ouvriront plus.",
   "2c7c50c2fa083703": "Supprimer les anciens journaux archivés",
   "9b4cb2120752a649": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
+  "80d58a3fd4e4212a": "Projet",
   "de770505be25f1ff": "Dossier",
   "ada7b9a4d96959d2": "Fil",
   "3c0300c97b7abfeb": [
@@ -22382,6 +22335,7 @@
   "70b8c36ffa9244b8": "diff ignorer espaces modifications par défaut",
   "3d6868c98d7d9bc1": "réduit développé réduire développer fichiers pull request pr onglet code",
   "569646fa8c570d95": "empilé scindé côte à côte unifié vue en ligne",
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
   "4a474a930795b92a": "commande menu dollar $ slash /",
   "6f260bda07e34519": "zone de saisie texte enrichi tiptap gras italique markdown stylé wysiwyg",
   "6aa85bf2d9d5f5e1": "entrée retour commande ctrl multiligne prompt nouvelle ligne zone de saisie",
@@ -22501,8 +22455,6 @@
   "1530004d22f67c92": "Ajouter un fournisseur de secrets",
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
   "32649709cb8bbe90": "notes mémoriser agents enregistrées préférences retours claude code codex mémoire importer",
-  "5a17fb9548c7e5bf": "Notes de mémoire supprimées",
-  "915fb035d2bbc10b": "restaurer révision historique annuler supprimer définitivement purger",
   "9a4d81660c8f61be": "consolider fusionner doublons obsolètes notes tâche planifiée",
   "3ef2f40a87c9dfca": "Fils archivés",
   "bdf0ae3b21ae39bf": "restaurer rouvrir supprimés historique projets",
@@ -24029,59 +23981,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
-  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "b997cb14745821fe": ["Onicode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
-  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "296de0abdaad2844": [
-    "La session de cet appareil sur ",
-    ["host"],
-    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "L’accès de cet appareil à ",
-    ["host"],
-    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Vérifiez si un proxy inverse devant ",
-    ["host"],
-    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
-    ["host"],
-    "."
-  ],
-  "be9c037310085460": [
-    "La connexion de cet appareil à ",
-    ["host"],
-    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
-    ["host"],
-    " qui accorde les permissions nécessaires."
-  ],
-  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
-  "4e35f20768655e8d": "La session de l’environnement a expiré.",
-  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
-  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
-  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
-  "1157f537c401b4c1": "Afficher les sous-agents",
-  "812a2837be6f89a7": "Ce fil n’a pas encore de sous-agents.",
-  "af78759c2937cec5": "Aucun sous-agent dans ce fil pour le moment.",
-  "9a471246c0b75e69": "Sous-agents",
-  "87c43dba480dd8e0": "Suivez et ouvrez les sous-agents en cours pour ce fil.",
-  "37369a29116b293b": "Retour aux sous-agents",
-  "8d085c9ed0273724": "Arrêter tout le flux de travail",
-  "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
-  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
-  "ab3eb29c2afd79f9": "Réponse requise",
-  "bb587c71ad619254": "Impossible de charger les sous-agents",
-  "56a3cb02e961194c": "Aucun sous-agent pour le moment",
-  "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
-  "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
-  "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
-  "7833bb766b06f6d4": "Ne plus demander"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }
