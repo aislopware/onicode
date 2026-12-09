@@ -65,6 +65,7 @@ import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
+  resolveThreadModelSelection,
 } from "../lib/modelOptions";
 
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
@@ -347,10 +348,15 @@ export function useThreadComposerState(input: {
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(composerDraftKey);
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
+  const nowMinuteMs = useNowMinuteMs();
+  const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
-  const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+  const threadModelSelection = selectedThread
+    ? resolveThreadModelSelection(serverConfig, selectedThread)
+    : null;
+  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
     isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
@@ -483,12 +489,10 @@ export function useThreadComposerState(input: {
           now,
         })
       : null;
-  const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true
       ? null
       : resumeCompactionTokens(modelSelection, "", new Date(nowMinuteMs).toISOString());
-  const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
   const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
@@ -675,10 +679,11 @@ export function useThreadComposerState(input: {
     if (text.length === 0 && attachments.length === 0) {
       return null;
     }
-    // A send held for a pasted image goes with the mode and model set when Send was pressed.
-    const modelSelection = (press ?? draft).modelSelection ?? thread.modelSelection;
-    const runtimeMode = (press ?? draft).runtimeMode ?? thread.runtimeMode;
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+    // A send held for a pasted image goes with the mode and model set when Send was pressed.
+    const modelSelection =
+      (press ?? draft).modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const runtimeMode = (press ?? draft).runtimeMode ?? thread.runtimeMode;
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -1012,8 +1017,8 @@ export function useThreadComposerState(input: {
     }
     const thread = selectedThreadShell;
     // Goal commands belong to the thread itself, not the model or modes picked in the draft.
-    const modelSelection = thread.modelSelection;
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+    const modelSelection = resolveThreadModelSelection(serverConfig, thread);
     if (
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId)

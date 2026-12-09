@@ -25,6 +25,7 @@ import {
 import { resolveModelShortName } from "@onicode/client-runtime/provider-clients";
 import { isProviderPickerReady } from "@onicode/client-runtime/providerPickerReadiness";
 import { resolveProvidersForCwd } from "@onicode/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@onicode/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -332,6 +333,23 @@ export function resolveNewTaskModelSelection(input: {
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null
+  );
+}
+
+/** The thread's model, or the first usable one when its unstarted seed's agent is missing. */
+export function resolveThreadModelSelection(
+  config: OniServerConfig | null | undefined,
+  thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
+    readonly projectId: ProjectId;
+  },
+): ModelSelection {
+  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
+    resolveNewTaskModelSelection({
+      draftSelection: null,
+      projectDefaultSelection: null,
+      stickySelection: null,
+      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+    }),
   );
 }
 
