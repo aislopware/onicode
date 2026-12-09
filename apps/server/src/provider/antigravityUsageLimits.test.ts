@@ -65,6 +65,9 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly authStatus?: "authenticated" | "unauthenticated" | "unknown";
+  readonly platform?: NodeJS.Platform;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -80,15 +83,20 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
-  const usage = yield* makeAntigravityUsageProbe({
+  const makeProbe = makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: { PATH: "/usr/bin:/bin", ...input.environment },
+    ...(input.authStatus ? { authStatus: Effect.succeed(input.authStatus) } : {}),
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
+  const usage =
+    input.platform === undefined
+      ? yield* makeProbe
+      : yield* makeProbe.pipe(Effect.provideService(HostProcess.Platform, input.platform));
   return yield* usage.probe;
 });
 
@@ -101,6 +109,7 @@ describe("Antigravity usage limits", () => {
         const limits = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -216,15 +225,149 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("asks for sign-in without running agy when the instance has no token", () =>
+    it.effect("reads OS keyring limits with the real home when no profile token file exists", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({ script: "exit 9", signedIn: false });
+        const limits = yield* probeWith({
+          signedIn: false,
+          environment: {
+            HOME: "/real/user/home",
+            AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+            SSH_CONNECTION: "10.0.0.1 12345 10.0.0.2 22",
+          },
+          script: [
+            `[ "$HOME" = "/real/user/home" ] || exit 6`,
+            `[ -z "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" ] || exit 7`,
+            `[ -z "$SSH_CONNECTION" ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "does not run agy when explicitly signed out or unauthenticated on headless Linux",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const signedOut = yield* probeWith({
+            signedIn: false,
+            authStatus: "unauthenticated",
+            script: "exit 99",
+          });
+          expect(signedOut.unavailable).toEqual({
+            reason: "unsupported",
+            message: "Sign in with Google to see Antigravity limits.",
+          });
+
+          const linuxUnknown = yield* probeWith({
+            signedIn: false,
+            authStatus: "unknown",
+            platform: "linux",
+            script: "exit 99",
+          });
+          expect(linuxUnknown.unavailable).toEqual({
+            reason: "unsupported",
+            message: "Sign in with Google to see Antigravity limits.",
+          });
+
+          const linuxAuthenticated = yield* probeWith({
+            signedIn: false,
+            authStatus: "authenticated",
+            platform: "linux",
+            environment: { HOME: "/real/linux/home", SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" },
+            script: [
+              `[ "$HOME" = "/real/linux/home" ] || exit 6`,
+              `[ -z "$SSH_CONNECTION" ] || exit 8`,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          });
+          expect(linuxAuthenticated.unavailable).toBeUndefined();
+          expect(linuxAuthenticated.windows).toHaveLength(3);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to OS keyring when a leftover profile token file is stale", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: true,
+          authStatus: "authenticated",
+          environment: { HOME: "/real/user/home", SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" },
+          script: [
+            `if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ]; then`,
+            `  echo 'Error: Please sign in to view account usage.' >&2`,
+            `  exit 1`,
+            `fi`,
+            `[ "$HOME" = "/real/user/home" ] || exit 6`,
+            `[ -z "$SSH_CONNECTION" ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("asks for sign-in when keyring probe reports signed out", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+        });
         expect(limits.unavailable).toEqual({
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",
         });
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "omits disabled buckets such as 5-hour windows superseded by an exhausted weekly cap",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const payload = {
+            ...USAGE_OUTPUT,
+            command: {
+              ...USAGE_OUTPUT.command,
+              data: {
+                groups: [
+                  {
+                    name: "Claude and GPT models",
+                    buckets: [
+                      {
+                        id: "3p-weekly",
+                        name: "Weekly Limit Remaining",
+                        window: "weekly",
+                        disabled: null,
+                        remaining_fraction: 0,
+                        reset_time: "2026-12-10T09:08:33Z",
+                      },
+                      {
+                        id: "3p-5h",
+                        name: "Five Hour Limit Remaining",
+                        window: "5h",
+                        disabled: true,
+                        remaining_fraction: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+          const limits = yield* probeWith({
+            script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+          });
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows.map((window) => [window.id, window.usedPercent])).toEqual([
+            ["3p-weekly", 100],
+          ]);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("tightens usageHome to 0700 and usageTokenPath to 0600 on POSIX", () =>

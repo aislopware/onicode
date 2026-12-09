@@ -261,6 +261,22 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
   };
 }
 
+function ambiguousNativeProviderKeys(
+  providers: readonly ServerProvider[],
+  resolveKey: ReturnType<typeof accountKeyResolver>,
+): ReadonlySet<string> {
+  const ambiguous = new Set<string>();
+  const seen = new Set<string>();
+  for (const provider of providersWithLimits(providers)) {
+    if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+    const resolved = resolveKey(nativeReport(provider));
+    if (resolved === null) continue;
+    if (seen.has(resolved)) ambiguous.add(resolved);
+    else seen.add(resolved);
+  }
+  return ambiguous;
+}
+
 /** The signed-in logins that are one of these hub accounts, by the identity the report merges on. */
 export function hubAccountLogins(
   providers: readonly ServerProvider[],
@@ -271,9 +287,10 @@ export function hubAccountLogins(
     ...accounts,
   ]);
   const keys = new Set(accounts.map(resolveKey));
+  const ambiguous = ambiguousNativeProviderKeys(providers, resolveKey);
   return providers.filter((provider) => {
     const key = resolveKey(nativeReport(provider));
-    return key !== null && keys.has(key);
+    return key !== null && keys.has(key) && !ambiguous.has(key);
   });
 }
 
@@ -290,11 +307,32 @@ function limitAccountKeyResolver(presentations: LimitPresentations) {
   );
 }
 
+function ambiguousNativeAccountKeys(
+  presentations: LimitPresentations,
+  resolveKey: ReturnType<typeof accountKeyResolver>,
+): ReadonlySet<string> {
+  const ambiguous = new Set<string>();
+  for (const presentation of presentations.values()) {
+    for (const key of ambiguousNativeProviderKeys(
+      presentation.serverConfig?.providers ?? [],
+      resolveKey,
+    )) {
+      ambiguous.add(key);
+    }
+  }
+  return ambiguous;
+}
+
 const nativeRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   provider: ServerProvider,
-) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
+  ambiguousKeys?: ReadonlySet<string>,
+) => {
+  const resolved = resolveKey(nativeReport(provider));
+  if (resolved === null) return `${environmentId}:${provider.instanceId}`;
+  return ambiguousKeys?.has(resolved) ? `${resolved}\0instance:${provider.instanceId}` : resolved;
+};
 
 const hubRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
@@ -322,6 +360,7 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
 export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
+  readonly instanceId?: ProviderInstanceId | undefined;
   readonly displayName: string | null;
   readonly email: string | undefined;
   readonly plan: string | undefined;
@@ -420,6 +459,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const displayName = previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
+      instanceId: previous.instanceId ?? next.instanceId,
       displayName:
         hubEmail &&
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
@@ -441,13 +481,15 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     });
   };
   const resolveKey = limitAccountKeyResolver(presentations);
+  const ambiguousNativeKeys = ambiguousNativeAccountKeys(presentations, resolveKey);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
+      merge(nativeRowKey(resolveKey, environmentId, provider, ambiguousNativeKeys), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
+        instanceId: provider.instanceId,
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
         plan: provider.auth.label,
@@ -503,6 +545,7 @@ export function unshownFailedHubAccounts(
   presentations: LimitPresentations,
 ): ReadonlyMap<UsageLimitSourceAccount, string> {
   const resolveKey = limitAccountKeyResolver(presentations);
+  const ambiguousNativeKeys = ambiguousNativeAccountKeys(presentations, resolveKey);
   const shownRows = new Set<string>();
   // Only a successful read names its credential, so a failed one is matched by its hub file.
   const hubFile = (
@@ -513,7 +556,7 @@ export function unshownFailedHubAccounts(
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
-        shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
+        shownRows.add(nativeRowKey(resolveKey, environmentId, provider, ambiguousNativeKeys));
       }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
@@ -573,6 +616,18 @@ export interface LimitPool {
   readonly driver: ServerProvider["driver"];
   readonly accounts: readonly LimitAccount[];
   readonly windows: readonly LimitPoolWindow[];
+}
+
+export interface LimitSection {
+  readonly key: string;
+  readonly driver: ServerProvider["driver"];
+  readonly instanceId?: ProviderInstanceId | undefined;
+  readonly displayName: string | null;
+  readonly accentColor: string | undefined;
+  readonly environments: LimitAccount["environments"];
+  readonly sourceLabel: string | null;
+  readonly pooled: boolean;
+  readonly pool: LimitPool;
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {
@@ -703,6 +758,118 @@ export function collectLimitPools(
     );
     return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
   });
+}
+
+/**
+ * Separates configured native provider instances into individual sections so distinct providers
+ * (such as personal vs team accounts) can be tracked independently, while hub-only accounts
+ * remain pooled per driver.
+ */
+export function collectLimitSections(
+  accounts: readonly LimitAccount[],
+  now: number,
+): readonly LimitSection[] {
+  const byDriver = new Map<ServerProvider["driver"], LimitAccount[]>();
+  for (const account of accounts) {
+    const list = byDriver.get(account.driver);
+    if (list) list.push(account);
+    else byDriver.set(account.driver, [account]);
+  }
+  const sections: LimitSection[] = [];
+  for (const [driver, members] of byDriver) {
+    const native = members.filter((account) => account.environments.length > 0);
+    const hubOnly = members.filter((account) => account.environments.length === 0);
+    for (const account of native) {
+      const [pool] = collectLimitPools([account], now);
+      if (!pool) continue;
+      sections.push({
+        key: `native:${account.key}`,
+        driver,
+        instanceId: account.instanceId,
+        displayName: account.displayName,
+        accentColor: account.accentColor,
+        environments: account.environments,
+        sourceLabel: null,
+        pooled: false,
+        pool,
+      });
+    }
+    if (hubOnly.length > 0) {
+      const [pool] = collectLimitPools(hubOnly, now);
+      if (pool) {
+        const sourceLabels = [
+          ...new Set(
+            hubOnly.flatMap((account) => (account.sourceLabel ? [account.sourceLabel] : [])),
+          ),
+        ];
+        sections.push({
+          key: `hub:${driver}`,
+          driver,
+          displayName: null,
+          accentColor: undefined,
+          environments: [],
+          sourceLabel: sourceLabels.length === 1 ? sourceLabels[0]! : null,
+          pooled: true,
+          pool,
+        });
+      }
+    }
+  }
+  return sections;
+}
+
+export function limitSectionHeading(
+  section: LimitSection,
+  sections: readonly LimitSection[],
+  driverLabel: string,
+  pooledFallbackLabel?: string,
+): {
+  readonly title: string;
+  readonly subtitle: string | null;
+  readonly isCustomName: boolean;
+} {
+  const title = section.displayName?.trim() || driverLabel;
+  const isCustomName = Boolean(
+    section.displayName?.trim() &&
+    section.displayName.trim().toLowerCase() !== driverLabel.toLowerCase(),
+  );
+  if (section.pooled) {
+    const driverSiblings = sections.filter((candidate) => candidate.driver === section.driver);
+    return {
+      title,
+      subtitle:
+        driverSiblings.length > 1 ? (section.sourceLabel ?? pooledFallbackLabel ?? null) : null,
+      isCustomName,
+    };
+  }
+  const siblings = sections.filter(
+    (candidate) =>
+      candidate.driver === section.driver &&
+      (candidate.displayName?.trim() || driverLabel).toLowerCase() === title.toLowerCase(),
+  );
+  if (siblings.length <= 1) {
+    return { title, subtitle: null, isCustomName };
+  }
+  const envLabel = section.environments.map((environment) => environment.label).join(", ");
+  const sameEnvSiblings = siblings.filter(
+    (candidate) =>
+      !candidate.pooled &&
+      candidate.environments.map((environment) => environment.label).join(", ") === envLabel,
+  );
+  if (sameEnvSiblings.length > 1 && section.instanceId) {
+    const idLabel =
+      String(section.instanceId) !== String(section.driver) ? String(section.instanceId) : null;
+    const distinctEnvs = new Set(
+      siblings
+        .filter((candidate) => !candidate.pooled)
+        .map((candidate) =>
+          candidate.environments.map((environment) => environment.label).join(", "),
+        ),
+    );
+    const parts = distinctEnvs.size > 1 ? [envLabel, idLabel] : [idLabel];
+    return { title, subtitle: parts.filter(Boolean).join(" · ") || null, isCustomName };
+  }
+  return { title, subtitle: envLabel || null, isCustomName };
 }
 
 function accountSortName(account: LimitAccount): string {
@@ -1131,17 +1298,27 @@ export function collectProviderUsageLimits(
     hubs.length > 0
       ? new Set(hubs.flatMap((source) => source.accounts.filter(routes).map(resolveKey)))
       : null;
+  const candidateProviders = providersWithLimits(providers).filter((provider) => {
+    if (!drivers.has(provider.driver) || !provider.usageLimits) return false;
+    const accountKey = resolveKey(nativeReport(provider));
+    return !routedKeys || (accountKey !== null && routedKeys.has(accountKey));
+  });
+  const ambiguousNativeKeys = ambiguousNativeProviderKeys(candidateProviders, resolveKey);
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
   const nativeByAccount = new Map<
     string,
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
-  for (const provider of providersWithLimits(providers)) {
-    if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
+  for (const provider of candidateProviders) {
+    if (!provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
-    if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
     const snapshot = { provider, limits: provider.usageLimits };
-    const key = accountKey ?? `instance:${provider.instanceId}`;
+    const key =
+      accountKey === null
+        ? `instance:${provider.instanceId}`
+        : ambiguousNativeKeys.has(accountKey)
+          ? `${accountKey}\0instance:${provider.instanceId}`
+          : accountKey;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
     const usable = limitsNotice(snapshot.limits) === null;
@@ -1166,7 +1343,9 @@ export function collectProviderUsageLimits(
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
-      return key && limits.windows.length && !limits.unavailable ? [key] : [];
+      return key && !ambiguousNativeKeys.has(key) && limits.windows.length && !limits.unavailable
+        ? [key]
+        : [];
     }),
   );
   const accounts: Array<UsageLimitsReport["accounts"][number]> = [];
@@ -1176,13 +1355,14 @@ export function collectProviderUsageLimits(
     credits,
   } of native) {
     const key = resolveKey(nativeReport(provider));
+    const hubMatchKey = key !== null && !ambiguousNativeKeys.has(key) ? key : null;
     // Only a hub this instance reaches may redeem a credit for its thread.
     const hubCredits = shownHubs
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
         ({ account }) =>
-          key !== null &&
-          resolveKey(account) === key &&
+          hubMatchKey !== null &&
+          resolveKey(account) === hubMatchKey &&
           account.usageLimits.resetCredits &&
           !limitsNotice(account.usageLimits),
       )

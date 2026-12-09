@@ -13,10 +13,12 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  collectLimitSections,
   collectProviderUsageLimits,
   elapsedShare,
   exhaustedUsageWindow,
   instanceHubs,
+  limitSectionHeading,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -522,6 +524,327 @@ describe("pools", () => {
       "Laptop",
       "Desktop",
     ]);
+  });
+
+  it("keeps distinct native instances on one environment separate even when email and workspace match, while still merging matching instances across environments", () => {
+    const personal = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      displayName: "Claude",
+      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
+      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 82 }] },
+    });
+    const team = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claudeTeam"),
+      displayName: "Claude Team",
+      accentColor: "#2563eb",
+      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
+      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 4 }] },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: { providers: [personal, team] },
+        },
+      ],
+      [
+        EnvironmentId.make("macbook"),
+        {
+          entry: { target: { label: "MacBook Pro" } },
+          serverConfig: {
+            providers: [
+              {
+                ...personal,
+                usageLimits: {
+                  checkedAt: "2026-09-03T11:30:00.000Z",
+                  windows: [{ ...weekly, usedPercent: 80 }],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(input);
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0]).toMatchObject({
+      key: "mac-mini:claudeAgent",
+      displayName: "Claude",
+      environments: [
+        { environmentId: "mac-mini", label: "Mac mini" },
+        { environmentId: "macbook", label: "MacBook Pro" },
+      ],
+    });
+    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(80);
+    expect(accounts[1]).toMatchObject({
+      key: "mac-mini:claudeTeam",
+      displayName: "Claude Team",
+      accentColor: "#2563eb",
+      environments: [{ environmentId: "mac-mini", label: "Mac mini" }],
+    });
+    expect(accounts[1]?.limits.windows[0]?.usedPercent).toBe(4);
+  });
+
+  it("separates native provider instances into distinct sections while keeping hub-only accounts pooled", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                displayName: "Claude",
+                auth: { status: "authenticated", email: "a@example.com", workspaceId: "main" },
+                usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 82 }] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeTeam"),
+                displayName: "Claude Team",
+                accentColor: "#2563eb",
+                auth: { status: "authenticated", email: "a@example.com", workspaceId: "team" },
+                usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 4 }] },
+              }),
+              provider({
+                driver: antigravity,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt,
+                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 56 }],
+                },
+              }),
+            ],
+            usageLimitSources: [
+              {
+                ...source,
+                label: "Team Hub",
+                accounts: [
+                  {
+                    id: "hub-a.json",
+                    driver: claude,
+                    email: "hub-a@example.com",
+                    usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 20 }] },
+                  },
+                  {
+                    id: "hub-b.json",
+                    driver: claude,
+                    email: "hub-b@example.com",
+                    usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 40 }] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("macbook"),
+        {
+          entry: { target: { label: "MacBook Pro" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: antigravity,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt,
+                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const sections = collectLimitSections(collectLimitAccounts(input), now);
+    expect(
+      sections.map((section) => {
+        const driverLabel = section.driver === claude ? "Claude" : "Antigravity";
+        return {
+          key: section.key,
+          pooled: section.pooled,
+          accounts: section.pool.accounts.length,
+          heading: limitSectionHeading(section, sections, driverLabel, "Pooled"),
+        };
+      }),
+    ).toEqual([
+      {
+        key: "native:mac-mini:claudeAgent",
+        pooled: false,
+        accounts: 1,
+        heading: { title: "Claude", subtitle: "Mac mini", isCustomName: false },
+      },
+      {
+        key: "native:mac-mini:claudeTeam",
+        pooled: false,
+        accounts: 1,
+        heading: { title: "Claude Team", subtitle: null, isCustomName: true },
+      },
+      {
+        key: "hub:claudeAgent",
+        pooled: true,
+        accounts: 2,
+        heading: { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
+      },
+      {
+        key: "native:mac-mini:antigravity",
+        pooled: false,
+        accounts: 1,
+        heading: { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
+      },
+      {
+        key: "native:macbook:antigravity",
+        pooled: false,
+        accounts: 1,
+        heading: { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
+      },
+    ]);
+  });
+
+  it("disambiguates pooled hub sections beside custom-named native providers and duplicate titles across environments", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudePersonal"),
+                displayName: "Claude Personal",
+                auth: { status: "authenticated", email: "personal@example.com" },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+              provider({
+                driver: antigravity,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt,
+                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
+                },
+              }),
+              provider({
+                driver: antigravity,
+                instanceId: ProviderInstanceId.make("antigravity_2"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt,
+                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
+                },
+              }),
+            ],
+            usageLimitSources: [
+              {
+                ...source,
+                label: "Team Hub",
+                accounts: [
+                  {
+                    id: "hub-a.json",
+                    driver: claude,
+                    email: "hub-a@example.com",
+                    usageLimits: { checkedAt, windows: [window] },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("macbook"),
+        {
+          entry: { target: { label: "MacBook Pro" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: antigravity,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                displayName: "Antigravity",
+                usageLimits: {
+                  checkedAt,
+                  windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 10 }],
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const sections = collectLimitSections(collectLimitAccounts(input), now);
+    expect(
+      sections.map((section) =>
+        limitSectionHeading(
+          section,
+          sections,
+          section.driver === claude ? "Claude" : "Antigravity",
+          "Pooled",
+        ),
+      ),
+    ).toEqual([
+      { title: "Claude Personal", subtitle: null, isCustomName: true },
+      { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
+      { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
+      { title: "Antigravity", subtitle: "Mac mini · antigravity_2", isCustomName: false },
+      { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
+    ]);
+  });
+
+  it("keeps failed hub notices visible when two native instances collide on the same email and workspace", () => {
+    const failedAccount = {
+      id: "hub.json",
+      driver: claude,
+      email: "user@example.com",
+      workspaceId: "Managed Org",
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } },
+    };
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                auth: {
+                  status: "authenticated",
+                  email: "user@example.com",
+                  workspaceId: "Managed Org",
+                },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeTeam"),
+                auth: {
+                  status: "authenticated",
+                  email: "user@example.com",
+                  workspaceId: "Managed Org",
+                },
+                usageLimits: { checkedAt, windows: [window] },
+              }),
+            ],
+            usageLimitSources: [{ ...source, accounts: [failedAccount] }],
+          },
+        },
+      ],
+    ]);
+    expect([...unshownFailedHubAccounts(input).values()]).toEqual(["user@example.com"]);
   });
 
   it("joins a report without a workspace to the only workspace signed in with its email", () => {
@@ -1211,6 +1534,65 @@ describe("/usage-limits", () => {
       plan: "Codex OSS",
     });
     expect(report?.notices).toEqual([]);
+  });
+
+  it("keeps same-environment native instances with matching email and workspace separate in /usage-limits without misattributing hub credits", () => {
+    const claudeDriver = ProviderDriverKind.make("claudeAgent");
+    const main = provider({
+      driver: claudeDriver,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      displayName: "Claude",
+      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
+      usageLimits: { checkedAt: limits.checkedAt, windows: [{ ...window, usedPercent: 20 }] },
+    });
+    const team = provider({
+      driver: claudeDriver,
+      instanceId: ProviderInstanceId.make("claudeTeam"),
+      displayName: "Claude Team",
+      auth: { status: "authenticated", email: "user@example.com", workspaceId: "Managed Org" },
+      usageLimits: { checkedAt: limits.checkedAt, windows: [{ ...window, usedPercent: 5 }] },
+    });
+    const hubWithCredit = {
+      ...sources[0]!,
+      id: UsageLimitSourceId.make("claude-hub"),
+      accounts: [
+        {
+          id: "shared.json",
+          driver: claudeDriver,
+          email: "user@example.com",
+          workspaceId: "Managed Org",
+          usageLimits: {
+            checkedAt: "2026-09-03T11:30:00.000Z",
+            windows: [{ ...window, usedPercent: 40 }],
+            resetCredits: { availableCount: 2, nextCreditId: "hub-credit-1" },
+          },
+        },
+      ],
+    };
+    const report = collectProviderUsageLimits(team.instanceId, [main, team], [hubWithCredit], now);
+    expect(
+      report?.accounts.map((account) => ({
+        id: account.id,
+        displayName: account.displayName,
+        credits: account.limits.resetCredits?.availableCount ?? 0,
+      })),
+    ).toEqual([
+      { id: "claudeAgent", displayName: "Claude", credits: 0 },
+      { id: "claudeTeam", displayName: "Claude Team", credits: 0 },
+      { id: "claude-hub:shared.json", displayName: undefined, credits: 2 },
+    ]);
+
+    // A broken duplicate still yields to the healthy instance when only one is usable.
+    const brokenTeam = provider({
+      ...team,
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      },
+    });
+    const merged = collectProviderUsageLimits(main.instanceId, [main, brokenTeam], [], now);
+    expect(merged?.accounts.map((account) => account.id)).toEqual(["claudeAgent"]);
   });
 
   it("follows a proxied instance to the hub at its address path, under any loopback name", () => {
