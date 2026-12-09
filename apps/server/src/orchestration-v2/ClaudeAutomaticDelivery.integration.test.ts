@@ -903,6 +903,8 @@ it.effect.each([
     let activeRunReads: number | undefined;
     let failNoticeRead = false;
     const offers: SDKUserMessage[] = [];
+    const offeredContinuations: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+      [];
     const takenBack: Array<string> = [];
     const cancelAsked = yield* Deferred.make<void>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
@@ -1439,6 +1441,7 @@ it.effect.each([
           assert.deepEqual(yield* queuedOrder, [[noticeId, true]]);
           assert.equal(yield* task, "claimed");
           assert.lengthOf(offers, 2);
+          assert.deepEqual(offeredContinuations, []);
           return;
         }
 
@@ -1863,6 +1866,13 @@ it.effect.each([
               }) as typeof store.getThreadRecords,
             }),
           },
+        ).pipe(
+          Layer.provide(
+            Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
+              offer: (request) => Effect.sync(() => void offeredContinuations.push(request)),
+              take: Effect.never,
+            }),
+          ),
         ),
       ),
     );
