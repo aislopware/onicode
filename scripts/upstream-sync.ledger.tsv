@@ -7980,3 +7980,15 @@ fb7413cc8c	take	resolved ProviderEventIngestor comment and preserved Onicode mis
 b4253b70f0	skip	removed FeedbackReport surface
 cad0096a90	take	preserved Onicode wake-beside-held-queue test in runtimeLayer.test.ts
 5b581ee233	take	kept Onicode's HUB_EMULATOR_WAIT_FAILED/awaitEmulatorOnline recovery (3155431bf69) while adopting upstream's post-failure emulator shutdown and adapting DeviceService.test.ts
+d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
+3ecdb32004	skip	kept Onicode's countFormat in DiagnosticsSettings.tsx (f3027bd84d2): already formats all 10 count sites with useFormattingLocale()
+41894d7142	take	kept Onicode's formatDecimal from @onicode/client-runtime/byteSize (instead of absent formatFixed) for formatCpuTime
+243ff439fa	take	Omitted 7 removed mobile-nitro files; preserved SharedTooltipTrigger description, Capy border-border, ~/icons, font-oni-*, asksBeforeThreadDeleteAtom; ran i18n:generate + i18n:check (pruned 2 mobile-nitro-only keys)
+2d0c1199e7	take	Clean port (0 oxlint warnings/errors on SecretRequestCard.tsx)
+540f8b23ba	take	Clean 1:1 port of useRightPanelSheetLayout and browser test
+453f2bf212	take	Clean 1:1 port of +run_id turn-fold index seek fix + EXPLAIN/vmStep test
+2577855115	take	Clean 10-file port of isSameOrInsideProjectPath + insideWorktreePath worktree cleanup guard (verified 111_WorktreePathKeyIndex + ProjectionStore/worktreeCleanup/useThreadActions tests)
+4932d228c4	skip	removed guest links/sharing surface (guestMilestones absent in OrchestrationMilestones.ts)
+c0e5046f2c	take	Omitted 3 removed mobile-nitro files; preserved trackPastedRestores in queuedMessageEdit.ts and closeDraftThreadTerminals in discardComposerDraft.test.ts
+ee2db2cc0f	take	Ported watchDirectoryEntry Linux chmod fix + watchDirectoryReplacements.test.ts regression test
+48308f146c	take	Clean port preserving Onicode's saved project favicon override test

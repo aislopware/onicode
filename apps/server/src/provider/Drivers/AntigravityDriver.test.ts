@@ -2145,6 +2145,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
 
         // Replacing the directory strands the original watch; parent rename re-establishes it.
+        yield* fs.rename(acpDirectory, `${acpDirectory}.old`);
+        yield* fs.makeDirectory(acpDirectory, { recursive: true });
+        yield* fs.writeFileString(tokenPath, "{}");
         parentWatches.get(directories.profile)?.("rename", "antigravity-acp");
         const replacement = yield* Queue.take(watches);
         yield* fromTimer(Deferred.succeed(replacement.ready, undefined));

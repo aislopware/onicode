@@ -11199,6 +11199,8 @@
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "2db0c95613f59c24": "App",
   "18040c4f55f3b533": "Version",
+  "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
+  "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "89607fc089432360": ["Cache für ", ["environment"], " leeren?"],
   "439396cf73bd66d6": "Dadurch werden Offline-Threads, Server-Metadaten und zwischengespeicherte Branches dieser Umgebung entfernt. Die gespeicherte Verbindung und die Anmeldedaten bleiben erhalten.",
   "8c213eeb0e2cd68e": "Cache leeren",
@@ -11511,11 +11513,11 @@
   "c7b3ae5f93e6f973": "Weitere Server",
   "9f7abfcb1f26396b": [["count"], " synchronisierte MCP-Server warten"],
   "37397776ef44445c": "Prüfe und genehmige synchronisierte MCP-Server, bevor Agenten hier sie starten können.",
+  "2c9fe5d16838766f": "Server hinzufügen",
   "20ddf247eea5c25a": "Ausgeblendete Anmeldeaufforderungen",
   "5e545cfdc9f195c7": "Neue Threads fragen nicht mehr nach der Anmeldung bei diesen MCP-Servern, bis du dich anmeldest oder die Hinweise wieder einschaltest.",
   "ece538f22959a63c": "Wieder anzeigen",
   "b6b16f486b5df425": ["Anmeldeaufforderung für ", ["server"], " wieder anzeigen"],
-  "2c9fe5d16838766f": "Server hinzufügen",
   "91a3131f48cbca88": "Von einem Plugin verwaltet.",
   "197cea22cd1da496": "Wird abgemeldet …",
   "505a2a9deaa8fa0e": "Abmelden",
@@ -12974,6 +12976,14 @@
   "c72e241accfe5c70": "live-aktivität",
   "2020085161b53bd2": "live-updates",
   "804a644038174687": "agentenaktivität",
+  "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
+  "c574c9ec59fa6145": "nutzungslimits",
+  "772245fdd12318ab": "nutzungsbalken",
+  "71c594e13438765f": "balkenrichtung",
+  "24c14f913d529100": "verbraucht",
+  "5850f79d2878dffd": "übrig",
+  "60c30249e2f08911": "kontingent",
+  "d3763974939986f2": "prozent",
   "188778c40233720d": "design",
   "43d902dbe42420e5": "dunkler modus",
   "5f26aef235acd5f7": "heller modus",
@@ -13069,7 +13079,6 @@
   "9ee8326c8132871d": "automatisch erledigen",
   "04999b7c7a17727c": "erledigen",
   "fdd539ba2fe4dd04": "zurückstellen",
-  "c574c9ec59fa6145": "nutzungslimits",
   "0fd8b9a4441ca901": "automatisch fortsetzen",
   "4fa5f8de74277060": "thread-verhalten",
   "4089d455429d86eb": "folgenachrichten",
@@ -14851,6 +14860,18 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "b6ce3d3b43671157": "Konto",
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % übrig"],
   "10dd7f02db88e9bd": [
     "Segment ",
@@ -14864,6 +14885,52 @@
     " % des Zeitfensters übrig"
   ],
   "94cdb67e3a37baf6": "Kontodetails anzeigen",
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],
@@ -14912,12 +14979,28 @@
   ],
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
+  "0f31682a17c49180": [["used"], " % verbraucht"],
   "be6c0490c4588049": "Gebündelt",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
   "fb2fe827fc0ce688": "Angemeldet",
   "689e6589f69aad05": "Quelle",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "verbraucht"
+  ],
   "15e5138588b1ae1d": [
     "noch",
     " ",
@@ -14941,6 +15024,13 @@
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "726ece0c7139ce8a": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% verbraucht"
+  ],
   "3ef5c308620f2dd2": [
     {
       "i": 1,
@@ -14955,6 +15045,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Gleichmäßiges Tempo: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % sollten jetzt verbraucht sein"
   ],
   "d0c561575b60fb4c": [
     "Gleichmäßiges Tempo: ",

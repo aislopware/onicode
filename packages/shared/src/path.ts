@@ -44,9 +44,17 @@ function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value)) {
     return value;
   }
-  const trimmed = value.startsWith("/")
-    ? value.replace(/\/+$/g, "")
-    : value.replace(/[\\/]+$/g, "");
+  const posix = value.startsWith("/");
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch === "/" || (!posix && ch === "\\")) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  const trimmed = value.slice(0, end);
   if (trimmed.length === 0) {
     return value;
   }
@@ -63,6 +71,16 @@ export function normalizeProjectPathForComparison(value: string): string {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }
   return normalized;
+}
+
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  if (rootKey.length === 0) return false;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
 }
 
 export function normalizeFileMetadataPath(value: string): string {

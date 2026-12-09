@@ -11216,6 +11216,8 @@
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "2db0c95613f59c24": "App",
   "18040c4f55f3b533": "Versión",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
+  "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
   "89607fc089432360": ["¿Borrar la caché de ", ["environment"], "?"],
   "439396cf73bd66d6": "Esto quita los hilos sin conexión, los metadatos del servidor y las ramas en caché de este entorno. La conexión guardada y las credenciales se mantienen.",
   "8c213eeb0e2cd68e": "Borrar caché",
@@ -11524,11 +11526,11 @@
   "c7b3ae5f93e6f973": "Otros servidores",
   "9f7abfcb1f26396b": [["count"], " servidores MCP sincronizados en espera"],
   "37397776ef44445c": "Revisa y aprueba los servidores MCP sincronizados antes de que los agentes puedan iniciarlos aquí.",
+  "2c9fe5d16838766f": "Añadir servidor",
   "20ddf247eea5c25a": "Avisos de inicio de sesión descartados",
   "5e545cfdc9f195c7": "Los nuevos hilos no pedirán iniciar sesión en estos servidores MCP hasta que inicies sesión o vuelvas a activar los avisos.",
   "ece538f22959a63c": "Volver a mostrar",
   "b6b16f486b5df425": ["Volver a mostrar el aviso de inicio de sesión para ", ["server"]],
-  "2c9fe5d16838766f": "Añadir servidor",
   "91a3131f48cbca88": "Gestionado por un complemento.",
   "197cea22cd1da496": "Cerrando sesión…",
   "505a2a9deaa8fa0e": "Cerrar sesión",
@@ -12994,6 +12996,14 @@
   "c72e241accfe5c70": "actividad en directo live activity",
   "2020085161b53bd2": "actualizaciones en vivo",
   "804a644038174687": "actividad de agentes",
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "c574c9ec59fa6145": "límites de uso",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "dirección de barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cuota",
+  "d3763974939986f2": "porcentaje",
   "188778c40233720d": "tema",
   "43d902dbe42420e5": "modo oscuro",
   "5f26aef235acd5f7": "modo claro",
@@ -13089,7 +13099,6 @@
   "9ee8326c8132871d": "resolver automáticamente",
   "04999b7c7a17727c": "resolver",
   "fdd539ba2fe4dd04": "posponer",
-  "c574c9ec59fa6145": "límites de uso",
   "0fd8b9a4441ca901": "reanudación automática",
   "4fa5f8de74277060": "comportamiento de los hilos",
   "4089d455429d86eb": "seguimientos",
@@ -14843,6 +14852,18 @@
   "552e139c0166cffe": "Al ritmo",
   "e9a32d3bc6c4b17d": "Por debajo del ritmo",
   "b6ce3d3b43671157": "Cuenta",
+  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], " % usado"],
+  "97ae0f5d60afd341": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
   "ab1e5c251a7e98be": [
     "Segmento ",
     ["index"],
@@ -14864,6 +14885,52 @@
     "% de la ventana"
   ],
   "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",
+  "9bf9b364249a5911": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segmento ",
     ["index"],
@@ -14912,12 +14979,28 @@
   ],
   "748868c96e771b99": "Selecciona un entorno para ver los límites.",
   "51aa0219340d940c": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
+  "0f31682a17c49180": [["used"], "% usado"],
   "be6c0490c4588049": "Agrupado",
   "1d27750e85c2b8dc": "Cuenta",
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "usado"
+  ],
   "15e5138588b1ae1d": [
     "Queda un",
     " ",
@@ -14941,6 +15024,13 @@
     " no pudo actualizar los límites. Se muestran los últimos valores conocidos."
   ],
   "726ece0c7139ce8a": "Esta cuenta ya no informa de límites en los entornos seleccionados.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado"
+  ],
   "3ef5c308620f2dd2": [
     "Queda un ",
     {
@@ -14956,6 +15046,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Ritmo uniforme: debería haberse usado un ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% a estas alturas"
   ],
   "d0c561575b60fb4c": [
     "Ritmo uniforme: debería quedar un ",

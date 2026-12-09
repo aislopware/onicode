@@ -1040,6 +1040,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* Queue.take(probes);
 
       // The original watch follows the moved folder and reports nothing about auth.json at the path.
+      yield* fs.rename(codexHome, NodePath.join(parent, "home.old"));
+      yield* fs.makeDirectory(codexHome);
       parentWatches.get(parent)?.("rename", "home");
       const replacement = yield* Queue.take(watches);
 

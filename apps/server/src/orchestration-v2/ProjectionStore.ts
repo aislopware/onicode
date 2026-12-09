@@ -115,7 +115,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
-import { normalizeProjectPathForComparison } from "@onicode/shared/path";
+import {
+  isSameOrInsideProjectPath,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+} from "@onicode/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@onicode/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -618,6 +622,8 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
+  /** Also the threads in folders inside `worktreePath`. */
+  readonly insideWorktreePath?: boolean;
   readonly threadIds?: ReadonlyArray<ThreadId>;
 }
 
@@ -4251,10 +4257,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
           ${eligible}, candidate_runs AS (
-            SELECT DISTINCT run_id
+            -- Unary plus keeps SQLite off the (thread_id, run_id) index for DISTINCT so it
+            -- seeks ordinal >= workStart instead of scanning the whole thread.
+            SELECT DISTINCT +run_id AS run_id
             FROM eligible
             WHERE ordinal >= ${workStart}
-              AND run_id IS NOT NULL
+              AND +run_id IS NOT NULL
               AND run_status = 'completed'
           )
           SELECT candidate.run_id
@@ -10869,6 +10877,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // SQLite's lower() folds ASCII only, so Windows paths with non-ASCII letters broaden
+    // the indexed range to their ASCII prefix and let JS Unicode folding filter candidates.
+    const windowsNonAsciiWorktreePrefix = (
+      worktreePath: string | undefined,
+    ): string | undefined => {
+      if (worktreePath === undefined) return undefined;
+      const trimmed = worktreePath.trim();
+      if (!isWindowsAbsolutePath(trimmed)) return undefined;
+      const slashed = trimmed.replaceAll("\\", "/");
+      let end = slashed.length;
+      while (end > 0 && slashed[end - 1] === "/") end -= 1;
+      const normalized = slashed.slice(0, end);
+      for (let i = 0; i < normalized.length; i += 1) {
+        if (normalized.charCodeAt(i) > 0x7f) {
+          return normalized.slice(0, i).toLowerCase();
+        }
+      }
+      return undefined;
+    };
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -10877,6 +10905,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         familyOf,
         worktreePath,
+        insideWorktreePath = false,
         threadIds,
         listedOnly = false,
         includeDeleted = false,
@@ -10885,8 +10914,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // A retained fork still shows the history of a deleted source run.
         readonly includeDeleted?: boolean;
       } = {},
-    ) =>
-      sql<ShellThreadRow>`
+    ) => {
+      const windowsPrefix = windowsNonAsciiWorktreePrefix(worktreePath);
+      return sql<ShellThreadRow>`
             SELECT
               t.thread_id,
               t.payload_json,
@@ -11065,7 +11095,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
-            FROM orchestration_v2_projection_threads t
+            FROM orchestration_v2_projection_threads t${
+              // Without statistics SQLite prefers scanning another index to this range.
+              worktreePath !== undefined && (insideWorktreePath || windowsPrefix !== undefined)
+                ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
+                : sql``
+            }
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
               FROM orchestration_v2_projection_runs r
@@ -11123,14 +11158,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               worktreePath === undefined
                 ? sql``
                 : // Matches orchestration_v2_projection_threads_worktree_path_key_idx, so this never
-                  // scans. SQLite lower() folds only ASCII: Windows paths differing only in the case
-                  // of another letter are not found. readShellSnapshotRows keeps the exact comparison.
-                  sql` AND CASE WHEN json_valid(t.payload_json)
+                  // scans. readShellSnapshotRows keeps the exact Unicode-folded comparison.
+                  windowsPrefix !== undefined
+                  ? sql` AND CASE WHEN json_valid(t.payload_json)
+                    THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
+                  END BETWEEN ${windowsPrefix} AND ${`${windowsPrefix}\u{10ffff}`}`
+                  : insideWorktreePath
+                    ? // '0' follows '/', so the range holds the path and every key under it.
+                      sql` AND CASE WHEN json_valid(t.payload_json)
+                    THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
+                  END BETWEEN lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
+                    AND lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/')) || '0'`
+                    : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
+    };
 
     const selectShellRunRows = (threadIds?: ReadonlyArray<ThreadId>) =>
       threadIds === undefined
@@ -11912,15 +11957,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
     ) {
+      const worktreePath = options?.worktreePath;
       const worktreeKey =
-        options?.worktreePath === undefined
-          ? undefined
-          : normalizeProjectPathForComparison(options.worktreePath);
+        worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
       const targetThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
         (row) =>
-          worktreeKey === undefined ||
+          worktreePath === undefined ||
           (row.worktree_path !== null &&
-            normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
+            (options?.insideWorktreePath === true
+              ? isSameOrInsideProjectPath(worktreePath, row.worktree_path)
+              : normalizeProjectPathForComparison(row.worktree_path) === worktreeKey)),
       );
       const targetThreadIds = new Set(targetThreadRows.map((row) => ThreadId.make(row.thread_id)));
       const rowsByThreadId = new Map(

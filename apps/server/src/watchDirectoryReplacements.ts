@@ -80,8 +80,18 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
     });
   const identity = () => {
     try {
-      const info = NodeFS.statSync(path, { bigint: true });
-      return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+      const info = NodeFS.lstatSync(path, { bigint: true });
+      const entry = `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+      if (!info.isSymbolicLink()) return entry;
+      const link = NodeFS.readlinkSync(path);
+      let target = "dangling";
+      try {
+        const resolved = NodeFS.statSync(path, { bigint: true });
+        target = `${resolved.dev}:${resolved.ino}:${resolved.birthtimeNs}`;
+      } catch {
+        // Keep the link identity when the target is missing.
+      }
+      return `link:${entry}:${link}:${target}`;
     } catch {
       return null;
     }
@@ -93,13 +103,14 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
         Effect.try({
           try: () => {
             let watched = identity();
-            const watcher = NodeFS.watch(directory, (event, filename) => {
+            const watcher = NodeFS.watch(directory, (_, filename) => {
               if (filename !== name && filename !== null) return;
-              // Windows reports "change" for a folder whenever something inside it is written.
+              // Windows reports "change" for a folder whenever something inside it is written,
+              // and Linux reports "rename" for a chmod of it, even one that changes nothing.
               const current = identity();
               const replaced = current !== watched;
               watched = current;
-              if (replaced || event === "rename" || filename === null) {
+              if (replaced || filename === null) {
                 Queue.offerUnsafe(events, undefined);
               }
             });
