@@ -1,6 +1,7 @@
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 
 import {
   AbsolutePath,
@@ -4663,9 +4664,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (!isProviderNativeImageAttachment(attachment)) continue;
         const path = host.resolveAttachmentPath(attachment);
         if (path === null) continue;
-        // OpenCode rejects the whole prompt if an attached file is missing.
+        // OpenCode rejects the whole prompt if an attached file is missing or corrupted.
         const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-        if (exists) files.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+        if (!exists) continue;
+        const bytes = yield* fileSystem
+          .stream(path, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
+          .pipe(
+            Stream.runCollect,
+            Effect.map((chunks) => Buffer.concat(chunks)),
+            Effect.orElseSucceed(() => null),
+          );
+        if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
+        if (!validateImageBytes(bytes).ok) continue;
+        files.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
       }
       return files;
     });

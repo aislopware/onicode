@@ -134,6 +134,18 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["outcome", "source"],
     "bar",
   ),
+  widget(
+    "Rejected corrupted images",
+    FeatureMetrics.mediaImageRejections,
+    ["stage", "format"],
+    "categorical_bar",
+  ),
+  widget(
+    "Provider corrupted-media failures & recoveries",
+    FeatureMetrics.providerCorruptedMedia,
+    ["provider", "stage"],
+    "categorical_bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

@@ -28,11 +28,21 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
   it.effect("sends supported images, text, and PDFs natively and skips what models reject", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-file-parts-" });
+      const validPng = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const validPngPath = `${dir}/valid.png`;
+      const truncatedPngPath = `${dir}/truncated.png`;
+      yield* fileSystem.writeFile(validPngPath, validPng);
+      yield* fileSystem.writeFile(truncatedPngPath, validPng.subarray(0, 32));
       const parts = yield* OpenCodeRuntime.toOpenCodeFileParts({
         attachments: [
           attachment("application/pdf"),
           attachment("text/plain"),
-          attachment("image/png"),
+          { ...attachment("image/png", validPng.byteLength), name: "valid.png" },
+          { ...attachment("image/png", 32), name: "truncated.png" },
           // ZIP file parts fail Anthropic before turn start; send only the prompt's path line.
           attachment("application/zip"),
           // OpenCode inlines only text/plain; other text MIME parts fail Anthropic/OpenAI.
@@ -45,7 +55,12 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
 
           attachment("application/pdf", 21 * 1024 * 1024),
         ],
-        resolveAttachmentPath: () => "/tmp/attachment",
+        resolveAttachmentPath: (item) =>
+          item.name === "valid.png"
+            ? validPngPath
+            : item.name === "truncated.png"
+              ? truncatedPngPath
+              : "/tmp/attachment",
         fileSystem,
       });
 

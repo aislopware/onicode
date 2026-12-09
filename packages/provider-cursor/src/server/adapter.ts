@@ -11,7 +11,7 @@ import type {
 } from "@cursor/sdk";
 import { isSkillDisabled } from "@onicode/shared/agentTools";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@onicode/shared/toolActivity";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -3020,7 +3020,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             interrupted === undefined
               ? newText
               : `Your previous turn was interrupted and is missing from your history. Some of its work may already be done. Its request was:\n\n${interrupted}\n\nThe new message, which may continue or change that request:\n\n${newText}`;
-          const images = yield* Effect.forEach(
+          const resolvedImages = yield* Effect.forEach(
             turnInput.message.attachments.filter(isProviderNativeImageAttachment),
             (attachment: ChatAttachment) =>
               Effect.gen(function* () {
@@ -3042,13 +3042,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       }),
                   ),
                 );
+                const validated = validateImageBytes(bytes);
+                if (!validated.ok) return null;
                 return {
                   data: Buffer.from(bytes).toString("base64"),
-                  mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+                  mimeType: validated.mimeType,
                 };
               }),
             { concurrency: 1 },
           );
+          const images = resolvedImages.filter((image) => image !== null);
           if (userText.length === 0 && images.length === 0) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CursorAgentSdk.CURSOR_PROVIDER,

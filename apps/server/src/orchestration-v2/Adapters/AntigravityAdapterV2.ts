@@ -73,6 +73,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import {
+  ANTIGRAVITY_CORRUPTED_MEDIA_CODE,
+  isCorruptedMediaErrorText,
+} from "../../provider/corruptedMedia.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -907,8 +911,23 @@ export function makeAntigravityAcpAdapterFlavor(
           request,
         }),
     },
-    promptFailure: (cause) =>
-      makeProviderFailure({
+    promptFailure: (cause) => {
+      const errorMessage = isAcpRequestError(cause)
+        ? cause.errorMessage
+        : cause instanceof Error
+          ? cause.message
+          : String(cause);
+      if (isCorruptedMediaErrorText(errorMessage)) {
+        return makeProviderFailure({
+          cause,
+          message:
+            "Antigravity rejected corrupted or malformed media in this session. Send another message to continue in a fresh session with this thread's context.",
+          code: ANTIGRAVITY_CORRUPTED_MEDIA_CODE,
+          class: "provider_error",
+          retryable: true,
+        });
+      }
+      return makeProviderFailure({
         cause,
         ...(isAcpRequestError(cause)
           ? { message: cause.errorMessage, code: String(cause.code) }
@@ -916,7 +935,8 @@ export function makeAntigravityAcpAdapterFlavor(
         class: isAntigravitySignInRequiredError(cause)
           ? "permission_error"
           : acpDefaultPromptFailureClass(cause),
-      }),
+      });
+    },
     permissionDisposition: (policy, request, { threadId }) =>
       antigravityPermissionDisposition(policy, request, {
         cwd: policy.cwd,

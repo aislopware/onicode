@@ -54,7 +54,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@onicode/contracts";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -4738,9 +4738,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
               ),
             );
+            const validated = validateImageBytes(bytes);
+            if (!validated.ok) {
+              yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                stage: "provider_prompt",
+                format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+              });
+              yield* Effect.logWarning(
+                "Skipping corrupted inline image attachment for Codex prompt",
+                {
+                  bytes: bytes.length,
+                  detail: validated.detail,
+                },
+              );
+              return null;
+            }
             return {
               type: "image" as const,
-              url: `data:${imageMimeTypeFromBytes(bytes) ?? attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
+              url: `data:${validated.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
             } satisfies CodexSchema.V2TurnStartParams__UserInput;
           },
         );
@@ -4774,7 +4789,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             resolveCodexAttachment,
             { concurrency: 1 },
           );
-          inputItems.push(...attachmentItems);
+          for (const item of attachmentItems) {
+            if (item !== null) inputItems.push(item);
+          }
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }

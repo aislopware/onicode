@@ -22,16 +22,22 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { instanceEndpoint } from "@onicode/shared/usageLimits";
+import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { isCorruptedMediaFailure } from "../provider/corruptedMedia.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { enrichCorruptedMediaFailure } from "./corruptedMediaAttribution.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -243,18 +249,24 @@ export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
+  | Path.Path
   | ProjectionStore.ProjectionStoreV2
+  | ServerConfig.ServerConfig
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderInstanceRegistry.ProviderInstanceRegistry
 > = Layer.effect(
   ProviderEventIngestorV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const fileSystem = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const path = yield* Path.Path;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -768,7 +780,31 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              let failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              if (isCorruptedMediaFailure(failure)) {
+                yield* FeatureMetrics.count(FeatureMetrics.providerCorruptedMedia, {
+                  provider: FeatureMetrics.providerKind(input.event.driver),
+                  stage: "detected",
+                });
+                failure = yield* enrichCorruptedMediaFailure({
+                  driver: input.event.driver,
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  providerThreadId: input.event.providerThreadId,
+                  failure,
+                  projections,
+                  attachmentsDir: serverConfig.attachmentsDir,
+                  fileSystem,
+                  path,
+                }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning(
+                      "Failed to attribute corrupted media failure; keeping original error.",
+                      { threadId: input.threadId, runId: input.runId, cause },
+                    ).pipe(Effect.as(failure)),
+                  ),
+                );
+              }
               return [
                 ...dismissed,
                 yield* makeDomainEvent(input, {

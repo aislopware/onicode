@@ -89,6 +89,18 @@ const MISSING_SIGNATURE_ERROR = errorPayload(
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
 );
+const STATUS_CORRUPTED_MEDIA_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x62]),
+  Buffer.from(
+    "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
+  ),
+]);
+const API_CORRUPTED_MEDIA_ERROR = errorPayload(
+  "Error 400, Message: Unable to process input: the file or media data is empty, corrupted, or malformed., Status: INVALID_ARGUMENT, Details: []",
+);
+const VERTEX_CLAUDE_CORRUPTED_IMAGE_ERROR = errorPayload(
+  'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}, Status: INVALID_ARGUMENT, Details: []',
+);
 // Gemini refuses the whole tool list for one MCP tool whose array schema lacks `items`.
 const TOOL_SCHEMA_ERROR = errorPayload(
   "Error 400, Message: * GenerateContentRequest.tools[0].function_declarations[16].parameters.properties[steps].items: missing field., Status: INVALID_ARGUMENT, Details: []",
@@ -462,6 +474,20 @@ describe("watchAntigravityPromptOutcome", () => {
           [ERROR_MESSAGE, error],
         ]);
         assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.equal(outcome?.threadDisposition, "broken");
+      }
+      // Corrupted media stays in native history and fails every later prompt unless rotated.
+      for (const error of [
+        STATUS_CORRUPTED_MEDIA_ERROR,
+        API_CORRUPTED_MEDIA_ERROR,
+        VERTEX_CLAUDE_CORRUPTED_IMAGE_ERROR,
+      ]) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.equal(outcome?.failure.code, "CORRUPTED_MEDIA");
+        assert.equal(outcome?.failure.retryable, true);
         assert.equal(outcome?.threadDisposition, "broken");
       }
       assert.deepEqual(

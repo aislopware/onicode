@@ -82,7 +82,27 @@ describe("OniAttachments.stage", () => {
         });
         const file = yield* stage(ctx, { path: "notes.md" });
         assert.deepInclude(file, { type: "file", name: "notes.md", sizeBytes: 8 });
-        for (const staged of [image, file]) {
+        // A truncated PNG (even truncated inside its 8-byte signature) must stage as application/octet-stream.
+        const truncatedPath = NodePath.join(root, "truncated.png");
+        const truncatedBytes = PNG_1X1.subarray(0, PNG_1X1.byteLength - 12);
+        NodeFS.writeFileSync(truncatedPath, truncatedBytes);
+        const truncated = yield* stage(ctx, { path: "truncated.png" });
+        assert.deepInclude(truncated, {
+          type: "file",
+          name: "truncated.png",
+          mimeType: "application/octet-stream",
+          sizeBytes: truncatedBytes.byteLength,
+        });
+        const headerStubPath = NodePath.join(root, "stub.png");
+        NodeFS.writeFileSync(headerStubPath, PNG_1X1.subarray(0, 4));
+        const headerStub = yield* stage(ctx, { path: "stub.png" });
+        assert.deepInclude(headerStub, {
+          type: "file",
+          name: "stub.png",
+          mimeType: "application/octet-stream",
+          sizeBytes: 4,
+        });
+        for (const staged of [image, file, truncated, headerStub]) {
           const stored = resolveAttachmentPathById({ attachmentsDir, attachmentId: staged.id });
           assert.isTrue(stored !== null && NodeFS.existsSync(stored), staged.id);
           assert.isTrue(owners.owns(staged.id, McpInvocationContext.pendingUploadOwner(testScope)));

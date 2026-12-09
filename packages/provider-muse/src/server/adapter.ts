@@ -25,7 +25,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import type { MuseSettings } from "../settings.ts";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import { formatDuration } from "@onicode/shared/orchestrationTiming";
@@ -1970,6 +1970,15 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         }
         if (active)
           return yield* protocolError("Cannot change Muse sessions during an active turn");
+        if (args.forceNewNativeThread && thread) {
+          yield* Effect.logWarning("Relaunching the Muse host for a fresh session");
+          yield* launchHost();
+          broken = false;
+          relaunchable = false;
+          thread = undefined;
+          nativeSessionId = undefined;
+          yield* updateSession("ready", null);
+        }
         const existing = args.existingProviderThread;
         if (
           existing &&
@@ -2119,10 +2128,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             const bytes = yield* fileSystem
               .readFile(path)
               .pipe(Effect.mapError((cause) => protocolError("Cannot read Muse image", cause)));
+            const validated = validateImageBytes(bytes);
+            if (!validated.ok) continue;
             parts.push({
               type: "image",
               base64Data: Buffer.from(bytes).toString("base64"),
-              mediaType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+              mediaType: validated.mimeType,
             });
           }
         if (!parts.length) return yield* protocolError("Muse needs text or an image");

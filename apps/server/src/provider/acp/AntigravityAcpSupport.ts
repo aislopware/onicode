@@ -41,6 +41,8 @@ import {
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
 import { ONICODE_PLUGIN_SERVER_NAME } from "@onicode/provider-core/server/mcpSession";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
   ONICODE_MCP_TOOL_NAMES,
   ONICODE_READ_ONLY_MCP_TOOL_NAMES,
@@ -641,7 +643,36 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+      const validated = validateImageBytes(bytes, { declaredMimeType });
+      if (!validated.ok || !IMAGE_MIME_TYPES.has(validated.mimeType)) {
+        totalBytes -= bytes.length;
+        yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+          stage: "provider_prompt",
+          format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? mimeType),
+        });
+        yield* Effect.logWarning(
+          "Skipping corrupted inline image attachment for Antigravity prompt",
+          {
+            bytes: bytes.length,
+            detail: validated.ok ? `unsupported ${validated.mimeType}` : validated.detail,
+          },
+        );
+        if (!validated.ok && validated.mimeType !== null) {
+          const note = `[Note: attached image "${attachment.name}" is corrupted or truncated (${bytes.length} bytes: ${validated.detail}) and was omitted inline; do not open it with read_file as an image.]`;
+          const first = blocks[0];
+          if (first?.type === "text") {
+            blocks[0] = { type: "text", text: `${first.text}\n\n${note}` };
+          } else {
+            blocks.unshift({ type: "text", text: note });
+          }
+        }
+        continue;
+      }
+      blocks.push({
+        type: "image",
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: validated.mimeType,
+      });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {

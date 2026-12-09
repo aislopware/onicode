@@ -33,6 +33,7 @@ import {
 } from "@onicode/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -830,6 +831,19 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 needsPixels && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
+              if (includeImage && png !== undefined) {
+                const validated = validateImageBytes(png);
+                if (!validated.ok) {
+                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                    stage: "code_mode",
+                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
+                  });
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Preview snapshot produced an invalid image (${png.byteLength} bytes: ${validated.detail}).`,
+                  });
+                }
+              }
               const screenshotPath =
                 payload?.save === true && png
                   ? yield* saveScreenshot(
@@ -1004,31 +1018,51 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
+            // Untraced: inside the MCP image tool request span.
+            onSuccess: Effect.fnUntraced(function* ({ encodedResult }) {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              const imageBytes = new Uint8Array(Buffer.from(screenshot.data, "base64"));
+              const validated = validateImageBytes(imageBytes, {
+                declaredMimeType: screenshot.mimeType,
+              });
+              if (!validated.ok) {
+                yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                  stage: "code_mode",
+                  format: FeatureMetrics.imageFormatLabel(
+                    validated.mimeType ?? screenshot.mimeType,
+                  ),
+                });
+                return new McpSchema.CallToolResult({
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: `${tool.name} produced an invalid image (${imageBytes.byteLength} bytes: ${validated.detail}).`,
+                    },
+                  ],
+                });
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
-                  mimeType: screenshot.mimeType,
+                  mimeType: validated.mimeType,
                   width: screenshot.width,
                   height: screenshot.height,
                 },
               };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+              return new McpSchema.CallToolResult({
+                isError: false,
+                structuredContent: metadata,
+                content: [
+                  { type: "text", text: encodeJsonText(metadata) },
+                  {
+                    type: "image" as const,
+                    data: imageBytes,
+                    mimeType: validated.mimeType,
+                  },
+                ],
+              });
+            }),
           }),
         );
       }),

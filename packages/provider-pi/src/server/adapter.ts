@@ -1,4 +1,4 @@
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@onicode/shared/AgentScope";
@@ -3515,10 +3515,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (path === null) continue;
           if (attachment.mimeType.startsWith("image/")) {
             const bytes = yield* fileSystem.readFile(path);
+            const validated = validateImageBytes(bytes);
+            if (!validated.ok) continue;
             images.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+              mimeType: validated.mimeType,
             });
           }
         }

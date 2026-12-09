@@ -21,9 +21,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { inferImageExtension } from "../imageMime.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
 
@@ -67,15 +69,8 @@ export const ImageSource = Schema.Union([
 ]);
 export type ImageSource = typeof ImageSource.Type;
 
-const imageMimeOf = (bytes: Uint8Array): MediaMimeType | undefined => {
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-    return "image/png";
-  }
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
-  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
-  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
-  return undefined;
-};
+const isMediaMimeType = (mimeType: string): mimeType is MediaMimeType =>
+  mimeType === "image/png" || mimeType === "image/jpeg" || mimeType === "image/webp";
 
 /** Width and height from a PNG, JPEG or WebP header. */
 export const imageDimensions = (
@@ -167,6 +162,7 @@ export class CodeModeMedia extends Context.Service<
 
 interface ExecMedia {
   readonly pinned: Set<string>;
+  readonly validatedRefs: Map<string, MediaMimeType>;
   readonly attached: Array<RunCodeImage>;
   /** Counts attaches still writing, so concurrent ones see each other against the caps. */
   attaching: number;
@@ -182,7 +178,13 @@ const make = Effect.gen(function* () {
   const execMedia = (execId: ExecId) => {
     let entry = execs.get(execId);
     if (entry === undefined) {
-      entry = { pinned: new Set(), attached: [], attaching: 0, attachedBytes: 0 };
+      entry = {
+        pinned: new Set(),
+        validatedRefs: new Map(),
+        attached: [],
+        attaching: 0,
+        attachedBytes: 0,
+      };
       execs.set(execId, entry);
     }
     return entry;
@@ -220,22 +222,68 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const refFor = (id: string, bytes: Uint8Array, mimeType: MediaMimeType): ImageRef | OniError => {
-    const size = imageDimensions(bytes);
-    if (size === undefined) {
-      return oniError("invalid_arguments", `The image is not a readable ${mimeType}.`, {
+  // Untraced: called inside traced CodeModeMedia.* operations.
+  const validateCodeModeImage = Effect.fnUntraced(function* (
+    bytes: Uint8Array,
+    fallbackMimeType?: MediaMimeType,
+  ) {
+    const validated = validateImageBytes(bytes);
+    if (!validated.ok) {
+      yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+        stage: "code_mode",
+        format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? fallbackMimeType),
+      });
+      const mimeType = validated.mimeType ?? fallbackMimeType;
+      const message =
+        mimeType !== undefined && isMediaMimeType(mimeType)
+          ? `The image is not a valid ${mimeType} (${bytes.byteLength} bytes): ${validated.detail}.`
+          : `image() shows a PNG, JPEG or WebP (${bytes.byteLength} bytes: ${validated.detail}).`;
+      return yield* oniError("invalid_arguments", message, {
         reason: "decode_failed",
+        data: {
+          ...(mimeType === undefined ? {} : { mimeType }),
+          bytes: bytes.byteLength,
+          detail: validated.detail,
+        },
       });
     }
+    if (!isMediaMimeType(validated.mimeType)) {
+      yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+        stage: "code_mode",
+        format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+      });
+      return yield* oniError(
+        "invalid_arguments",
+        `image() shows a PNG, JPEG or WebP (got ${validated.mimeType}, ${bytes.byteLength} bytes).`,
+        {
+          reason: "decode_failed",
+          data: { mimeType: validated.mimeType, bytes: bytes.byteLength },
+        },
+      );
+    }
     return {
-      id,
-      mimeType,
-      width: size.width,
-      height: size.height,
-      bytes: bytes.byteLength,
-      sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+      mimeType: validated.mimeType,
+      width: validated.width,
+      height: validated.height,
     };
-  };
+  });
+
+  const makeRef = (
+    id: string,
+    bytes: Uint8Array,
+    validated: {
+      readonly mimeType: MediaMimeType;
+      readonly width: number;
+      readonly height: number;
+    },
+  ): ImageRef => ({
+    id,
+    mimeType: validated.mimeType,
+    width: validated.width,
+    height: validated.height,
+    bytes: bytes.byteLength,
+    sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+  });
 
   const fileOf = (threadId: ThreadId, ref: Pick<ImageRef, "id" | "mimeType">) => {
     const ext = MIME_EXT[ref.mimeType];
@@ -259,18 +307,44 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const ingest = Effect.fnUntraced(function* (
+  // Untraced: internal helper inside traced ingest/refOf operations.
+  const pinValidated = Effect.fnUntraced(function* (
     ctx: Pick<ExecContext, "threadId" | "execId">,
     file: string,
     id: string,
     bytes: Uint8Array,
-    mimeType: MediaMimeType,
+    validated: {
+      readonly mimeType: MediaMimeType;
+      readonly width: number;
+      readonly height: number;
+    },
   ) {
-    const ref = refFor(id, bytes, mimeType);
-    if (!("sha256" in ref)) return yield* ref;
-    execMedia(ctx.execId).pinned.add(file);
+    const ref = makeRef(id, bytes, validated);
+    const entry = execMedia(ctx.execId);
+    entry.pinned.add(file);
+    entry.validatedRefs.set(`${ref.id}:${ref.sha256}`, validated.mimeType);
     yield* sweep(dirOf(ctx.threadId), yield* Clock.currentTimeMillis);
     return ref;
+  });
+
+  // Untraced: internal helper inside traced ingestBytes/refOf operations.
+  const writeValidatedBytes = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    bytes: Uint8Array,
+    validated: {
+      readonly mimeType: MediaMimeType;
+      readonly width: number;
+      readonly height: number;
+    },
+  ) {
+    const ext = MIME_EXT[validated.mimeType]!;
+    const dir = dirOf(ctx.threadId);
+    const id = `img-${NodeCrypto.randomUUID()}`;
+    const file = path.join(dir, `${id}.${ext}`);
+    yield* fs
+      .makeDirectory(dir, { recursive: true })
+      .pipe(Effect.andThen(fs.writeFile(file, bytes)), Effect.mapError(ioFailed));
+    return yield* pinValidated(ctx, file, id, bytes, validated);
   });
 
   const ingestBytes = Effect.fn("CodeModeMedia.ingestBytes")(function* (
@@ -282,13 +356,8 @@ const make = Effect.gen(function* () {
     if (ext === undefined) {
       return yield* oniError("invalid_arguments", `${mimeType} is not a supported image type.`);
     }
-    const dir = dirOf(ctx.threadId);
-    const id = `img-${NodeCrypto.randomUUID()}`;
-    const file = path.join(dir, `${id}.${ext}`);
-    yield* fs
-      .makeDirectory(dir, { recursive: true })
-      .pipe(Effect.andThen(fs.writeFile(file, bytes)), Effect.mapError(ioFailed));
-    return yield* ingest(ctx, file, id, bytes, EXT_MIME[ext]);
+    const validated = yield* validateCodeModeImage(bytes, EXT_MIME[ext]);
+    return yield* writeValidatedBytes(ctx, bytes, validated);
   });
 
   return CodeModeMedia.of({
@@ -312,7 +381,13 @@ const make = Effect.gen(function* () {
     }),
     ingestFile: Effect.fn("CodeModeMedia.ingestFile")(function* (slot) {
       const bytes = yield* fs.readFile(slot.path).pipe(Effect.mapError(ioFailed));
-      return yield* ingest(slot, slot.path, slot.slotId, bytes, slot.mimeType);
+      const validated = yield* validateCodeModeImage(bytes, slot.mimeType);
+      let file = slot.path;
+      if (validated.mimeType !== slot.mimeType) {
+        file = path.join(dirOf(slot.threadId), `${slot.slotId}.${MIME_EXT[validated.mimeType]!}`);
+        yield* fs.rename(slot.path, file).pipe(Effect.mapError(ioFailed));
+      }
+      return yield* pinValidated(slot, file, slot.slotId, bytes, validated);
     }),
     ingestBytes,
     refOf: Effect.fn("CodeModeMedia.refOf")(function* (ctx, source) {
@@ -332,13 +407,13 @@ const make = Effect.gen(function* () {
                   : fs.readFile(source.path).pipe(Effect.mapError(ioFailed)),
               ),
             );
-      const mimeType = imageMimeOf(bytes);
-      if (mimeType === undefined) {
-        return yield* oniError("invalid_arguments", "image() shows a PNG, JPEG or WebP.", {
-          reason: "decode_failed",
+      if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        return yield* tooLarge("The image is larger than a message may carry.", {
+          bytes: bytes.byteLength,
         });
       }
-      return yield* ingestBytes(ctx, bytes, mimeType);
+      const validated = yield* validateCodeModeImage(bytes);
+      return yield* writeValidatedBytes(ctx, bytes, validated);
     }),
     bytes: Effect.fn("CodeModeMedia.bytes")(function* (ctx, ref) {
       if (ref.bytes > IMAGE_BYTES_MAX) {
@@ -360,19 +435,27 @@ const make = Effect.gen(function* () {
           bytes: bytes.byteLength,
         });
       }
+      const cachedMime = entry.validatedRefs.get(`${ref.id}:${ref.sha256}`);
+      const mimeType =
+        cachedMime !== undefined && bytes.byteLength === ref.bytes
+          ? cachedMime
+          : (yield* validateCodeModeImage(
+              bytes,
+              isMediaMimeType(ref.mimeType) ? ref.mimeType : undefined,
+            )).mimeType;
       if (
         entry.attached.length + entry.attaching >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
         entry.attachedBytes + bytes.byteLength > ATTACHED_TOTAL_MAX_BYTES
       ) {
         return yield* tooLarge("The result already carries as many images as a message may.");
       }
-      const ext = MIME_EXT[ref.mimeType] ?? "png";
+      const ext = MIME_EXT[mimeType] ?? "png";
       const attachmentId = createAttachmentId(ctx.threadId, ext);
       if (attachmentId === null) return yield* ioFailed("no attachment id for this thread");
       entry.attaching += 1;
       entry.attachedBytes += bytes.byteLength;
       const written = yield* fs.makeDirectory(config.attachmentsDir, { recursive: true }).pipe(
-        Effect.andThen(fs.writeFile(attachmentFile(attachmentId, ref.mimeType), bytes)),
+        Effect.andThen(fs.writeFile(attachmentFile(attachmentId, mimeType), bytes)),
         Effect.mapError(ioFailed),
         Effect.onExit(() =>
           Effect.sync(() => {
@@ -386,7 +469,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.as({
           type: "image",
-          mimeType: ref.mimeType,
+          mimeType,
           attachmentId,
           name: `${ref.id}.${ext}`,
           sizeBytes: bytes.byteLength,

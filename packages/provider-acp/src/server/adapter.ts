@@ -44,7 +44,7 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@onicode/contracts";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { AgentScope, AgentScopeThreadId } from "@onicode/shared/AgentScope";
 import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -12021,10 +12021,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               ),
             );
+            const validated = validateImageBytes(bytes);
+            if (!validated.ok) {
+              yield* Effect.logWarning(
+                "Skipping corrupted inline image attachment for ACP prompt",
+                {
+                  driver,
+                  bytes: bytes.length,
+                  detail: validated.detail,
+                },
+              );
+              continue;
+            }
             blocks.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+              mimeType: validated.mimeType,
             });
           }
           return blocks;
@@ -12622,17 +12634,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* clearTerminatedBackgroundWork();
                         }
                       }
+                      const promptError =
+                        flavor.promptFailure?.(failure) ??
+                        makeProviderFailure({
+                          cause: failure,
+                          class: acpDefaultPromptFailureClass(failure),
+                        });
                       yield* finalizeTurn(
                         context,
                         interrupted ? "interrupted" : "failed",
-                        flavor.promptFailure?.(failure) ??
-                          makeProviderFailure({
-                            cause: failure,
-                            class: acpDefaultPromptFailureClass(failure),
-                          }),
-                        agentAnswered && !interrupted
-                          ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
-                          : undefined,
+                        promptError,
+                        {
+                          ...(agentAnswered && !interrupted
+                            ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
+                            : {}),
+                          ...(promptError.code === "CORRUPTED_MEDIA"
+                            ? { threadDisposition: "broken" as const }
+                            : {}),
+                        },
                       ).pipe(
                         Effect.andThen(
                           Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -13658,8 +13677,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                   }
                   const providerThread =
-                    threadInput.forceNewNativeThread && threadInput.existingProviderThread
-                      ? { ...created, id: threadInput.existingProviderThread.id }
+                    threadInput.existingProviderThread !== undefined
+                      ? {
+                          ...created,
+                          id: threadInput.existingProviderThread.id,
+                          ...(threadInput.forceNewNativeThread ? {} : { contextUsage }),
+                        }
                       : { ...created, contextUsage };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
                     new Map(current).set(sessionId, providerThread),

@@ -1,6 +1,11 @@
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
+  CLAUDE_CORRUPTED_MEDIA_CODE,
+  isCorruptedMediaErrorText,
+  isCorruptedMediaFailure,
+} from "../../provider/corruptedMedia.ts";
+import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   runCodeItemOutput,
@@ -32,7 +37,7 @@ import {
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { validateImageBytes } from "@onicode/shared/imageValidation";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
@@ -3728,10 +3733,12 @@ function isSupportedClaudeImageMimeType(
   return supportedClaudeImageMimeTypes.has(mimeType);
 }
 
-/** Only the bytes decide: Claude rejects a mislabelled image, and it stays in the session after. */
+/** Only valid decoded bytes decide: Claude rejects corrupted or mislabelled images, and they stay in the session after. */
 export function claudeImageMediaType(bytes: Uint8Array): SupportedClaudeImageMimeType | undefined {
-  const mimeType = imageMimeTypeFromBytes(bytes);
-  return mimeType !== null && isSupportedClaudeImageMimeType(mimeType) ? mimeType : undefined;
+  const validated = validateImageBytes(bytes);
+  return validated.ok && isSupportedClaudeImageMimeType(validated.mimeType)
+    ? validated.mimeType
+    : undefined;
 }
 
 export function makeClaudeUserMessage(input: {
@@ -4046,6 +4053,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   );
   input.pdfReservation.budget.pending.bytes += textBytes;
   input.pdfReservation.bytes += textBytes;
+  const corruptedImageNotes: Array<string> = [];
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type !== "image") continue;
     const attachmentPath = resolveAttachmentPath({
@@ -4069,9 +4077,25 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
           }),
       ),
     );
-    const mediaType = claudeImageMediaType(bytes);
-    // Formats Claude cannot read, such as HEIC, stay as the path in the message text.
-    if (mediaType === undefined) continue;
+    const validated = validateImageBytes(bytes);
+    // Corrupted or unsupported formats (such as HEIC) stay as the path in the message text.
+    if (!validated.ok || !isSupportedClaudeImageMimeType(validated.mimeType)) {
+      if (!validated.ok && validated.mimeType !== null) {
+        yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+          stage: "provider_prompt",
+          format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+        });
+        yield* Effect.logWarning("Skipping corrupted inline image attachment for Claude prompt", {
+          bytes: bytes.length,
+          detail: validated.detail,
+        });
+        corruptedImageNotes.push(
+          `[Note: attached image "${attachment.name}" is corrupted or truncated (${bytes.length} bytes: ${validated.detail}) and was omitted inline; do not open it with Read as an image.]`,
+        );
+      }
+      continue;
+    }
+    const mediaType = validated.mimeType;
     const retainedBytes = claudeImageBlockBytes(bytes.length);
     if (retainedBytes > input.pdfReservation.budget.remainingBytes) continue;
     input.pdfReservation.budget.pending.bytes += retainedBytes;
@@ -4144,11 +4168,18 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     if (image !== undefined) content.push(image);
   }
 
+  const finalText =
+    corruptedImageNotes.length === 0
+      ? textWithAttachmentPaths
+      : textWithAttachmentPaths.length > 0
+        ? `${textWithAttachmentPaths}\n\n${corruptedImageNotes.join("\n")}`
+        : corruptedImageNotes.join("\n");
+
   // Images must precede the command block for skill expansion.
   if (dispatch) {
     content.push({ type: "text", text: dispatch.commandText });
-  } else if (textWithAttachmentPaths.length > 0) {
-    content.push({ type: "text", text: textWithAttachmentPaths });
+  } else if (finalText.length > 0) {
+    content.push({ type: "text", text: finalText });
   }
 
   return {
@@ -5653,7 +5684,7 @@ function terminalResultError(
     case "prompt_too_long":
       return CONTEXT_WINDOW_FULL_ERROR;
     case "image_error":
-      return "Claude stopped: an image in the conversation could not be processed.";
+      return "Claude rejected an image in this session. Send another message to continue in a fresh session with this thread's context.";
     case "model_error":
       return "Claude stopped: the model returned an error.";
     default:
@@ -5663,6 +5694,18 @@ function terminalResultError(
 
 function isOverloadedResult(result: SDKResultMessage): boolean {
   return result.subtype === "success" && result.api_error_status === 529;
+}
+
+function isCorruptedMediaClaudeResult(message: SDKResultMessage): boolean {
+  if (message.terminal_reason === "image_error") return true;
+  if (message.subtype === "success") {
+    return (
+      message.is_error &&
+      message.api_error_status === 400 &&
+      isCorruptedMediaErrorText(message.result)
+    );
+  }
+  return message.errors.some(isCorruptedMediaErrorText);
 }
 
 function terminalStatusFromResult(
@@ -5682,6 +5725,7 @@ function terminalStatusFromResult(
   if (message.subtype === "success") {
     // The SDK can report API failures as subtype "success" with is_error set.
     return isOverloadedResult(message) ||
+      isCorruptedMediaClaudeResult(message) ||
       message.api_error_status === 429 ||
       terminalResultError(message.terminal_reason, failureHint) !== undefined ||
       (message.is_error && failureHint !== undefined)
@@ -5925,6 +5969,26 @@ function providerFailureFromResult(
       code: "api_error_429",
       retryable: true,
       resetAt: gatewayResetAt,
+    });
+  }
+  if (isCorruptedMediaClaudeResult(message)) {
+    const listedError = resultUserFacingError(message);
+    const rawDetail =
+      listedError ??
+      (message.subtype === "success"
+        ? message.is_error
+          ? message.result.trim()
+          : ""
+        : message.errors.join("\n").trim());
+    const defaultMessage = terminalResultError("image_error")!;
+    return makeProviderFailure({
+      class: "provider_error",
+      message:
+        rawDetail.length > 0 && rawDetail !== defaultMessage
+          ? `${defaultMessage} (${headOf(makeProviderFailure({ message: rawDetail }).message, 500)})`
+          : defaultMessage,
+      code: CLAUDE_CORRUPTED_MEDIA_CODE,
+      retryable: true,
     });
   }
   const failureClass =
@@ -11923,7 +11987,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ),
                     ...owedWakeTasks,
                   ],
-                  status: input.status === "completed" ? "active" : "idle",
+                  status:
+                    threadDisposition === "broken"
+                      ? "error"
+                      : input.status === "completed"
+                        ? "active"
+                        : "idle",
                   updatedAt: input.completedAt,
                 };
                 yield* rememberProviderThread(providerThread);
@@ -14710,7 +14779,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const preInitFailure =
               status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
-            if (preInitFailure) {
+            const corruptedMedia =
+              status === "failed" &&
+              (isCorruptedMediaClaudeResult(message) ||
+                (terminalFailure !== null && isCorruptedMediaFailure(terminalFailure)));
+            if (
+              preInitFailure ||
+              (corruptedMedia && !(yield* liveProcessRunsBackgroundWork(liveQuery)))
+            ) {
               liveQuery.stopping = true;
               yield* Ref.update(queryContext, (current) =>
                 current?.query === liveQuery.query ? null : current,
@@ -14723,6 +14799,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
+              ...(corruptedMedia ? { threadDisposition: "broken" as const } : {}),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }
@@ -17971,6 +18048,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly importedNativeSession?: boolean;
             }) {
               const nativeThreadId = threadInput.providerThread.nativeThreadRef?.nativeId;
+              if (threadInput.providerThread.status === "error") {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `Claude session ${nativeThreadId ?? threadInput.providerThread.id} is marked broken and cannot be resumed.`,
+                });
+              }
               if (nativeThreadId !== undefined && nativeThreadId !== null) {
                 const recordedTitle = threadInput.providerThread.nativeMetadata?.title;
                 if (recordedTitle !== undefined && recordedTitle !== null) {

@@ -93,6 +93,21 @@ describe("CodeModeMedia", () => {
         refused.map((error) => error.code),
         ["not_found", "invalid_arguments"],
       );
+      // Truncated PNG (valid IHDR, missing IEND) fails decode with byte count and leaves no file.
+      const truncatedPng = PNG.subarray(0, PNG.byteLength - 12);
+      const truncatedFile = path.join(dir, "truncated.png");
+      yield* fs.writeFile(truncatedFile, truncatedPng);
+      const truncatedErr = yield* media.refOf(ctx, { path: truncatedFile }).pipe(Effect.flip);
+      assert.strictEqual(truncatedErr.code, "invalid_arguments");
+      assert.strictEqual(truncatedErr.reason, "decode_failed");
+      assert.include(truncatedErr.message, `${truncatedPng.byteLength} bytes`);
+      assert.match(truncatedErr.message, /truncated PNG/i);
+      const truncatedBytesErr = yield* media
+        .refOf(ctx, { base64: truncatedPng.toString("base64") })
+        .pipe(Effect.flip);
+      assert.strictEqual(truncatedBytesErr.code, "invalid_arguments");
+      assert.strictEqual(truncatedBytesErr.reason, "decode_failed");
+      assert.include(truncatedBytesErr.message, `${truncatedPng.byteLength} bytes`);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
