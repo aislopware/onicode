@@ -69,7 +69,7 @@ export function MemorySavedUndo(props: {
         scope: singleScope,
       });
     } else {
-      openSettings(navigation, "SettingsMemory", undefined);
+      openSettings(navigation, "SettingsMemory", { environmentId: props.environmentId });
     }
   };
   const onPress = async () => {

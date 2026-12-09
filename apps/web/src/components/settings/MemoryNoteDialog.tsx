@@ -28,7 +28,7 @@ import {
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ArrowLeftIcon,
@@ -134,7 +134,12 @@ export function MemoryNoteDialog({
   readonly promoteAvailable: boolean;
   readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly onOpen: (name: string) => void;
-  readonly onDeleted: (ref: MemoryNoteRef, title: string, revisionId?: string) => void;
+  readonly onDeleted: (
+    ref: MemoryNoteRef,
+    title: string,
+    revisionId?: string,
+    stillOpen?: boolean,
+  ) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -149,6 +154,7 @@ export function MemoryNoteDialog({
   const loaded = query.data;
   const note = loaded?.note ?? null;
   const live = name === null || loaded?.live === true;
+  const isDeleted = name !== null && loaded?.live === false;
   const title =
     name === null
       ? gt`New note`
@@ -173,7 +179,7 @@ export function MemoryNoteDialog({
                 {preference ? <T>Preference</T> : <T>Fact</T>}
               </Badge>
             ) : null}
-            {!live ? (
+            {isDeleted ? (
               <Badge size="sm" variant="outline">
                 <T>Deleted</T>
               </Badge>
@@ -280,12 +286,25 @@ function NoteReadView({
   readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly onEdit: () => void;
   readonly onHistory: () => void;
-  readonly onDeleted: (ref: MemoryNoteRef, title: string, revisionId?: string) => void;
+  readonly onDeleted: (
+    ref: MemoryNoteRef,
+    title: string,
+    revisionId?: string,
+    stillOpen?: boolean,
+  ) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- track whether this note reader instance is still mounted when async delete finishes
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const projects = useProjects();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const handleNewThread = useNewThreadHandler();
@@ -376,7 +395,7 @@ function NoteReadView({
     run(
       () => remove({ environmentId, input: ref }),
       (removed) => {
-        onDeleted(ref, note.title, removed.revisionId);
+        onDeleted(ref, note.title, removed.revisionId, mountedRef.current);
       },
     );
 
@@ -634,6 +653,10 @@ function OriginThreadProvenance({
       type="button"
       className="inline-flex max-w-64 items-center gap-1 rounded px-1 py-0.5 text-foreground/80 underline-offset-2 hover:bg-accent/60 hover:text-foreground hover:underline focus-visible:outline-ring-inset"
       onClick={() => {
+        if (archived && shell === null) {
+          void navigate({ to: "/settings/archived" });
+          return;
+        }
         void navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),

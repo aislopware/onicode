@@ -1,4 +1,9 @@
-import { MemoryScopeId, ProjectId, type MemoryScopeSummary } from "@onicode/contracts";
+import {
+  MemoryScopeId,
+  ProjectId,
+  ScheduledTaskId,
+  type MemoryScopeSummary,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -147,6 +152,19 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     expect(legacy.totalNotes).toBe(1);
     expect(legacy.totalBytes).toBeNull();
     expect(legacy.activeBytes).toBeNull();
+
+    const scheduledUnattached = partitionMemoryScopes([
+      {
+        scope: MemoryScopeId.make("repo:local:/scheduled/empty"),
+        label: "scheduled-empty",
+        projectIds: [],
+        consolidationTaskId: ScheduledTaskId.make("task-nightly"),
+        notes: [],
+        deleted: [],
+      },
+    ]);
+    expect(scheduledUnattached.other.map((s) => s.scope.label)).toEqual(["scheduled-empty"]);
+    expect(scheduledUnattached.nightlyTidyCount).toBe(1);
   });
 
   it("splits preferences and facts newest first and filters across scopes and notes", () => {

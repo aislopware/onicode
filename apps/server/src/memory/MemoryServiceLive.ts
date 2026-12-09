@@ -27,8 +27,9 @@ import {
   type ProjectId,
   type RunId,
   type ScheduledTaskId,
-  type ThreadId,
+  ThreadId,
 } from "@onicode/contracts";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import {
   findSecret,
@@ -353,6 +354,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = Effect.serviceOption(ServerSettings.ServerSettingsService);
   const threadLaunchService = Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
   const projectionStore = Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const idAllocator = Effect.serviceOption(IdAllocator.IdAllocatorV2);
 
   const turnWrites = new Map<string, number>();
   const tidyRuns = new Map<
@@ -363,10 +365,21 @@ export const make = Effect.gen(function* () {
       readonly runId: RunId | undefined;
     }
   >();
-  const activeTidyByScope = new Map<
-    MemoryScopeId,
-    { readonly threadId: ThreadId; readonly runId: RunId | undefined }
-  >();
+  type ActiveTidyEntry = { readonly threadId: ThreadId; readonly runId: RunId | undefined };
+  const activeTidyByScope = new Map<MemoryScopeId, Array<ActiveTidyEntry>>();
+  const recordActiveTidy = (scope: MemoryScopeId, entry: ActiveTidyEntry) => {
+    const existing = activeTidyByScope.get(scope) ?? [];
+    const next = existing.filter((item) => item.threadId !== entry.threadId);
+    next.push(entry);
+    activeTidyByScope.set(scope, next);
+  };
+  const removeActiveTidy = (scope: MemoryScopeId, threadId: ThreadId) => {
+    const existing = activeTidyByScope.get(scope);
+    if (existing === undefined) return;
+    const next = existing.filter((item) => item.threadId !== threadId);
+    if (next.length === 0) activeTidyByScope.delete(scope);
+    else activeTidyByScope.set(scope, next);
+  };
   const execWrites = new Map<string, Array<MemoryWriteRef>>();
   const claudeDirs = new Map<string, string | undefined>();
   // Native memory directories by the modification time they were last imported at.
@@ -623,10 +636,12 @@ export const make = Effect.gen(function* () {
           tidyRuns.set(tid, { ...entry, scope: resolved.scope });
         }
       }
-      const activeTidy = activeTidyByScope.get(resolved.localScope);
-      if (activeTidy !== undefined) {
+      const activeLocal = activeTidyByScope.get(resolved.localScope);
+      if (activeLocal !== undefined) {
         activeTidyByScope.delete(resolved.localScope);
-        activeTidyByScope.set(resolved.scope, activeTidy);
+        for (const entry of activeLocal) {
+          recordActiveTidy(resolved.scope, entry);
+        }
       }
       const tasks = yield* scheduledTaskService;
       if (displaced !== undefined && Option.isSome(tasks)) {
@@ -1242,6 +1257,17 @@ export const make = Effect.gen(function* () {
   );
 
   const restoreRevision = Effect.fnUntraced(function* (input: MemoryRestoreInput) {
+    if (input.onlyIfDeleted === true) {
+      const current = yield* store
+        .read(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      if (current !== undefined) {
+        return yield* new MemoryError({
+          code: "conflict",
+          message: "This note was already restored or recreated.",
+        });
+      }
+    }
     const revision = yield* store
       .readRevision(input.scope, input.name, input.revisionId)
       .pipe(Effect.mapError(storeFailure));
@@ -1470,6 +1496,33 @@ export const make = Effect.gen(function* () {
       yield* writableScope(resolved);
       return yield* serialized(resolved.scope)(
         Effect.gen(function* () {
+          const projections = yield* projectionStore;
+          const activeList = activeTidyByScope.get(resolved.scope);
+          if (activeList !== undefined && activeList.length > 0) {
+            const stillActive: Array<ActiveTidyEntry> = [];
+            if (Option.isSome(projections)) {
+              for (const entry of activeList) {
+                const shell = yield* projections.value
+                  .getThreadShell(entry.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (
+                  shell !== null &&
+                  shell.activeRunId !== null &&
+                  (entry.runId === undefined || shell.activeRunId === entry.runId)
+                ) {
+                  stillActive.push(entry);
+                }
+              }
+            }
+            if (stillActive.length > 0) {
+              activeTidyByScope.set(resolved.scope, stillActive);
+              return yield* new MemoryError({
+                code: "conflict",
+                message: "Memory tidying is already running for this repository.",
+              });
+            }
+            activeTidyByScope.delete(resolved.scope);
+          }
           const config = yield* store.config.pipe(Effect.mapError(storeFailure));
           const configured = config.consolidation?.[key];
           const scheduledTasks = yield* scheduledTaskService;
@@ -1497,28 +1550,19 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               );
-              return { scope: resolved.scope, threadId: run.threadId } satisfies MemoryTidyResult;
-            }
-          }
-          const active = activeTidyByScope.get(resolved.scope);
-          if (active !== undefined) {
-            const projections = yield* projectionStore;
-            if (Option.isSome(projections)) {
-              const shell = yield* projections.value
-                .getThreadShell(active.threadId)
-                .pipe(Effect.orElseSucceed(() => null));
-              if (
-                shell !== null &&
-                shell.activeRunId !== null &&
-                (active.runId === undefined || shell.activeRunId === active.runId)
-              ) {
-                return yield* new MemoryError({
-                  code: "conflict",
-                  message: "Memory tidying is already running for this repository.",
+              if (run.threadId !== null) {
+                const shell = Option.isSome(projections)
+                  ? yield* projections.value
+                      .getThreadShell(run.threadId)
+                      .pipe(Effect.orElseSucceed(() => null))
+                  : null;
+                recordActiveTidy(resolved.scope, {
+                  threadId: run.threadId,
+                  runId: shell?.activeRunId ?? undefined,
                 });
               }
+              return { scope: resolved.scope, threadId: run.threadId } satisfies MemoryTidyResult;
             }
-            activeTidyByScope.delete(resolved.scope);
           }
           const launcher = yield* threadLaunchService;
           if (Option.isNone(launcher)) {
@@ -1529,9 +1573,35 @@ export const make = Effect.gen(function* () {
           if (modelSelection === null) {
             return yield* invalid("Pick a default model in Settings first; tidying runs on it.");
           }
+          const ids = yield* idAllocator;
+          const allocatedThreadId = Option.isSome(ids)
+            ? yield* ids.value.allocate
+                .thread({ projectId: input.projectId })
+                .pipe(
+                  Effect.catch(() =>
+                    Effect.map(randomUuidV4, (uuid) => ThreadId.make(`thread:${uuid}`)),
+                  ),
+                )
+            : ThreadId.make(`thread:${yield* randomUuidV4}`);
+          // Install the scope fence before launch dispatches the first turn so early writes cannot escape.
+          tidyRuns.delete(allocatedThreadId);
+          tidyRuns.set(allocatedThreadId, {
+            scope: resolved.scope,
+            turnKey: undefined,
+            runId: undefined,
+          });
+          if (tidyRuns.size > 64) {
+            const oldest = tidyRuns.keys().next().value;
+            if (oldest !== undefined) tidyRuns.delete(oldest);
+          }
+          recordActiveTidy(resolved.scope, {
+            threadId: allocatedThreadId,
+            runId: undefined,
+          });
           const launched = yield* launcher.value
             .launch({
               commandId: CommandId.make(`memory-tidy:${yield* randomUuidV4}`),
+              threadId: allocatedThreadId,
               projectId: input.projectId,
               title: MEMORY_CONSOLIDATION_TITLE,
               titleRenamed: true,
@@ -1547,12 +1617,22 @@ export const make = Effect.gen(function* () {
               creationSource: "server",
             })
             .pipe(
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  tidyRuns.delete(allocatedThreadId);
+                  removeActiveTidy(resolved.scope, allocatedThreadId);
+                }),
+              ),
               Effect.mapError((error) =>
                 error._tag === "ThreadManagementProviderInstanceDisabledError"
                   ? invalid(error.message)
                   : unavailable(error.message),
               ),
             );
+          if (launched.threadId !== allocatedThreadId) {
+            tidyRuns.delete(allocatedThreadId);
+            removeActiveTidy(resolved.scope, allocatedThreadId);
+          }
           const launchedRunId = launched.projection?.runs?.[0]?.id;
           const turnKey =
             launchedRunId === undefined ? undefined : `${launched.threadId}:${launchedRunId}`;
@@ -1566,7 +1646,7 @@ export const make = Effect.gen(function* () {
             const oldest = tidyRuns.keys().next().value;
             if (oldest !== undefined) tidyRuns.delete(oldest);
           }
-          activeTidyByScope.set(resolved.scope, {
+          recordActiveTidy(resolved.scope, {
             threadId: launched.threadId,
             runId: launchedRunId,
           });

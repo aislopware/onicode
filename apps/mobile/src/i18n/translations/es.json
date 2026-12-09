@@ -11452,6 +11452,7 @@
   "2d305326dda2e5da": "Del sistema",
   "4a2528bddfc4b083": "La solicitud falló.",
   "30ace1d1f40a393f": "Buscar repositorios o notas…",
+  "c1bbf74f588cbed6": "Conéctate a este entorno para ver su memoria.",
   "0487a7e8af9d650d": "Conecta un entorno para ver su memoria.",
   "88811154ed734369": "Ningún entorno coincide con estos filtros. Cambia el filtro de arriba.",
   "59ded5a598eeb696": [
@@ -11526,6 +11527,8 @@
   "f7a861fba504613d": "Es posible que este repositorio se haya eliminado o movido a otro remoto.",
   "f8124f2bd94a7665": "No se pudo iniciar el ordenamiento",
   "b377294f316c50e5": "No se pudo iniciar un hilo de limpieza en este momento.",
+  "ae95ba69141733e1": "Ordenando la memoria",
+  "71002213f8e6514a": "Un agente está revisando notas duplicadas y datos obsoletos.",
   "ebcf9e0f8ec593eb": ["¿Olvidar todas las notas en ", ["scope"], "?"],
   "56ff165240bbb77b": [
     [
@@ -11544,19 +11547,12 @@
   "76b1a278aaf03da2": "Olvidar todo",
   "40e4174b04c6b5df": "No se pudieron olvidar las notas",
   "475f672350320558": "No se pudieron restaurar las notas",
-  "7d2a0d2125a01347": [
-    "Se ejecuta a las ",
-    ["time"],
-    " · Última ejecución fallida (",
-    ["when"],
-    ")"
-  ],
-  "d39125c01d2e2991": ["Se ejecuta a las ", ["time"], " · Última limpieza ", ["when"]],
-  "2315db4a72ae5273": [
-    "Cada noche a las ",
-    ["time"],
-    " un agente fusiona notas duplicadas y corrige o elimina las obsoletas."
-  ],
+  "02323d982e107760": [["schedule"], " · Última ejecución fallida (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Última ejecución fallida (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Última limpieza ", ["when"]],
+  "876d547fdffef3f8": ["Última limpieza ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " con el modelo predeterminado del proyecto."],
+  "c006e221e02b6479": "Fusiona notas duplicadas y corrige o elimina datos obsoletos con el modelo predeterminado del proyecto.",
   "cbc8c349c33c0b8b": "Más",
   "f4f3d46e7e3bae1b": "Añadir nota manualmente",
   "bffc0568e5a8a02f": "Copiar ruta de carpeta",
@@ -11674,6 +11670,9 @@
   "1d9d3be050cc4702": "Eliminar para siempre",
   "65ee336724282cd6": "¿Eliminar esta nota para siempre?",
   "b08be70619de48a5": "Se eliminarán la nota y todo su historial. Esta acción no se puede deshacer.",
+  "34eb59d0956c8bd9": "Al recibir un webhook",
+  "da84d6f85d459480": ["Una vez a las ", ["time"]],
+  "6b3d4217064fa954": ["Cada día a las ", ["time"]],
   "9885179d7635238b": "Antes de un guardado",
   "8acac05ee01f8915": "Antes de una edición",
   "08785b4c59814337": "Antes de eliminarse",
@@ -11867,7 +11866,6 @@
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "2c4a1f91841daf05": "Un solo hilo, misma conversación",
   "f6073c3a3b8a7b7a": "Un solo hilo, sesión nueva",
-  "34eb59d0956c8bd9": "Al recibir un webhook",
   "4ca0309557e3e88e": ["Una vez, el ", ["date"], " a las ", ["time"]],
   "dacb40d170b2af7d": "Todos los días",
   "d233ff3336e524e0": [["days"], " a las ", ["time"]],

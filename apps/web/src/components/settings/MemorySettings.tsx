@@ -25,12 +25,11 @@ import {
   type MemoryScopeId,
   type MemoryScopeSummary,
   type ProjectId,
-  type ScheduledTask,
   type ThreadId,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ArrowLeftIcon,
@@ -50,8 +49,10 @@ import {
   XIcon,
 } from "~/icons";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
+import { useQuietThreadShell } from "../../state/entities";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { memoryEnvironment, memoryOfferedAtom, memoryTidyOfferedAtom } from "../../state/memory";
 import { useEnvironmentQuery } from "../../state/query";
@@ -79,6 +80,7 @@ import { Tabs, TabsList, TabsTab } from "../ui/tabs";
 import { toastManager } from "../ui/toast";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { MemoryNoteDialog } from "./MemoryNoteDialog";
+import { scheduleLabel } from "./scheduledTasksSettings.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -86,11 +88,6 @@ import { useSearchableSetting } from "./settingsSearch";
 
 type OpenNote = { readonly scope: MemoryScopeSummary; readonly name: string | null };
 type NoteTab = "preferences" | "facts";
-
-function formatTimeOfDayLabel(task: ScheduledTask | undefined): string {
-  const raw = task?.schedule.type === "fixed_time" ? task.schedule.timeOfDay : "04:00";
-  return raw.replace(/^0(?=\d:)/, "");
-}
 
 const SEARCH_NOTES_INITIAL_LIMIT = 30;
 
@@ -295,8 +292,13 @@ function EnvironmentMemory({
     }
   };
 
-  const handleDeletedNote = (ref: MemoryNoteRef, title: string, revisionId?: string) => {
-    closeNote();
+  const handleDeletedNote = (
+    ref: MemoryNoteRef,
+    title: string,
+    revisionId?: string,
+    stillOpen = true,
+  ) => {
+    if (stillOpen) closeNote();
     const toastId = toastManager.add({
       type: "info",
       title: gt`Deleted "${{ title }}"`,
@@ -323,14 +325,22 @@ function EnvironmentMemory({
     });
   };
 
+  const explicitRouteScope =
+    routeScope !== undefined
+      ? visibleScopes.find((candidate) => candidate.scope === routeScope)
+      : undefined;
+  const routeNoteUnavailable =
+    routeNote !== undefined && routeScope !== undefined && explicitRouteScope === undefined;
   const routeOpenScope =
     routeNote !== undefined
-      ? (activeScope ??
-        visibleScopes.find(
-          (candidate) =>
-            candidate.notes.some((note) => note.name === routeNote) ||
-            candidate.deleted.some((note) => note.name === routeNote),
-        ))
+      ? routeScope !== undefined
+        ? explicitRouteScope
+        : (activeScope ??
+          visibleScopes.find(
+            (candidate) =>
+              candidate.notes.some((note) => note.name === routeNote) ||
+              candidate.deleted.some((note) => note.name === routeNote),
+          ))
       : undefined;
   const activeDialog: OpenNote | null =
     creatingIn !== null
@@ -343,6 +353,23 @@ function EnvironmentMemory({
 
   return (
     <>
+      {routeNoteUnavailable ? (
+        <SettingsGroup>
+          <SettingsRow
+            title={<T>Note unavailable in this scope</T>}
+            description={
+              <T>
+                The requested memory note belongs to another repository outside the current filter.
+              </T>
+            }
+            control={
+              <Button size="xs" variant="outline" onClick={closeNote}>
+                <T>Dismiss</T>
+              </Button>
+            }
+          />
+        </SettingsGroup>
+      ) : null}
       {activeScope !== undefined ? (
         <MemoryScopeDetailView
           key={activeScope.scope}
@@ -430,7 +457,18 @@ function MemoryOverviewView({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const { copyToClipboard } = useCopyToClipboard();
+  const { copyToClipboard } = useCopyToClipboard({
+    onCopy: () => {
+      toastManager.add({ type: "success", title: gt`Copied folder path` });
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy folder path`,
+        description: error.message,
+      });
+    },
+  });
   const partition = partitionMemoryScopes(scopes);
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
@@ -474,7 +512,6 @@ function MemoryOverviewView({
               <MenuItem
                 onClick={() => {
                   copyToClipboard(directory);
-                  toastManager.add({ type: "success", title: gt`Copied folder path` });
                 }}
               >
                 <CopyIcon className="size-3.5" aria-hidden />
@@ -580,7 +617,6 @@ function MemoryOverviewView({
                   variant="outline"
                   onClick={() => {
                     copyToClipboard(directory);
-                    toastManager.add({ type: "success", title: gt`Copied folder path` });
                   }}
                 >
                   <CopyIcon className="size-3" aria-hidden />
@@ -823,7 +859,7 @@ function MemorySearchResults({
             </span>
           }
         >
-          {results.scopes.slice(0, 12).map((stats) => (
+          {results.scopes.map((stats) => (
             <ScopeOverviewRow
               key={stats.scope.scope}
               stats={stats}
@@ -894,8 +930,20 @@ function MemoryScopeDetailView({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();
-  const { copyToClipboard } = useCopyToClipboard();
+  const { copyToClipboard } = useCopyToClipboard({
+    onCopy: () => {
+      toastManager.add({ type: "success", title: gt`Copied folder path` });
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy folder path`,
+        description: error.message,
+      });
+    },
+  });
   const scheduledTasksQuery = useEnvironmentQuery(
     scope.consolidationTaskId !== undefined
       ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
@@ -912,8 +960,7 @@ function MemoryScopeDetailView({
   const activeTab: NoteTab =
     selectedTab ?? (preferences.length > 0 || facts.length === 0 ? "preferences" : "facts");
   const [filter, setFilter] = useState("");
-  const [forgetOpen, setForgetOpen] = useState(false);
-  const [forgetSnapshotCount, setForgetSnapshotCount] = useState(0);
+  const [forgetTargets, setForgetTargets] = useState<ReadonlyArray<MemoryNoteSummary> | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [restoringAll, setRestoringAll] = useState(false);
 
@@ -938,6 +985,27 @@ function MemoryScopeDetailView({
   const [togglingNightly, setTogglingNightly] = useState(false);
   const [tidyingNow, setTidyingNow] = useState(false);
   const [tidyFailure, setTidyFailure] = useState<string | null>(null);
+  const [watchingTidyThreadId, setWatchingTidyThreadId] = useState<ThreadId | null>(null);
+  const refreshedTidyThreadRef = useRef<ThreadId | null>(null);
+  const tidyShell = useQuietThreadShell(
+    watchingTidyThreadId === null ? null : scopeThreadRef(environmentId, watchingTidyThreadId),
+  );
+  const tidyShellStatus = tidyShell?.latestRun?.status ?? null;
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- refresh the memory list query once a launched tidy thread finishes
+  useEffect(() => {
+    if (watchingTidyThreadId === null || tidyShellStatus === null) return;
+    if (
+      tidyShellStatus !== "completed" &&
+      tidyShellStatus !== "interrupted" &&
+      tidyShellStatus !== "failed" &&
+      tidyShellStatus !== "cancelled"
+    ) {
+      return;
+    }
+    if (refreshedTidyThreadRef.current === watchingTidyThreadId) return;
+    refreshedTidyThreadRef.current = watchingTidyThreadId;
+    onRefreshList();
+  }, [watchingTidyThreadId, tidyShellStatus, onRefreshList]);
 
   const projectId = memoryConsolidationProjectId(scope, selectedProjectIds);
   const scopeTitle = stats.isGlobal ? gt`Everywhere` : memoryScopeLabel(scope, messages);
@@ -993,7 +1061,7 @@ function MemoryScopeDetailView({
       return;
     }
     let threadId: ThreadId | null = null;
-    if ("threadId" in result.value) {
+    if ("scope" in result.value) {
       threadId = result.value.threadId;
       if (threadId === null) {
         setTidyFailure(gt`Could not start a tidying thread right now.`);
@@ -1006,7 +1074,11 @@ function MemoryScopeDetailView({
         );
         return;
       }
-      threadId = result.value.task.threadId ?? null;
+      threadId = result.value.threadId ?? result.value.task.threadId ?? null;
+    }
+    if (threadId !== null) {
+      refreshedTidyThreadRef.current = null;
+      setWatchingTidyThreadId(threadId);
     }
     const toastId = toastManager.add({
       type: "success",
@@ -1030,7 +1102,11 @@ function MemoryScopeDetailView({
   };
 
   const forgetFolder = async () => {
-    const targets = [...scope.notes];
+    const targets = forgetTargets;
+    if (targets === null || targets.length === 0) {
+      setForgetTargets(null);
+      return;
+    }
     setForgetting(true);
     let failed = 0;
     for (const note of targets) {
@@ -1042,7 +1118,7 @@ function MemoryScopeDetailView({
     }
     onRefreshList();
     setForgetting(false);
-    setForgetOpen(false);
+    setForgetTargets(null);
     if (failed === 0) {
       toastManager.add({
         type: "info",
@@ -1069,7 +1145,12 @@ function MemoryScopeDetailView({
     for (const note of targets) {
       const result = await restoreQuiet({
         environmentId,
-        input: { scope: scope.scope, name: note.name, revisionId: note.latestRevisionId },
+        input: {
+          scope: scope.scope,
+          name: note.name,
+          revisionId: note.latestRevisionId,
+          onlyIfDeleted: true,
+        },
       });
       if (result._tag === "Failure") failed += 1;
     }
@@ -1088,19 +1169,36 @@ function MemoryScopeDetailView({
     }
   };
 
-  const scheduleTime = formatTimeOfDayLabel(consolidationTask);
+  const configuredSchedule =
+    consolidationTask === undefined
+      ? null
+      : scheduleLabel(
+          consolidationTask.schedule,
+          timestampFormat,
+          scheduledTasksQuery.data?.timeZone,
+          consolidationTask.nextRunAt,
+          messages,
+          locale,
+        );
   const lastRunDescription = (() => {
     if (tidyFailure !== null) return tidyFailure;
     if (consolidationTask?.lastRunAt) {
       const when = formatRelativeTimeLabel(consolidationTask.lastRunAt, undefined, messages);
       if (consolidationTask.lastRunStatus === "failed") {
-        return gt`Nightly at ${{ time: scheduleTime }} · Last run failed (${{ when }})`;
+        return configuredSchedule !== null
+          ? gt`${{ schedule: configuredSchedule }} · Last run failed (${{ when }})`
+          : gt`Last run failed (${{ when }})`;
       }
-      return gt`Nightly at ${{ time: scheduleTime }} · Last tidied ${{ when }}`;
+      return configuredSchedule !== null
+        ? gt`${{ schedule: configuredSchedule }} · Last tidied ${{ when }}`
+        : gt`Last tidied ${{ when }}`;
     }
-    return stats.hasNightlyTidy
-      ? gt`Scheduled at ${{ time: scheduleTime }} daily on the project's default model.`
-      : gt`Merges duplicate notes and fixes or drops stale facts on the project's default model.`;
+    if (stats.hasNightlyTidy) {
+      return configuredSchedule !== null
+        ? gt`${{ schedule: configuredSchedule }} on the project's default model.`
+        : gt`Scheduled automatically on the project's default model.`;
+    }
+    return gt`Merges duplicate notes and fixes or drops stale facts on the project's default model.`;
   })();
 
   return (
@@ -1145,7 +1243,6 @@ function MemoryScopeDetailView({
                 <MenuItem
                   onClick={() => {
                     copyToClipboard(directory);
-                    toastManager.add({ type: "success", title: gt`Copied folder path` });
                   }}
                 >
                   <CopyIcon className="size-3.5" aria-hidden />
@@ -1157,8 +1254,7 @@ function MemoryScopeDetailView({
                     <MenuItem
                       variant="destructive"
                       onClick={() => {
-                        setForgetSnapshotCount(scope.notes.length);
-                        setForgetOpen(true);
+                        setForgetTargets([...scope.notes]);
                       }}
                     >
                       <Trash2Icon className="size-3.5" aria-hidden />
@@ -1243,7 +1339,7 @@ function MemoryScopeDetailView({
               }
               description={
                 indexSizeLabel !== null && indexCapLabel !== null
-                  ? projectId !== undefined
+                  ? canTidyNow
                     ? gt`${plural(
                         { omitted: stats.indexOmitted },
                         {
@@ -1258,7 +1354,7 @@ function MemoryScopeDetailView({
                           other: part`${{ omitted: stats.indexOmitted }} notes do not fit in the ${{ used: indexSizeLabel }} / ${{ cap: indexCapLabel }} turn index (still reachable via search).`,
                         },
                       )}`
-                  : projectId !== undefined
+                  : canTidyNow
                     ? gt`${plural(
                         { omitted: stats.indexOmitted },
                         {
@@ -1412,9 +1508,9 @@ function MemoryScopeDetailView({
       ) : null}
 
       <AlertDialog
-        open={forgetOpen}
+        open={forgetTargets !== null}
         onOpenChange={(open) => {
-          if (!forgetting) setForgetOpen(open);
+          if (!forgetting && !open) setForgetTargets(null);
         }}
       >
         <AlertDialogPopup>
@@ -1422,10 +1518,10 @@ function MemoryScopeDetailView({
             <AlertDialogTitle>{gt`Forget all notes in ${{ scope: scopeTitle }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {gt`${plural(
-                { count: forgetSnapshotCount || scope.notes.length },
+                { count: forgetTargets?.length ?? 0 },
                 {
                   one: part`This note moves to Recently deleted, where you can still restore it or delete it forever.`,
-                  other: part`All ${{ count: forgetSnapshotCount || scope.notes.length }} notes move to Recently deleted, where you can still restore them or delete them forever.`,
+                  other: part`All ${{ count: forgetTargets?.length ?? 0 }} notes move to Recently deleted, where you can still restore them or delete them forever.`,
                 },
               )}`}
             </AlertDialogDescription>

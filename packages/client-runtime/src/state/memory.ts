@@ -76,6 +76,19 @@ export function createMemoryEnvironmentAtoms<R, E>(
         registry.refresh(note({ environmentId: target.environmentId, input: { scope, name } }));
       }
     });
+  const refreshNoteOnly = (
+    target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly scope: MemoryScopeId; readonly name?: string | undefined };
+    },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      const { scope, name } = target.input;
+      if (name !== undefined) {
+        registry.refresh(note({ environmentId: target.environmentId, input: { scope, name } }));
+      }
+    });
   // One note's edits land in order, so an Undo cannot overtake the save it undoes.
   const serialPerNote = {
     mode: "serial" as const,
@@ -90,14 +103,14 @@ export function createMemoryEnvironmentAtoms<R, E>(
   const command = <const Tag extends MemoryMutationTag>(
     tag: Tag,
     label: string,
-    refreshOnSettled = true,
+    refreshListOnSettled = true,
   ) =>
     createEnvironmentRpcCommand(runtime, {
       label: `environment-data:memory:${label}`,
       tag,
       scheduler,
       concurrency: serialPerNote,
-      ...(refreshOnSettled ? { onSettled: refreshed } : {}),
+      onSettled: refreshListOnSettled ? refreshed : refreshNoteOnly,
     });
   return {
     list,
@@ -331,7 +344,7 @@ export function partitionMemoryScopes(
       } else {
         continue;
       }
-    } else if (stats.totalNotes > 0 || stats.deletedCount > 0) {
+    } else if (stats.totalNotes > 0 || stats.deletedCount > 0 || stats.hasNightlyTidy) {
       other.push(stats);
       otherNotes += stats.totalNotes;
       if (stats.totalNotes > 0) {

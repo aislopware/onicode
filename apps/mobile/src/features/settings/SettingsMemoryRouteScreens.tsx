@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatCapacity } from "@onicode/client-runtime/byteSize";
+import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
   buildAskOnicodeMemoryPrompt,
@@ -26,6 +27,7 @@ import {
   AuthOrchestrationOperateScope,
   MEMORY_INDEX_MAX_BYTES,
   type EnvironmentId,
+  type MemoryListResult,
   type MemoryNote,
   type MemoryNoteSummary,
   type MemoryNoteType,
@@ -40,7 +42,7 @@ import {
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { part, plural, T, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -81,15 +83,35 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
+import {
+  formatScheduledRunTime,
+  formatScheduledTaskInterval,
+  formatScheduledTimeOfDay,
+} from "./scheduledTaskPresentation";
 
 const NOTE_TYPES: ReadonlyArray<MemoryNoteType> = ["user", "feedback", "project", "reference"];
 const SEARCH_NOTES_INITIAL_LIMIT = 30;
 type NoteTab = "preferences" | "facts";
 type NoteMode = "read" | "edit" | "history";
 
-function formatTimeOfDayLabel(task: ScheduledTask | undefined): string {
-  const raw = task?.schedule.type === "fixed_time" ? task.schedule.timeOfDay : "04:00";
-  return raw.replace(/^0(?=\d:)/, "");
+function describeTidySchedule(
+  task: ScheduledTask | undefined,
+  locale: string | undefined,
+  is24Hour: boolean | undefined,
+  messages: ReturnType<typeof useMessages>,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (task === undefined) return null;
+  if (task.schedule.type === "webhook") return gt`On webhook`;
+  if (task.schedule.type === "once") {
+    const runAt = new Date(task.schedule.runAt);
+    return gt`Once at ${{ time: formatScheduledRunTime(runAt, is24Hour, locale) }}`;
+  }
+  if (task.schedule.type === "interval") {
+    return formatScheduledTaskInterval(task.schedule.everyMs, messages);
+  }
+  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, is24Hour, locale);
+  return gt`Daily at ${{ time }}`;
 }
 
 const textEncoder = new TextEncoder();
@@ -160,20 +182,31 @@ function useMemoryAction() {
   return { busy, run };
 }
 
-export function SettingsMemoryRouteScreen() {
+export type SettingsMemoryRouteParams = {
+  readonly environmentId?: EnvironmentId;
+};
+
+export function SettingsMemoryRouteScreen({
+  route,
+}: StaticScreenProps<SettingsMemoryRouteParams | undefined>) {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { availableTargets, selectedTargets, selectedProjectKey, projectGroups } =
     useSettingsEnvironmentFilter();
   const [searchQuery, setSearchQuery] = useState("");
+  const pinnedEnvironmentId = route?.params?.environmentId;
+  const targets =
+    pinnedEnvironmentId !== undefined
+      ? availableTargets.filter((target) => target.environmentId === pinnedEnvironmentId)
+      : selectedTargets;
   const selectedGroup =
-    selectedProjectKey === null
+    pinnedEnvironmentId !== undefined || selectedProjectKey === null
       ? undefined
       : projectGroups.find((group) => group.key === selectedProjectKey);
   return (
     <MemoryPage
       title={gt`Memory`}
-      menus={[environmentMenu]}
+      menus={pinnedEnvironmentId !== undefined ? undefined : [environmentMenu]}
       search={{
         value: searchQuery,
         onChangeText: setSearchQuery,
@@ -182,12 +215,12 @@ export function SettingsMemoryRouteScreen() {
         mode: "collapsible",
       }}
     >
-      {selectedTargets.length > 0 ? (
-        selectedTargets.map((environment) => (
+      {targets.length > 0 ? (
+        targets.map((environment) => (
           <EnvironmentMemoryOverview
             key={environment.environmentId}
             environment={environment}
-            labelled={selectedTargets.length > 1}
+            labelled={targets.length > 1}
             searchQuery={searchQuery}
             projectIds={
               selectedGroup === undefined
@@ -204,9 +237,11 @@ export function SettingsMemoryRouteScreen() {
         ))
       ) : (
         <Text className="px-2 text-base text-foreground-muted">
-          {availableTargets.length === 0
-            ? gt`Connect an environment to see its memory.`
-            : gt`No environments match these filters. Change the filter above.`}
+          {pinnedEnvironmentId !== undefined
+            ? gt`Connect to this environment to see its memory.`
+            : availableTargets.length === 0
+              ? gt`Connect an environment to see its memory.`
+              : gt`No environments match these filters. Change the filter above.`}
         </Text>
       )}
     </MemoryPage>
@@ -304,7 +339,7 @@ function EnvironmentMemoryOverview(props: {
               props.labelled ? `${gt`Matching repositories`} · ${label}` : gt`Matching repositories`
             }
           >
-            {searchResults.scopes.slice(0, 12).map((stats) => (
+            {searchResults.scopes.map((stats) => (
               <ScopeSummaryRow
                 key={stats.scope.scope}
                 stats={stats}
@@ -544,14 +579,36 @@ export function SettingsMemoryScopeRouteScreen({
   const action = useMemoryAction();
   const [optimisticNightly, setOptimisticNightly] = useState<{
     readonly enabled: boolean;
-    readonly base: boolean;
+    readonly over: MemoryListResult | null;
   } | null>(null);
   const [selectedTab, setSelectedTab] = useState<NoteTab | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
+  const [watchingTidyThreadId, setWatchingTidyThreadId] = useState<ThreadId | null>(null);
+  const refreshedTidyThreadRef = useRef<ThreadId | null>(null);
+  const tidyShell = useQuietThreadShell(
+    watchingTidyThreadId === null ? null : scopeThreadRef(environmentId, watchingTidyThreadId),
+  );
+  const tidyShellStatus = tidyShell?.latestRun?.status ?? null;
+  const refreshList = listQuery.refresh;
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- refresh the memory list query once a launched tidy thread finishes
+  useEffect(() => {
+    if (watchingTidyThreadId === null || tidyShellStatus === null) return;
+    if (
+      tidyShellStatus !== "completed" &&
+      tidyShellStatus !== "interrupted" &&
+      tidyShellStatus !== "failed" &&
+      tidyShellStatus !== "cancelled"
+    ) {
+      return;
+    }
+    if (refreshedTidyThreadRef.current === watchingTidyThreadId) return;
+    refreshedTidyThreadRef.current = watchingTidyThreadId;
+    refreshList();
+  }, [watchingTidyThreadId, tidyShellStatus, refreshList]);
 
   const consolidates = scope?.consolidationTaskId !== undefined;
   const nightlyChecked =
-    optimisticNightly !== null && optimisticNightly.base === consolidates
+    optimisticNightly !== null && optimisticNightly.over === listQuery.data
       ? optimisticNightly.enabled
       : consolidates;
   const title = scope
@@ -659,15 +716,24 @@ export function SettingsMemoryScopeRouteScreen({
         );
         return;
       }
-      threadId = result.task.threadId ?? null;
+      threadId = result.threadId ?? result.task.threadId ?? null;
     } else {
       return;
     }
     if (threadId !== null) {
-      selectDetail({
-        name: "Thread",
-        params: { environmentId: String(environmentId), threadId: String(threadId) },
-      });
+      refreshedTidyThreadRef.current = null;
+      setWatchingTidyThreadId(threadId);
+      if (navigation.isFocused()) {
+        selectDetail({
+          name: "Thread",
+          params: { environmentId: String(environmentId), threadId: String(threadId) },
+        });
+      }
+    } else if (navigation.isFocused()) {
+      Dialog.alert(
+        gt`Tidying memory`,
+        gt`An agent is checking notes for duplicates and stale facts.`,
+      );
     }
   };
 
@@ -719,7 +785,12 @@ export function SettingsMemoryScopeRouteScreen({
         for (const note of targets) {
           const res = await restoreQuiet({
             environmentId,
-            input: { scope: scope.scope, name: note.name, revisionId: note.latestRevisionId },
+            input: {
+              scope: scope.scope,
+              name: note.name,
+              revisionId: note.latestRevisionId,
+              onlyIfDeleted: true,
+            },
           });
           if (res._tag === "Failure" && outcome?._tag !== "Failure") outcome = res;
           else if (outcome === null) outcome = res;
@@ -730,12 +801,18 @@ export function SettingsMemoryScopeRouteScreen({
       .catch(() => undefined);
   };
 
-  const scheduleTime = formatTimeOfDayLabel(task);
+  const configuredSchedule = describeTidySchedule(task, locale, is24Hour, messages, gt);
   const nightlySubtitle = task?.lastRunAt
     ? task.lastRunStatus === "failed"
-      ? gt`Runs at ${{ time: scheduleTime }} · Last run failed (${{ when: formatRunTime(task.lastRunAt) }})`
-      : gt`Runs at ${{ time: scheduleTime }} · Last tidied ${{ when: formatRunTime(task.lastRunAt) }}`
-    : gt`Each night at ${{ time: scheduleTime }} an agent merges duplicate notes and fixes or removes stale ones.`;
+      ? configuredSchedule !== null
+        ? gt`${{ schedule: configuredSchedule }} · Last run failed (${{ when: formatRunTime(task.lastRunAt) }})`
+        : gt`Last run failed (${{ when: formatRunTime(task.lastRunAt) }})`
+      : configuredSchedule !== null
+        ? gt`${{ schedule: configuredSchedule }} · Last tidied ${{ when: formatRunTime(task.lastRunAt) }}`
+        : gt`Last tidied ${{ when: formatRunTime(task.lastRunAt) }}`
+    : configuredSchedule !== null
+      ? gt`${{ schedule: configuredSchedule }} on the project's default model.`
+      : gt`Merges duplicate notes and fixes or drops stale facts on the project's default model.`;
 
   const moreMenu: AppBarMenu = {
     title: gt`More`,
@@ -808,7 +885,7 @@ export function SettingsMemoryScopeRouteScreen({
             value={nightlyChecked}
             disabled={!canConsolidate || action.busy}
             onValueChange={(enabled) => {
-              setOptimisticNightly({ enabled, base: consolidates });
+              setOptimisticNightly({ enabled, over: listQuery.data });
               void action
                 .run(gt`Could not change nightly tidying`, () =>
                   setConsolidation({ environmentId, input: { projectId, enabled } }),
@@ -1122,6 +1199,7 @@ export function SettingsMemoryNoteRouteScreen({
 
   const [mode, setMode] = useState<NoteMode>(name === undefined ? "edit" : "read");
   const [askText, setAskText] = useState("");
+  const [asking, setAsking] = useState(false);
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const [written, setWritten] = useState<{
     readonly draft: NoteDraft;
@@ -1220,8 +1298,8 @@ export function SettingsMemoryNoteRouteScreen({
     scopeSummary !== undefined &&
     (scope === "global" || targetProjectId !== undefined);
 
-  const askOnicode = async () => {
-    if (!canAskOnicode || !note || !scopeSummary || action.busy) return;
+  const runAskOnicode = async () => {
+    if (!canAskOnicode || !note || !scopeSummary) return;
     let projectId = targetProjectId;
     if (projectId === undefined && scope === "global") {
       projectId = selectedProjectIds?.[0];
@@ -1234,16 +1312,20 @@ export function SettingsMemoryNoteRouteScreen({
       }
     }
     if (projectId === undefined) {
-      Dialog.alert(
-        gt`No project available`,
-        gt`Open a project on this environment first so Onicode can edit this note.`,
-      );
+      if (navigation.isFocused()) {
+        Dialog.alert(
+          gt`No project available`,
+          gt`Open a project on this environment first so Onicode can edit this note.`,
+        );
+      }
       return;
     }
     try {
       await waitForComposerDraftsLoaded();
     } catch {
-      Dialog.alert(gt`Could not open thread`, gt`Drafts could not be loaded.`);
+      if (navigation.isFocused()) {
+        Dialog.alert(gt`Could not open thread`, gt`Drafts could not be loaded.`);
+      }
       return;
     }
     const prompt = buildAskOnicodeMemoryPrompt({
@@ -1253,6 +1335,7 @@ export function SettingsMemoryNoteRouteScreen({
     });
     const draftId = createNewTaskDraft({ environmentId, projectId });
     setComposerDraftText(draftId, prompt);
+    if (!navigation.isFocused()) return;
     selectDetail({
       name: "Thread",
       params: {
@@ -1263,6 +1346,14 @@ export function SettingsMemoryNoteRouteScreen({
           draftId,
         },
       },
+    });
+  };
+
+  const askOnicode = () => {
+    if (!canAskOnicode || !note || !scopeSummary || action.busy || asking) return;
+    setAsking(true);
+    void runAskOnicode().finally(() => {
+      setAsking(false);
     });
   };
 
@@ -1572,7 +1663,7 @@ export function SettingsMemoryNoteRouteScreen({
                 label={gt`What should change?`}
                 value={askText}
                 onChange={setAskText}
-                disabled={action.busy}
+                disabled={action.busy || asking}
                 placeholder={gt`e.g. Update this fact, verify it, or forget it…`}
               />
               <View className="flex-row justify-end border-t border-border-subtle px-4 py-2.5">
@@ -1580,8 +1671,9 @@ export function SettingsMemoryNoteRouteScreen({
                   label={gt`Ask Onicode`}
                   tone="primary"
                   size="compact"
-                  loading={action.busy}
-                  onPress={() => void askOnicode()}
+                  disabled={action.busy || asking}
+                  loading={action.busy || asking}
+                  onPress={askOnicode}
                 />
               </View>
             </SettingsSection>

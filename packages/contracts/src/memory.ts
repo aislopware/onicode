@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   ForwardCompatibleArray,
   IsoDateTime,
+  NonNegativeInt,
   ProjectId,
   ScheduledTaskId,
   ThreadId,
@@ -53,7 +54,7 @@ export const MemoryNoteSummary = Schema.Struct({
   /** The user confirmed the note, which lets it be promoted into instructions. */
   confirmed: Schema.optional(Schema.Boolean),
   /** UTF-8 byte size of the note's text content (title, description and body). */
-  sizeBytes: Schema.optional(Schema.Number),
+  sizeBytes: Schema.optional(NonNegativeInt),
   /** Latest restorable revision id for a deleted note summary. */
   latestRevisionId: Schema.optional(TrimmedNonEmptyString),
 });
@@ -96,9 +97,9 @@ export const MemoryScopeSummary = Schema.Struct({
   projectIds: Schema.optional(Schema.Array(ProjectId)),
   consolidationTaskId: Schema.optional(ScheduledTaskId),
   /** UTF-8 bytes the scope's turn index uses, against `MEMORY_INDEX_MAX_BYTES`. */
-  indexBytes: Schema.optional(Schema.Number),
+  indexBytes: Schema.optional(NonNegativeInt),
   /** Notes left out of the turn index because it reached its byte or line cap. */
-  indexOmitted: Schema.optional(Schema.Number),
+  indexOmitted: Schema.optional(NonNegativeInt),
 });
 export type MemoryScopeSummary = typeof MemoryScopeSummary.Type;
 
@@ -170,6 +171,8 @@ export const MemoryRestoreInput = Schema.Struct({
   scope: MemoryScopeId,
   name: MemoryNoteName,
   revisionId: TrimmedNonEmptyString,
+  /** When true, refuse with `conflict` if a live note with this name already exists. */
+  onlyIfDeleted: Schema.optional(Schema.Boolean),
 });
 export type MemoryRestoreInput = typeof MemoryRestoreInput.Type;
 

@@ -407,9 +407,11 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   ) {
     const loadedLive = liveNotes ?? (yield* loadNotes(scope));
     const live = new Set(loadedLive.map((note) => note.name));
+    const liveKey = [...live].sort().join(",");
     const historyRoot = path.join(scopeDir(scope), HISTORY_DIR);
-    // Revisions land only beside a note write, which moves the scope directory's mtime.
-    const key = `${yield* mtimeOf(scopeDir(scope))}:${yield* mtimeOf(historyRoot)}`;
+    // Revisions land only beside a note write, which moves the scope directory's mtime; include liveKey
+    // so a concurrent delete between loadNotes and deleted cannot poison the cache under post-delete mtimes.
+    const key = `${yield* mtimeOf(scopeDir(scope))}:${yield* mtimeOf(historyRoot)}:${liveKey}`;
     const cached = deletedCache.get(scope);
     if (cached !== undefined && cached.key === key) return cached.notes;
     const out: Array<MemoryNoteSummary> = [];

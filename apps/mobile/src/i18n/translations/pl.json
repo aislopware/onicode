@@ -12657,6 +12657,7 @@
   "2d305326dda2e5da": "Domyślne systemowe",
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
   "30ace1d1f40a393f": "Szukaj repozytoriów lub notatek…",
+  "c1bbf74f588cbed6": "Połącz się z tym środowiskiem, aby zobaczyć jego pamięć.",
   "0487a7e8af9d650d": "Połącz środowisko, aby zobaczyć jego pamięć.",
   "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "59ded5a598eeb696": [
@@ -12741,6 +12742,8 @@
   "f7a861fba504613d": "To repozytorium mogło zostać usunięte lub przeniesione na inny zdalny serwer.",
   "f8124f2bd94a7665": "Nie udało się uruchomić porządkowania",
   "b377294f316c50e5": "Nie można teraz uruchomić wątku porządkowania.",
+  "ae95ba69141733e1": "Porządkowanie pamięci",
+  "71002213f8e6514a": "Agent sprawdza notatki pod kątem duplikatów i nieaktualnych faktów.",
   "ebcf9e0f8ec593eb": ["Zapomnieć wszystkie notatki w ", ["scope"], "?"],
   "56ff165240bbb77b": [
     [
@@ -12759,19 +12762,12 @@
   "76b1a278aaf03da2": "Zapomnij wszystko",
   "40e4174b04c6b5df": "Nie udało się usunąć notatek",
   "475f672350320558": "Nie udało się przywrócić notatek",
-  "7d2a0d2125a01347": [
-    "Uruchamiane o ",
-    ["time"],
-    " · Ostatnie uruchomienie nie powiodło się (",
-    ["when"],
-    ")"
-  ],
-  "d39125c01d2e2991": ["Uruchamiane o ", ["time"], " · Ostatnie porządkowanie ", ["when"]],
-  "2315db4a72ae5273": [
-    "Każdej nocy o ",
-    ["time"],
-    " agent scala duplikaty notatek oraz poprawia lub usuwa nieaktualne."
-  ],
+  "02323d982e107760": [["schedule"], " · Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Ostatnie porządkowanie ", ["when"]],
+  "876d547fdffef3f8": ["Ostatnie porządkowanie ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " na domyślnym modelu projektu."],
+  "c006e221e02b6479": "Łączy duplikaty i poprawia lub usuwa nieaktualne fakty za pomocą domyślnego modelu projektu.",
   "cbc8c349c33c0b8b": "Więcej",
   "f4f3d46e7e3bae1b": "Dodaj notatkę ręcznie",
   "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
@@ -12889,6 +12885,9 @@
   "1d9d3be050cc4702": "Usuń na zawsze",
   "65ee336724282cd6": "Usunąć tę notatkę na zawsze?",
   "b08be70619de48a5": "Notatka i cała jej historia zostaną usunięte. Tego nie można cofnąć.",
+  "34eb59d0956c8bd9": "Przy webhooku",
+  "da84d6f85d459480": ["Raz o ", ["time"]],
+  "6b3d4217064fa954": ["Codziennie o ", ["time"]],
   "9885179d7635238b": "Przed zapisem",
   "8acac05ee01f8915": "Przed edycją",
   "08785b4c59814337": "Przed usunięciem",
@@ -13093,7 +13092,6 @@
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "2c4a1f91841daf05": "Jeden wątek, ta sama rozmowa",
   "f6073c3a3b8a7b7a": "Jeden wątek, świeża sesja",
-  "34eb59d0956c8bd9": "Przy webhooku",
   "4ca0309557e3e88e": ["Jednorazowo, ", ["date"], " o ", ["time"]],
   "dacb40d170b2af7d": "Codziennie",
   "d233ff3336e524e0": [["days"], " o ", ["time"]],
