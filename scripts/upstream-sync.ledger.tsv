@@ -8018,3 +8018,4 @@ eb5c42494f	take	clean port
 869f86749c	take	clean port
 a12a97b466	take	clean port
 8429b8d370	take	adapted: kept Onicode single-underscore mcpServerNameBase; remapped toolsSettings.logic -> packages/client-runtime/src/mcpServers.{ts,test.ts} (shared web+mobile)
+ce8e2f9900	take	clean port
