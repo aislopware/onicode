@@ -38,6 +38,9 @@ export async function receiveLoopbackAuthCallback(
 ) {
   if (listeners.has(request.state))
     throw new Error("This sign-in is already open on this computer.");
+  const redirect = new URL(request.redirectUri);
+  // A browser may reach `localhost` over IPv6 first, so a `localhost` redirect is heard on both.
+  const hosts = redirect.hostname === "localhost" ? ["127.0.0.1", "::1"] : ["127.0.0.1"];
   const abort = new AbortController();
   const interrupted = () => abort.abort();
   options.signal?.addEventListener("abort", interrupted, { once: true });
@@ -64,10 +67,14 @@ export async function receiveLoopbackAuthCallback(
       response.writeHead(400).end("This response does not belong to the active sign-in.");
     }
   };
-  // A browser may reach `localhost` over IPv6 first, so a `localhost` redirect is heard on both.
-  const hosts =
-    new URL(request.redirectUri).hostname === "localhost" ? ["127.0.0.1", "::1"] : ["127.0.0.1"];
   const servers = hosts.map(() => NodeHttp.createServer(handle));
+  const closeAll = () =>
+    Promise.all(
+      servers.map((server) => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve) => server.close(() => resolve()));
+      }),
+    );
   const cancelled = () => callback.reject(new Error("Sign-in cancelled on this computer."));
   abort.signal.addEventListener("abort", cancelled, { once: true });
   const timer = setTimeout(
@@ -77,7 +84,7 @@ export async function receiveLoopbackAuthCallback(
   timer.unref();
   try {
     if (options.signal?.aborted) throw new Error("Sign-in cancelled on this computer.");
-    const port = Number(new URL(request.redirectUri).port);
+    const port = Number(redirect.port);
     await Promise.all(
       servers.map(
         (server, index) =>
@@ -92,6 +99,8 @@ export async function receiveLoopbackAuthCallback(
           }),
       ),
     ).catch(async (error: unknown) => {
+      // The other address may have bound: closed first, so it can't take the code and drop it.
+      await closeAll();
       if (options.openWhenPortInUse === true && !abort.signal.aborted) {
         await options.openBrowser(request.authorizationUrl).catch(() => false);
       }
@@ -109,11 +118,6 @@ export async function receiveLoopbackAuthCallback(
     abort.signal.removeEventListener("abort", cancelled);
     options.signal?.removeEventListener("abort", interrupted);
     listeners.delete(request.state);
-    await Promise.all(
-      servers.map((server) => {
-        server.closeAllConnections();
-        return new Promise<void>((resolve) => server.close(() => resolve()));
-      }),
-    );
+    await closeAll();
   }
 }

@@ -197,17 +197,25 @@ const make = Effect.gen(function* () {
         const transport = transportKey(server.transport);
         const hash = sha256Hex(transport);
         const previous = ledger.get(key);
-        // The client an entry names reaches a copy made before Onicode read it, once: a user who
-        // then removes it keeps it removed.
+        // The client an entry names reaches a copy this importer made before Onicode read it,
+        // once: a user who then removes it keeps it removed, through later edits too.
         const oauthKey = `${key}\noauth`;
-        const agentOAuth =
-          server.transport.type === "http" && !ledger.has(oauthKey)
-            ? server.transport.oauth
-            : undefined;
+        const entryTransport = server.transport;
+        const entryOAuth = entryTransport.type === "http" ? entryTransport.oauth : undefined;
+        const agentOAuth = ledger.has(oauthKey) ? undefined : entryOAuth;
+        const userRemovedOAuth = entryOAuth !== undefined && ledger.has(oauthKey);
+        const updatedTransport = (current: McpServerTransport | undefined): McpServerTransport => {
+          const next = keepOAuth(entryTransport, current);
+          if (!userRemovedOAuth || next.type !== "http") return next;
+          if (current?.type === "http" && current.oauth !== undefined) return next;
+          const { oauth: _removed, ...rest } = next;
+          return rest;
+        };
         const withAgentOAuth = <Config extends McpServerConfig | McpServerProjectOverride>(
           current: Config,
         ): Config | undefined =>
           agentOAuth !== undefined &&
+          previous !== undefined &&
           current.transport?.type === "http" &&
           current.transport.oauth === undefined &&
           transportKey(current.transport) === transport
@@ -246,7 +254,7 @@ const make = Effect.gen(function* () {
                   : undefined;
               environment[copy.name] = {
                 enabled: current?.enabled ?? entry.enabled,
-                transport: keepOAuth(server.transport, current?.transport),
+                transport: updatedTransport(current?.transport),
               };
               saved.delete(copy.key);
               saved.set(transport, copy.name);
@@ -287,18 +295,22 @@ const make = Effect.gen(function* () {
           if (previous === undefined) countedOnce(key, file.driver, "no_project");
           continue;
         }
-        agentOAuthSeen();
-        if (previous === hash) {
+        if (agentOAuth !== undefined) {
           const own = settings.projectSettingsOverrides[project.value.id]?.mcpServers ?? {};
           const pending =
             projectServers.get(project.value.id) ?? new Map<string, McpServerProjectOverride>();
-          for (const [name, copy] of [...Object.entries(own), ...pending]) {
+          let copied = false;
+          for (const [name, copy] of new Map([...Object.entries(own), ...pending])) {
+            if (copy.transport === undefined || transportKey(copy.transport) !== transport)
+              continue;
+            copied = true;
             const filled = withAgentOAuth(copy);
             if (filled !== undefined) pending.set(name, filled);
           }
           if (pending.size > 0) projectServers.set(project.value.id, pending);
-          continue;
+          if (copied) agentOAuthSeen();
         }
+        if (previous === hash) continue;
         ledger.set(key, hash);
         ledgerChanged = true;
         const projectId = project.value.id;
@@ -326,9 +338,10 @@ const make = Effect.gen(function* () {
           const [name, current] = copy;
           pending.set(name, {
             ...current,
-            transport: keepOAuth(server.transport, current.transport),
+            transport: updatedTransport(current.transport),
           });
           projectServers.set(projectId, pending);
+          agentOAuthSeen();
           counted(file.driver, "updated");
           continue;
         }
@@ -342,6 +355,7 @@ const make = Effect.gen(function* () {
           new Set([...taken, ...Object.keys(own), ...pending.keys()]),
         );
         pending.set(name, entry);
+        agentOAuthSeen();
         projectServers.set(projectId, pending);
       }
     }

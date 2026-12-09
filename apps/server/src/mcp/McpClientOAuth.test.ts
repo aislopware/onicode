@@ -35,11 +35,13 @@ const oauthServer = (
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), only in the challenge to an unauthenticated request, or only at the origin,
      * naming the origin as its resource (Slack). */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge" | "origin";
+    readonly discovery?: "standard" | "oidc-appended" | "challenge" | "origin" | "slack";
     /** No registration endpoint: clients are registered with it by hand. */
     readonly noRegistration?: boolean;
     /** The resource its metadata names, from the server's base address. */
     readonly resource?: (base: string) => string;
+    /** Where a challenge points, as a path; served after decoding, as some proxies route. */
+    readonly challengeTo?: string;
     /** Metadata past the size Onicode reads. */
     readonly oversizedMetadata?: boolean;
     /** The metadata promises an `iss` on every authorization response (RFC 9207). */
@@ -77,19 +79,32 @@ const oauthServer = (
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
                 resource:
-                  options.resource?.(base) ?? (discovery === "origin" ? base : `${base}/mcp`),
+                  options.resource?.(base) ??
+                  (discovery === "origin" || discovery === "slack" ? base : `${base}/mcp`),
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
+              const routed = new URL(decodeURIComponent(path), base).pathname;
+              if (discovery === "challenge" && routed === "/prm") {
+                return json(200, resourceDocument);
+              }
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ||
-                  (discovery === "origin" && path !== "/.well-known/oauth-protected-resource")
+                  ((discovery === "origin" || discovery === "slack") &&
+                    path !== "/.well-known/oauth-protected-resource")
                   ? json(404, {})
                   : json(200, resourceDocument);
               }
-              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
-              if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
+              if (
+                (discovery === "challenge" || discovery === "slack") &&
+                path === "/mcp" &&
+                request.method === "GET"
+              ) {
+                const target =
+                  discovery === "slack"
+                    ? "/.well-known/oauth-protected-resource"
+                    : (options.challengeTo ?? "/prm");
                 response.writeHead(401, {
-                  "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
+                  "www-authenticate": `Bearer resource_metadata="${base}${target}"`,
                 });
                 return response.end();
               }
@@ -463,7 +478,7 @@ it.effect(
   "signs in a hand-registered client with a fixed callback port and an origin resource",
   () =>
     Effect.gen(function* () {
-      const mock = yield* oauthServer({ discovery: "origin", noRegistration: true });
+      const mock = yield* oauthServer({ discovery: "slack", noRegistration: true });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {
         name: "chat",
@@ -499,6 +514,11 @@ it.effect("takes no metadata naming a resource that doesn't cover the server's U
       (base: string) => `${base}/other`,
       (base: string) => `${base}/mc`,
       (base: string) => `${base}?tenant=a`,
+      (base: string) => `${base}#`,
+      (base: string) => `${base}?`,
+      (base: string) => base.replace("://", "://@"),
+      (base: string) => `${base}/other/..`,
+      (base: string) => ` ${base}`,
       (base: string) => base.replace(/:\d+$/, ":1"),
       () => "https://example.com",
     ];
@@ -517,6 +537,24 @@ it.effect("takes no metadata naming a resource that doesn't cover the server's U
       transport: { type: "http", url: challenged.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(above), "noSignIn");
+    // Nor under `/.well-known` by an encoded `/` a proxy would route back to the path's document.
+    const encoded = yield* oauthServer({
+      discovery: "challenge",
+      resource: (base) => base,
+      challengeTo: "/.well-known/oauth-protected-resource/..%2F..%2Fprm",
+    });
+    const smuggled: ResolvedMcpServer = {
+      name: "smuggled",
+      transport: { type: "http", url: encoded.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(smuggled), "noSignIn");
+    // Without a challenge, the origin's own document still serves.
+    const originOnly = yield* oauthServer({ discovery: "origin" });
+    const plain: ResolvedMcpServer = {
+      name: "origin-only",
+      transport: { type: "http", url: originOnly.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(plain), "signedOut");
     // The server's own URL, a query and all, still names it.
     const mock = yield* oauthServer({ resource: (base) => `${base}/mcp?v=2` });
     const server: ResolvedMcpServer = {

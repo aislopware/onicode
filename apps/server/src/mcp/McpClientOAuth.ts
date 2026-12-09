@@ -172,10 +172,13 @@ const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
  * its path. Slack names its origin from the origin's document, as the MCP SDK accepts.
  */
 const coversResource = (named: string, url: URL) => {
-  if (!URL.canParse(named) || named !== named.trim()) return false;
+  if (!URL.canParse(named)) return false;
   const resource = new URL(named);
   const path = resource.pathname.replace(/\/$/, "");
   return (
+    // Written canonically, so no `#`, `?`, `@`, dot segment or stray whitespace hides in it and
+    // the identifier sent on is the one compared.
+    (resource.href === named || resource.href === `${named}/`) &&
     resource.origin === url.origin &&
     resource.search === "" &&
     resource.hash === "" &&
@@ -186,12 +189,15 @@ const coversResource = (named: string, url: URL) => {
 };
 
 /**
- * Only the origin serves `/.well-known`, so only a document there may name a resource above the
- * server's path; one elsewhere may be the path's own, which could claim its neighbours' tokens.
+ * Only the origin serves `/.well-known`, so only its two documents for this server may name a
+ * resource above the server's path; one elsewhere may be the path's own, which could claim its
+ * neighbours' tokens. Exact paths: a proxy may decode an encoded `/` into another route.
  */
-const originsOwnDocument = (from: URL) =>
-  from.pathname === RESOURCE_METADATA_PATH ||
-  from.pathname.startsWith(`${RESOURCE_METADATA_PATH}/`);
+const originsOwnDocument = (from: URL, server: URL) =>
+  from.search === "" &&
+  !/%(?:2f|5c)/i.test(server.pathname) &&
+  (from.pathname === RESOURCE_METADATA_PATH ||
+    from.pathname === `${RESOURCE_METADATA_PATH}${server.pathname === "/" ? "" : server.pathname}`);
 
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
@@ -455,7 +461,11 @@ const make = Effect.gen(function* () {
     if (
       named !== undefined &&
       !sameIdentifier(named, url) &&
-      !(found !== undefined && originsOwnDocument(found.from) && coversResource(named, resource))
+      !(
+        found !== undefined &&
+        originsOwnDocument(found.from, resource) &&
+        coversResource(named, resource)
+      )
     ) {
       discovered.set(url, { at: now, value: null });
       return null;

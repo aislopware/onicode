@@ -490,8 +490,50 @@ it.effect("gives an earlier copy the OAuth client its entry names once, and keep
         },
       },
     });
+    yield* settings.updateProjectMcpServer(projectId, McpServerName.make("tracker"), {
+      enabled: true,
+      transport: { type: "http", url: "https://t.example", headers: [] },
+    });
     yield* run;
-    assert.deepEqual((yield* clients)[0], undefined);
+    assert.deepEqual(yield* clients, [undefined, undefined]);
+    // Through a later edit of the entry too.
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { slack: { type: "http", url: "https://mcp.slack.com/v2", oauth: client } },
+      }),
+    );
+    yield* run;
+    assert.deepEqual((yield* settings.getSettings).mcpServers.slack?.transport, {
+      type: "http",
+      url: "https://mcp.slack.com/v2",
+      headers: [],
+    });
+
+    // A server the user saved by hand is theirs: an entry naming a client doesn't change it.
+    yield* settings.updateSettings({
+      mcpServers: {
+        mine: {
+          enabled: true,
+          transport: { type: "http", url: "https://mine.example/mcp", headers: [] },
+        },
+      },
+    });
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          slack: { type: "http", url: "https://mcp.slack.com/v2", oauth: client },
+          other: { type: "http", url: "https://mine.example/mcp", oauth: client },
+        },
+      }),
+    );
+    yield* run;
+    assert.deepEqual((yield* settings.getSettings).mcpServers.mine?.transport, {
+      type: "http",
+      url: "https://mine.example/mcp",
+      headers: [],
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(
