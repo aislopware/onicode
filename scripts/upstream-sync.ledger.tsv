@@ -7981,3 +7981,4 @@ b4253b70f0	skip	removed FeedbackReport surface
 cad0096a90	take	preserved Onicode wake-beside-held-queue test in runtimeLayer.test.ts
 5b581ee233	take	kept Onicode's HUB_EMULATOR_WAIT_FAILED/awaitEmulatorOnline recovery (3155431bf69) while adopting upstream's post-failure emulator shutdown and adapting DeviceService.test.ts
 d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
+3ecdb32004	skip	kept Onicode's countFormat in DiagnosticsSettings.tsx (f3027bd84d2): already formats all 10 count sites with useFormattingLocale()
