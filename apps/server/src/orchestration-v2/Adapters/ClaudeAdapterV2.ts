@@ -37,7 +37,7 @@ import {
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
@@ -4080,17 +4080,19 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     const validated = validateImageBytes(bytes);
     // Corrupted or unsupported formats (such as HEIC) stay as the path in the message text.
     if (!validated.ok || !isSupportedClaudeImageMimeType(validated.mimeType)) {
-      if (!validated.ok && validated.mimeType !== null) {
-        yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-          stage: "provider_prompt",
-          format: FeatureMetrics.imageFormatLabel(validated.mimeType),
-        });
+      if (!validated.ok && (validated.mimeType !== null || bytes.length === 0)) {
+        if (validated.mimeType !== null) {
+          yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+            stage: "provider_prompt",
+            format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+          });
+        }
         yield* Effect.logWarning("Skipping corrupted inline image attachment for Claude prompt", {
           bytes: bytes.length,
           detail: validated.detail,
         });
         corruptedImageNotes.push(
-          `[Note: attached image "${attachment.name}" is corrupted or truncated (${bytes.length} bytes: ${validated.detail}) and was omitted inline; do not open it with Read as an image.]`,
+          formatCorruptedImageNote(attachment.name, bytes.length, validated.detail, "Read"),
         );
       }
       continue;
@@ -4177,6 +4179,9 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
 
   // Images must precede the command block for skill expansion.
   if (dispatch) {
+    if (corruptedImageNotes.length > 0) {
+      content.push({ type: "text", text: corruptedImageNotes.join("\n") });
+    }
     content.push({ type: "text", text: dispatch.commandText });
   } else if (finalText.length > 0) {
     content.push({ type: "text", text: finalText });

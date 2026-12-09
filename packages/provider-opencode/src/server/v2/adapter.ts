@@ -1,7 +1,7 @@
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 
 import {
   AbsolutePath,
@@ -4658,8 +4658,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const promptFiles = Effect.fnUntraced(function* (attachments: ReadonlyArray<ChatAttachment>) {
       const files: Array<{ uri: string; name: string }> = [];
+      const corruptedNotes: Array<string> = [];
       // An external server may not share Onicode's attachment directory.
-      if (connection.external) return files;
+      if (connection.external) return { files, corruptedNotes };
       for (const attachment of attachments) {
         if (!isProviderNativeImageAttachment(attachment)) continue;
         const path = host.resolveAttachmentPath(attachment);
@@ -4675,10 +4676,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.orElseSucceed(() => null),
           );
         if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
-        if (!validateImageBytes(bytes).ok) continue;
+        const validated = validateImageBytes(bytes);
+        if (!validated.ok) {
+          corruptedNotes.push(
+            formatCorruptedImageNote(attachment.name, bytes.byteLength, validated.detail),
+          );
+          continue;
+        }
         files.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
       }
-      return files;
+      return { files, corruptedNotes };
     });
 
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
@@ -5232,8 +5239,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         location,
         turnInput.message.text.slice(turnInput.inlineContextLength ?? 0),
       );
-      const files = yield* promptFiles(turnInput.message.attachments);
-      const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      const { files, corruptedNotes } = yield* promptFiles(turnInput.message.attachments);
+      const rawMessageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      const messageText =
+        corruptedNotes.length === 0
+          ? rawMessageText
+          : rawMessageText.length > 0
+            ? `${rawMessageText}\n\n${corruptedNotes.join("\n")}`
+            : corruptedNotes.join("\n");
       const notes =
         messageText.length === 0
           ? undefined
@@ -5592,8 +5605,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.steers.add(inboxID);
           state.strandedSteers.delete(inboxID);
           const { files, messageText, skills } = yield* Effect.gen(function* () {
-            const files = yield* promptFiles(steerInput.message.attachments);
-            const messageText = trimMessageText(
+            const { files, corruptedNotes } = yield* promptFiles(steerInput.message.attachments);
+            const rawMessageText = trimMessageText(
               yield* providerMessageTextWithAttachmentPaths({
                 text: steerInput.message.text,
                 attachments: steerInput.message.attachments,
@@ -5601,6 +5614,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               }),
             );
+            const messageText =
+              corruptedNotes.length === 0
+                ? rawMessageText
+                : rawMessageText.length > 0
+                  ? `${rawMessageText}\n\n${corruptedNotes.join("\n")}`
+                  : corruptedNotes.join("\n");
             const skills = yield* skillsMentioned(
               steerInput.threadId,
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },

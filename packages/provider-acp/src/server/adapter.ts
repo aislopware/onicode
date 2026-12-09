@@ -44,7 +44,7 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@onicode/contracts";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { AgentScope, AgentScopeThreadId } from "@onicode/shared/AgentScope";
 import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -12002,6 +12002,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           attachments: ReadonlyArray<ChatAttachment>,
         ) {
           const blocks: Array<EffectAcpSchema.ContentBlock> = [];
+          const corruptedNotes: Array<string> = [];
           for (const attachment of attachments.filter(isProviderNativeImageAttachment)) {
             const path = host.resolveAttachmentPath(attachment as ChatAttachment);
             if (path === null) {
@@ -12031,6 +12032,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   detail: validated.detail,
                 },
               );
+              corruptedNotes.push(
+                formatCorruptedImageNote(attachment.name, bytes.length, validated.detail),
+              );
               continue;
             }
             blocks.push({
@@ -12039,7 +12043,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               mimeType: validated.mimeType,
             });
           }
-          return blocks;
+          return { blocks, corruptedNotes };
         });
 
         const promptAttachmentBlocks = Effect.fnUntraced(function* (
@@ -12049,7 +12053,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // Without image prompts the saved path already in the message text is how the agent
           // reaches the image; a flavor's own builder checks the capabilities it is handed.
           if (!flavor.buildAttachmentPrompt) {
-            return supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            if (!supportsImagePrompts) return [] as ReadonlyArray<EffectAcpSchema.ContentBlock>;
+            const { blocks, corruptedNotes } = yield* imageAttachmentBlocks(attachments);
+            return corruptedNotes.length === 0
+              ? blocks
+              : ([
+                  ...blocks,
+                  { type: "text", text: corruptedNotes.join("\n") },
+                ] satisfies ReadonlyArray<EffectAcpSchema.ContentBlock>);
           }
           const setup = yield* Ref.get(activeSessionSetup);
           return yield* flavor
@@ -13878,7 +13889,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
-              const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const { blocks: images, corruptedNotes } = yield* imageAttachmentBlocks(
+                turnInput.message.attachments,
+              );
               const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
                 turnInput.message.text,
               );
@@ -13899,12 +13912,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 seenAppContext,
                 committedAppContext,
               ).join("\n");
-              const steerText =
+              const baseSteerText =
                 appContextEntries.length === 0
                   ? text
                   : text.length > 0
                     ? `${fencedContext}\n\n${text}`
                     : fencedContext;
+              const steerText =
+                corruptedNotes.length === 0
+                  ? baseSteerText
+                  : baseSteerText.length > 0
+                    ? `${baseSteerText}\n\n${corruptedNotes.join("\n")}`
+                    : corruptedNotes.join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
               const steerId = yield* steering.send(

@@ -356,6 +356,11 @@ const make = Effect.gen(function* () {
     if (ext === undefined) {
       return yield* oniError("invalid_arguments", `${mimeType} is not a supported image type.`);
     }
+    if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      return yield* tooLarge("The image is larger than a message may carry.", {
+        bytes: bytes.byteLength,
+      });
+    }
     const validated = yield* validateCodeModeImage(bytes, EXT_MIME[ext]);
     return yield* writeValidatedBytes(ctx, bytes, validated);
   });
@@ -437,7 +442,9 @@ const make = Effect.gen(function* () {
       }
       const cachedMime = entry.validatedRefs.get(`${ref.id}:${ref.sha256}`);
       const mimeType =
-        cachedMime !== undefined && bytes.byteLength === ref.bytes
+        cachedMime !== undefined &&
+        bytes.byteLength === ref.bytes &&
+        NodeCrypto.createHash("sha256").update(bytes).digest("hex") === ref.sha256
           ? cachedMime
           : (yield* validateCodeModeImage(
               bytes,

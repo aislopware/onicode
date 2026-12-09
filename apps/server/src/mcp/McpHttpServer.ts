@@ -831,7 +831,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 needsPixels && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
-              if (includeImage && png !== undefined) {
+              const savedBytes =
+                payload?.save === true
+                  ? fullScreenshot
+                    ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
+                    : png
+                  : undefined;
+              const validatedInline = includeImage && png !== undefined;
+              if (validatedInline) {
                 const validated = validateImageBytes(png);
                 if (!validated.ok) {
                   yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
@@ -844,14 +851,22 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   });
                 }
               }
+              if (savedBytes !== undefined && (!validatedInline || savedBytes !== png)) {
+                const validated = validateImageBytes(savedBytes);
+                if (!validated.ok) {
+                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                    stage: "code_mode",
+                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
+                  });
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Preview snapshot produced an invalid image (${savedBytes.byteLength} bytes: ${validated.detail}).`,
+                  });
+                }
+              }
               const screenshotPath =
-                payload?.save === true && png
-                  ? yield* saveScreenshot(
-                      snapshot.url,
-                      fullScreenshot
-                        ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
-                        : png,
-                    )
+                savedBytes !== undefined
+                  ? yield* saveScreenshot(snapshot.url, savedBytes)
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {

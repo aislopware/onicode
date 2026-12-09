@@ -37,6 +37,7 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
       const truncatedPngPath = `${dir}/truncated.png`;
       yield* fileSystem.writeFile(validPngPath, validPng);
       yield* fileSystem.writeFile(truncatedPngPath, validPng.subarray(0, 32));
+      const corruptedNotes: Array<string> = [];
       const parts = yield* OpenCodeRuntime.toOpenCodeFileParts({
         attachments: [
           attachment("application/pdf"),
@@ -62,12 +63,19 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
               ? truncatedPngPath
               : "/tmp/attachment",
         fileSystem,
+        corruptedNotes,
       });
 
       NodeAssert.deepEqual(
-        parts.map((part) => part.mime),
-        ["application/pdf", "text/plain", "image/png"],
+        parts.map((part) => ({ mime: part.mime, filename: part.filename })),
+        [
+          { mime: "application/pdf", filename: "attachment" },
+          { mime: "text/plain", filename: "attachment" },
+          { mime: "image/png", filename: "valid.png" },
+        ],
       );
+      NodeAssert.equal(corruptedNotes.length, 1);
+      NodeAssert.match(corruptedNotes[0]!, /truncated\.png.*corrupted or truncated/i);
     }),
   );
 });

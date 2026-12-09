@@ -41,7 +41,7 @@ import {
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
 import { ONICODE_PLUGIN_SERVER_NAME } from "@onicode/provider-core/server/mcpSession";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
   ONICODE_MCP_TOOL_NAMES,
@@ -573,16 +573,17 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     if (info.type !== "File") return yield* unreadable();
     const declaredMimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
     // The bytes decide inline or path-only: a mislabelled image stays in the session.
-    const mimeType =
+    const imageHeader =
       attachment.type === "image" && input.promptCapabilities?.image === true
-        ? antigravityImageMimeType(
-            yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
-              Stream.runCollect,
-              Effect.map((chunks) => Buffer.concat(chunks)),
-              Effect.mapError(unreadable),
-            ),
-            declaredMimeType,
+        ? yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
+            Stream.runCollect,
+            Effect.map((chunks) => Buffer.concat(chunks)),
+            Effect.mapError(unreadable),
           )
+        : undefined;
+    const mimeType =
+      imageHeader !== undefined
+        ? antigravityImageMimeType(imageHeader, declaredMimeType)
         : declaredMimeType;
     const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
     const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
@@ -592,6 +593,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       (mimeType.startsWith("text/") ||
         TEXT_MIME_TYPES.has(mimeType) ||
         TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
+    const appendCorruptedImageNote = (byteLength: number, detail: string) => {
+      blocks.push({
+        type: "text",
+        text: formatCorruptedImageNote(attachment.name, byteLength, detail, "read_file"),
+      });
+    };
     // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
     const isPathOnly =
       (attachment.type === "image" && (!image || input.promptCapabilities?.image !== true)) ||
@@ -600,7 +607,20 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
           (audio
             ? input.promptCapabilities?.audio !== true
             : !(pdf || textFile) || input.promptCapabilities?.embeddedContext !== true)));
-    if (isPathOnly) continue;
+    if (isPathOnly) {
+      // Warn on empty or truncated PNG/WebP signatures while keeping valid unsupported formats (GIF/HEIC) quiet.
+      if (imageHeader !== undefined) {
+        const headerCheck = validateImageBytes(imageHeader, { declaredMimeType });
+        if (
+          !headerCheck.ok &&
+          (Number(info.size) === 0 ||
+            (headerCheck.mimeType !== null && IMAGE_MIME_TYPES.has(headerCheck.mimeType)))
+        ) {
+          appendCorruptedImageNote(Number(info.size), headerCheck.detail);
+        }
+      }
+      continue;
+    }
     const size = Number(info.size);
     const limit = image
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
@@ -658,13 +678,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
           },
         );
         if (!validated.ok && validated.mimeType !== null) {
-          const note = `[Note: attached image "${attachment.name}" is corrupted or truncated (${bytes.length} bytes: ${validated.detail}) and was omitted inline; do not open it with read_file as an image.]`;
-          const first = blocks[0];
-          if (first?.type === "text") {
-            blocks[0] = { type: "text", text: `${first.text}\n\n${note}` };
-          } else {
-            blocks.unshift({ type: "text", text: note });
-          }
+          appendCorruptedImageNote(bytes.length, validated.detail);
         }
         continue;
       }

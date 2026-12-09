@@ -44,7 +44,7 @@ import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@onicode/provider-core/server/snapshotProbe";
 import * as NetService from "@onicode/shared/Net";
 import { AgentScope } from "@onicode/shared/AgentScope";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -447,6 +447,7 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
     readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly fileSystem: FileSystem.FileSystem;
+    readonly corruptedNotes?: Array<string> | undefined;
   }) {
     const parts: Array<FilePartInput> = [];
 
@@ -484,6 +485,9 @@ export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFilePart
         }
         const validated = validateImageBytes(bytes);
         if (!validated.ok) {
+          input.corruptedNotes?.push(
+            formatCorruptedImageNote(attachment.name, bytes.byteLength, validated.detail),
+          );
           continue;
         }
         resolvedMime = validated.mimeType;

@@ -286,6 +286,11 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
     const harness = providerLabel(input.driver);
     const recoveryTail =
       "Send another message to continue in a fresh session with this thread's context.";
+    const rawDetail = input.failure.message.replace(/\s+/g, " ").trim();
+    const rawSnippet =
+      rawDetail.length > 0
+        ? `; provider error: ${rawDetail.length > 140 ? `${rawDetail.slice(0, 139)}…` : rawDetail}`
+        : "";
 
     for (const candidate of candidates) {
       let bytes: Buffer | null = null;
@@ -315,7 +320,7 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
           code: canonicalCode,
           retryable: input.failure.retryable ?? true,
           message: clampMessage(
-            `${harness} rejected corrupted media (${formatCandidateLabel(candidate)}, ${bytes.byteLength} bytes: ${validated.detail}). ${recoveryTail}`,
+            `${harness} rejected corrupted media (likely cause: ${formatCandidateLabel(candidate)}, ${bytes.byteLength} bytes: ${validated.detail}${rawSnippet}). ${recoveryTail}`,
           ),
         };
       }
@@ -331,7 +336,7 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
       code: canonicalCode,
       retryable: input.failure.retryable ?? true,
       message: clampMessage(
-        `${harness} rejected media in this session (most recent image: ${formatCandidateLabel(recentInFailingRun)}). ${recoveryTail}`,
+        `${harness} rejected media in this session (most recent image: ${formatCandidateLabel(recentInFailingRun)}${rawSnippet}). ${recoveryTail}`,
       ),
     };
   },

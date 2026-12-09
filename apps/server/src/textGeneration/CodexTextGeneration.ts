@@ -207,7 +207,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         continue;
       }
-      if (!validateImageBytes(bytes).ok) {
+      if (!validateImageBytes(bytes, { declaredMimeType: attachment.mimeType }).ok) {
         continue;
       }
       imagePaths.push(resolvedPath);

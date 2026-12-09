@@ -368,5 +368,158 @@ describe("validateImageBytes", () => {
         Buffer.concat([animGif.subarray(0, animGif.length - 1), Buffer.from([0x00, 0x3b])]),
       ).ok,
     ).toBe(true);
+
+    // Three-component SOF0 with a scan covering only component 1 must be rejected.
+    const partialFrameJpg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      Buffer.concat([Buffer.from([0xff, 0xdb, 0x00, 0x43, 0x00]), Buffer.alloc(64, 16)]),
+      Buffer.from([
+        0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11,
+        0x00, 0x03, 0x11, 0x00,
+      ]),
+      Buffer.from([
+        0xff, 0xc4, 0x00, 0x14, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00,
+      ]),
+      Buffer.from([
+        0xff, 0xc4, 0x00, 0x14, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00,
+      ]),
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00]),
+      Buffer.from([0xff, 0xd9]),
+    ]);
+    expect(validateImageBytes(partialFrameJpg)).toEqual({
+      ok: false,
+      mimeType: "image/jpeg",
+      detail: expect.stringMatching(/incomplete JPEG frame/i),
+    });
+
+    // Malformed 1×1 VP8L with a 1-byte zero payload and truncated VP8 token partition must fail.
+    const zeroPayloadVp8l = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.from([18, 0, 0, 0]),
+      Buffer.from("WEBP"),
+      Buffer.from("VP8L"),
+      Buffer.from([6, 0, 0, 0]),
+      Buffer.from([0x2f, 0, 0, 0, 0, 0x00]),
+    ]);
+    expect(validateImageBytes(zeroPayloadVp8l)).toEqual({
+      ok: false,
+      mimeType: "image/webp",
+      detail: expect.stringMatching(/VP8L/i),
+    });
+    const truncatedVp8Tokens = Buffer.from(vp8Version2.subarray(0, vp8Version2.length - 20));
+    truncatedVp8Tokens.writeUInt32LE(truncatedVp8Tokens.length - 8, 4);
+    truncatedVp8Tokens.writeUInt32LE(truncatedVp8Tokens.length - 20, 16);
+    expect(validateImageBytes(truncatedVp8Tokens)).toEqual({
+      ok: false,
+      mimeType: "image/webp",
+      detail: expect.stringMatching(/VP8/i),
+    });
+
+    // Incomplete 2×1 GIF frame with only 1 decoded pixel before EOI must fail.
+    const shortGif = Buffer.from([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 2, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2c, 0,
+      0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0x00, 0x3b,
+    ]);
+    expect(validateImageBytes(shortGif)).toEqual({
+      ok: false,
+      mimeType: "image/gif",
+      detail: expect.stringMatching(/truncated GIF LZW/i),
+    });
+
+    // RLE8 BMP: valid stream passes, 1-byte truncated payload fails.
+    const makeRle8Bmp = (rleData: Buffer) => {
+      const header = Buffer.alloc(54 + 1024);
+      header.write("BM", 0, "ascii");
+      header.writeUInt32LE(header.length + rleData.length, 2);
+      header.writeUInt32LE(header.length, 10);
+      header.writeUInt32LE(40, 14);
+      header.writeInt32LE(2, 18);
+      header.writeInt32LE(2, 22);
+      header.writeUInt16LE(1, 26);
+      header.writeUInt16LE(8, 28);
+      header.writeUInt32LE(1, 30);
+      return Buffer.concat([header, rleData]);
+    };
+    expect(
+      validateImageBytes(makeRle8Bmp(Buffer.from([2, 1, 0, 0, 2, 2, 0, 1])), {
+        declaredMimeType: "image/bmp",
+      }),
+    ).toEqual({ ok: true, mimeType: "image/bmp", width: 2, height: 2 });
+    expect(
+      validateImageBytes(makeRle8Bmp(Buffer.from([0x01])), { declaredMimeType: "image/bmp" }),
+    ).toEqual({
+      ok: false,
+      mimeType: "image/bmp",
+      detail: expect.stringMatching(/truncated BMP RLE/i),
+    });
+
+    // WebP VP8X canvas area > 2^32 - 1 must fail.
+    const oversizedVp8x = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.from([22, 0, 0, 0]),
+      Buffer.from("WEBP"),
+      Buffer.from("VP8X"),
+      Buffer.from([10, 0, 0, 0]),
+      Buffer.from([0x00, 0, 0, 0, 0xff, 0xff, 0x00, 0xff, 0xff, 0x00]),
+    ]);
+    expect(validateImageBytes(oversizedVp8x)).toEqual({
+      ok: false,
+      mimeType: "image/webp",
+      detail: expect.stringMatching(/canvas area/i),
+    });
+
+    // APNG with corrupted fdAT frame must fail even when default IDAT is valid.
+    const pngChunkWithCrc = (type: string, data: Buffer) => {
+      const buf = Buffer.alloc(12 + data.length);
+      buf.writeUInt32BE(data.length, 0);
+      buf.write(type, 4, "ascii");
+      data.copy(buf, 8);
+      buf.writeUInt32BE(NodeZlib.crc32(buf.subarray(4, 8 + data.length)), 8 + data.length);
+      return buf;
+    };
+    const actl = Buffer.alloc(8);
+    actl.writeUInt32BE(2, 0);
+    const makeFctl = (seq: number) => {
+      const f = Buffer.alloc(26);
+      f.writeUInt32BE(seq, 0);
+      f.writeUInt32BE(1, 4);
+      f.writeUInt32BE(1, 8);
+      return f;
+    };
+    const badFdat = Buffer.concat([Buffer.from([0, 0, 0, 2]), Buffer.from([0x78, 0x9c, 0xff])]);
+    const validPngHead = makePng({ width: 1, height: 1 });
+    const goodFdat = Buffer.concat([
+      Buffer.from([0, 0, 0, 2]),
+      NodeZlib.deflateSync(Buffer.from([0, 255, 0, 0, 255])),
+    ]);
+    const validApng = Buffer.concat([
+      validPngHead.subarray(0, 33),
+      pngChunkWithCrc("acTL", actl),
+      pngChunkWithCrc("fcTL", makeFctl(0)),
+      validPngHead.subarray(33, validPngHead.length - 12),
+      pngChunkWithCrc("fcTL", makeFctl(1)),
+      pngChunkWithCrc("fdAT", goodFdat),
+      validPngHead.subarray(validPngHead.length - 12),
+    ]);
+    expect(validateImageBytes(validApng)).toEqual({
+      ok: true,
+      mimeType: "image/png",
+      width: 1,
+      height: 1,
+    });
+    const badApng = Buffer.concat([
+      validPngHead.subarray(0, 33),
+      pngChunkWithCrc("acTL", actl),
+      pngChunkWithCrc("fcTL", makeFctl(0)),
+      validPngHead.subarray(33, validPngHead.length - 12),
+      pngChunkWithCrc("fcTL", makeFctl(1)),
+      pngChunkWithCrc("fdAT", badFdat),
+      validPngHead.subarray(validPngHead.length - 12),
+    ]);
+    expect(validateImageBytes(badApng)).toEqual({
+      ok: false,
+      mimeType: "image/png",
+      detail: expect.stringMatching(/APNG fdAT/i),
+    });
   });
 });

@@ -6,6 +6,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
+import * as NodeZlib from "node:zlib";
 
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { beforeEach, vi } from "vite-plus/test";
@@ -2991,13 +2992,20 @@ describe("ClaudeAdapterV2 attachments", () => {
           const paddedChunkHeader = Buffer.alloc(8);
           paddedChunkHeader.writeUInt32BE(paddedPayloadLen, 0);
           paddedChunkHeader.write("tEXt", 4, "ascii");
+          const paddedPayload = Buffer.alloc(paddedPayloadLen, 0x41);
+          paddedPayload.write("pad\0", 0, "latin1");
+          const paddedCrc = Buffer.alloc(4);
+          paddedCrc.writeUInt32BE(
+            NodeZlib.crc32(Buffer.concat([Buffer.from("tEXt", "ascii"), paddedPayload])),
+            0,
+          );
           yield* fileSystem.writeFile(
             imagePath,
             Buffer.concat([
               validPngBytes.subarray(0, validPngBytes.length - 12),
               paddedChunkHeader,
-              Buffer.alloc(paddedPayloadLen, 0x41),
-              Buffer.alloc(4),
+              paddedPayload,
+              paddedCrc,
               validPngBytes.subarray(validPngBytes.length - 12),
             ]),
           );
@@ -5306,11 +5314,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const header = Buffer.alloc(8);
           header.writeUInt32BE(payloadLen, 0);
           header.write("tEXt", 4, "ascii");
+          const payload = Buffer.alloc(payloadLen, 0x41);
+          payload.write("pad\0", 0, "latin1");
+          const crc = Buffer.alloc(4);
+          crc.writeUInt32BE(
+            NodeZlib.crc32(Buffer.concat([Buffer.from("tEXt", "ascii"), payload])),
+            0,
+          );
           return Buffer.concat([
             pngBytes.subarray(0, pngBytes.length - 12),
             header,
-            Buffer.alloc(payloadLen, 0x41),
-            Buffer.alloc(4),
+            payload,
+            crc,
             pngBytes.subarray(pngBytes.length - 12),
           ]);
         };

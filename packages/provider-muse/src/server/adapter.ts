@@ -25,7 +25,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import type { MuseSettings } from "../settings.ts";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
 import { formatDuration } from "@onicode/shared/orchestrationTiming";
@@ -33,6 +33,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -356,6 +357,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       const commands = yield* Semaphore.make(1);
       const eventPermit = yield* Semaphore.make(1);
       let host: MuseSdkHost;
+      let hostScope: Scope.Closeable | undefined;
       let hostEpoch = 0;
       let closed = false;
       let broken = false;
@@ -1832,70 +1834,90 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         Effect.forkIn(scope),
       );
       const launchHost = Effect.fnUntraced(function* () {
+        const prevScope = hostScope;
         const epoch = ++hostEpoch;
-        const environment = {
-          ...options.environment,
-          // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-          ONICODE_THREAD_ID: input.threadId,
-        };
-        const launch = yield* agentScope.wrap({
-          command: options.settings.binaryPath || "muse",
-          args: [],
-          name: "muse",
-          threadId: input.threadId,
-          env: environment,
-        });
-        // Finalizers run in reverse order: reap detached work after closing the host.
-        const scopeUnit = launch.unit;
-        const stopScope =
-          scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
-        yield* Scope.addFinalizer(scope, stopScope);
-        const processExited = yield* Deferred.make<ProcessExit>();
-        // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
-        yield* Deferred.await(processExited).pipe(Effect.andThen(stopScope), Effect.forkIn(scope));
-        const created = yield* Effect.acquireRelease(
-          createMuseSdkHostEffect(
-            {
-              binaryPath: launch.command,
-              launchArgs: launch.args,
-              cwd,
-              environment,
-              runtimeMode: input.runtimePolicy.runtimeMode,
-              onProcessExit: (exit) => {
-                Deferred.doneUnsafe(processExited, Effect.succeed(exit));
+        hostScope = undefined;
+        if (prevScope !== undefined) {
+          yield* Scope.close(prevScope, Exit.void).pipe(Effect.ignore);
+        }
+        const nextScope = yield* Scope.fork(scope, "sequential");
+        const started = yield* Effect.gen(function* () {
+          const environment = {
+            ...options.environment,
+            // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+            ONICODE_THREAD_ID: input.threadId,
+          };
+          const launch = yield* agentScope.wrap({
+            command: options.settings.binaryPath || "muse",
+            args: [],
+            name: "muse",
+            threadId: input.threadId,
+            env: environment,
+          });
+          // Finalizers run in reverse order: reap detached work after closing the host.
+          const scopeUnit = launch.unit;
+          const stopScope =
+            scopeUnit === undefined
+              ? Effect.void
+              : yield* Effect.cached(agentScope.stop(scopeUnit));
+          yield* Scope.addFinalizer(nextScope, stopScope);
+          const processExited = yield* Deferred.make<ProcessExit>();
+          // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
+          yield* Deferred.await(processExited).pipe(
+            Effect.andThen(stopScope),
+            Effect.forkIn(nextScope),
+          );
+          const created = yield* Effect.acquireRelease(
+            createMuseSdkHostEffect(
+              {
+                binaryPath: launch.command,
+                launchArgs: launch.args,
+                cwd,
+                environment,
+                runtimeMode: input.runtimePolicy.runtimeMode,
+                onProcessExit: (exit) => {
+                  Deferred.doneUnsafe(processExited, Effect.succeed(exit));
+                },
               },
-            },
-            options.createHost,
-          ).pipe(
-            Effect.mapError(
-              (error) =>
-                new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: MUSE_PROVIDER,
-                  providerSessionId: input.providerSessionId,
-                  cause: error.cause,
-                }),
+              options.createHost,
+            ).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProviderAdapter.ProviderAdapterOpenSessionError({
+                    driver: MUSE_PROVIDER,
+                    providerSessionId: input.providerSessionId,
+                    cause: error.cause,
+                  }),
+              ),
             ),
+            (created) =>
+              Effect.gen(function* () {
+                if (host === created && hostScope === nextScope) {
+                  closed = true;
+                  hostEpoch++;
+                }
+                const close = Effect.tryPromise({
+                  try: () => created.close(),
+                  catch: (cause) => new MuseSdkError({ operation: "close", cause }),
+                });
+                // SDK shutdown sends SIGKILL after 10s + 2s, but inherited pipes can
+                // keep its close promise pending. Let the scope reap those holders.
+                yield* (
+                  scopeUnit === undefined
+                    ? close
+                    : close.pipe(Effect.interruptible, Effect.timeoutOption("13 seconds"))
+                ).pipe(Effect.ignore);
+              }),
+            { interruptible: true },
+          ).pipe(Effect.provideService(Scope.Scope, nextScope));
+          return { created, processExited };
+        }).pipe(
+          Effect.onError((cause) =>
+            Scope.close(nextScope, Exit.failCause(cause)).pipe(Effect.ignore),
           ),
-          (created) =>
-            Effect.gen(function* () {
-              if (host === created) {
-                closed = true;
-                hostEpoch++;
-              }
-              const close = Effect.tryPromise({
-                try: () => created.close(),
-                catch: (cause) => new MuseSdkError({ operation: "close", cause }),
-              });
-              // SDK shutdown sends SIGKILL after 10s + 2s, but inherited pipes can
-              // keep its close promise pending. Let the scope reap those holders.
-              yield* (
-                scopeUnit === undefined
-                  ? close
-                  : close.pipe(Effect.interruptible, Effect.timeoutOption("13 seconds"))
-              ).pipe(Effect.ignore);
-            }),
-          { interruptible: true },
-        ).pipe(Effect.provideService(Scope.Scope, scope));
+        );
+        hostScope = nextScope;
+        const { created, processExited } = started;
         host = created;
         created.connection.onNotification((notification) => {
           Queue.offerUnsafe(inbox, {
@@ -1939,7 +1961,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         void created.exited.then(reportExit);
         yield* Deferred.await(processExited).pipe(
           Effect.tap((exit) => Effect.sync(() => reportExit(exit))),
-          Effect.forkIn(scope),
+          Effect.forkIn(nextScope),
         );
       });
       yield* Effect.addFinalizer(() =>
@@ -2114,13 +2136,14 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         message: ProviderAdapter.ProviderAdapterV2TurnMessage,
       ) {
         const parts: SendUserTurnOptions<unknown>["input"] = [];
+        const corruptedNotes: Array<string> = [];
         const text = yield* providerMessageTextWithAttachmentPaths({
           text: message.text,
           attachments: message.attachments,
           resolveAttachmentPath: providerHost.resolveAttachmentPath,
           resolveExtractedTextPath: providerHost.resolveExtractedTextPath,
         });
-        if (text) parts.push({ type: "text", text });
+        const imageParts: SendUserTurnOptions<unknown>["input"] = [];
         for (const attachment of message.attachments)
           if (isProviderNativeImageAttachment(attachment)) {
             const path = providerHost.resolveAttachmentPath(attachment);
@@ -2129,13 +2152,26 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               .readFile(path)
               .pipe(Effect.mapError((cause) => protocolError("Cannot read Muse image", cause)));
             const validated = validateImageBytes(bytes);
-            if (!validated.ok) continue;
-            parts.push({
+            if (!validated.ok) {
+              corruptedNotes.push(
+                formatCorruptedImageNote(attachment.name, bytes.length, validated.detail),
+              );
+              continue;
+            }
+            imageParts.push({
               type: "image",
               base64Data: Buffer.from(bytes).toString("base64"),
               mediaType: validated.mimeType,
             });
           }
+        const finalText =
+          corruptedNotes.length === 0
+            ? text
+            : text.length > 0
+              ? `${text}\n\n${corruptedNotes.join("\n")}`
+              : corruptedNotes.join("\n");
+        if (finalText) parts.push({ type: "text", text: finalText });
+        parts.push(...imageParts);
         if (!parts.length) return yield* protocolError("Muse needs text or an image");
         return parts;
       });

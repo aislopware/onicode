@@ -7,6 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 import {
   DeviceActionInput,
   DeviceError,
@@ -581,17 +582,49 @@ const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>
 const NODE = "/usr/bin/node";
 const HUB = "http://127.0.0.1:47613";
 const PLATFORM_NAMES = { ios: "iOS Simulators", android: "Android Emulators" } as const;
-/** A complete PNG holding only the header Onicode reads; replay has no screens to send. */
+const captureCache = new Map<string, Uint8Array>();
+const pngChunk = (type: string, data: Uint8Array) => {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length);
+  chunk.set(Buffer.from(type, "ascii"), 4);
+  chunk.set(data, 8);
+  view.setUint32(8 + data.length, NodeZlib.crc32(chunk.subarray(4, 8 + data.length)));
+  return chunk;
+};
+/** A valid minimal PNG for replay captures, or a 0×0 stub when simulating unreadable captures. */
 const capture = (width: number, height: number) => {
-  const png = new Uint8Array(45);
-  const view = new DataView(png.buffer);
-  view.setUint32(0, 0x89504e47);
-  view.setUint32(4, 0x0d0a1a0a);
-  view.setUint32(8, 13);
-  view.setUint32(12, 0x49484452);
-  view.setUint32(16, width);
-  view.setUint32(20, height);
-  view.setUint32(37, 0x49454e44);
+  const key = `${width}x${height}`;
+  const cached = captureCache.get(key);
+  if (cached !== undefined) return cached;
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (width === 0 || height === 0) {
+    const png = new Uint8Array(
+      Buffer.concat([
+        sig,
+        pngChunk("IHDR", new Uint8Array(13)),
+        pngChunk("IEND", new Uint8Array(0)),
+      ]),
+    );
+    captureCache.set(key, png);
+    return png;
+  }
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width);
+  ihdrView.setUint32(4, height);
+  ihdr[8] = 1; // 1-bit grayscale keeps replay buffers tiny (~400 bytes deflated)
+  const raw = new Uint8Array(height * (Math.ceil(width / 8) + 1));
+  const idat = NodeZlib.deflateSync(raw);
+  const png = new Uint8Array(
+    Buffer.concat([
+      sig,
+      pngChunk("IHDR", ihdr),
+      pngChunk("IDAT", idat),
+      pngChunk("IEND", new Uint8Array(0)),
+    ]),
+  );
+  captureCache.set(key, png);
   return png;
 };
 

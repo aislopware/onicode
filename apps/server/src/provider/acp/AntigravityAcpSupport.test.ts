@@ -582,12 +582,12 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
         });
 
-        expect(prompt).toHaveLength(1);
+        expect(prompt).toHaveLength(2);
         expect(prompt[0]).toEqual({
           type: "text",
-          text: expect.stringContaining(input),
+          text: input,
         });
-        expect(prompt[0]).toEqual({
+        expect(prompt[1]).toEqual({
           type: "text",
           text: expect.stringContaining("corrupted or truncated"),
         });

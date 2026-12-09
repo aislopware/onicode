@@ -2,6 +2,7 @@
  * Pure-TypeScript binary image validator (server/Node only via `node:zlib`).
  */
 import * as NodeZlib from "node:zlib";
+import { validateVp8Chunk, validateVp8lChunk, validateVp8lStream } from "./imageValidationWebp.ts";
 
 export type ValidatedImageMimeType =
   | "image/png"
@@ -147,6 +148,47 @@ function pngExpectedLayout(
   return { totalBytes, passes };
 }
 
+function validatePngImageStream(
+  chunks: ReadonlyArray<Uint8Array>,
+  totalBytes: number,
+  width: number,
+  height: number,
+  bitsPerPixel: number,
+  interlace: number,
+  remainingBudget: { bytes: number },
+  label: string,
+): string | null {
+  const layout = pngExpectedLayout(width, height, bitsPerPixel, interlace);
+  if (layout.totalBytes > BigInt(remainingBudget.bytes)) {
+    return `${label} decoded dimensions exceed safety limit`;
+  }
+  const expectedBytes = Number(layout.totalBytes);
+  remainingBudget.bytes -= expectedBytes;
+  const compressed = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalBytes);
+  let inflated: Buffer;
+  try {
+    // Allow benign trailing inflated padding bytes (tolerated by libpng) while capping memory.
+    inflated = NodeZlib.inflateSync(compressed, {
+      maxOutputLength: Math.min(expectedBytes + 4096, MAX_PNG_DECODED_BYTES),
+    });
+  } catch {
+    return `corrupted or truncated ${label} image stream (zlib inflate failed)`;
+  }
+  if (inflated.byteLength < expectedBytes) {
+    return `truncated ${label} scanlines (decoded ${inflated.byteLength} of ${expectedBytes} bytes)`;
+  }
+  let scanOffset = 0;
+  for (const pass of layout.passes) {
+    for (let row = 0; row < pass.rows; row += 1) {
+      if (inflated[scanOffset]! > 4) {
+        return `corrupted ${label} scanline filter type`;
+      }
+      scanOffset += pass.stride;
+    }
+  }
+  return null;
+}
+
 function validatePng(bytes: Uint8Array): ImageValidationResult {
   if (bytes.length < 33) {
     return fail("image/png", "truncated PNG (smaller than minimum PNG structure)");
@@ -166,6 +208,23 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
   let sawIend = false;
   const idatChunks: Array<Uint8Array> = [];
   let totalIdatBytes = 0;
+  // APNG frame validation state (only active when acTL/fcTL/fdAT chunks are present).
+  let actlFrames: number | null = null;
+  let expectedApngSeq = 0;
+  let apngFrameCount = 0;
+  const apngFrames: Array<{
+    readonly width: number;
+    readonly height: number;
+    readonly chunks: Array<Uint8Array>;
+    totalBytes: number;
+  }> = [];
+  let activeApngFrame: {
+    readonly width: number;
+    readonly height: number;
+    readonly chunks: Array<Uint8Array>;
+    totalBytes: number;
+  } | null = null;
+  let sawFctlBeforeIdat = false;
 
   while (offset < bytes.length) {
     if (offset + 12 > bytes.length) {
@@ -189,7 +248,8 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
       return fail("image/png", `truncated PNG ${type} chunk (expected ${chunkLength} bytes)`);
     }
     const isCritical = (bytes[offset + 4]! & 0x20) === 0;
-    if (isCritical) {
+    const isApngChunk = type === "acTL" || type === "fcTL" || type === "fdAT";
+    if (isCritical || isApngChunk) {
       const expectedCrc = view.getUint32(dataEnd);
       const actualCrc = crc32(bytes, offset + 4, dataEnd);
       if (expectedCrc !== actualCrc) {
@@ -242,8 +302,68 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
       break;
     } else if (isCritical) {
       return fail("image/png", `unsupported critical PNG ${type} chunk`);
-    } else if (sawIdat) {
-      endedIdat = true;
+    } else {
+      if (sawIdat) endedIdat = true;
+      if (type === "acTL") {
+        if (actlFrames !== null || sawIdat || chunkLength !== 8) {
+          return fail("image/png", "invalid APNG acTL chunk");
+        }
+        const numFrames = view.getUint32(dataStart);
+        if (numFrames === 0 || numFrames > 10_000) {
+          return fail("image/png", "invalid APNG frame count");
+        }
+        actlFrames = numFrames;
+      } else if (type === "fcTL") {
+        if (actlFrames === null || chunkLength !== 26) {
+          return fail("image/png", "invalid APNG fcTL chunk");
+        }
+        const seq = view.getUint32(dataStart);
+        if (seq !== expectedApngSeq) {
+          return fail("image/png", "out-of-order APNG sequence number");
+        }
+        expectedApngSeq += 1;
+        const fw = view.getUint32(dataStart + 4);
+        const fh = view.getUint32(dataStart + 8);
+        const fx = view.getUint32(dataStart + 12);
+        const fy = view.getUint32(dataStart + 16);
+        const disposeOp = bytes[dataStart + 24]!;
+        const blendOp = bytes[dataStart + 25]!;
+        if (
+          fw === 0 ||
+          fh === 0 ||
+          fx + fw > width ||
+          fy + fh > height ||
+          disposeOp > 2 ||
+          blendOp > 1
+        ) {
+          return fail("image/png", "invalid APNG fcTL frame bounds");
+        }
+        apngFrameCount += 1;
+        if (!sawIdat) {
+          if (sawFctlBeforeIdat || fw !== width || fh !== height || fx !== 0 || fy !== 0) {
+            return fail("image/png", "invalid APNG default frame fcTL");
+          }
+          sawFctlBeforeIdat = true;
+        } else {
+          if (activeApngFrame !== null && activeApngFrame.totalBytes === 0) {
+            return fail("image/png", "APNG frame missing fdAT image data");
+          }
+          activeApngFrame = { width: fw, height: fh, chunks: [], totalBytes: 0 };
+          apngFrames.push(activeApngFrame);
+        }
+      } else if (type === "fdAT") {
+        if (actlFrames === null || !sawIdat || activeApngFrame === null || chunkLength < 5) {
+          return fail("image/png", "invalid APNG fdAT chunk");
+        }
+        const seq = view.getUint32(dataStart);
+        if (seq !== expectedApngSeq) {
+          return fail("image/png", "out-of-order APNG fdAT sequence number");
+        }
+        expectedApngSeq += 1;
+        const payloadLen = chunkLength - 4;
+        activeApngFrame.chunks.push(bytes.subarray(dataStart + 4, dataEnd));
+        activeApngFrame.totalBytes += payloadLen;
+      }
     }
     offset = chunkEnd;
   }
@@ -252,37 +372,39 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
   if (!sawIend) return fail("image/png", "truncated PNG (missing IEND chunk)");
   if (colorType === 3 && !sawPlte) return fail("image/png", "missing PNG PLTE palette chunk");
   if (totalIdatBytes === 0) return fail("image/png", "missing PNG IDAT image data");
-
-  const layout = pngExpectedLayout(width, height, samples * bitDepth, interlace);
-  if (layout.totalBytes > BigInt(MAX_PNG_DECODED_BYTES)) {
-    return fail("image/png", "PNG decoded dimensions exceed safety limit");
-  }
-  const expectedBytes = Number(layout.totalBytes);
-  const compressed =
-    idatChunks.length === 1 ? idatChunks[0]! : Buffer.concat(idatChunks, totalIdatBytes);
-  let inflated: Buffer;
-  try {
-    // Allow benign trailing inflated padding bytes (tolerated by libpng) while capping memory.
-    inflated = NodeZlib.inflateSync(compressed, {
-      maxOutputLength: Math.min(expectedBytes + 4096, MAX_PNG_DECODED_BYTES),
-    });
-  } catch {
-    return fail("image/png", "corrupted or truncated PNG image stream (zlib inflate failed)");
-  }
-  if (inflated.byteLength < expectedBytes) {
-    return fail(
-      "image/png",
-      `truncated PNG scanlines (decoded ${inflated.byteLength} of ${expectedBytes} bytes)`,
-    );
-  }
-  let scanOffset = 0;
-  for (const pass of layout.passes) {
-    for (let row = 0; row < pass.rows; row += 1) {
-      if (inflated[scanOffset]! > 4) {
-        return fail("image/png", "corrupted PNG scanline filter type");
-      }
-      scanOffset += pass.stride;
+  if (actlFrames !== null) {
+    if (apngFrameCount !== actlFrames) {
+      return fail("image/png", "truncated APNG (missing animation frames)");
     }
+    if (activeApngFrame !== null && activeApngFrame.totalBytes === 0) {
+      return fail("image/png", "APNG frame missing fdAT image data");
+    }
+  }
+
+  const budget = { bytes: MAX_PNG_DECODED_BYTES };
+  const idatError = validatePngImageStream(
+    idatChunks,
+    totalIdatBytes,
+    width,
+    height,
+    samples * bitDepth,
+    interlace,
+    budget,
+    "PNG",
+  );
+  if (idatError !== null) return fail("image/png", idatError);
+  for (const frame of apngFrames) {
+    const frameError = validatePngImageStream(
+      frame.chunks,
+      frame.totalBytes,
+      frame.width,
+      frame.height,
+      samples * bitDepth,
+      interlace,
+      budget,
+      "APNG fdAT",
+    );
+    if (frameError !== null) return fail("image/png", frameError);
   }
   return { ok: true, mimeType: "image/png", width, height };
 }
@@ -785,6 +907,7 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
   let frame: JpegFrame | null = null;
   let sawSos = false;
   let sawEoi = false;
+  const scannedComponentIds = new Set<number>();
   let scanCount = 0;
   let workUnits = 0;
   let offset = 2;
@@ -1005,6 +1128,7 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         if (nextOffset === null) {
           return fail("image/jpeg", "truncated JPEG (missing EOI marker after scan)");
         }
+        for (const sc of scanComponents) scannedComponentIds.add(sc.component.id);
         offset = nextOffset;
       } else {
         if (
@@ -1052,6 +1176,7 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         if (nextOffset === null) {
           return fail("image/jpeg", "truncated progressive JPEG (missing EOI marker after scan)");
         }
+        for (const sc of scanComponents) scannedComponentIds.add(sc.component.id);
         offset = nextOffset;
       }
     }
@@ -1059,76 +1184,11 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
 
   if (frame === null) return fail("image/jpeg", "missing JPEG frame header");
   if (!sawSos) return fail("image/jpeg", "missing JPEG scan data");
+  if (frame.components.some((c) => !scannedComponentIds.has(c.id))) {
+    return fail("image/jpeg", "incomplete JPEG frame (missing component scan)");
+  }
   if (!sawEoi) return fail("image/jpeg", "truncated JPEG (missing EOI marker)");
   return { ok: true, mimeType: "image/jpeg", width: frame.width, height: frame.height };
-}
-
-class Vp8BoolDecoder {
-  private pos: number;
-  private readonly end: number;
-  private readonly bytes: Uint8Array;
-  private range = 255;
-  private value = 0;
-  private bitCount = 0;
-  private eofBytes = 0;
-  overflowed = false;
-
-  constructor(bytes: Uint8Array, start: number, end: number) {
-    this.bytes = bytes;
-    this.pos = start;
-    this.end = end;
-    if (start + 2 > end) {
-      this.overflowed = true;
-      return;
-    }
-    this.value = (bytes[this.pos]! << 8) | bytes[this.pos + 1]!;
-    this.pos += 2;
-  }
-
-  readBool(prob: number): number {
-    if (this.overflowed || this.eofBytes >= 2) {
-      this.overflowed = true;
-      return 0;
-    }
-    const split = 1 + (((this.range - 1) * prob) >>> 8);
-    const splitShifted = split << 8;
-    let bit: number;
-    if (this.value >= splitShifted) {
-      bit = 1;
-      this.range -= split;
-      this.value -= splitShifted;
-    } else {
-      bit = 0;
-      this.range = split;
-    }
-    while (this.range < 128) {
-      this.range <<= 1;
-      this.value <<= 1;
-      this.bitCount += 1;
-      if (this.bitCount === 8) {
-        this.bitCount = 0;
-        if (this.pos < this.end) {
-          this.value |= this.bytes[this.pos]!;
-          this.pos += 1;
-        } else {
-          this.eofBytes += 1;
-          if (this.eofBytes > 2) {
-            this.overflowed = true;
-            return bit;
-          }
-        }
-      }
-    }
-    return bit;
-  }
-
-  readLiteral(bits: number): number {
-    let out = 0;
-    for (let i = 0; i < bits; i += 1) {
-      out = (out << 1) | this.readBool(128);
-    }
-    return out;
-  }
 }
 
 const isPrintableFourCC = (bytes: Uint8Array, start: number): boolean => {
@@ -1141,168 +1201,6 @@ const isPrintableFourCC = (bytes: Uint8Array, start: number): boolean => {
 
 const safeFourCC = (bytes: Uint8Array, start: number): string =>
   isPrintableFourCC(bytes, start) ? ascii(bytes, start, start + 4).trim() : "chunk";
-
-function validateVp8Chunk(
-  bytes: Uint8Array,
-  start: number,
-  size: number,
-):
-  | { readonly ok: true; readonly width: number; readonly height: number }
-  | { readonly ok: false; readonly detail: string } {
-  if (size < 10) return { ok: false, detail: "truncated WebP VP8 frame header" };
-  const tag = bytes[start]! | (bytes[start + 1]! << 8) | (bytes[start + 2]! << 16);
-  const isKeyframe = (tag & 1) === 0;
-  const version = (tag >>> 1) & 7;
-  const firstPartSize = tag >>> 5;
-  if (!isKeyframe || version > 3) {
-    return { ok: false, detail: "invalid WebP VP8 keyframe header" };
-  }
-  if (bytes[start + 3] !== 0x9d || bytes[start + 4] !== 0x01 || bytes[start + 5] !== 0x2a) {
-    return { ok: false, detail: "invalid WebP VP8 start code" };
-  }
-  const view = dataView(bytes);
-  const width = view.getUint16(start + 6, true) & 0x3fff;
-  const height = view.getUint16(start + 8, true) & 0x3fff;
-  if (width === 0 || height === 0) return { ok: false, detail: "invalid WebP VP8 dimensions" };
-  if (firstPartSize === 0 || 10 + firstPartSize > size) {
-    return { ok: false, detail: "truncated WebP VP8 first partition" };
-  }
-
-  // RFC 6386 §9.2: color_space and clamping_type are present on every keyframe regardless of version.
-  const dec = new Vp8BoolDecoder(bytes, start + 10, start + 10 + firstPartSize);
-  dec.readBool(128);
-  dec.readBool(128);
-  // Segmentation header
-  if (dec.readBool(128) === 1) {
-    const updateMap = dec.readBool(128);
-    const updateData = dec.readBool(128);
-    if (updateData === 1) {
-      dec.readBool(128);
-      for (let i = 0; i < 4; i += 1) {
-        if (dec.readBool(128) === 1) {
-          dec.readLiteral(7);
-          dec.readBool(128);
-        }
-      }
-      for (let i = 0; i < 4; i += 1) {
-        if (dec.readBool(128) === 1) {
-          dec.readLiteral(6);
-          dec.readBool(128);
-        }
-      }
-    }
-    if (updateMap === 1) {
-      for (let i = 0; i < 3; i += 1) {
-        if (dec.readBool(128) === 1) dec.readLiteral(8);
-      }
-    }
-  }
-  // Loop filter header
-  dec.readBool(128);
-  dec.readLiteral(6);
-  dec.readLiteral(3);
-  if (dec.readBool(128) === 1) {
-    if (dec.readBool(128) === 1) {
-      for (let i = 0; i < 4; i += 1) {
-        if (dec.readBool(128) === 1) {
-          dec.readLiteral(6);
-          dec.readBool(128);
-        }
-      }
-      for (let i = 0; i < 4; i += 1) {
-        if (dec.readBool(128) === 1) {
-          dec.readLiteral(6);
-          dec.readBool(128);
-        }
-      }
-    }
-  }
-  const log2Partitions = dec.readLiteral(2);
-  if (dec.overflowed) {
-    return { ok: false, detail: "corrupted or truncated WebP VP8 partition header" };
-  }
-  const numPartitions = 1 << log2Partitions;
-  const partTableStart = start + 10 + firstPartSize;
-  const partTableBytes = (numPartitions - 1) * 3;
-  const remaining = start + size - partTableStart;
-  if (remaining < partTableBytes + 1) {
-    return { ok: false, detail: "truncated WebP VP8 token partition table" };
-  }
-  let partitionSum = 0;
-  for (let i = 0; i < numPartitions - 1; i += 1) {
-    const p = partTableStart + i * 3;
-    partitionSum += bytes[p]! | (bytes[p + 1]! << 8) | (bytes[p + 2]! << 16);
-  }
-  if (partTableBytes + partitionSum >= remaining) {
-    return { ok: false, detail: "truncated WebP VP8 token partitions" };
-  }
-  return { ok: true, width, height };
-}
-
-function validateVp8lChunk(
-  bytes: Uint8Array,
-  start: number,
-  size: number,
-):
-  | { readonly ok: true; readonly width: number; readonly height: number }
-  | { readonly ok: false; readonly detail: string } {
-  if (size < 6) return { ok: false, detail: "truncated WebP VP8L lossless chunk" };
-  if (bytes[start] !== 0x2f) return { ok: false, detail: "invalid WebP VP8L signature" };
-  const bits = dataView(bytes).getUint32(start + 1, true);
-  const width = (bits & 0x3fff) + 1;
-  const height = ((bits >>> 14) & 0x3fff) + 1;
-  const version = (bits >>> 29) & 7;
-  if (version !== 0) return { ok: false, detail: `unsupported WebP VP8L version ${version}` };
-
-  // Walk leading transform header bits (LSB-first) and validate color-cache bits when reachable.
-  const payloadEndBit = (size - 5) * 8;
-  let bitPos = 0;
-  const readBits = (count: number): number => {
-    if (bitPos + count > payloadEndBit) return -1;
-    let out = 0;
-    for (let i = 0; i < count; i += 1) {
-      const byte = bytes[start + 5 + ((bitPos + i) >>> 3)]!;
-      out |= ((byte >>> ((bitPos + i) & 7)) & 1) << i;
-    }
-    bitPos += count;
-    return out;
-  };
-  let seenTransforms = 0;
-  let canReadColorCache = true;
-  for (;;) {
-    const hasTransform = readBits(1);
-    if (hasTransform < 0) return { ok: false, detail: "truncated WebP VP8L transform header" };
-    if (hasTransform === 0) break;
-    const transformType = readBits(2);
-    if (transformType < 0) return { ok: false, detail: "truncated WebP VP8L transform type" };
-    if ((seenTransforms & (1 << transformType)) !== 0) {
-      return { ok: false, detail: "duplicate WebP VP8L transform" };
-    }
-    seenTransforms |= 1 << transformType;
-    if (transformType === 2) {
-      // SUBTRACT_GREEN carries no extra header or sub-image data.
-      continue;
-    }
-    if (transformType === 0 || transformType === 1) {
-      if (readBits(3) < 0) return { ok: false, detail: "truncated WebP VP8L transform size" };
-    } else if (readBits(8) < 0) {
-      return { ok: false, detail: "truncated WebP VP8L palette header" };
-    }
-    canReadColorCache = false;
-    break;
-  }
-  if (canReadColorCache) {
-    const useColorCache = readBits(1);
-    if (useColorCache < 0) return { ok: false, detail: "truncated WebP VP8L image header" };
-    if (useColorCache === 1) {
-      const colorCacheBits = readBits(4);
-      if (colorCacheBits < 1 || colorCacheBits > 11) {
-        return { ok: false, detail: "invalid WebP VP8L color cache size" };
-      }
-    }
-  }
-  return { ok: true, width, height };
-}
 
 function validateWebp(bytes: Uint8Array): ImageValidationResult {
   if (bytes.length < 16) return fail("image/webp", "truncated WebP header");
@@ -1352,6 +1250,9 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
     (bytes[firstStart + 4]! | (bytes[firstStart + 5]! << 8) | (bytes[firstStart + 6]! << 16)) + 1;
   const canvasHeight =
     (bytes[firstStart + 7]! | (bytes[firstStart + 8]! << 8) | (bytes[firstStart + 9]! << 16)) + 1;
+  if (BigInt(canvasWidth) * BigInt(canvasHeight) > 0xffffffffn) {
+    return fail("image/webp", "WebP VP8X canvas area exceeds format limit");
+  }
 
   offset = firstEnd + (firstSize & 1);
   let sawAnim = false;
@@ -1384,7 +1285,11 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
       if (method === 0 && size - 1 < canvasWidth * canvasHeight) {
         return fail("image/webp", "truncated WebP raw ALPH channel");
       }
-      if (method === 1 && size < 2) return fail("image/webp", "truncated WebP lossless ALPH");
+      if (method === 1) {
+        if (size < 2) return fail("image/webp", "truncated WebP lossless ALPH");
+        const res = validateVp8lStream(bytes, start + 1, end, canvasWidth, canvasHeight);
+        if (!res.ok) return fail("image/webp", res.detail);
+      }
       sawAlph = true;
     } else if (tag === "ANIM") {
       if (size !== 6) return fail("image/webp", "invalid WebP ANIM chunk size");
@@ -1429,8 +1334,10 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
           if (subMethod === 0 && subSize - 1 < frameW * frameH) {
             return fail("image/webp", "truncated WebP ANMF raw ALPH channel");
           }
-          if (subMethod === 1 && subSize < 2) {
-            return fail("image/webp", "truncated WebP ANMF lossless ALPH");
+          if (subMethod === 1) {
+            if (subSize < 2) return fail("image/webp", "truncated WebP ANMF lossless ALPH");
+            const res = validateVp8lStream(bytes, subStart + 1, subEnd, frameW, frameH);
+            if (!res.ok) return fail("image/webp", res.detail);
           }
         }
         sub = subEnd + (subSize & 1);
@@ -1489,7 +1396,7 @@ function validateGifLzw(data: Uint8Array, minCodeSize: number, maxPixels: number
       return pixels >= maxPixels ? null : "truncated GIF LZW stream (missing EOI code)";
     }
     if (code === eoiCode) {
-      return pixels > 0 ? null : "empty GIF LZW image stream";
+      return pixels >= maxPixels ? null : "truncated GIF LZW image stream";
     }
     if (code === clearCode) {
       codeSize = minCodeSize + 1;
@@ -1660,8 +1567,67 @@ function validateBmp(bytes: Uint8Array): ImageValidationResult {
     if (BigInt(pixelOffset) + pixelBytes > BigInt(bytes.length)) {
       return fail("image/bmp", "truncated BMP pixel data");
     }
+  } else if (compression === 1 || compression === 2) {
+    const expectedBpp = compression === 1 ? 8 : 4;
+    if (bpp !== expectedBpp) {
+      return fail("image/bmp", `invalid BMP RLE${expectedBpp} bit depth ${bpp}`);
+    }
+    const rleError = validateBmpRle(bytes, pixelOffset, width, height, compression === 2);
+    if (rleError !== null) return fail("image/bmp", rleError);
   }
   return { ok: true, mimeType: "image/bmp", width, height };
+}
+
+function validateBmpRle(
+  bytes: Uint8Array,
+  pixelOffset: number,
+  width: number,
+  height: number,
+  isRle4: boolean,
+): string | null {
+  let pos = pixelOffset;
+  let x = 0;
+  let y = 0;
+  if (pos >= bytes.length) return "truncated BMP RLE pixel data";
+  while (pos + 2 <= bytes.length) {
+    const count = bytes[pos]!;
+    const value = bytes[pos + 1]!;
+    pos += 2;
+    if (count > 0) {
+      if (y >= height || x + count > width) {
+        return "corrupted BMP RLE run exceeds image bounds";
+      }
+      x += count;
+      continue;
+    }
+    if (value === 0) {
+      x = 0;
+      y += 1;
+      continue;
+    }
+    if (value === 1) {
+      return null;
+    }
+    if (value === 2) {
+      if (pos + 2 > bytes.length) return "truncated BMP RLE delta";
+      x += bytes[pos]!;
+      y += bytes[pos + 1]!;
+      pos += 2;
+      if (x > width || y >= height) return "corrupted BMP RLE delta exceeds image bounds";
+      continue;
+    }
+    const dataBytes = isRle4 ? Math.ceil(value / 2) : value;
+    const paddedBytes = (dataBytes + 1) & ~1;
+    if (pos + paddedBytes > bytes.length) return "truncated BMP RLE absolute run";
+    if (y >= height || x + value > width) {
+      return "corrupted BMP RLE absolute run exceeds image bounds";
+    }
+    x += value;
+    pos += paddedBytes;
+  }
+  return y >= height || (y === height - 1 && x === width)
+    ? null
+    : "truncated BMP RLE pixel data (missing end-of-bitmap marker)";
 }
 
 const BMP_MIME_TYPES = new Set(["image/bmp", "image/x-ms-bmp", "image/x-bmp"]);
@@ -1670,9 +1636,20 @@ function sniffKnownImageFormat(
   bytes: Uint8Array,
   declaredMimeType?: string,
 ): ValidatedImageMimeType | null {
+  const normalizedDeclared = declaredMimeType?.split(";", 1)[0]?.trim().toLowerCase();
   if (
     bytes.length >= PNG_SIGNATURE.length &&
     PNG_SIGNATURE.every((value, index) => bytes[index] === value)
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes.length < PNG_SIGNATURE.length &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
   ) {
     return "image/png";
   }
@@ -1682,11 +1659,20 @@ function sniffKnownImageFormat(
   if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") {
     return "image/webp";
   }
+  if (
+    normalizedDeclared === "image/webp" &&
+    bytes.length >= 4 &&
+    bytes.length < 12 &&
+    ascii(bytes, 0, 4) === "RIFF"
+  ) {
+    return "image/webp";
+  }
   if (bytes.length >= 6) {
     const gif = ascii(bytes, 0, 6);
     if (gif === "GIF87a" || gif === "GIF89a") return "image/gif";
+  } else if (bytes.length >= 4 && ascii(bytes, 0, 4) === "GIF8") {
+    return "image/gif";
   }
-  const normalizedDeclared = declaredMimeType?.split(";", 1)[0]?.trim().toLowerCase();
   if (
     normalizedDeclared !== undefined &&
     BMP_MIME_TYPES.has(normalizedDeclared) &&
@@ -1697,6 +1683,21 @@ function sniffKnownImageFormat(
     return "image/bmp";
   }
   return null;
+}
+
+/** Formats a prompt warning telling an agent not to reopen a rejected image path. */
+export function formatCorruptedImageNote(
+  name: string,
+  byteLength: number,
+  detail: string,
+  readTool?: string,
+): string {
+  const safeName = name.replace(/[\r\n]+/g, " ").trim() || "image";
+  const openAdvice =
+    readTool !== undefined
+      ? `do not open it with ${readTool} as an image`
+      : "do not open it as an image";
+  return `[Note: attached image "${safeName}" is corrupted or truncated (${byteLength} bytes: ${detail}) and was omitted inline; ${openAdvice}.]`;
 }
 
 /**

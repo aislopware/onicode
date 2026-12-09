@@ -54,7 +54,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@onicode/contracts";
-import { validateImageBytes } from "@onicode/shared/imageValidation";
+import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -4740,10 +4740,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
             const validated = validateImageBytes(bytes);
             if (!validated.ok) {
-              yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                stage: "provider_prompt",
-                format: FeatureMetrics.imageFormatLabel(validated.mimeType),
-              });
+              if (validated.mimeType !== null) {
+                yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                  stage: "provider_prompt",
+                  format: FeatureMetrics.imageFormatLabel(validated.mimeType),
+                });
+              }
               yield* Effect.logWarning(
                 "Skipping corrupted inline image attachment for Codex prompt",
                 {
@@ -4751,12 +4753,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   detail: validated.detail,
                 },
               );
-              return null;
+              return {
+                corruptedNote: formatCorruptedImageNote(
+                  attachment.name,
+                  bytes.length,
+                  validated.detail,
+                ),
+              };
             }
             return {
-              type: "image" as const,
-              url: `data:${validated.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-            } satisfies CodexSchema.V2TurnStartParams__UserInput;
+              item: {
+                type: "image" as const,
+                url: `data:${validated.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
+              } satisfies CodexSchema.V2TurnStartParams__UserInput,
+            };
           },
         );
 
@@ -4778,20 +4788,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             resolveAttachmentPath: (attachment) =>
               resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
           });
-          if (text.length > 0) {
-            inputItems.push({
-              type: "text",
-              text,
-            });
-          }
-          const attachmentItems = yield* Effect.forEach(
+          const attachmentResults = yield* Effect.forEach(
             turnInput.message.attachments.filter(isProviderNativeImageAttachment),
             resolveCodexAttachment,
             { concurrency: 1 },
           );
-          for (const item of attachmentItems) {
-            if (item !== null) inputItems.push(item);
+          const corruptedNotes: Array<string> = [];
+          const imageItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          for (const result of attachmentResults) {
+            if ("item" in result) {
+              imageItems.push(result.item);
+            } else {
+              corruptedNotes.push(result.corruptedNote);
+            }
           }
+          const finalText =
+            corruptedNotes.length === 0
+              ? text
+              : text.length > 0
+                ? `${text}\n\n${corruptedNotes.join("\n")}`
+                : corruptedNotes.join("\n");
+          if (finalText.length > 0) {
+            inputItems.push({
+              type: "text",
+              text: finalText,
+            });
+          }
+          inputItems.push(...imageItems);
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }
