@@ -174,7 +174,7 @@ export function decodeMemberAdmitValue(value: Uint8Array | null): ProfileSyncMem
   return Option.getOrNull(decodeMemberAdmitJson(UTF8_DECODER.decode(value)));
 }
 
-export function decodeMemberSelfValue(value: Uint8Array | null): ProfileSyncMemberSelf | null {
+function decodeMemberSelfValue(value: Uint8Array | null): ProfileSyncMemberSelf | null {
   if (value === null) return null;
   return Option.getOrNull(decodeMemberSelfJson(UTF8_DECODER.decode(value)));
 }
@@ -186,9 +186,7 @@ export function decodeMemberReplicaValue(
   return Option.getOrNull(decodeMemberReplicaJson(UTF8_DECODER.decode(value)));
 }
 
-export function decodeMemberRemovedValue(
-  value: Uint8Array | null,
-): ProfileSyncMemberRemoved | null {
+function decodeMemberRemovedValue(value: Uint8Array | null): ProfileSyncMemberRemoved | null {
   if (value === null) return null;
   return Option.getOrNull(decodeMemberRemovedJson(UTF8_DECODER.decode(value)));
 }
@@ -214,7 +212,7 @@ export function parseMemberKey(key: string): ParsedMemberKey | null {
   return null;
 }
 
-export function admitIdentityMatches(
+function admitIdentityMatches(
   left: Pick<ProfileSyncMemberAdmit, "environmentId" | "signPubKeyB64" | "encPubKeyB64">,
   right: Pick<ProfileSyncMemberAdmit, "environmentId" | "signPubKeyB64" | "encPubKeyB64">,
 ): boolean {
@@ -327,7 +325,7 @@ function compareMemberEntries(left: RosterMemberEntry, right: RosterMemberEntry)
   );
 }
 
-export function detectDoubleSuccessions(
+function detectDoubleSuccessions(
   replicaEntries: ReadonlyArray<{
     readonly memberId: ProfileMemberId;
     readonly replicaId: ProfileReplicaId;

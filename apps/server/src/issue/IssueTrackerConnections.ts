@@ -87,7 +87,7 @@ function normalizeTrackerDestinationValue(value: string | undefined): string {
   return trimmed.toLowerCase().replace(/\/+$/, "");
 }
 
-export function sameIssueTrackerDestinations(
+function sameIssueTrackerDestinations(
   left: Readonly<Record<string, string>>,
   right: Readonly<Record<string, string>>,
 ): boolean {

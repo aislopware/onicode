@@ -183,7 +183,7 @@ function toStatus(pipe: ActivePipe): DesktopProfilePipeStatus {
   };
 }
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
   const random = yield* SecureRandom.SecureRandom;
   const clock = yield* Clock.Clock;

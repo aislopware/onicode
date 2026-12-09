@@ -73,8 +73,6 @@ export class SecretProviderOperationError extends Schema.TaggedError<SecretProvi
   }
 }
 
-export const isSecretProviderOperationError = Schema.is(SecretProviderOperationError);
-
 export interface SecretProviderDriver {
   readonly kind: SecretProviderKind;
   readonly definition: SecretProviderDefinition;

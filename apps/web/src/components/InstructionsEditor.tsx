@@ -39,7 +39,7 @@ import { Textarea } from "./ui/textarea";
 import { toastManager } from "./ui/toast";
 
 /** Antigravity drops instruction content beyond 24,000 bytes (AGENTS.md:3). */
-export const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
+const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
 
 export function useInstructionsAvailability(environmentId: EnvironmentId) {
   return useAtomValue(instructionsAvailabilityAtom(environmentId));
@@ -67,66 +67,6 @@ export function InstructionsAvailabilityNotice({
         </T>
       )}
     </p>
-  );
-}
-
-/**
- * One scope's instructions: the environment's when `projectId` is null, else that project's.
- * Render only where `useInstructionsAvailability` is "available".
- */
-export function InstructionsEditor({
-  environmentId,
-  projectId,
-  title,
-  description,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | null;
-  readonly title: string;
-  readonly description: string;
-}) {
-  const m = useMessages();
-  const headingId = useId();
-  const query = useEnvironmentQuery(
-    instructionsEnvironment.read({
-      environmentId,
-      input: projectId === null ? {} : { projectId },
-    }),
-    m,
-  );
-  const entry = projectId === null ? query.data?.environment : query.data?.project;
-  return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3">
-      <div className="space-y-0.5">
-        <h3 id={headingId} className="text-ui font-medium text-foreground">
-          {title}
-        </h3>
-        <p className="text-ui leading-5 text-pretty text-muted-foreground">{description}</p>
-      </div>
-      {entry && query.data ? (
-        <LocalInstructionsDraft
-          key={`${environmentId}:${projectId}`}
-          environmentId={environmentId}
-          entry={entry}
-          warnBytes={query.data.warnBytes}
-          labelId={headingId}
-          onReload={query.refresh}
-        />
-      ) : query.error !== null ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="me-auto text-xs text-destructive">
-            {query.error}
-          </p>
-          <Button size="sm" variant="outline" disabled={query.isPending} onClick={query.refresh}>
-            <T>Try again</T>
-          </Button>
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          <T>Loading…</T>
-        </p>
-      )}
-    </section>
   );
 }
 

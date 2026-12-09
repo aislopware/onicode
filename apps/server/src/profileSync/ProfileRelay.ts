@@ -54,12 +54,12 @@ import {
   withdrawalToWire,
 } from "./ProfileTransport.ts";
 
-export const RELAY_S3_WITHHOLDING_GRACE_MS = 60 * 60 * 1000;
-export const RELAY_FOLDER_WITHHOLDING_GRACE_MS = 24 * 60 * 60 * 1000;
+const RELAY_S3_WITHHOLDING_GRACE_MS = 60 * 60 * 1000;
+const RELAY_FOLDER_WITHHOLDING_GRACE_MS = 24 * 60 * 60 * 1000;
 export const RELAY_HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const RELAY_BLOB_GC_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
-export const RELAY_DEFAULT_MAX_REDIRECTS = 3;
-export const RELAY_DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const RELAY_DEFAULT_MAX_REDIRECTS = 3;
+const RELAY_DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 const ZERO_HASH = "0".repeat(64);
 const RELAY_SELF_CURSOR_KEY = "__relay_self__" as ProfileMemberId;
@@ -95,7 +95,7 @@ export class ProfileRelayError extends Schema.TaggedError<ProfileRelayError>()(
   }
 }
 
-export const isProfileRelayError = Schema.is(ProfileRelayError);
+const isProfileRelayError = Schema.is(ProfileRelayError);
 
 export interface RelaySsrfOptions {
   readonly allowLoopbackForTest?: boolean;
@@ -311,19 +311,15 @@ export function formatRelayHeadPath(memberId: ProfileMemberId, headSeq: number):
   return `heads/${memberId}/${String(headSeq).padStart(20, "0")}.json`;
 }
 
-export function formatRelayKeyWrapPath(
-  memberId: ProfileMemberId,
-  gen: number,
-  rev: number,
-): string {
+function formatRelayKeyWrapPath(memberId: ProfileMemberId, gen: number, rev: number): string {
   return `keys/${memberId}/${gen}.${rev}.json`;
 }
 
-export function formatRelayDeltaPath(memberId: ProfileMemberId, objId: string): string {
+function formatRelayDeltaPath(memberId: ProfileMemberId, objId: string): string {
   return `deltas/${memberId}/${objId}.onienc`;
 }
 
-export function formatRelaySnapPath(memberId: ProfileMemberId, objId: string): string {
+function formatRelaySnapPath(memberId: ProfileMemberId, objId: string): string {
   return `snap/${memberId}/${objId}.onienc`;
 }
 

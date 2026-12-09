@@ -503,7 +503,129 @@ const layerProfileSync = ProfileSyncService.layer.pipe(
   Layer.provide(ProfileLedger.layer),
 );
 
-const layerProfileSyncRuntime = Layer.merge(
+const layerProfileSyncWatchers = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const profileSync = yield* ProfileSyncService.ProfileSyncService;
+    const skillStore = yield* SkillStore.SkillStore;
+    const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+
+    const knownSkillSlugs = new Set<string>();
+    const knownSkillHashes = new Map<string, string>();
+    const skillChanges = yield* skillStore.subscribeSyncChanges;
+    yield* skillChanges.pipe(
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
+          if (syncStatus === null || syncStatus.profileId === null) return;
+          const exported = yield* skillStore.exportSyncableSkills().pipe(
+            Effect.asSome,
+            Effect.orElseSucceed(() => Option.none()),
+          );
+          if (Option.isNone(exported)) {
+            yield* profileSync
+              .publishLocalSkillChange({
+                source: "watcher_scan",
+                storeReadable: false,
+                previousCount: knownSkillSlugs.size,
+                skills: [],
+                deletedSlugs: [],
+              })
+              .pipe(Effect.ignore);
+            return;
+          }
+          const current = exported.value;
+          const currentSlugs = new Set(current.map((s) => s.slug));
+          const deletedSlugs = Array.from(knownSkillSlugs).filter(
+            (slug) => !currentSlugs.has(slug),
+          );
+          const changedSkills = current
+            .filter((s) => knownSkillHashes.get(s.slug) !== s.contentHash)
+            .map((s) => {
+              const blobs = new Map<string, Uint8Array>();
+              const bytesByPath = new Map(s.files.map((f) => [f.path, f.bytes]));
+              for (const entry of s.manifest) {
+                const bytes = bytesByPath.get(entry.path);
+                if (bytes !== undefined) blobs.set(entry.sha256, bytes);
+              }
+              return {
+                slug: s.slug,
+                payload: {
+                  slug: s.slug,
+                  manifest: s.manifest,
+                  contentHash: s.contentHash,
+                  ...(s.description !== undefined ? { description: s.description } : {}),
+                },
+                blobs,
+              };
+            });
+          const previousCount = knownSkillSlugs.size;
+          knownSkillSlugs.clear();
+          knownSkillHashes.clear();
+          for (const s of current) {
+            knownSkillSlugs.add(s.slug);
+            knownSkillHashes.set(s.slug, s.contentHash);
+          }
+          if (changedSkills.length === 0 && deletedSlugs.length === 0) return;
+          yield* profileSync
+            .publishLocalSkillChange({
+              source: "watcher_scan",
+              storeReadable: true,
+              previousCount,
+              skills: changedSkills,
+              deletedSlugs,
+            })
+            .pipe(Effect.ignore);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+    const knownThemeIds = new Set<string>();
+    yield* environmentTheme.streamChanges.pipe(
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
+          if (syncStatus === null || syncStatus.profileId === null) return;
+          const exported = yield* environmentTheme
+            .exportSyncableThemes()
+            .pipe(
+              Effect.orElseSucceed(
+                () => [] as ReadonlyArray<EnvironmentTheme.ExportedSyncableTheme>,
+              ),
+            );
+          const currentIds = new Set(exported.map((t) => t.themeId));
+          for (const item of exported) {
+            yield* profileSync
+              .publishLocalThemeChange({
+                themeId: item.themeId,
+                theme: item.theme,
+                ...(item.css !== undefined ? { css: item.css } : {}),
+                ...(item.background !== undefined ? { background: item.background } : {}),
+              })
+              .pipe(Effect.ignore);
+          }
+          for (const previousId of Array.from(knownThemeIds)) {
+            if (!currentIds.has(previousId)) {
+              yield* profileSync
+                .publishLocalThemeChange({
+                  themeId: previousId,
+                  theme: null,
+                  css: null,
+                  background: null,
+                })
+                .pipe(Effect.ignore);
+            }
+          }
+          knownThemeIds.clear();
+          for (const id of currentIds) knownThemeIds.add(id);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);
+
+const layerProfileSyncRuntime = Layer.mergeAll(
   layerProfileSync,
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -514,6 +636,7 @@ const layerProfileSyncRuntime = Layer.merge(
   ).pipe(
     Layer.provide(ProfileSyncService.makeReconcileGateLayer.pipe(Layer.provide(layerProfileSync))),
   ),
+  layerProfileSyncWatchers.pipe(Layer.provide(layerProfileSync)),
 ).pipe(
   Layer.provide(PeerLinks.layer),
   Layer.provide(IssueTrackerBindings.layer),

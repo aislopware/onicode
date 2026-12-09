@@ -15546,7 +15546,6 @@
   "02256f26e92f2669": "Niezgodność nazwy hosta certyfikatu",
   "2e5bc6ed57b6d15a": "Certyfikat wygasł lub nie jest jeszcze ważny",
   "b876ee71d05a685c": "Zbyt dużo przekierowań",
-  "881b3b796b08d8b8": "wymaga uwagi zatwierdzenie umiejętność wtyczka mcp przepływ pracy rozbieżność zegara spór wycofanie unslop approval skill plugin workflow clock skew dispute rollback",
   "0d8575616776bfe0": ["Wymaga uwagi na ", ["machine"]],
   "a49ecbc88f576902": "Zatwierdzenie nie powiodło się",
   "c92065f33747a216": ["Nie udało się zatwierdzić na ", ["machines"], "."],

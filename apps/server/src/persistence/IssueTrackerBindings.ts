@@ -45,7 +45,7 @@ export interface ApplySyncedRepoIssueTrackerBindingResult {
   readonly missingAccountSlug?: IssueTrackerAccountId;
 }
 
-export function toPortableIssueTrackerBinding(
+function toPortableIssueTrackerBinding(
   binding: IssueTrackerProjectBinding,
 ): PortableIssueTrackerRepoBinding {
   return {
@@ -56,7 +56,7 @@ export function toPortableIssueTrackerBinding(
   };
 }
 
-export function fromPortableIssueTrackerBinding(
+function fromPortableIssueTrackerBinding(
   portable: PortableIssueTrackerRepoBinding,
 ): IssueTrackerProjectBinding {
   return {
@@ -67,7 +67,7 @@ export function fromPortableIssueTrackerBinding(
   };
 }
 
-export function portableIssueTrackerBindingsEqual(
+function portableIssueTrackerBindingsEqual(
   left: PortableIssueTrackerRepoBinding,
   right: PortableIssueTrackerRepoBinding,
 ): boolean {

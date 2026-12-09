@@ -14016,7 +14016,6 @@
   "02256f26e92f2669": "Certificate hostname mismatch",
   "2e5bc6ed57b6d15a": "Certificate is expired or not yet valid",
   "b876ee71d05a685c": "Too many redirects",
-  "881b3b796b08d8b8": "needs attention approval skill plugin mcp workflow clock skew dispute rollback unslop",
   "0d8575616776bfe0": ["Needs attention on ", ["machine"]],
   "a49ecbc88f576902": "Approval failed",
   "c92065f33747a216": ["Could not approve on ", ["machines"], "."],

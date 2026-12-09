@@ -38,7 +38,7 @@ export function admittedChildrenOf(
   );
 }
 
-export function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let index = 0; index < binary.length; index += 1) {
@@ -47,7 +47,7 @@ export function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export function encodeBytesToBase64(bytes: Uint8Array): string {
+function encodeBytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunkSize = 0x8000;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {

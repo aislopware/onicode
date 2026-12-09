@@ -5,10 +5,9 @@ import {
   type ProfileSyncAttentionItem,
   type ProfileSyncPendingApproval,
   type ProjectId,
-  type RepoBindingRecord,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
   ClockAlertIcon,
@@ -24,9 +23,7 @@ import {
 } from "~/icons";
 import { useState } from "react";
 
-import { useEnvironments } from "../../state/environments";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   useProfileSyncAttentionSummary,
   type EnvironmentAttentionBucket,
@@ -1042,32 +1039,3 @@ export function UnboundRepoSyncBanner({
     </Alert>
   );
 }
-
-/** Shared hook returning repo bindings for connected environments supporting Profile Sync. */
-export function useConnectedProfileRepoBindings(): ReadonlyMap<
-  EnvironmentId,
-  ReadonlyArray<RepoBindingRecord>
-> {
-  const { environments } = useEnvironments();
-  const eligible = environments.filter(
-    (env) => env.connection.phase === "connected" && offersProfileSync(env.serverConfig),
-  );
-  const messages = useMessages();
-  // Read first environment cleanly when 1, or let callers query per-env via profileSyncEnvironment.repoBindings.
-  const firstEnvId = eligible[0]?.environmentId ?? null;
-  const firstQuery = useEnvironmentQuery(
-    firstEnvId
-      ? profileSyncEnvironment.repoBindings({ environmentId: firstEnvId, input: {} })
-      : null,
-    messages,
-  );
-  const map = new Map<EnvironmentId, ReadonlyArray<RepoBindingRecord>>();
-  if (firstEnvId !== null && firstQuery.data !== null) {
-    map.set(firstEnvId, firstQuery.data.bindings);
-  }
-  return map;
-}
-
-export const NEEDS_ATTENTION_SEARCH_TERMS = msg(
-  "needs attention approval skill plugin mcp workflow clock skew dispute rollback unslop",
-);

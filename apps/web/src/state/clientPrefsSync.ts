@@ -29,18 +29,18 @@ import { readEnvironmentScope } from "./session";
 const SHADOW_STORAGE_KEY = "onicode:client-sync-shadow:v1";
 const WRITE_DEBOUNCE_MS = 400;
 
-export const SHARED_CLIENT_SETTING_KEYS: ReadonlyArray<keyof ClientSettings> = (
+const SHARED_CLIENT_SETTING_KEYS: ReadonlyArray<keyof ClientSettings> = (
   Object.keys(CLIENT_SETTINGS_SYNC) as Array<keyof ClientSettings>
 ).filter((key) => CLIENT_SETTINGS_SYNC[key] === "shared");
 
 const SHARED_CLIENT_SETTING_KEY_SET = new Set<string>(SHARED_CLIENT_SETTING_KEYS);
 
-export function isSharedClientSettingKey(key: string): key is keyof ClientSettings {
+function isSharedClientSettingKey(key: string): key is keyof ClientSettings {
   return SHARED_CLIENT_SETTING_KEY_SET.has(key);
 }
 
 /** Stable deterministic fingerprint for comparing local client setting values against shadow state. */
-export function hashClientPrefValue(value: unknown): string {
+function hashClientPrefValue(value: unknown): string {
   const canonical = canonicalJson(value);
   let hash = 2166136261;
   for (let index = 0; index < canonical.length; index += 1) {
@@ -126,7 +126,7 @@ export interface ClientPrefSyncPlan {
  * Pure three-way reconciliation between local client settings, persisted `client_sync_shadow`,
  * and remote profile entries (only keys marked `"shared"` in `CLIENT_SETTINGS_SYNC`).
  */
-export function reconcileClientPrefsWithShadow(input: {
+function reconcileClientPrefsWithShadow(input: {
   readonly profileId: ProfileId;
   readonly localSettings: ClientSettings;
   readonly shadow: DesktopClientSyncShadow | null;

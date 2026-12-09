@@ -69,7 +69,10 @@ import {
   type AuthEnvironmentScope,
   ProviderDriverKind,
   WorkflowRequestError,
+  type ScheduledTaskId,
   type ScheduledTaskListResult,
+  type MemoryNoteName,
+  type MemoryScopeId,
   AuthSessionId,
   type DiscoveredLocalServerList,
   type EditorId,
@@ -2238,6 +2241,89 @@ export const layerWsRpc = (
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      const hostPlatform = yield* HostProcess.Platform;
+      const publishSyncedMemory = Effect.fnUntraced(function* (
+        scope: MemoryScopeId,
+        name: MemoryNoteName,
+        options?: { readonly deleted?: boolean; readonly purge?: boolean },
+      ) {
+        if (Option.isNone(profileSyncOpt) || scope.startsWith("repo:local:")) return;
+        if (options?.deleted === true) {
+          yield* profileSyncOpt.value
+            .publishLocalMemoryChange({
+              scope,
+              name,
+              note: null,
+              ...(options.purge === true ? { purge: true } : {}),
+            })
+            .pipe(Effect.ignore);
+          return;
+        }
+        const readResult = yield* memory
+          .read({ scope, name })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (readResult === null || !readResult.live) return;
+        const note = readResult.note;
+        yield* profileSyncOpt.value
+          .publishLocalMemoryChange({
+            scope,
+            name,
+            note: {
+              name: note.name,
+              type: note.type,
+              title: note.title,
+              description: note.description,
+              writer: note.writer,
+              body: note.body,
+              ...(note.originThreadId !== undefined ? { originThreadId: note.originThreadId } : {}),
+              ...(note.provider !== undefined ? { provider: note.provider } : {}),
+              ...(note.createdAt !== undefined ? { createdAt: note.createdAt } : {}),
+              ...(note.updatedAt !== undefined ? { updatedAt: note.updatedAt } : {}),
+              ...(note.confirmed !== undefined ? { confirmed: note.confirmed } : {}),
+            },
+          })
+          .pipe(Effect.ignore);
+      });
+      const publishSyncedSchedules = Effect.fnUntraced(function* (
+        removedTaskIds?: ReadonlyArray<ScheduledTaskId>,
+      ) {
+        if (
+          Option.isNone(profileSyncOpt) ||
+          scheduledTasks.exportOwnedScheduleReplicas === undefined
+        ) {
+          return;
+        }
+        const syncStatus = yield* profileSyncOpt.value
+          .status()
+          .pipe(Effect.orElseSucceed(() => null));
+        if (syncStatus === null || syncStatus.profileId === null || syncStatus.memberId === null) {
+          return;
+        }
+        const descriptor = yield* serverEnvironment.getDescriptor;
+        const replicas = yield* scheduledTasks
+          .exportOwnedScheduleReplicas({
+            ownerMemberId: syncStatus.memberId,
+            ownerLabel: descriptor.label,
+          })
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ScheduledTasks.ScheduleReplica>));
+        yield* profileSyncOpt.value
+          .publishLocalScheduleReplicas(replicas, removedTaskIds)
+          .pipe(Effect.ignore);
+      });
+      const publishSyncedKeybindings = Effect.fnUntraced(function* () {
+        if (Option.isNone(profileSyncOpt)) return;
+        const platform: Keybindings.KeybindingSyncPlatform =
+          hostPlatform === "darwin" ? "mac" : "other";
+        const deltas = yield* keybindings
+          .exportUserKeybindingDeltas(hostPlatform)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Keybindings.SyncedKeybindingDelta>));
+        yield* profileSyncOpt.value
+          .publishLocalKeybindingDeltas({
+            platform,
+            entries: deltas.map((delta) => ({ ruleKey: delta.ruleKey, rule: delta.rule })),
+          })
+          .pipe(Effect.ignore);
+      });
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
@@ -3316,26 +3402,63 @@ export const layerWsRpc = (
             : Effect.succeed({ schedules: [] }),
         [WS_METHODS.memoryList]: (_input) => memory.list,
         [WS_METHODS.memoryRead]: (input) => memory.read(input),
-        [WS_METHODS.memoryWrite]: (input) => memory.write(input),
-        [WS_METHODS.memoryDelete]: (input) => memory.remove(input),
-        [WS_METHODS.memoryRestore]: (input) => memory.restore(input),
-        [WS_METHODS.memoryUndo]: (input) => memory.undo(input),
-        [WS_METHODS.memoryPurge]: (input) => memory.purge(input),
-        [WS_METHODS.memoryConfirm]: (input) => memory.confirm(input),
+        [WS_METHODS.memoryWrite]: (input) =>
+          memory
+            .write(input)
+            .pipe(Effect.tap((saved) => publishSyncedMemory(saved.scope, saved.name))),
+        [WS_METHODS.memoryDelete]: (input) =>
+          memory
+            .remove(input)
+            .pipe(
+              Effect.tap((removed) =>
+                publishSyncedMemory(removed.scope, removed.name, { deleted: true }),
+              ),
+            ),
+        [WS_METHODS.memoryRestore]: (input) =>
+          memory
+            .restore(input)
+            .pipe(Effect.tap((restored) => publishSyncedMemory(restored.scope, restored.name))),
+        [WS_METHODS.memoryUndo]: (input) =>
+          memory.undo(input).pipe(
+            Effect.tap((undone) =>
+              memory.read({ scope: undone.scope, name: undone.name }).pipe(
+                Effect.flatMap((read) =>
+                  publishSyncedMemory(undone.scope, undone.name, { deleted: !read.live }),
+                ),
+                Effect.orElseSucceed(() => undefined),
+              ),
+            ),
+          ),
+        [WS_METHODS.memoryPurge]: (input) =>
+          memory
+            .purge(input)
+            .pipe(
+              Effect.tap((purged) =>
+                publishSyncedMemory(purged.scope, purged.name, { deleted: true, purge: true }),
+              ),
+            ),
+        [WS_METHODS.memoryConfirm]: (input) =>
+          memory
+            .confirm(input)
+            .pipe(Effect.tap((confirmed) => publishSyncedMemory(confirmed.scope, confirmed.name))),
         [WS_METHODS.memoryPromote]: (input) => memory.promote(input),
         [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         // A save from a client is the user's, so it also takes back a task an agent last edited.
         [WS_METHODS.scheduledTasksUpsert]: (input) =>
-          scheduledTasks.upsert({ ...input, createdBy: "user" }),
+          scheduledTasks
+            .upsert({ ...input, createdBy: "user" })
+            .pipe(Effect.tap(() => publishSyncedSchedules())),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
+            Effect.tap(() => publishSyncedSchedules()),
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.delete(input)),
+            Effect.tap(() => publishSyncedSchedules([input.id])),
           ),
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -3802,12 +3925,16 @@ export const layerWsRpc = (
         [WS_METHODS.serverUpsertKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
-            return compactKeybindingsResult(yield* keybindings.upsertKeybindingRule(rule), rule);
+            const updated = yield* keybindings.upsertKeybindingRule(rule);
+            yield* publishSyncedKeybindings();
+            return compactKeybindingsResult(updated, rule);
           }),
         [WS_METHODS.serverRemoveKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
-            return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
+            const updated = yield* keybindings.removeKeybindingRule(rule);
+            yield* publishSyncedKeybindings();
+            return compactKeybindingsResult(updated, rule);
           }),
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,

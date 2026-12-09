@@ -136,12 +136,12 @@ const sha256Hex = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
 /** Strips Class B custom CSS so Class A `theme/<id>` payloads never carry unapproved styles. */
-export function stripThemeFileCss(file: EnvironmentThemeFile): SyncedThemeFile {
+function stripThemeFileCss(file: EnvironmentThemeFile): SyncedThemeFile {
   const { css: _css, ...palette } = file;
   return palette;
 }
 
-export function extractAtomicThemeDefaults(
+function extractAtomicThemeDefaults(
   settings: Pick<
     ServerSettingsContract,
     "defaultTheme" | "defaultThemeSetAt" | "defaultAppearance" | "defaultAppearanceSetAt"
@@ -159,9 +159,7 @@ export function extractAtomicThemeDefaults(
   };
 }
 
-export function atomicThemeDefaultToSettingsPatch(
-  input: AtomicThemeDefaultInput,
-): ServerSettingsPatch {
+function atomicThemeDefaultToSettingsPatch(input: AtomicThemeDefaultInput): ServerSettingsPatch {
   return input.kind === "theme"
     ? {
         defaultTheme: input.value.defaultTheme,
@@ -405,7 +403,7 @@ export function findThemeBackground(
   return null;
 }
 
-export function readThemeBackgroundForSync(
+function readThemeBackgroundForSync(
   themesDir: string,
   themeId: string,
   entries?: ReadonlySet<string>,

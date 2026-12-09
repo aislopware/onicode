@@ -325,7 +325,7 @@ export class ScheduledTaskReconcileGate extends Context.Service<
 >()("onicode/scheduledTasks/ScheduledTaskService/ScheduledTaskReconcileGate") {}
 
 /** Builds a C-3 single-writer read-only replica for an owned task, stripping all webhook secrets/tokens. */
-export function exportOwnedScheduleReplica(input: {
+function exportOwnedScheduleReplica(input: {
   readonly task: ScheduledTask;
   readonly ownerMemberId: string;
   readonly ownerLabel?: string;
@@ -358,7 +358,7 @@ export function exportOwnedScheduleReplica(input: {
 }
 
 /** Warns when another synced machine already runs an enabled memory-consolidation schedule for `repoScopeKey`. */
-export function findMemoryConsolidationDuplicateWarnings(input: {
+function findMemoryConsolidationDuplicateWarnings(input: {
   readonly repoScopeKey: string;
   readonly localMemberId?: string;
   readonly remoteSchedules: ReadonlyArray<ScheduleReplica>;

@@ -79,7 +79,7 @@ import { PROFILE_SYNC_MAX_SINGLE_FILE_BYTES } from "./ProfileTransport.ts";
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
 
-export const CLASS_B_APPROVAL_NAMESPACES: ReadonlySet<string> = new Set([
+const CLASS_B_APPROVAL_NAMESPACES: ReadonlySet<string> = new Set([
   "settings-exec",
   "provider-exec",
   "repo-exec",
@@ -850,7 +850,7 @@ function sanitizeMcpOAuthForSync(oauth: McpServerOAuth): McpServerOAuth {
   };
 }
 
-export function sanitizeMcpTransportForSync(transport: McpServerTransport): McpServerTransport {
+function sanitizeMcpTransportForSync(transport: McpServerTransport): McpServerTransport {
   if (transport.type === "stdio") {
     return {
       type: "stdio",

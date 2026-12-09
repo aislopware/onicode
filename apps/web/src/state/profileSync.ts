@@ -26,7 +26,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -49,12 +49,12 @@ export const profileSyncMembersListAtom = environmentAtomList(
   (environmentId) => profileSyncEnvironment.members({ environmentId, input: {} }),
 );
 
-export const profileSyncPendingApprovalsListAtom = environmentAtomList(
+const profileSyncPendingApprovalsListAtom = environmentAtomList(
   "web-profile-sync:pending-approvals-list",
   (environmentId) => profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }),
 );
 
-export const profileSyncAttentionListAtom = environmentAtomList(
+const profileSyncAttentionListAtom = environmentAtomList(
   "web-profile-sync:attention-list",
   (environmentId) => profileSyncEnvironment.attention({ environmentId, input: {} }),
 );
@@ -68,25 +68,6 @@ export const profileSyncMachineOverridesListAtom = environmentAtomList(
   "web-profile-sync:machine-overrides-list",
   (environmentId) => profileSyncEnvironment.machineOverrides({ environmentId, input: {} }),
 );
-
-const NO_STATUS_ATOM = Atom.make(AsyncResult.initial<ProfileSyncStatus>()).pipe(
-  Atom.withLabel("web-profile-sync:status:none"),
-);
-
-export function useProfileSyncStatus(environmentId: EnvironmentId | null): {
-  readonly data: ProfileSyncStatus | null;
-  readonly isPending: boolean;
-} {
-  const result = useAtomValue(
-    environmentId === null
-      ? NO_STATUS_ATOM
-      : profileSyncEnvironment.status({ environmentId, input: {} }),
-  );
-  return {
-    data: AsyncResult.getOrElse(result, () => null),
-    isPending: result._tag === "Initial" || result.waiting,
-  };
-}
 
 export function useHasProfileSyncEnvironment(): boolean {
   const { environments } = useEnvironments();

@@ -111,7 +111,7 @@ export function transportEndpointKey(
 }
 
 /** Checks whether a native MCP transport matches a synced shared MCP server by endpoint. */
-export function classifyNativeMcpAgainstShared(
+function classifyNativeMcpAgainstShared(
   transport: McpServerTransport,
   sharedServers: Readonly<Record<string, Pick<McpServerConfig, "transport">>>,
 ):

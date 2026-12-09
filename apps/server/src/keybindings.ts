@@ -141,11 +141,11 @@ export interface SyncedKeybindingDeltaPatch {
   readonly rule: KeybindingRule | null;
 }
 
-export function keybindingPlatformBucket(platform: NodeJS.Platform): KeybindingSyncPlatform {
+function keybindingPlatformBucket(platform: NodeJS.Platform): KeybindingSyncPlatform {
   return platform === "darwin" ? "mac" : "other";
 }
 
-export function isDefaultKeybindingRule(rule: KeybindingRule): boolean {
+function isDefaultKeybindingRule(rule: KeybindingRule): boolean {
   return DEFAULT_KEYBINDING_IDENTITIES.has(keybindingRuleIdentity(rule));
 }
 
@@ -165,7 +165,7 @@ export function keybindingSyncRuleKey(rule: KeybindingRule): string {
 }
 
 /** Extracts only user delta rules, excluding unmodified defaults and late defaults. */
-export function extractUserKeybindingDeltas(
+function extractUserKeybindingDeltas(
   customRules: ReadonlyArray<KeybindingRule>,
   platform: NodeJS.Platform,
 ): ReadonlyArray<SyncedKeybindingDelta> {

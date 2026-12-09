@@ -43,7 +43,6 @@ export const PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 export const PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES = 25 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES = 8 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
-export const PROFILE_SYNC_DEFAULT_PUBLISHER_BLOB_BUDGET_BYTES = 250 * 1024 * 1024;
 
 export const ProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
   Schema.brand("ProfileId"),

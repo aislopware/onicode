@@ -3611,7 +3611,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   });
 });
 
-export const make = makeWithOptions();
+const make = makeWithOptions();
 
 export const layer = Layer.effect(ProfileSyncService, make);
 

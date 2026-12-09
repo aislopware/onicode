@@ -37,7 +37,7 @@ import {
   memberSelfKey,
 } from "./ProfileMembership.ts";
 
-export const PROFILE_BACKUP_DOCUMENT_VERSION = 1;
+const PROFILE_BACKUP_DOCUMENT_VERSION = 1;
 
 const HEX_64_PATTERN = /^[0-9a-f]{64}$/;
 const UTF8_DECODER = new TextDecoder();

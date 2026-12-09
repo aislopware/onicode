@@ -96,12 +96,6 @@ export interface RemoveSyncedSkillResult {
   readonly reason?: "not_found" | "not_sync_owned";
 }
 
-/** Optional sync publisher hook notified on debounced skill directory edits and store mutations. */
-export class SkillSyncChangeHook extends Context.Service<
-  SkillSyncChangeHook,
-  { readonly onSkillsChanged: () => Effect.Effect<void> }
->()("onicode/skills/SkillStore/SkillSyncChangeHook") {}
-
 /**
  * The drivers that load a plugin's skills from Onicode's copy of the plugin, so the store
  * delivers them only to the rest. Antigravity's copy sits in a profile every session shares, so
@@ -327,7 +321,6 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const fetcher = yield* SkillFetcher;
-  const syncHook = yield* Effect.serviceOption(SkillSyncChangeHook);
   const paths = skillStorePaths(path, config.stateDir);
   const lock = yield* Semaphore.make(1);
   const revision = yield* SubscriptionRef.make(0);
@@ -346,12 +339,7 @@ const make = Effect.gen(function* () {
   const readTree = (directory: string) => withFs(readSkillTree(directory));
   const writeTree = (directory: string, files: ReadonlyArray<SkillTreeFile>) =>
     withFs(writeSkillTree(directory, files));
-  const notifySync = Effect.gen(function* () {
-    yield* PubSub.publish(syncChanges, undefined);
-    if (Option.isSome(syncHook)) {
-      yield* syncHook.value.onSkillsChanged().pipe(Effect.ignore);
-    }
-  });
+  const notifySync = PubSub.publish(syncChanges, undefined).pipe(Effect.asVoid);
   const bump = SubscriptionRef.update(revision, (value) => value + 1).pipe(
     Effect.andThen(notifySync),
   );

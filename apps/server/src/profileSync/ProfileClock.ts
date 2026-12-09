@@ -4,7 +4,7 @@ import {
 } from "@onicode/contracts";
 
 export const DEFAULT_CLOCK_SKEW_TOLERANCE_MS = PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS;
-export const MIN_INDEPENDENT_CLOCK_SOURCES = 2;
+const MIN_INDEPENDENT_CLOCK_SOURCES = 2;
 export const MAX_HLC_COUNTER = 9999;
 
 export interface HlcTimestamp {

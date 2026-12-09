@@ -894,13 +894,13 @@ it.effect(
         assert.isTrue(Option.isNone(blockedWhileDraining));
         assert.isTrue(yield* fileSystem.exists(at("w1.ts")));
 
-        // Finishing the in-flight run lets reconcile delete the file and its isolated closure directory.
+        // Finishing the in-flight run lets either the background sweep or reconcile delete the file and closure.
         yield* workflows.signal({ runId, wait: "go" }, "done", { id: "sig-drain" });
         yield* workflows.waitFor(runId, (run) => run.status === "completed");
-        const deletedFiles = yield* defs.reconcileDrainingWorkflows();
-        assert.deepStrictEqual(deletedFiles, ["w1.ts"]);
+        yield* defs.reconcileDrainingWorkflows();
         assert.isFalse(yield* fileSystem.exists(at("w1.ts")));
         assert.isFalse(yield* fileSystem.exists(at("_synced/w1")));
+        assert.isFalse((yield* defs.getWorkflowControlState("w1")).draining);
       }).pipe(
         Effect.provide(runtime),
         Effect.scoped,

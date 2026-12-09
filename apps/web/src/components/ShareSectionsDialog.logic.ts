@@ -31,7 +31,7 @@ const MACHINE_SPECIFIC_CHECKS: ReadonlyArray<{
   },
 ];
 
-export function detectMachineSpecificMarkers(text: string): ReadonlyArray<string> {
+function detectMachineSpecificMarkers(text: string): ReadonlyArray<string> {
   const reasons: string[] = [];
   for (const check of MACHINE_SPECIFIC_CHECKS) {
     if (check.pattern.test(text)) {

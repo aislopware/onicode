@@ -119,7 +119,7 @@ export function redactPluginListForClient(
 }
 
 /** Strips secret references pointing to removed secret providers from a persisted plugin record. */
-export function withoutRemovedPluginSecretProviderReferences(
+function withoutRemovedPluginSecretProviderReferences(
   record: Plugins.PluginRecord,
   activeProviderIds: ReadonlySet<string>,
 ): Plugins.PluginRecord {

@@ -143,7 +143,7 @@ export function mapSettingsSecrets(
  * Maps each value a secret field holds, literal or reference, with the secret name of its slot.
  * Provider environment variables are left as they are.
  */
-export function mapSettingsSecretValues(
+function mapSettingsSecretValues(
   settings: ServerSettings,
   map: (value: SettingsSecretValue, secretName: string) => SettingsSecretValue,
 ): ServerSettings {

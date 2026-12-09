@@ -14322,7 +14322,6 @@
   "02256f26e92f2669": "Hostname des Zertifikats stimmt nicht überein",
   "2e5bc6ed57b6d15a": "Das Zertifikat ist abgelaufen oder noch nicht gültig",
   "b876ee71d05a685c": "Zu viele Weiterleitungen",
-  "881b3b796b08d8b8": "erfordert aufmerksamkeit genehmigung skill plugin mcp workflow zeitabweichung konflikt rollback unslop",
   "0d8575616776bfe0": ["Erfordert Aufmerksamkeit auf ", ["machine"]],
   "a49ecbc88f576902": "Genehmigung fehlgeschlagen",
   "c92065f33747a216": ["Konnte auf ", ["machines"], " nicht genehmigt werden."],

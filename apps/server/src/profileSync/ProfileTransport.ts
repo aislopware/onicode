@@ -74,18 +74,18 @@ import {
 export const PROFILE_SYNC_PATH = "/profile-sync";
 export const PROFILE_SYNC_PIPE_PATH = "/profile-sync/pipe";
 
-export const PROFILE_SYNC_PIPE_MAX_ACTIVE = 2;
-export const PROFILE_SYNC_PIPE_IDLE_TIMEOUT_MS = 60_000;
-export const PROFILE_SYNC_PIPE_MAX_LIFETIME_MS = 5 * 60 * 1000;
-export const PROFILE_SYNC_PIPE_MAX_FRAME_BYTES = 1024 * 1024;
-export const PROFILE_SYNC_PIPE_MAX_BYTES_PER_SEC = 16 * 1024 * 1024;
+const PROFILE_SYNC_PIPE_MAX_ACTIVE = 2;
+const PROFILE_SYNC_PIPE_IDLE_TIMEOUT_MS = 60_000;
+const PROFILE_SYNC_PIPE_MAX_LIFETIME_MS = 5 * 60 * 1000;
+const PROFILE_SYNC_PIPE_MAX_FRAME_BYTES = 1024 * 1024;
+const PROFILE_SYNC_PIPE_MAX_BYTES_PER_SEC = 16 * 1024 * 1024;
 
 export const PROFILE_SYNC_MAX_SINGLE_FILE_BYTES = 20 * 1024 * 1024;
-export const PROFILE_SYNC_DEFAULT_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
-export const PROFILE_SYNC_DEFAULT_OFFER_ROUTE_TTL_MS = 10 * 60 * 1000;
-export const PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
-export const PROFILE_SYNC_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
-export const PROFILE_SYNC_BLOB_CHUNK_BYTES = 512 * 1024;
+const PROFILE_SYNC_DEFAULT_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
+const PROFILE_SYNC_DEFAULT_OFFER_ROUTE_TTL_MS = 10 * 60 * 1000;
+const PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
+const PROFILE_SYNC_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const PROFILE_SYNC_BLOB_CHUNK_BYTES = 512 * 1024;
 
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
@@ -458,15 +458,15 @@ function formatIsoFromMs(ms: number): IsoDateTime {
   return DateTime.formatIso(DateTime.makeUnsafe(ms));
 }
 
-export function stringifyJson(value: unknown): string {
+function stringifyJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function encodeJsonBytes(value: unknown): Uint8Array {
+function encodeJsonBytes(value: unknown): Uint8Array {
   return UTF8_ENCODER.encode(JSON.stringify(value));
 }
 
-export function decodeJsonBytes(bytes: Uint8Array): unknown | null {
+function decodeJsonBytes(bytes: Uint8Array): unknown | null {
   try {
     return JSON.parse(UTF8_DECODER.decode(bytes)) as unknown;
   } catch {
@@ -734,7 +734,7 @@ function sendableWsCloseCode(code?: number): number {
   return 1000;
 }
 
-export function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
+function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
   try {
     ws.binaryType = "arraybuffer";
   } catch {
@@ -871,7 +871,7 @@ export function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
   };
 }
 
-export const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncByteStream")(
+const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncByteStream")(
   function* (socket: Socket.Socket) {
     const reader = yield* socket.reader.pipe(
       Effect.mapError(
@@ -3261,88 +3261,86 @@ function sessionOutcomeForTransportError(
   }
 }
 
-export const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade")(
-  function* (
-    request: HttpServerRequest.HttpServerRequest,
-    context: ProfileSyncUpgradeContext,
-    mode: "oneshot" | "persistent" = "oneshot",
-  ) {
-    // Never serve /profile-sync over the PublicAccess Tailscale Funnel listener.
-    if (yield* IsPublicRequest) {
-      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-        transport: "direct",
-        outcome: "rejected",
-      });
-      return HttpServerResponse.text("Forbidden", { status: 403 });
-    }
-    if (request.headers.upgrade?.toLowerCase() !== "websocket") {
-      return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
-    }
-    const parsedUrl = Option.getOrUndefined(requestUrl(request));
-    // Reject RPC session tokens and peer links; authenticate exclusively via SIGMA-I member keys.
-    if (hasForbiddenRpcAuthCredentials(request, parsedUrl)) {
-      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-        transport: "direct",
-        outcome: "rejected",
-      });
-      return HttpServerResponse.text("Profile sync authenticates exclusively with SIGMA-I.", {
-        status: 403,
-      });
-    }
+const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  context: ProfileSyncUpgradeContext,
+  mode: "oneshot" | "persistent" = "oneshot",
+) {
+  // Never serve /profile-sync over the PublicAccess Tailscale Funnel listener.
+  if (yield* IsPublicRequest) {
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: "direct",
+      outcome: "rejected",
+    });
+    return HttpServerResponse.text("Forbidden", { status: 403 });
+  }
+  if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+    return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
+  }
+  const parsedUrl = Option.getOrUndefined(requestUrl(request));
+  // Reject RPC session tokens and peer links; authenticate exclusively via SIGMA-I member keys.
+  if (hasForbiddenRpcAuthCredentials(request, parsedUrl)) {
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: "direct",
+      outcome: "rejected",
+    });
+    return HttpServerResponse.text("Profile sync authenticates exclusively with SIGMA-I.", {
+      status: 403,
+    });
+  }
 
-    tryDeclineSocketCompression(request);
-    const socket = yield* request.upgrade.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileTransportError({
-            reason: "handshake_failed",
-            detail: "Failed to upgrade /profile-sync WebSocket request.",
-            cause,
-          }),
-      ),
-    );
+  tryDeclineSocketCompression(request);
+  const socket = yield* request.upgrade.pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProfileTransportError({
+          reason: "handshake_failed",
+          detail: "Failed to upgrade /profile-sync WebSocket request.",
+          cause,
+        }),
+    ),
+  );
 
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const stream = yield* effectSocketToSyncByteStream(socket);
-        if (mode === "persistent") {
-          const handle = yield* startPersistentSyncSession(
-            stream,
-            "responder",
-            context.ledger,
-            context.keys,
-            context.sessionOptions,
-          );
-          yield* handle.awaitClosed;
-        } else {
-          yield* syncSession(
-            stream,
-            "responder",
-            context.ledger,
-            context.keys,
-            context.sessionOptions,
-          );
-        }
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const stream = yield* effectSocketToSyncByteStream(socket);
+      if (mode === "persistent") {
+        const handle = yield* startPersistentSyncSession(
+          stream,
+          "responder",
+          context.ledger,
+          context.keys,
+          context.sessionOptions,
+        );
+        yield* handle.awaitClosed;
+      } else {
+        yield* syncSession(
+          stream,
+          "responder",
+          context.ledger,
+          context.keys,
+          context.sessionOptions,
+        );
+      }
+    }),
+  ).pipe(
+    Effect.tap(() =>
+      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "direct",
+        outcome: "ok",
       }),
-    ).pipe(
-      Effect.tap(() =>
-        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-          transport: "direct",
-          outcome: "ok",
-        }),
-      ),
-      Effect.tapError((error) =>
-        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-          transport: "direct",
-          outcome: sessionOutcomeForTransportError(error),
-        }),
-      ),
-      Effect.ignore,
-    );
+    ),
+    Effect.tapError((error) =>
+      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "direct",
+        outcome: sessionOutcomeForTransportError(error),
+      }),
+    ),
+    Effect.ignore,
+  );
 
-    return HttpServerResponse.empty();
-  },
-);
+  return HttpServerResponse.empty();
+});
 
 export function makeProfileSyncRouteLayer(
   resolveContext: () => Effect.Effect<ProfileSyncUpgradeContext | null>,
@@ -3364,87 +3362,88 @@ export function makeProfileSyncRouteLayer(
   );
 }
 
-export const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade")(
-  function* (request: HttpServerRequest.HttpServerRequest, context: ProfilePipeUpgradeContext) {
-    if (yield* IsPublicRequest) {
-      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  context: ProfilePipeUpgradeContext,
+) {
+  if (yield* IsPublicRequest) {
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: "blind_pipe",
+      outcome: "rejected",
+    });
+    return HttpServerResponse.text("Forbidden", { status: 403 });
+  }
+  if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+    return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
+  }
+
+  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "profile-pipe").pipe(
+    Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+      failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
+    ),
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+      failEnvironmentInternal("internal_error", error),
+    ),
+  );
+  if (!session.scopes.includes(AuthAccessWriteScope)) {
+    return yield* failEnvironmentScopeRequired(AuthAccessWriteScope);
+  }
+
+  const parsedUrl = Option.getOrUndefined(requestUrl(request));
+  const peerMemberId = parsedUrl?.searchParams.get("peerMemberId")?.trim() ?? "";
+  if (peerMemberId.length === 0) {
+    return HttpServerResponse.text("Missing peerMemberId parameter.", { status: 400 });
+  }
+  if (context.pipeHub.activePipeCount() >= context.pipeHub.limits.maxActivePipes) {
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: "blind_pipe",
+      outcome: "rejected",
+    });
+    return HttpServerResponse.text("Too many active profile pipes.", { status: 429 });
+  }
+
+  tryDeclineSocketCompression(request);
+  const socket = yield* request.upgrade.pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProfileTransportError({
+          reason: "handshake_failed",
+          detail: "Failed to upgrade /profile-sync/pipe WebSocket request.",
+          cause,
+        }),
+    ),
+  );
+
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const stream = yield* effectSocketToSyncByteStream(socket);
+      yield* context.pipeHub.runServerPipe(
+        stream,
+        peerMemberId as ProfileMemberId,
+        context.ledger,
+        context.keys,
+        context.sessionOptions,
+      );
+    }),
+  ).pipe(
+    Effect.tap(() =>
+      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
         transport: "blind_pipe",
-        outcome: "rejected",
-      });
-      return HttpServerResponse.text("Forbidden", { status: 403 });
-    }
-    if (request.headers.upgrade?.toLowerCase() !== "websocket") {
-      return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
-    }
-
-    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "profile-pipe").pipe(
-      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-        failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
-      ),
-      Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-        failEnvironmentInternal("internal_error", error),
-      ),
-    );
-    if (!session.scopes.includes(AuthAccessWriteScope)) {
-      return yield* failEnvironmentScopeRequired(AuthAccessWriteScope);
-    }
-
-    const parsedUrl = Option.getOrUndefined(requestUrl(request));
-    const peerMemberId = parsedUrl?.searchParams.get("peerMemberId")?.trim() ?? "";
-    if (peerMemberId.length === 0) {
-      return HttpServerResponse.text("Missing peerMemberId parameter.", { status: 400 });
-    }
-    if (context.pipeHub.activePipeCount() >= context.pipeHub.limits.maxActivePipes) {
-      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-        transport: "blind_pipe",
-        outcome: "rejected",
-      });
-      return HttpServerResponse.text("Too many active profile pipes.", { status: 429 });
-    }
-
-    tryDeclineSocketCompression(request);
-    const socket = yield* request.upgrade.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileTransportError({
-            reason: "handshake_failed",
-            detail: "Failed to upgrade /profile-sync/pipe WebSocket request.",
-            cause,
-          }),
-      ),
-    );
-
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const stream = yield* effectSocketToSyncByteStream(socket);
-        yield* context.pipeHub.runServerPipe(
-          stream,
-          peerMemberId as ProfileMemberId,
-          context.ledger,
-          context.keys,
-          context.sessionOptions,
-        );
+        outcome: "ok",
       }),
-    ).pipe(
-      Effect.tap(() =>
-        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-          transport: "blind_pipe",
-          outcome: "ok",
-        }),
-      ),
-      Effect.tapError((error) =>
-        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-          transport: "blind_pipe",
-          outcome: sessionOutcomeForTransportError(error),
-        }),
-      ),
-      Effect.ignore,
-    );
+    ),
+    Effect.tapError((error) =>
+      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "blind_pipe",
+        outcome: sessionOutcomeForTransportError(error),
+      }),
+    ),
+    Effect.ignore,
+  );
 
-    return HttpServerResponse.empty();
-  },
-);
+  return HttpServerResponse.empty();
+});
 
 export function makeProfilePipeRouteLayer(
   resolveContext: () => Effect.Effect<ProfilePipeUpgradeContext | null>,

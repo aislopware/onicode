@@ -14,15 +14,15 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 export const PROFILE_SIGN_SK_SECRET_NAME = "profile-member-sign-sk";
 export const PROFILE_ENC_SK_SECRET_NAME = "profile-member-enc-sk";
 
-export const SIGMA_REKEY_MAX_FRAMES = 1 << 30;
-export const SIGMA_REKEY_MAX_AGE_MS = 60 * 60 * 1000;
+const SIGMA_REKEY_MAX_FRAMES = 1 << 30;
+const SIGMA_REKEY_MAX_AGE_MS = 60 * 60 * 1000;
 
 export const PROFILE_BACKUP_MAGIC = "ONIPROF1";
-export const PROFILE_BACKUP_VERSION = 1;
+const PROFILE_BACKUP_VERSION = 1;
 export const PROFILE_BACKUP_DEFAULT_SCRYPT_N = 1 << 16;
 export const PROFILE_BACKUP_DEFAULT_SCRYPT_R = 8;
 export const PROFILE_BACKUP_DEFAULT_SCRYPT_P = 1;
-export const PROFILE_BACKUP_SCRYPT_MAXMEM = 256 * 1024 * 1024;
+const PROFILE_BACKUP_SCRYPT_MAXMEM = 256 * 1024 * 1024;
 
 const RELAY_OBJECT_KEY_INFO = "onicode-relay-obj-key-v1";
 const RELAY_OBJECT_AAD_DOMAIN = "onicode-relay-obj-v1";
@@ -297,7 +297,7 @@ export function lp(input: Uint8Array | string): Uint8Array {
   return concatBytes(u32be(bytes.byteLength), bytes);
 }
 
-export function sha256Bytes(data: Uint8Array | string): Uint8Array {
+function sha256Bytes(data: Uint8Array | string): Uint8Array {
   return Uint8Array.from(NodeCrypto.createHash("sha256").update(data).digest());
 }
 
@@ -309,7 +309,7 @@ export function bytesToHex(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("hex");
 }
 
-export function hexToBytes(hex: string): Uint8Array {
+function hexToBytes(hex: string): Uint8Array {
   if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
     throw new RangeError("Invalid hex string");
   }
@@ -329,12 +329,6 @@ export function base64ToBytes(encoded: string): Uint8Array {
     throw new RangeError("Non-canonical base64 string");
   }
   return bytes;
-}
-
-export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  if (a.byteLength === 0) return true;
-  return NodeCrypto.timingSafeEqual(a, b);
 }
 
 export function formatHlc(hlcWall: number, hlcCnt: number): string {
@@ -518,7 +512,7 @@ function ed25519Verify(
   }
 }
 
-export function entryPreimageBytes(input: EntrySignInput): Uint8Array {
+function entryPreimageBytes(input: EntrySignInput): Uint8Array {
   const sortedBlobs = [...input.blobHashes].sort(compareLex);
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.entry),
@@ -573,7 +567,7 @@ export function verifyEntry(
   }
 }
 
-export function withdrawPreimageBytes(input: WithdrawSignInput): Uint8Array {
+function withdrawPreimageBytes(input: WithdrawSignInput): Uint8Array {
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.withdraw),
     lp(input.profileId),
@@ -619,7 +613,7 @@ export function verifyWithdraw(
   }
 }
 
-export function sigmaTranscriptBytes(input: SigmaTranscriptInput): Uint8Array {
+function sigmaTranscriptBytes(input: SigmaTranscriptInput): Uint8Array {
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.sigmaHandshake),
     lp(input.role),
@@ -687,7 +681,7 @@ function encodeCanonicalWraps(wraps: ReadonlyArray<RelayWrapEntry>): Uint8Array 
   );
 }
 
-export function relayWrapPreimageBytes(input: RelayWrapSignInput): Uint8Array {
+function relayWrapPreimageBytes(input: RelayWrapSignInput): Uint8Array {
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.relayWrap),
     lp(input.profileId),
@@ -750,7 +744,7 @@ function encodeCanonicalPeerHeads(peerHeads: ReadonlyArray<RelayPeerHeadRef>): U
   );
 }
 
-export function relayHeadPreimageBytes(input: RelayHeadSignInput): Uint8Array {
+function relayHeadPreimageBytes(input: RelayHeadSignInput): Uint8Array {
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.relayHead),
     lp(input.profileId),

@@ -51,8 +51,7 @@ import {
 } from "./ProfileMembership.ts";
 
 export const DEFAULT_BLOB_GC_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
-export const DEFAULT_INSTRUCTION_HISTORY_LIMIT = 20;
-export const DEFAULT_SETTINGS_RESTORE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_INSTRUCTION_HISTORY_LIMIT = 20;
 
 export const KNOWN_MAX_SCHEMA_VER = {
   profile: 1,
@@ -3435,11 +3434,6 @@ export const openProfileLedger = Effect.fn("ProfileSync.openProfileLedger")(func
   );
   return createLedgerOnDatabase(db);
 });
-
-export const layerFromPath = (dbPath: string) =>
-  Layer.effect(ProfileLedger, openProfileLedger(dbPath));
-
-export const layerMemory = Layer.effect(ProfileLedger, openProfileLedger(":memory:"));
 
 const makeFromServerConfig = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
