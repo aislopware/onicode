@@ -123,13 +123,14 @@ setting removes it from `settings.json`.
 
 ## Track subscription limits
 
-**Usage → Limits** pools every subscription account it can see per provider, so with several Codex
-or Claude accounts across your enabled environments and hubs you read one number per window rather than a
-list. Each window card shows how much of the pool is left and a bar with one segment per account,
-kept in the same column across windows. Accounts are ordered by their next 5-hour refill, soonest
-first. For an account with no weekly quota left, this is when its session becomes usable again.
+**Usage → Limits** shows each configured provider instance in its own section so you can track
+separate accounts (such as personal and team Claude setups) independently, while pooling accounts
+reported through CLIProxyAPI hubs per provider. Each window card shows how much quota is left and a
+progress bar; pooled hub cards split the bar into one segment per account, kept in the same column
+across windows. Accounts in a pool are ordered by their next 5-hour refill, soonest first. For an
+account with no weekly quota left, this is when its session becomes usable again.
 The first available window is used when no account reports a 5-hour limit. A gap means the
-account does not report that window. When the provider reports reset times, the card also says
+account does not report that window. When the provider reports reset times, pooled cards also say
 when the next reset lands and how much it hands back. The hatched
 part of a segment is what that reset restores. Tap a segment or account row for the account's plan,
 where it is signed in, and its reset time. On desktop, you can hover too. Codex and Claude accounts
@@ -141,8 +142,7 @@ the bar show each account's quota, countdown, and credits. Tap a row to open its
 The same account signed in on more than one environment, or reported by a hub as well, counts once.
 Filter with the environment dropdown to see what a single machine has.
 
-When a Claude or Codex account has no overall weekly quota left, its pooled session contribution
-shows 0% left. The next refill depends on both reset times: an exhausted session must also reset,
+When a Claude or Codex account has no overall weekly quota left, its session shows 0% left. The next refill depends on both reset times: an exhausted session must also reset,
 and a partly spent session may only regain its unused portion when the week resets. Missing or
 stale reset times have no refill estimate; refresh Limits for a new reading. Claude's
 model-specific weekly allowances keep their reported values.
@@ -176,8 +176,9 @@ Muse Code reports its session and weekly windows and its tier once the Muse CLI 
 Until then it shows no limits. Readings are not kept across a server restart.
 
 Antigravity Google sign-ins report Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`,
-which requires Antigravity 1.5.22 or newer. The same Google account is not matched across
-environments, so it can appear once per environment.
+which requires Antigravity 1.5.22 or newer. Disabled quota buckets are hidden. The same Google account
+is not matched across environments, and multiple Antigravity instances sharing one OS sign-in on the
+same machine report the same account's limits.
 
 API-key accounts may not report subscription limits. This also applies to Claude connections
 using a proxy through `ANTHROPIC_AUTH_TOKEN`.

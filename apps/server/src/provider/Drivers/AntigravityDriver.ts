@@ -1224,10 +1224,13 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    let readProviderAuthStatus: Effect.Effect<ServerProvider["auth"]["status"]> =
+      Effect.succeed("unknown");
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,
+      authStatus: Effect.suspend(() => readProviderAuthStatus),
       executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1295,6 +1298,9 @@ export const AntigravityDriver: ProviderDriver<
             cause,
           }),
       ),
+    );
+    readProviderAuthStatus = provider.snapshot.getSnapshot.pipe(
+      Effect.map((snapshot) => snapshot.auth.status),
     );
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.

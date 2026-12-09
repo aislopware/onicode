@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   type AntigravitySettings,
+  type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@onicode/contracts";
@@ -42,6 +43,7 @@ const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
   window: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
 });
@@ -86,6 +88,7 @@ function antigravityUsageOutputToLimits(
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
     for (const bucket of group.buckets ?? []) {
+      if (bucket.disabled === true) continue;
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];
@@ -118,6 +121,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
+  readonly authStatus?: Effect.Effect<ServerProvider["auth"]["status"]>;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
     { readonly executablePath: string; readonly version: string | null },
@@ -146,8 +150,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
+    const status = input.authStatus ? yield* input.authStatus : "authenticated";
+    if (status === "unauthenticated") {
       yield* fs.remove(usageTokenPath, { force: true });
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+    const hasProfileToken = yield* fs.exists(tokenPath);
+    if (!hasProfileToken) {
+      yield* fs.remove(usageTokenPath, { force: true });
+    }
+    const keyringAllowed = platform !== "linux" || status === "authenticated";
+    if (!hasProfileToken && !keyringAllowed) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -165,44 +182,64 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
     const directoryOptions =
       platform !== "win32"
         ? ({ recursive: true, mode: 0o700 } as const)
         : ({ recursive: true } as const);
-    yield* fs.makeDirectory(usageHome, directoryOptions);
-    if (platform !== "win32") {
-      yield* fs.chmod(usageHome, 0o700);
+    if (hasProfileToken) {
+      // Copy each time so the read follows the instance's current sign-in, not an older account.
+      yield* fs.makeDirectory(usageHome, directoryOptions);
+      if (platform !== "win32") {
+        yield* fs.chmod(usageHome, 0o700);
+      }
+      yield* fs.makeDirectory(path.dirname(usageTokenPath), directoryOptions);
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      if (platform !== "win32") {
+        yield* fs.chmod(usageTokenPath, 0o600);
+      }
     }
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), directoryOptions);
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    if (platform !== "win32") {
-      yield* fs.chmod(usageTokenPath, 0o600);
-    }
-    const usageEnv = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
-    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
-      env: usageEnv,
-      extendEnv: false,
-    }).pipe(Effect.provideService(HostProcess.Platform, platform));
-    const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, {
-        cwd: usageHome,
+    const runUsage = Effect.fn("AntigravityUsageProbe.runUsage")(function* (
+      home: string | undefined,
+    ) {
+      const cwd = home ?? input.profileDirectory;
+      yield* fs.makeDirectory(cwd, directoryOptions);
+      const usageEnv = antigravityUsageEnvironment(input.environment, home, caBundlePath);
+      const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
         env: usageEnv,
         extendEnv: false,
-        shell: resolved.shell,
-        stdin: "ignore",
-      }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
-    );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
-    if (/please sign in/i.test(stderr.text)) {
+      }).pipe(Effect.provideService(HostProcess.Platform, platform));
+      const child = yield* spawner.spawn(
+        ChildProcess.make(resolved.command, resolved.args, {
+          cwd,
+          env: usageEnv,
+          extendEnv: false,
+          shell: resolved.shell,
+          stdin: "ignore",
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
+    });
+    let result = yield* runUsage(hasProfileToken ? usageHome : undefined);
+    // A leftover profile token can be stale after signing in via the OS keyring.
+    if (
+      hasProfileToken &&
+      result.exitCode !== 0 &&
+      /please sign in/i.test(result.stderr) &&
+      keyringAllowed
+    ) {
+      yield* fs.remove(usageTokenPath, { force: true });
+      result = yield* runUsage(undefined);
+    }
+    if (result.exitCode === 0) return antigravityUsageOutputToLimits(result.stdout, checkedAt);
+    if (/please sign in/i.test(result.stderr)) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -210,7 +247,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
+    if (/unexpected argument "usage"/.test(result.stderr)) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -218,7 +255,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     return yield* Effect.logWarning("Antigravity usage read failed.", {
-      exitCode: Number(exitCode),
+      exitCode: result.exitCode,
     }).pipe(
       Effect.as(
         makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),

@@ -6,8 +6,9 @@ import { normalizeProviderAccentColor } from "@onicode/client-runtime/state/prov
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
-  collectLimitPools,
+  collectLimitSections,
   displayLimitWindows,
+  limitSectionHeading,
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
@@ -29,7 +30,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ProviderIcon } from "../../components/ProviderIcon";
+import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -46,6 +47,17 @@ const PACE_LABEL = {
   on: msg("On pace"),
   under: msg("Under pace"),
 } as const;
+
+function hasProviderInstanceBadge(
+  displayName: string,
+  driverLabel: string,
+  accentColor: string | undefined,
+): boolean {
+  return (
+    Boolean(normalizeProviderAccentColor(accentColor)) ||
+    displayName.toLowerCase() !== driverLabel.toLowerCase()
+  );
+}
 
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
@@ -232,7 +244,7 @@ function PoolWindowCard({
         ) : null}
       </View>
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
-      {nextRefill ? (
+      {nextRefill && pool.columns.length > 1 ? (
         <Text className="text-xs tabular-nums text-foreground-muted">
           {refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)}
         </Text>
@@ -464,7 +476,7 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const sections = collectLimitSections(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -473,7 +485,7 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-6">
-      {pools.length === 0 &&
+      {sections.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -506,27 +518,56 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
+      {sections.map((section) => {
+        const windows = displayLimitWindows(section.pool);
+        const driverLabel = providerClients.get(section.driver)?.label ?? section.driver;
+        const heading = limitSectionHeading(
+          section,
+          sections,
+          driverLabel,
+          gt({ context: "pooled accounts from multiple hubs" })`Pooled`,
+        );
+        const showBadge = hasProviderInstanceBadge(heading.title, driverLabel, section.accentColor);
+        const sectionColor =
+          normalizeProviderAccentColor(section.accentColor) ??
+          colors[usageProviderKind(section.driver) ?? "codex"];
         return (
-          <Fragment key={pool.driver}>
+          <Fragment key={section.key}>
             <View className="gap-3">
               <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-oni-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
+                {showBadge ? (
+                  <ProviderInstanceIcon
+                    provider={section.driver}
+                    size={18}
+                    displayName={heading.title}
+                    accentColor={section.accentColor}
+                    showBadge
+                  />
+                ) : (
+                  <ProviderIcon provider={section.driver} size={18} />
+                )}
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 shrink text-base font-oni-medium text-foreground"
+                >
+                  {heading.title}
                 </Text>
+                {heading.subtitle ? (
+                  <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-muted">
+                    · {heading.subtitle}
+                  </Text>
+                ) : null}
               </View>
               {windows.map((window) => {
                 const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
+                  section.driver === "cursor"
+                    ? cursorUsageWindowDetails(window.id, section.pool, m)
                     : undefined;
                 return (
                   <PoolWindowCard
                     key={`${window.kind}:${window.id}`}
                     pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                    color={sectionColor}
                     now={now}
                     environmentIds={
                       selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
@@ -612,12 +653,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
-    .find((candidate) => candidate.driver === account?.driver)
-    ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+  const pool = collectLimitSections(accounts, now)
+    .find((candidate) => candidate.pool.accounts.some((member) => member.key === accountKey))
+    ?.pool.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const driverLabel = account ? (providerClients.get(account.driver)?.label ?? account.driver) : "";
+  const accountTitle = account ? account.displayName?.trim() || driverLabel : "";
+  const showBadge = account
+    ? hasProviderInstanceBadge(accountTitle, driverLabel, account.accentColor)
+    : false;
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   const is24Hour = useSystem24HourClock();
@@ -637,12 +683,18 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
           <>
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
-                <Text className="flex-1 text-xl font-oni-bold text-foreground">
-                  {account.displayName ??
-                    providerClients.get(account.driver)?.label ??
-                    account.driver}
-                </Text>
+                {showBadge ? (
+                  <ProviderInstanceIcon
+                    provider={account.driver}
+                    size={24}
+                    displayName={accountTitle}
+                    accentColor={account.accentColor}
+                    showBadge
+                  />
+                ) : (
+                  <ProviderIcon provider={account.driver} size={24} />
+                )}
+                <Text className="flex-1 text-xl font-oni-bold text-foreground">{accountTitle}</Text>
               </View>
               {account.email ? (
                 <Pressable
@@ -694,7 +746,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 </Text>
               ) : null}
-              {reset && reset.restoresPercent > 0 ? (
+              {pool && pool.columns.length > 1 && reset && reset.restoresPercent > 0 ? (
                 <Text className="text-sm text-foreground-muted">
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool

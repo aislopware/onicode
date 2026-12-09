@@ -149,5 +149,15 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 80, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+    // Two native instances sharing the same email and workspace stay out of the hub pool rather than inflating it.
+    expect(
+      shown(unsupported, sources, null, [
+        login("local-a", "org-1", 100),
+        login("local-b", "org-1", 50),
+      ]),
+    ).toEqual({
+      kind: "pool",
+      rows: [{ label: "Session", left: 80, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
+    });
   });
 });
