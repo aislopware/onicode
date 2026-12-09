@@ -19091,8 +19091,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           continue;
         }
         const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
-        // An unaccepted wake is still the cohort's delivery and is offered again as it is.
-        if (ofParent.some(({ message }) => cohort.delivery?.messageId === message.id)) {
+        // Cancelled unaccepted wakes are skipped by requeueUnreadSteers, so re-offer them here;
+        // pending unaccepted wakes stay with requeueUnreadSteers to preserve queue order and holds.
+        if (
+          ofParent.some(
+            ({ item, message }) =>
+              item.status === "cancelled" && cohort.delivery?.messageId === message.id,
+          )
+        ) {
           yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
         }
         const accepted = ofParent.filter(
@@ -19143,10 +19149,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     /* Retries only; recoverDelegatedTask or finalizeDelegatedCompletionDelivery owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
       const message = yield* projectionStore.getRunMessage(threadId, runId);
-      if (message?.delegatedCompletion === undefined) return;
-      // A prior attempt may have committed the next generation before offering its wake.
-      yield* offerDelegatedCompletionDelivery(threadId, message.delegatedCompletion.parentRunId);
-      yield* finalizeDelegatedCompletionDelivery(threadId, runId);
+      if (message?.delegatedCompletion !== undefined) {
+        // A prior attempt may have committed the next generation before offering its wake.
+        yield* offerDelegatedCompletionDelivery(threadId, message.delegatedCompletion.parentRunId);
+        yield* finalizeDelegatedCompletionDelivery(threadId, runId);
+      }
+      yield* reopenUnreadDelegatedSteers(threadId, runId);
+      // A prior reopen may have committed a replacement delivery before failing to offer it.
+      const { messages, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["messages", "turnItems"],
+        {
+          messageRunIds: [runId],
+          messageRoles: ["user"],
+          turnItemRunIds: [runId],
+          turnItemTypes: ["notification"],
+          turnItemStatuses: ["interrupted"],
+        },
+      );
+      if (turnItems.length === 0) return;
+      const interruptedItemIds = new Set(turnItems.map((item) => item.id));
+      const parentRunIds = new Set(
+        messages.flatMap((candidate) =>
+          candidate.delegatedCompletion !== undefined &&
+          interruptedItemIds.has(idAllocator.derive.userTurnItem({ messageId: candidate.id }))
+            ? [candidate.delegatedCompletion.parentRunId]
+            : [],
+        ),
+      );
+      yield* offerEachDelegatedCompletionDelivery(threadId, parentRunIds);
     });
 
   // The acceptance touches one wake, its parent run and that run's unsettled tasks; the
