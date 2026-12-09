@@ -869,6 +869,8 @@ export const OrchestrationV2DelegatedCompletionDelivery = Schema.Struct({
   generation: PositiveInt,
   messageId: MessageId,
   taskIds: Schema.Array(NodeId),
+  /** Failed host run whose unread delegated steer this replacement delivery reopened. */
+  reopenedFromRunId: Schema.optionalKey(RunId),
 });
 export type OrchestrationV2DelegatedCompletionDelivery =
   typeof OrchestrationV2DelegatedCompletionDelivery.Type;

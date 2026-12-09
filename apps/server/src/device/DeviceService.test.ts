@@ -2379,6 +2379,247 @@ describe("Android boot and stream readiness", () => {
       });
     }),
   );
+
+  // regression: #52024 failed-boot cleanup must not shut down an emulator adopted by a concurrent open
+  it.effect(
+    "skips failed-boot emulator shutdown when a concurrent DeviceService.open adopts the serial",
+    () =>
+      Effect.gen(function* () {
+        let emulatorBooted = false;
+        const shutdowns: string[] = [];
+        const cleanupWaiting = yield* Deferred.make<void>();
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            const url = new URL(request.url);
+            if (url.pathname === "/api/devices") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  simulators: [],
+                  emulators: emulatorBooted
+                    ? [
+                        {
+                          id: "emulator-5554",
+                          name: avd.name,
+                          version: "Android 15",
+                          platform: "android",
+                          booted: true,
+                          physical: false,
+                        },
+                      ]
+                    : [],
+                }),
+              );
+            }
+            if (url.pathname === "/api/devices/boot") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ok: false,
+                  id: "emulator-5554",
+                  serial: "emulator-5554",
+                  error: `Boot failed for ${avd.id}`,
+                }),
+              );
+            }
+            if (url.pathname === "/api/devices/shutdown") {
+              if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+              shutdowns.push(new TextDecoder().decode(request.body.body));
+              emulatorBooted = false;
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+            }
+            throw new Error(`Unexpected hub request: ${request.url}`);
+          }),
+        );
+        const run: DeviceHost.DeviceHostReady["run"] = (command, args) =>
+          Effect.gen(function* () {
+            if (command === "emulator" && args[0] === "-list-avds") {
+              return { code: 0, stdout: `${avd.name}\n`, stderr: "" };
+            }
+            if (command === process.execPath) {
+              return { code: 0, stdout: " V..... libx264\n", stderr: "" };
+            }
+            if (command === "adb" && args[0] === "devices") {
+              const listed = emulatorBooted;
+              yield* Deferred.succeed(cleanupWaiting, undefined);
+              return {
+                code: 0,
+                stdout: `List of devices attached\n${listed ? "emulator-5554\tdevice\n" : ""}`,
+                stderr: "",
+              };
+            }
+            return { code: 0, stdout: "", stderr: "" };
+          });
+        const ready: DeviceHost.DeviceHostReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://device.test" },
+          devices: makeOps(http, run),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+          run,
+        };
+        const host: DeviceHost.DeviceHost["Service"] = {
+          id: LOCAL_DEVICE_HOST_ID,
+          label: "This machine",
+          summary: Effect.succeed({
+            id: LOCAL_DEVICE_HOST_ID,
+            kind: "local",
+            label: "Emulator host",
+            platforms: [{ platform: "android", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: false,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(ready),
+          ensureAgentReady: () => Effect.die("Agent access is not used in this test"),
+          current: Effect.succeed(ready),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+        const service = yield* DeviceService.makeWithHosts(new Map([[host.id, host]])).pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+
+        // Call A starts booting avd; hub reports boot failure with serial emulator-5554
+        // and cleanup waits for emulator-5554 to appear in adb devices.
+        const openA = yield* Effect.forkChild(
+          service.open({
+            threadId: ThreadId.make("thread:boot-a"),
+            deviceId: DeviceId.make(avd.id),
+            platform: "android",
+          }),
+        );
+        yield* Deferred.await(cleanupWaiting);
+
+        // emulator-5554 comes online and Call B concurrently adopts it!
+        emulatorBooted = true;
+        const sessionB = yield* service.open({
+          threadId: ThreadId.make("thread:boot-b"),
+          deviceId: DeviceId.make(avd.id),
+          platform: "android",
+        });
+        expect(sessionB.deviceId).toBe("emulator-5554");
+
+        // Now advance the poll timer so Call A's cleanup sees emulator-5554 in adb devices.
+        yield* TestClock.adjust(Duration.millis(1_500));
+        const errorA = yield* Effect.flip(Fiber.join(openA));
+        expect(errorA._tag).toBe("DeviceBootError");
+        expect(shutdowns).toEqual([]);
+      }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+  );
+
+  it.effect(
+    "releases failed-boot cleanup state on interruption so concurrent opens do not deadlock",
+    () =>
+      Effect.gen(function* () {
+        let emulatorBooted = false;
+        const shutdownStarted = yield* Deferred.make<void>();
+        const http = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const url = new URL(request.url);
+            if (url.pathname === "/api/devices") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  simulators: [],
+                  emulators: emulatorBooted
+                    ? [
+                        {
+                          id: "emulator-5554",
+                          name: avd.name,
+                          version: "Android 15",
+                          platform: "android",
+                          booted: true,
+                          physical: false,
+                        },
+                      ]
+                    : [],
+                }),
+              );
+            }
+            if (url.pathname === "/api/devices/boot") {
+              emulatorBooted = true;
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ok: false,
+                  id: "emulator-5554",
+                  serial: "emulator-5554",
+                  error: `Boot failed for ${avd.id}`,
+                }),
+              );
+            }
+            if (url.pathname === "/api/devices/shutdown") {
+              yield* Deferred.succeed(shutdownStarted, undefined);
+              return yield* Effect.never;
+            }
+            throw new Error(`Unexpected hub request: ${request.url}`);
+          }),
+        );
+        const run: DeviceHost.DeviceHostReady["run"] = (command, args) =>
+          Effect.succeed(
+            command === "emulator" && args[0] === "-list-avds"
+              ? { code: 0, stdout: `${avd.name}\n`, stderr: "" }
+              : command === process.execPath
+                ? { code: 0, stdout: " V..... libx264\n", stderr: "" }
+                : command === "adb" && args[0] === "devices"
+                  ? {
+                      code: 0,
+                      stdout: `List of devices attached\n${emulatorBooted ? "emulator-5554\tdevice\n" : ""}`,
+                      stderr: "",
+                    }
+                  : { code: 0, stdout: "", stderr: "" },
+          );
+        const ready: DeviceHost.DeviceHostReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://device.test" },
+          devices: makeOps(http, run),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+          run,
+        };
+        const host: DeviceHost.DeviceHost["Service"] = {
+          id: LOCAL_DEVICE_HOST_ID,
+          label: "This machine",
+          summary: Effect.succeed({
+            id: LOCAL_DEVICE_HOST_ID,
+            kind: "local",
+            label: "Emulator host",
+            platforms: [{ platform: "android", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: false,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(ready),
+          ensureAgentReady: () => Effect.die("Agent access is not used in this test"),
+          current: Effect.succeed(ready),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+        const service = yield* DeviceService.makeWithHosts(new Map([[host.id, host]])).pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+
+        const openA = yield* Effect.forkChild(
+          service.open({
+            threadId: ThreadId.make("thread:boot-interrupt-a"),
+            deviceId: DeviceId.make(avd.id),
+            platform: "android",
+          }),
+        );
+        yield* Deferred.await(shutdownStarted);
+
+        // Concurrent open waits on the in-flight cleanup; interrupting openA must release the latch.
+        const openB = yield* Effect.forkChild(
+          service.open({
+            threadId: ThreadId.make("thread:boot-interrupt-b"),
+            deviceId: DeviceId.make(avd.id),
+            platform: "android",
+          }),
+        );
+        yield* Fiber.interrupt(openA);
+        const sessionB = yield* Fiber.join(openB);
+        expect(sessionB.deviceId).toBe("emulator-5554");
+      }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+  );
 });
 
 describe("agentBinding", () => {

@@ -513,96 +513,101 @@ export const makeDeviceHubOperations = (options: {
     }
   });
 
-  const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
-    const result = yield* postJson(
-      "/api/devices/boot",
-      { platform: device.platform, id: device.id, name: device.name },
-      "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
-    let recoveredSerial: string | undefined;
-    if (
-      !result.ok &&
-      device.platform === "android" &&
-      result.serial !== undefined &&
-      HUB_EMULATOR_WAIT_FAILED.test(result.error ?? "")
-    ) {
-      yield* Effect.logInfo("device hub gave up on a booting emulator; waiting for it", {
-        serial: result.serial,
-        error: result.errors?.[0]?.message,
-      });
-      if (yield* awaitEmulatorOnline(result.serial)) {
-        recoveredSerial = result.serial;
-      }
-    }
-    if (!result.ok && recoveredSerial === undefined) {
-      // Keep the hub's launch command and nested failure available to agents for recovery.
-      const diagnostics = [
-        result.error,
-        ...(result.errors ?? []).flatMap((error) => [error.message, error.error]),
-      ]
-        .filter((text) => text?.trim())
-        .join("\n\n");
-      // The hub reports the serial but leaves the emulator running when its wait for adb fails.
+  const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(
+    function* (device, context) {
+      const result = yield* postJson(
+        "/api/devices/boot",
+        { platform: device.platform, id: device.id, name: device.name },
+        "boot",
+      ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+      let recoveredSerial: string | undefined;
       if (
+        !result.ok &&
+        device.platform === "android" &&
+        result.serial !== undefined &&
+        HUB_EMULATOR_WAIT_FAILED.test(result.error ?? "")
+      ) {
+        yield* Effect.logInfo("device hub gave up on a booting emulator; waiting for it", {
+          serial: result.serial,
+          error: result.errors?.[0]?.message,
+        });
+        if (yield* awaitEmulatorOnline(result.serial)) {
+          recoveredSerial = result.serial;
+        }
+      }
+      if (!result.ok && recoveredSerial === undefined) {
+        // Keep the hub's launch command and nested failure available to agents for recovery.
+        const diagnostics = [
+          result.error,
+          ...(result.errors ?? []).flatMap((error) => [error.message, error.error]),
+        ]
+          .filter((text) => text?.trim())
+          .join("\n\n");
+        // The hub reports the serial but leaves the emulator running when its wait for adb fails.
+        if (
+          device.platform === "android" &&
+          !device.physical &&
+          result.serial &&
+          EMULATOR_SERIAL.test(result.serial) &&
+          !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
+        ) {
+          const serial = result.serial;
+          const stopEmulator = shutdown({ ...device, id: serial });
+          yield* waitForEmulatorListed(serial).pipe(
+            Effect.flatMap((listed) =>
+              listed
+                ? context?.shutdownUnadoptedFailedBoot !== undefined
+                  ? context.shutdownUnadoptedFailedBoot(serial, stopEmulator)
+                  : stopEmulator
+                : Effect.logWarning("The emulator a failed boot spawned never reached adb", {
+                    hostId,
+                    serial,
+                  }),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to stop the emulator a failed boot left running", {
+                hostId,
+                serial,
+                operation: error.operation,
+                reason: error.reason,
+              }),
+            ),
+          );
+        }
+        return yield* new DeviceBootError({
+          hostId,
+          deviceId: device.id,
+          reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
+            diagnostics,
+          )
+            ? "disk_space"
+            : /timed? out|timeout/i.test(diagnostics)
+              ? "timeout"
+              : "launch_failed",
+          ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
+          cause: result,
+        });
+      }
+      const bootedId = recoveredSerial ?? result.serial ?? result.id ?? device.id;
+      if (device.platform === "ios") {
+        yield* attachIosStream(device.id, "boot");
+      } else if (
         device.platform === "android" &&
         !device.physical &&
-        result.serial &&
-        EMULATOR_SERIAL.test(result.serial) &&
-        !result.error?.startsWith(HUB_EMULATOR_PROCESS_ENDED)
+        EMULATOR_SERIAL.test(bootedId)
       ) {
-        const serial = result.serial;
-        yield* waitForEmulatorListed(serial).pipe(
-          Effect.flatMap((listed) =>
-            listed
-              ? shutdown({ ...device, id: serial })
-              : Effect.logWarning("The emulator a failed boot spawned never reached adb", {
-                  hostId,
-                  serial,
-                }),
-          ),
-          Effect.catch((error) =>
-            Effect.logWarning("Failed to stop the emulator a failed boot left running", {
-              hostId,
-              serial,
-              operation: error.operation,
-              reason: error.reason,
-            }),
-          ),
-        );
+        const bootDeadlineMs =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
+        const bootCompleted = yield* waitForAndroidBootCompleted(device, bootedId, bootDeadlineMs);
+        if (bootCompleted) {
+          const warmupDeadlineMs =
+            (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
+          yield* warmAndroidStream(device, bootedId, warmupDeadlineMs);
+        }
       }
-      return yield* new DeviceBootError({
-        hostId,
-        deviceId: device.id,
-        reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
-          diagnostics,
-        )
-          ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
-            ? "timeout"
-            : "launch_failed",
-        ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
-        cause: result,
-      });
-    }
-    const bootedId = recoveredSerial ?? result.serial ?? result.id ?? device.id;
-    if (device.platform === "ios") {
-      yield* attachIosStream(device.id, "boot");
-    } else if (
-      device.platform === "android" &&
-      !device.physical &&
-      EMULATOR_SERIAL.test(bootedId)
-    ) {
-      const bootDeadlineMs =
-        (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
-      const bootCompleted = yield* waitForAndroidBootCompleted(device, bootedId, bootDeadlineMs);
-      if (bootCompleted) {
-        const warmupDeadlineMs =
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
-        yield* warmAndroidStream(device, bootedId, warmupDeadlineMs);
-      }
-    }
-    return bootedId;
-  });
+      return bootedId;
+    },
+  );
 
   const attach: DeviceOperations["attach"] = (device) =>
     device.platform === "ios"
