@@ -12,6 +12,8 @@ import type {
   AcpSteerNowCancelOutcome,
   AcpSteerNowUncertainDelete,
 } from "@onicode/provider-acp/server/adapter";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
@@ -34,7 +36,8 @@ const MAX_MESSAGE_PREFIX_BYTES = 4 * 1024;
 const MAX_READ_RECEIPTS_BYTES = 2 * 1024 * 1024;
 const MAX_LOCAL_LOG_PREFIX_BYTES = 256 * 1024;
 const MAX_UNDELIVERED_FILES = 256;
-const LOCAL_RPC_TIMEOUT = "3 seconds";
+const LOCAL_RPC_TIMEOUT_MS = 3_000;
+const LOCAL_RPC_TIMEOUT = Duration.millis(LOCAL_RPC_TIMEOUT_MS);
 const STEP_INDEX_FIELD = /"step_index"\s*:\s*(\d+)/;
 const TYPE_USER_INPUT_FIELD = /"type"\s*:\s*"USER_INPUT"/;
 const LARGE_TRANSCRIPT_PAYLOAD_KEY = /"(?:content|thinking|tool_calls|output|result)"\s*:/;
@@ -676,6 +679,7 @@ const deleteAntigravityAgentMessage = Effect.fn("AntigravitySteerControl.deleteA
     port: number,
     sessionId: string,
     messageId: string,
+    timeout: Duration.Input = LOCAL_RPC_TIMEOUT,
   ): Effect.fn.Return<"deleted" | "rejected" | "error"> {
     const outcome = yield* HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/DeleteAgentMessage`,
@@ -707,7 +711,7 @@ const deleteAntigravityAgentMessage = Effect.fn("AntigravitySteerControl.deleteA
           }),
         );
       }),
-      Effect.timeoutOption(LOCAL_RPC_TIMEOUT),
+      Effect.timeoutOption(timeout),
       Effect.map((result): "deleted" | "rejected" | "error" =>
         Option.isSome(result) ? result.value : "error",
       ),
@@ -880,9 +884,27 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
   }
   const deletedIndices: Array<number> = [];
   const uncertainDeletes: Array<AcpSteerNowUncertainDelete> = [];
+  const batchDeadlineMs = (yield* Clock.currentTimeMillis) + LOCAL_RPC_TIMEOUT_MS;
   for (let index = 0; index < messageIds.length; index += 1) {
+    const remainingMs = batchDeadlineMs - (yield* Clock.currentTimeMillis);
+    if (remainingMs <= 0) {
+      if (deletedIndices.length === 0) {
+        return {
+          status: "unavailable",
+          totalFound: messageIds.length,
+          deletedIndices: [],
+          ...(uncertainDeletes.length > 0 ? { uncertainDeletes } : {}),
+        };
+      }
+      break;
+    }
     const messageId = messageIds[index]!;
-    const result = yield* deleteAntigravityAgentMessage(input.port, input.sessionId, messageId);
+    const result = yield* deleteAntigravityAgentMessage(
+      input.port,
+      input.sessionId,
+      messageId,
+      Duration.millis(remainingMs),
+    );
     if (result === "deleted") {
       deletedIndices.push(index);
     } else {

@@ -6644,12 +6644,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
           )[0]!;
 
+          const deliveredKeys: Array<string> = [];
           yield* session.steerTurn({
             threadId: opened.threadId,
             runId: RunId.make("run-antigravity-wake-1"),
             providerThread,
             providerTurnId,
             message: makeSteerMessage(steerId, "Unread steer"),
+            appContext: [{ key: "ctx-unread", text: "Unread steer context" }],
+            appContextDelivered: Effect.sync(() => {
+              deliveredKeys.push("ctx-unread");
+            }),
           });
           yield* until(
             (event) =>
@@ -6665,14 +6670,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           });
           yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
 
-          // Now transcript becomes unavailable before settlement (no SQLite fallback exists).
+          // Transcript becomes unavailable; neither a post-boundary chunk nor settlement may confirm the steer.
           yield* fileSystem.remove(transcriptPath, { force: true });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Follow-up after transcript vanished." },
+          });
           yield* opened.releaseSteer;
           const rest = yield* until((event) => event.type === "turn.terminal");
 
           assert.isFalse(
             steerEvents(rest).some(([id, status]) => id === steerId && status === "completed"),
           );
+          assert.deepEqual(deliveredKeys, []);
           const terminal = rest.at(-1);
           assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
         }).pipe(Effect.provide(layerSession)),
