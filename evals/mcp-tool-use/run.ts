@@ -2943,7 +2943,10 @@ export const worldRefusal = (
       return names.map(badName).find((refusal) => refusal !== undefined);
     }
     case "oni_pending_request":
-      return input.action === "list" ? undefined : "The pending user-input request was not found.";
+      return input.action === "list" ||
+        sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] !== undefined
+        ? undefined
+        : "The pending user-input request was not found.";
     case "oni_mcp_server_update":
       return mcpServerRefusal(sample, input);
     // OrchestratorMcpService's refusal for a thread the world never had.
@@ -3647,9 +3650,6 @@ export const oniDefault = (
         input.threads === false ? [] : recallPastThreads(sample, valueText(input.query), limit);
       return { notes, threads };
     }
-    // No question waits on the user in this thread.
-    case "oni_pending_request":
-      return { requestIds: [] };
     case "oni_mcp_server_update": {
       const key = mcpServerKey(input);
       if (isRecord(input.server)) {

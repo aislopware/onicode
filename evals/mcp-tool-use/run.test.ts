@@ -1351,6 +1351,66 @@ it("answers memory, pending questions and issues from the sample's world", () =>
   // No question waits on the user, so there is none to read or answer.
   assert.deepEqual(answer("oni_pending_request", { action: "list" }), { requestIds: [] });
   assert.match(refusal("oni_pending_request", { action: "read", requestId: "req-1" }), /not found/);
+  // A thread in world.pendingQuestions can be read and answered until answered.
+  const askingThreadId = "44444444-4444-4444-8444-444444444444";
+  const asking = makeSample(
+    {
+      ...childCase,
+      setup: {
+        role: "top",
+        world: {
+          pendingQuestions: {
+            [askingThreadId]: {
+              title: "Store migration",
+              brief: "Migrate the store.",
+              requestId: "request-store-db",
+              questions: [
+                {
+                  id: "database",
+                  header: "Database",
+                  question: "Which database?",
+                  options: [{ label: "Postgres", description: "Shared DB" }],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+    base,
+  );
+  assert.isUndefined(
+    worldRefusal(asking, "oni_pending_request", {
+      action: "read",
+      threadId: askingThreadId,
+      requestId: "request-store-db",
+    }),
+  );
+  assert.isUndefined(
+    worldRefusal(asking, "oni_pending_request", {
+      action: "respond",
+      threadId: askingThreadId,
+      requestId: "request-store-db",
+      answers: { database: "Postgres" },
+    }),
+  );
+  assert.deepEqual(
+    oniDefault(asking, "oni_pending_request", { action: "list", threadId: askingThreadId }),
+    { requestIds: ["request-store-db"] },
+  );
+  assert.deepEqual(
+    oniDefault(asking, "oni_pending_request", {
+      action: "respond",
+      threadId: askingThreadId,
+      requestId: "request-store-db",
+      answers: { database: "Postgres" },
+    }),
+    { sequence: 1 },
+  );
+  assert.deepEqual(
+    oniDefault(asking, "oni_pending_request", { action: "list", threadId: askingThreadId }),
+    { requestIds: [] },
+  );
   // The world's issue reads back; one it does not list is missing, never made up.
   assert.deepInclude(answer("read_issue", { key: "42" }), {
     url: "https://github.com/acme/app/issues/42",
