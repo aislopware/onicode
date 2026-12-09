@@ -7908,3 +7908,4 @@ e00a84d1d7	take	fix(web): New Local shortcuts conditioned on draftThreadRoute wo
 6cfadc488e	skip	removed surface: guest share links are permanently removed in Onicode (apps/web/src/components/guest/ absent)
 c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDocumentPreview.ts + existing text-box test
 484839b6ee	take	clean port
+0f19de75f5	take	fix(web): an offline settle shows in every open tab (#51768)
