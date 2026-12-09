@@ -7888,3 +7888,4 @@ cab1b91f40	skip	mobile-nitro only; classic RN AppearancePreferencesProvider.tsx 
 ec255944ab	take	Clean port preserving onicode:permission-update:v1: key
 c094e3bff9	take	Dropped mobile-nitro; rebranded @onicode/shared/path and adapted loaded shape in issueSelection.test.ts
 073a2230ed	take	Preserved onicode/device/DeviceService and guarded byAvdName fallback; ported template-lease regression test into DeviceService.test.ts (Simlock removed in #1015)
+f7f5468d31	take	Rebranded @onicode/contracts imports
