@@ -414,7 +414,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       runId: unreadDelegatedRunId,
       occurredAt: now,
       payload: {
-        id: TurnItemId.make("item:recovery:unread-delegated"),
+        id: IdAllocator.derive.userTurnItem({ messageId: unreadDelegatedMsgId }),
         threadId: unreadDelegated,
         runId: unreadDelegatedRunId,
         nodeId: NodeId.make(`node:${unreadDelegatedRunId}`),
@@ -505,7 +505,9 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       runId: closedCohortRunId,
       occurredAt: now,
       payload: {
-        id: TurnItemId.make("item:recovery:closed-cohort"),
+        id: IdAllocator.derive.userTurnItem({
+          messageId: MessageId.make("message:recovery:closed-cohort"),
+        }),
         threadId: closedCohort,
         runId: closedCohortRunId,
         nodeId: NodeId.make(`node:${closedCohortRunId}`),
@@ -562,7 +564,9 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       runId: stoppedDelegatedRunId,
       occurredAt: now,
       payload: {
-        id: TurnItemId.make("item:recovery:stopped-delegated"),
+        id: IdAllocator.derive.userTurnItem({
+          messageId: MessageId.make("message:recovery:stopped-delegated"),
+        }),
         threadId: stoppedDelegated,
         runId: stoppedDelegatedRunId,
         nodeId: NodeId.make(`node:${stoppedDelegatedRunId}`),
@@ -610,6 +614,157 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         updatedAt: now,
       },
     });
+    // A retried run cancels its prior Stop marker; an unread delegated steer on it stays eligible.
+    const retriedAfterStop = yield* createThread("retried-after-stop");
+    const retriedAfterStopRunId = yield* createRun(retriedAfterStop, "interrupted", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    const retriedAfterStopMsgId = MessageId.make("message:recovery:retried-after-stop");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:retried-after-stop-msg"),
+      type: "message.updated",
+      threadId: retriedAfterStop,
+      runId: retriedAfterStopRunId,
+      occurredAt: now,
+      payload: {
+        id: retriedAfterStopMsgId,
+        threadId: retriedAfterStop,
+        runId: retriedAfterStopRunId,
+        nodeId: NodeId.make(`node:${retriedAfterStopRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: retriedAfterStopRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:recovery:retried-after-stop")],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:retried-after-stop-item"),
+      type: "turn-item.updated",
+      threadId: retriedAfterStop,
+      runId: retriedAfterStopRunId,
+      occurredAt: now,
+      payload: {
+        id: IdAllocator.derive.userTurnItem({ messageId: retriedAfterStopMsgId }),
+        threadId: retriedAfterStop,
+        runId: retriedAfterStopRunId,
+        nodeId: NodeId.make(`node:${retriedAfterStopRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task completed",
+        status: "cancelled",
+        summary: "Delegated task completed",
+        source: {
+          kind: "delegated_task",
+          taskIds: [NodeId.make("task:recovery:retried-after-stop")],
+        },
+        outcome: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:retried-after-stop-cancelled-stop"),
+      type: "turn-item.updated",
+      threadId: retriedAfterStop,
+      runId: retriedAfterStopRunId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:retried-after-stop-stop"),
+        threadId: retriedAfterStop,
+        runId: retriedAfterStopRunId,
+        nodeId: NodeId.make(`node:${retriedAfterStopRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "run_interrupt_request",
+        title: "Stopped",
+        status: "cancelled",
+        message: "User stopped earlier attempt",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    // A cancelled task-question notice on the same host run as a different open-cohort completion
+    // message must not match that unrelated message.
+    const mismatchedNotice = yield* createThread("mismatched-notice");
+    const mismatchedNoticeRunId = yield* createRun(mismatchedNotice, "completed", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:mismatched-completion-msg"),
+      type: "message.updated",
+      threadId: mismatchedNotice,
+      runId: mismatchedNoticeRunId,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make("message:recovery:mismatched-completion"),
+        threadId: mismatchedNotice,
+        runId: mismatchedNoticeRunId,
+        nodeId: NodeId.make(`node:${mismatchedNoticeRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: mismatchedNoticeRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:recovery:mismatched-completion")],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:mismatched-question-item"),
+      type: "turn-item.updated",
+      threadId: mismatchedNotice,
+      runId: mismatchedNoticeRunId,
+      occurredAt: now,
+      payload: {
+        id: IdAllocator.derive.userTurnItem({
+          messageId: MessageId.make("message:recovery:mismatched-question"),
+        }),
+        threadId: mismatchedNotice,
+        runId: mismatchedNoticeRunId,
+        nodeId: NodeId.make(`node:${mismatchedNoticeRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task asked a question",
+        status: "cancelled",
+        summary: "Delegated task asked a question",
+        source: {
+          kind: "delegated_task",
+          taskIds: [NodeId.make("task:recovery:mismatched-question")],
+        },
+        outcome: "updated",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
 
     yield* sql`
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
@@ -627,7 +782,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "nodes_live_idx",
       ],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
-      ["unread-delegated-steers", [unreadDelegated], "notification_unread_idx"],
+      ["unread-delegated-steers", [unreadDelegated, retriedAfterStop], "notification_unread_idx"],
       ["subagent-results", [], "threads_subagent_result_idx"],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];

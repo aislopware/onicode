@@ -550,6 +550,23 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
   const offeredContinuations: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+  const offerWaiters: Array<{
+    readonly predicate: (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+    ) => boolean;
+    readonly deferred: Deferred.Deferred<ProviderContinuationRequests.ProviderContinuationRequest>;
+  }> = [];
+  const waitForContinuationOffer = (
+    predicate: (request: ProviderContinuationRequests.ProviderContinuationRequest) => boolean,
+  ) =>
+    Effect.gen(function* () {
+      const existing = offeredContinuations.find(predicate);
+      if (existing !== undefined) return existing;
+      const deferred =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      offerWaiters.push({ predicate, deferred });
+      return yield* Deferred.await(deferred);
+    });
   const capabilities = {
     ...CodexProviderCapabilitiesV2,
     turns: {
@@ -716,8 +733,14 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     Layer.provide(
       Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
         offer: (request) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             offeredContinuations.push(request);
+            for (let index = offerWaiters.length - 1; index >= 0; index -= 1) {
+              const waiter = offerWaiters[index]!;
+              if (!waiter.predicate(request)) continue;
+              offerWaiters.splice(index, 1);
+              yield* Deferred.succeed(waiter.deferred, request);
+            }
           }),
         take: Effect.never,
       }),
@@ -775,6 +798,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     steeredSelections,
     interrupted,
     offeredContinuations,
+    waitForContinuationOffer,
     layer,
     startFirstTurn,
     capabilitiesGate,
@@ -3389,7 +3413,7 @@ it.effect(
   "re-delivers a delegated completion whose queued steer the provider dropped on reconnect",
   () =>
     Effect.gen(function* () {
-      const { events, started, offeredContinuations, layer, startFirstTurn } =
+      const { events, started, waitForContinuationOffer, layer, startFirstTurn } =
         yield* nextTurnSelectionHarness(
           "steering-declined-delegated-completion",
           false,
@@ -3517,7 +3541,12 @@ it.effect(
           threadDisposition: "broken",
         });
         yield* Fiber.join(settled);
-        yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+        const gen3Offer = yield* waitForContinuationOffer(
+          (request) =>
+            request.threadId === threadId &&
+            request.delegatedCompletion?.parentRunId === first.runId &&
+            request.delegatedCompletion.generation === 3,
+        );
         yield* worker.drain();
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
@@ -3534,16 +3563,7 @@ it.effect(
           ?.delivery;
         assert.equal(replacement?.generation, 3);
         assert.sameMembers([...(replacement?.taskIds ?? [])], taskIds);
-        assert.isTrue(
-          offeredContinuations.some(
-            (request) =>
-              request.threadId === threadId &&
-              request.delegatedCompletion?.parentRunId === first.runId &&
-              request.delegatedCompletion.generation === 3 &&
-              request.delegatedCompletion.messageId === replacement!.messageId,
-          ),
-          "expected reopenUnreadDelegatedSteers to offer the generation-3 replacement wake",
-        );
+        assert.equal(gen3Offer.delegatedCompletion?.messageId, replacement?.messageId);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("replacement-wake"),
