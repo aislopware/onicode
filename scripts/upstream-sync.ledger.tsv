@@ -7938,3 +7938,4 @@ b63d7427b0	take	preserved makeRtfDecoder and softSpace/RTF_SOFT_SPACE structure 
 69aa5061ac	take	adapted epubMedia.test.ts preserving Onicode's 9 SMPTE/TTML tests
 be8b9d800d	take	resolved markdownLinks.test.ts conflicts keeping both Onicode and upstream cases
 b9f4ceb235	take	preserved Onicode Capy solid border-border token
+7df072d205	take	rebranded 3x T3->Onicode in JSDoc; preserved pruneMissingSkills and withSkills in ProviderRegistry
