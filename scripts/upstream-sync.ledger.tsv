@@ -8000,3 +8000,4 @@ b59afcdcb0	take	clean port
 8882a1b938	take	adapted onto rtfCodePage and fontCodePages with ignoreBOM: true
 8e62b29fef	take	kept Onicode's #1012 OS-keyring usage probe and antigravityUsageEnvironment (strips SSH_CONNECTION, guards authStatus, stale-token fallback) and layered upstream's oauth-personal-only guard onto keyringAllowed
 c607f03cb3	take	clean port
+3eb1ff41d0	take	clean port
