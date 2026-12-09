@@ -7909,3 +7909,4 @@ e00a84d1d7	take	fix(web): New Local shortcuts conditioned on draftThreadRoute wo
 c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDocumentPreview.ts + existing text-box test
 484839b6ee	take	clean port
 0f19de75f5	take	fix(web): an offline settle shows in every open tab (#51768)
+45270e5afe	take	fix(web): sign-in links blocked by the browser offer Copy link instead of claiming they opened (#51777)
