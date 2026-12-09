@@ -134,6 +134,7 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["outcome", "source"],
     "bar",
   ),
+  widget("Antigravity Send now", FeatureMetrics.antigravitySteerNow, ["outcome"], "bar"),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */
