@@ -39,7 +39,8 @@ class OniAgentNotificationsModule : Module() {
     }
 
     Function("activeAlertPaths") {
-      appContext.reactContext?.let { AgentNotifications.activeAlertPaths(it) } ?: emptyList()
+      val context = appContext.reactContext
+      if (context == null) emptyList<String>() else AgentNotifications.activeAlertPaths(context)
     }
 
     Function("openLiveUpdateSettings") {

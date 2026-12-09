@@ -691,7 +691,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, invalid + ("updated_at" to "invalid"))
     AgentNotifications.receive(
       context,
-      invalid + ("updated_at" to (System.currentTimeMillis() - 600001).toString())
+      invalid + ("updated_at" to (System.currentTimeMillis() - 24 * 60 * 60 * 1000L - 1).toString())
     )
     AgentNotifications.receive(
       context,
