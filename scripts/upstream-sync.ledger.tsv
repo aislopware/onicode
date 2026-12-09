@@ -8023,3 +8023,4 @@ ebfda207d7	take	adapted: kept Onicode canonicalize, withWorkspaceLease/withWorks
 af6798a459	take	clean port
 6750f93a65	take	clean port
 3a227f1ec9	take	clean port
+5067180ad7	take	adapted: provided connectedEnvironments and useEnvironmentsWithScope in scopedSettings.test.ts mocks for Onicode profile sync
