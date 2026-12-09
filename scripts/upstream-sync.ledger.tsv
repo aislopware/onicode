@@ -7852,3 +7852,4 @@ e8a36e838a	take	clean port
 ecfe604bb4	take	clean port
 0ad4b6187d	take	imported parseUrl from @onicode/shared/url and kept @onicode/contracts in AddUsageLimitSourceDialog.tsx
 5c30b614e7	skip	ACP skipped HTTP MCP notice belongs to retired Labs MCP gateway; Onicode #968 Unified Code Mode hub serves all user MCP servers (adapter.ts:1452-1485, AcpSessionRuntime.ts:2545-2563)
+fed291f528	take	clean port
