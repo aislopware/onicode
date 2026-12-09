@@ -204,6 +204,7 @@ const MODELS = {
   "gemini-4-neon": "Gemini 4 Neon",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6.2-sol": "GPT-6.2 Sol",
+  "gpt-6.2-astra": "GPT-6.2 Astra",
   "gpt-6-astra": "GPT-6 Astra",
   "gpt-6-luna": "GPT-6 Luna",
 } as const;
@@ -2080,7 +2081,7 @@ const PROVIDERS = [
   },
   {
     providerInstanceId: "codex",
-    models: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"].map(codexModel),
+    models: ["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"].map(codexModel),
   },
   { providerInstanceId: "muse", models: ["muse-wonder-full", "muse-wonder"].map(codexModel) },
   { providerInstanceId: "grok", models: ["grok-4.7"].map(codexModel) },

@@ -7940,3 +7940,4 @@ be8b9d800d	take	resolved markdownLinks.test.ts conflicts keeping both Onicode an
 b9f4ceb235	take	preserved Onicode Capy solid border-border token
 7df072d205	take	rebranded 3x T3->Onicode in JSDoc; preserved pruneMissingSkills and withSkills in ProviderRegistry
 03fbf6a0af	take	clean 1-line port
+de952225af	take	adapted CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS and THREAD_GATE_HINTS.forge for no-forge CLI fallback (verified Opus 5.5 0/3->3/3 and Gemini 4 Neon 1/3->3/3 on no-forge-approve-pr-by-url); updated agentContextBudget.json, 8 muse fixtures, eval harness gpt-6.2-astra, and eval cases
