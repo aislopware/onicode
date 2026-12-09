@@ -7984,3 +7984,4 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 3ecdb32004	skip	kept Onicode's countFormat in DiagnosticsSettings.tsx (f3027bd84d2): already formats all 10 count sites with useFormattingLocale()
 41894d7142	take	kept Onicode's formatDecimal from @onicode/client-runtime/byteSize (instead of absent formatFixed) for formatCpuTime
 243ff439fa	take	Omitted 7 removed mobile-nitro files; preserved SharedTooltipTrigger description, Capy border-border, ~/icons, font-oni-*, asksBeforeThreadDeleteAtom; ran i18n:generate + i18n:check (pruned 2 mobile-nitro-only keys)
+2d0c1199e7	take	Clean port (0 oxlint warnings/errors on SecretRequestCard.tsx)
