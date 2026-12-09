@@ -7872,3 +7872,4 @@ ffeb31409d	take	Rebranded @onicode/shared/composerInlineTokens and comment in de
 763633210e	take	Clean port
 db982ed7f4	take	Ported web/mobile subagents panel, inspector parity, and lineage side-panel routing; omitted 11 mobile-nitro files and adapted desktop icons to Hugeicons ~/icons
 196d6d57ce	take	Rebranded Onicode and onicode/pr-7/... in storageCleanup.{ts,test.ts}
+db6a4c8f88	take	Dropped mobile-nitro; rebranded @onicode/shared/path in classic RN IssueFilterSearchScreen.tsx
