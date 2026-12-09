@@ -7828,3 +7828,4 @@ fa678e8788	take	omitted removed apps/mobile-nitro/ and absent packages/client-ru
 8432bce005	take	resolved conflict in ThreadHandoff.ts by keeping notGit check before Onicode's importsThreads(link.environmentId) guard
 cb3b74721b	take	ported cleanly with @onicode/shared/url
 d26bff47af	take	kept archiveText(archive, target)! (zero JSZip) in epubPreview.ts and rebranded --oni-epub-anonymous-0 in FilePreviewPanel.test.ts
+aab6588fc4	skip	removed apps/server/src/cloud/ManagedEndpointRuntime.{ts,test.ts} (Relay/T3 Connect absent on Onicode)
