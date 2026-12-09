@@ -137,6 +137,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       'new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),',
       "orchestration_error",
     ],
+    ["A `secretRef` belongs to this environment and cann", "invalid_request"],
     ["A `secretRef` can only be used from the thread tha", "invalid_request"],
     ["The secret for ${key} is no longer available. Ask ", "invalid_request"],
     [
@@ -153,6 +154,13 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       "invalid_request",
     ],
     ["${inspection.name} is already installed as ${inspec", "conflict"],
+    ["${inspection.name} is already installed as ${inspec", "conflict"],
+    ['(error) => error.code === "conflict",', "conflict"],
+    ['() => Effect.succeed({ status: "conflict" as const }),', "conflict"],
+    [
+      'isOrchestratorMcpFailure(error) && error.code !== "orchestration_error",',
+      "orchestration_error",
+    ],
     ['code: error.changed === true ? "conflict" : "orchestration_error"', "orchestration_error"],
     [': error.reason === "conflict" ? "conflict"', "conflict"],
     ['? "conflict" : error.reason === "too_large"', "conflict"],

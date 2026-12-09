@@ -1280,4 +1280,38 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
         )}`,
     },
   ],
+  [
+    "Update\nUpdating\nUpdated\ninstructions from another environment",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating instructions from another environment",
+            completed: "Updated instructions from another environment",
+            failed: "Failed to update instructions from another environment",
+            declined: "Declined to update instructions from another environment",
+            stopped: "Stopped updating instructions from another environment",
+            other: "Updating instructions from another environment",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Manage\nManaging\nManaged\na plugin from another environment",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Managing a plugin from another environment",
+            completed: "Managed a plugin from another environment",
+            failed: "Failed to manage a plugin from another environment",
+            declined: "Declined to manage a plugin from another environment",
+            stopped: "Stopped managing a plugin from another environment",
+            other: "Managing a plugin from another environment",
+          },
+        )}`,
+    },
+  ],
 ]);

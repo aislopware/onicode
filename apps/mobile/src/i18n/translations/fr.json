@@ -4076,6 +4076,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " et ", ["last"]],
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "6c9cb181dee397d3": ["En attente · ", ["label"]],
   "d6e16bc660376879": ["En cours · ", ["label"]],
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
@@ -6430,6 +6431,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Instructions mises à jour depuis un autre environnement",
+        "declined": "Refus de mettre à jour les instructions depuis un autre environnement",
+        "failed": "Impossible de mettre à jour les instructions depuis un autre environnement",
+        "inProgress": "Mise à jour des instructions depuis un autre environnement",
+        "other": "Mise à jour des instructions depuis un autre environnement",
+        "stopped": "Arrêt de la mise à jour des instructions depuis un autre environnement"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin géré depuis un autre environnement",
+        "declined": "Refus de gérer un plugin depuis un autre environnement",
+        "failed": "Impossible de gérer un plugin depuis un autre environnement",
+        "inProgress": "Gestion d’un plugin depuis un autre environnement",
+        "other": "Gestion d’un plugin depuis un autre environnement",
+        "stopped": "Arrêt de la gestion d’un plugin depuis un autre environnement"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "9993eae2878cea04": "Compactage du contexte",
@@ -6743,10 +6772,12 @@
   "c3497a0567a9983e": "Demander à déplacer ce fil vers un autre environnement",
   "e1186a631f1ef9a1": "Lire tes instructions",
   "91239395e07b265c": "Proposer une modification des instructions",
+  "f8c4f52c381a3ffa": "Mettre à jour les instructions depuis un autre environnement",
   "506f13ee4cc6b619": "Lister les plugins",
   "ff4427a7ebaf9fe2": "Installer un plugin",
   "e0a3beec68d01d19": "Mettre à jour un plugin",
   "b1ce90f2ffaea340": "Désinstaller un plugin",
+  "5b133c974bc2f33b": "Gérer un plugin depuis un autre environnement",
   "187819f5c76a5d35": "Importer un fil depuis un autre environnement",
   "7820c77f1fedafc4": "Exécuter un script",
   "ab21bda43feb62bf": "Faire confiance à un serveur MCP du projet",
@@ -7143,6 +7174,8 @@
   "dc7e5a6180d4c3c2": ["Impossible de lire « ", ["name"], " »."],
   "272eb179bb3070e5": "La photothèque n’est pas disponible pour le moment.",
   "a8f24103897e078c": ["Vous pouvez joindre jusqu’à ", ["max"], " pièces jointes par message."],
+  "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
+  "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
   "669bcd01847bdf30": "Impossible d’ouvrir la photothèque.",
   "ae8491fba28c9fc7": "Les pièces jointes vidéo ne sont pas disponibles ici.",
   "7e6a42242727cb0a": ["Type de fichier non pris en charge pour « ", ["name"], " »."],
@@ -7316,7 +7349,6 @@
   "fb9f88eddde792e8": ["Aller au fil ", ["index"]],
   "53f8c86c48b6c357": "Citation de l’assistant",
   "6c2de1d96da46394": "Ouvrir la citation",
-  "0bb229440fb631b5": "Nouvelle tâche",
   "876f4159bfb0513b": "Masquer le clavier",
   "a0fc44bac27fef26": "Rechercher",
   "350ec8605ea56527": "La transcription vocale sur l’appareil n’est pas disponible pour la langue de cet appareil.",
@@ -8152,7 +8184,6 @@
   "c084c4ddc415080e": ["Copier l’ID de trace ", ["traceId"]],
   "2ca15ba9ec14d00b": "Copier l’ID de trace",
   "8250168b4848d840": "Accès à l’appareil photo requis",
-  "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
   "82d9625338708d43": "Ouvrir les Réglages",
   "01b45ad6a6f25940": "Code QR non valide",
   "67fd501fd7aa6a46": "Le code QR scanné n’a pas été reconnu.",
@@ -11607,6 +11638,7 @@
   "10f5f1cd2604f6b7": "Test",
   "0b1a5063ffd91314": "Valeurs, séparées par des virgules",
   "3bcdb4aa83c99ebf": "Valeur",
+  "0bb229440fb631b5": "Nouvelle tâche",
   "ef53234e7822c472": "Connectez un environnement pour voir et créer des tâches planifiées.",
   "a4a6198c6841fb28": "Enregistrement de la tâche",
   "2b79cc41a1d0bc6a": "Attendez la fin de l’enregistrement de la tâche avant de quitter.",
@@ -11852,6 +11884,8 @@
   "8fad9df87dfc16db": "Rechercher des modèles ou des langues",
   "840f960ceb691cbb": "Fermer les modèles de transcription",
   "0a70d902051d79b2": "Effacer la recherche de modèles",
+  "45ec8af7ad5160ba": "Impossible de charger les modèles de transcription",
+  "7ee572efc5170f66": [["environment"], " n’a pas renvoyé sa liste de modèles."],
   "e72fc91d7b66d8a9": "Aucun modèle ne correspond",
   "855412abbed9880e": "Aucun modèle de transcription",
   "bdd86981622f76e5": "Essayez un autre nom ou une autre langue.",
@@ -11921,6 +11955,8 @@
   "6274c9c302ffafc6": "Barre latérale",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "2f50aa20dc2b1bf0": "Groupes de fils",
+  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
   "1c1929d5704758d3": "Environnements associés",
   "c7bf5f50c9f01bd4": "Permet aux agents d’une machine de travailler sur vos autres machines, et aux leurs de travailler sur celle-ci. Activez l’option sur chaque machine. Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
@@ -12195,6 +12231,9 @@
   "5e1c8b8b6c8dc95c": "microphone préféré",
   "344f18b7e0c9de55": "ordre des microphones",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "lecture à voix haute",
+  "546215171deda60b": "synthèse vocale",
+  "2146c98fa97a90de": "fournisseur vocal",
   "e3e59889b55da4b1": "automatisations",
   "d1b6ae22b856c2b1": "planification",
   "2a2660f4ff5ab85f": "récurrent",
@@ -12403,6 +12442,7 @@
   "e8d429770e168b94": "Arrêter le script en arrière-plan",
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
+  "56ef974c72b05473": "Prendre une photo",
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
@@ -12827,6 +12867,9 @@
   "47e42d183b693f86": "Autoriser une fois",
   "24f078c46b1fd531": "Autoriser pour la session",
   "92c2bd8b839ab9ac": "Refuser",
+  "b70c4454e81d7ad2": ["Modifier vos instructions pour tous les projets sur ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Modifier vos instructions pour ce projet sur ", ["environment"]],
+  "3cbd67047b01afc9": ["Modifier vos instructions pour ", ["project"], " sur ", ["environment"]],
   "f1af5b87387f910b": "Modifier vos instructions pour tous les projets",
   "d5a4d5d896778dd5": "Modifier vos instructions pour ce projet",
   "e22cfbd396abe8ce": ["Modifier vos instructions pour ", ["project"]],
@@ -13446,6 +13489,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modèle indisponible",
+  "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
   "3affeaee1763fbcb": "Favoris",
   "9102cb0042528fe0": "Exécution",
   "eb063890f20c2cbb": "Catalogue",
@@ -13459,10 +13504,12 @@
   "c5d0d5f1f2266b17": "Trouver un modèle",
   "cd31d4062208981f": "Tous les fournisseurs",
   "fd0e3dabf28f6c06": "Paramètres du fil",
+  "92482884b20a2264": "Annuler les paramètres du fil",
   "686ff5c5493e3e5b": "Filtres de modèles",
   "056a7d2d40da10d3": "Favoris uniquement",
   "c1899370994a56c8": "Fournisseur",
   "3810eda57e4cf9bb": "Afficher les anciens modèles",
+  "6981a79a41fb2188": "Enregistrer",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Ouvrir la discussion annexe ", ["title"]],
@@ -14903,19 +14950,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "56ef974c72b05473": "Prendre une photo",
-  "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
-  "de533f3b7a625f7b": "Modèle indisponible",
-  "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
-  "92482884b20a2264": "Annuler les paramètres du fil",
-  "6981a79a41fb2188": "Enregistrer",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
-  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
-  "2f50aa20dc2b1bf0": "Groupes de fils",
-  "45ec8af7ad5160ba": "Impossible de charger les modèles de transcription",
-  "7ee572efc5170f66": [["environment"], " n’a pas renvoyé sa liste de modèles."],
-  "4caa6ffee1092bb4": "lecture à voix haute",
-  "546215171deda60b": "synthèse vocale",
-  "2146c98fa97a90de": "fournisseur vocal"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

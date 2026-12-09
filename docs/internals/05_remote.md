@@ -111,6 +111,13 @@ environment.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
+- **Consent-gated mutations keep approval cards on the linking thread.** Tools that require a user
+  decision (`oni_instructions_propose`, `oni_plugin_install`, `oni_plugin_uninstall`, and
+  `oni_plugin_update` with `update: true`) use
+  [`McpToolAccess.withRemote`](../../apps/server/src/mcp/McpToolAccess.ts) to stage and validate on
+  the peer via `linkedCallersOnly` peer tools (`oni_instructions_peer`, `oni_plugin_peer`), show the
+  approval card in the calling thread naming the target environment, and commit over `/mcp` without
+  holding an open connection across human wait time. Secrets (`secretRef`) never cross a peer link.
 
 ## Desktop previews tunnel loopback
 

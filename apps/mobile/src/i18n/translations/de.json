@@ -4084,6 +4084,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " und ", ["last"]],
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
   "6c9cb181dee397d3": ["Wartet · ", ["label"]],
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
@@ -6458,6 +6459,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Anweisungen aus einer anderen Umgebung aktualisiert",
+        "declined": "Aktualisieren von Anweisungen aus einer anderen Umgebung abgelehnt",
+        "failed": "Anweisungen aus einer anderen Umgebung konnten nicht aktualisiert werden",
+        "inProgress": "Anweisungen aus einer anderen Umgebung werden aktualisiert",
+        "other": "Anweisungen aus einer anderen Umgebung werden aktualisiert",
+        "stopped": "Aktualisieren von Anweisungen aus einer anderen Umgebung abgebrochen"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin aus einer anderen Umgebung verwaltet",
+        "declined": "Verwalten eines Plugins aus einer anderen Umgebung abgelehnt",
+        "failed": "Plugin aus einer anderen Umgebung konnte nicht verwaltet werden",
+        "inProgress": "Plugin aus einer anderen Umgebung wird verwaltet",
+        "other": "Plugin aus einer anderen Umgebung wird verwaltet",
+        "stopped": "Verwalten eines Plugins aus einer anderen Umgebung abgebrochen"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "9993eae2878cea04": "Kontext wird komprimiert",
@@ -6771,10 +6800,12 @@
   "c3497a0567a9983e": "Bitten, diesen Thread in eine andere Umgebung zu verschieben",
   "e1186a631f1ef9a1": "Deine Anweisungen lesen",
   "91239395e07b265c": "Eine Änderung der Anweisungen vorschlagen",
+  "f8c4f52c381a3ffa": "Anweisungen aus einer anderen Umgebung aktualisieren",
   "506f13ee4cc6b619": "Plugins auflisten",
   "ff4427a7ebaf9fe2": "Ein Plugin installieren",
   "e0a3beec68d01d19": "Ein Plugin aktualisieren",
   "b1ce90f2ffaea340": "Ein Plugin deinstallieren",
+  "5b133c974bc2f33b": "Ein Plugin aus einer anderen Umgebung verwalten",
   "187819f5c76a5d35": "Einen Thread aus einer anderen Umgebung importieren",
   "7820c77f1fedafc4": "Ein Skript ausführen",
   "ab21bda43feb62bf": "Einem Projekt-MCP-Server vertrauen",
@@ -7156,6 +7187,8 @@
   "dc7e5a6180d4c3c2": ["'", ["name"], "' konnte nicht gelesen werden."],
   "272eb179bb3070e5": "Die Fotomediathek ist gerade nicht verfügbar.",
   "a8f24103897e078c": ["Du kannst bis zu ", ["max"], " Anhänge pro Nachricht anhängen."],
+  "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
+  "9d66c6d090b00f0d": "Der Kamerazugriff wurde für diese App verweigert. Öffne die Einstellungen, um ihn zu aktivieren.",
   "669bcd01847bdf30": "Die Fotomediathek konnte nicht geöffnet werden.",
   "ae8491fba28c9fc7": "Videoanhänge sind hier nicht verfügbar.",
   "7e6a42242727cb0a": ["Nicht unterstützter Dateityp für '", ["name"], "'."],
@@ -7329,7 +7362,6 @@
   "fb9f88eddde792e8": ["Zu Thread ", ["index"], " wechseln"],
   "53f8c86c48b6c357": "Zitat des Assistenten",
   "6c2de1d96da46394": "Zitat öffnen",
-  "0bb229440fb631b5": "Neue Aufgabe",
   "876f4159bfb0513b": "Tastatur ausblenden",
   "a0fc44bac27fef26": "Suchen",
   "350ec8605ea56527": "Sprachtranskription auf dem Gerät ist für diese Gerätesprache nicht verfügbar.",
@@ -8166,7 +8198,6 @@
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
   "2ca15ba9ec14d00b": "Trace-ID kopieren",
   "8250168b4848d840": "Kamerazugriff erforderlich",
-  "9d66c6d090b00f0d": "Der Kamerazugriff wurde für diese App verweigert. Öffne die Einstellungen, um ihn zu aktivieren.",
   "82d9625338708d43": "Einstellungen öffnen",
   "01b45ad6a6f25940": "Ungültiger QR-Code",
   "67fd501fd7aa6a46": "Der gescannte QR-Code wurde nicht erkannt.",
@@ -11580,6 +11611,7 @@
   "10f5f1cd2604f6b7": "Test",
   "0b1a5063ffd91314": "Werte, durch Kommas getrennt",
   "3bcdb4aa83c99ebf": "Wert",
+  "0bb229440fb631b5": "Neue Aufgabe",
   "ef53234e7822c472": "Verbinde eine Umgebung, um geplante Aufgaben anzusehen und zu erstellen.",
   "a4a6198c6841fb28": "Aufgabe wird gespeichert",
   "2b79cc41a1d0bc6a": "Warte, bis die Aufgabe gespeichert ist, bevor du die Ansicht verlässt.",
@@ -11825,6 +11857,8 @@
   "8fad9df87dfc16db": "Modelle oder Sprachen suchen",
   "840f960ceb691cbb": "Transkriptionsmodelle schließen",
   "0a70d902051d79b2": "Modellsuche leeren",
+  "45ec8af7ad5160ba": "Transkriptionsmodelle konnten nicht geladen werden",
+  "7ee572efc5170f66": [["environment"], " hat seine Modellliste nicht zurückgegeben."],
   "e72fc91d7b66d8a9": "Keine passenden Modelle",
   "855412abbed9880e": "Keine Transkriptionsmodelle",
   "bdd86981622f76e5": "Versuch einen anderen Namen oder eine andere Sprache.",
@@ -11894,6 +11928,8 @@
   "6274c9c302ffafc6": "Seitenleiste",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
@@ -12173,6 +12209,9 @@
   "5e1c8b8b6c8dc95c": "bevorzugtes mikrofon",
   "344f18b7e0c9de55": "mikrofonreihenfolge",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "vorlesen",
+  "546215171deda60b": "sprachausgabe",
+  "2146c98fa97a90de": "sprachanbieter",
   "e3e59889b55da4b1": "automatisierungen",
   "d1b6ae22b856c2b1": "zeitplan",
   "2a2660f4ff5ab85f": "wiederkehrend",
@@ -12381,6 +12420,7 @@
   "e8d429770e168b94": "Hintergrundskript stoppen",
   "43c5fbd02c6f330a": "Weniger anzeigen",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
+  "56ef974c72b05473": "Foto aufnehmen",
   "9291d0f6e8eeb956": "Fotomediathek",
   "bff221736dc3a885": "Dateien auswählen",
   "cfa7bb72203c70a8": "Anhang hinzufügen",
@@ -12806,6 +12846,9 @@
   "47e42d183b693f86": "Einmal erlauben",
   "24f078c46b1fd531": "Für die Sitzung erlauben",
   "92c2bd8b839ab9ac": "Ablehnen",
+  "b70c4454e81d7ad2": ["Deine Anweisungen für alle Projekte auf ", ["environment"], " ändern"],
+  "069ee2ef41ca8cc6": ["Deine Anweisungen für dieses Projekt auf ", ["environment"], " ändern"],
+  "3cbd67047b01afc9": ["Deine Anweisungen für ", ["project"], " auf ", ["environment"], " ändern"],
   "f1af5b87387f910b": "Deine Anweisungen für alle Projekte ändern",
   "d5a4d5d896778dd5": "Deine Anweisungen für dieses Projekt ändern",
   "e22cfbd396abe8ce": ["Deine Anweisungen für ", ["project"], " ändern"],
@@ -13443,6 +13486,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modell nicht verfügbar",
+  "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "3affeaee1763fbcb": "Favoriten",
   "9102cb0042528fe0": "Laufzeit",
   "eb063890f20c2cbb": "Katalog",
@@ -13456,10 +13501,12 @@
   "c5d0d5f1f2266b17": "Modell suchen",
   "cd31d4062208981f": "Alle Anbieter",
   "fd0e3dabf28f6c06": "Thread-Einstellungen",
+  "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Nur Favoriten",
   "c1899370994a56c8": "Anbieter",
   "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
+  "6981a79a41fb2188": "Speichern",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Optionen",
   "33b3a991b631fde5": ["Nebenchat ", ["title"], " öffnen"],
@@ -14899,19 +14946,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "56ef974c72b05473": "Foto aufnehmen",
-  "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
-  "de533f3b7a625f7b": "Modell nicht verfügbar",
-  "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
-  "92482884b20a2264": "Thread-Einstellungen abbrechen",
-  "6981a79a41fb2188": "Speichern",
-  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
-  "2f50aa20dc2b1bf0": "Thread-Gruppen",
-  "45ec8af7ad5160ba": "Transkriptionsmodelle konnten nicht geladen werden",
-  "7ee572efc5170f66": [["environment"], " hat seine Modellliste nicht zurückgegeben."],
-  "4caa6ffee1092bb4": "vorlesen",
-  "546215171deda60b": "sprachausgabe",
-  "2146c98fa97a90de": "sprachanbieter"
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

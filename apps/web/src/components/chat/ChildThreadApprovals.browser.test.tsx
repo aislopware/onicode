@@ -53,3 +53,34 @@ it("shows a failed decision and clears the error when the user retries", async (
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
 });
+
+it("names the linked environment on a remote instructions proposal card", async () => {
+  setup();
+  const thread = {
+    environmentId: EnvironmentId.make("laptop"),
+    threadId: ThreadId.make("child"),
+  };
+  state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([
+    {
+      thread,
+      title: "Sync settings",
+      approval: {
+        requestId: RuntimeRequestId.make("runtime-request:hub-exec:onicode-card:instructions:1:1"),
+        requestKind: "command",
+        createdAt: "2026-12-09T00:00:00.000Z",
+        responseCapability: "live",
+        instructionsProposal: {
+          scope: "environment",
+          environmentLabel: "MacBook Pro",
+          patch: "@@ -0,0 +1,1 @@\n+Use bun.",
+          addedLines: 1,
+          removedLines: 0,
+        },
+      },
+    },
+  ]);
+  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
+  await expect
+    .element(screen.getByText("Change your instructions for every project on MacBook Pro?"))
+    .toBeVisible();
+});

@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -616,6 +617,167 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     ).pipe(Effect.scoped, Effect.exit);
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
       "reads_as_caller acts as its calling thread",
+    );
+  }),
+);
+
+it.effect(
+  "withRemote runs remoteHandle locally for linked targets and enforces requireFullAccessThread",
+  () =>
+    Effect.gen(function* () {
+      const mode = yield* Ref.make<"full-access" | "auto">("full-access");
+      let rechecked = false;
+      const RemoteCardToolkit = Toolkit.make(
+        Tool.make("propose_remote", {
+          ...probe,
+          parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+        }).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+      );
+      const handlers = McpToolAccess.toLayer(RemoteCardToolkit, {
+        propose_remote: McpToolAccess.withRemote(
+          McpToolAccess.actsAsCaller(() => Effect.succeed({ ran: "local" })),
+          (_params, remote) =>
+            Effect.gen(function* () {
+              yield* remote.check;
+              rechecked = true;
+              return { ran: `remote:${remote.environmentId}` };
+            }),
+          { requireFullAccessThread: true },
+        ),
+      });
+      const threadLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          threadId === fullAccessThreadId
+            ? Ref.get(mode).pipe(
+                Effect.map((runtimeMode) => liveThreadShell(threadId, { runtimeMode })),
+              )
+            : Effect.succeed(shells.get(threadId) ?? null),
+      });
+      const layer = McpHttpServer.toolkitRegistration(RemoteCardToolkit, handlers).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(
+          Layer.mock(PeerForwarding.PeerForwarding)({
+            call: () => Effect.die("withRemote must not forward verbatim"),
+          }),
+        ),
+        Layer.provideMerge(threadLayer),
+      );
+      const here = EnvironmentId.make("environment");
+      const box = EnvironmentId.make("environment-box");
+      yield* Effect.gen(function* () {
+        // Locally, actsAsCaller still admits supervised threads.
+        expect(yield* call("propose_remote", supervised, {})).toBe("local");
+        expect(yield* call("propose_remote", supervised, { environmentId: here })).toBe("local");
+        // Remotely, requireFullAccessThread refuses supervised, plan, and off-beta callers.
+        expect(yield* call("propose_remote", supervised, { environmentId: box })).toBe(
+          "capability_denied",
+        );
+        expect(yield* call("propose_remote", plan, { environmentId: box })).toBe(
+          "capability_denied",
+        );
+        expect(
+          yield* call(
+            "propose_remote",
+            { ...fullAccess, linkedEnvironments: false },
+            { environmentId: box },
+          ),
+        ).toBe("capability_denied");
+        // A live full-access thread runs remoteHandle locally and can recheck caller state.
+        expect(yield* call("propose_remote", fullAccess, { environmentId: box })).toBe(
+          `remote:${box}`,
+        );
+        expect(rechecked).toBe(true);
+        // Once downgraded away from full-access, the remote path refuses.
+        yield* Ref.set(mode, "auto");
+        expect(yield* call("propose_remote", fullAccess, { environmentId: box })).toBe(
+          "capability_denied",
+        );
+      }).pipe(Effect.provide(layer));
+      // Discovery hides this tool from outside clients; behind discovery, withRemote refuses too.
+      const behindDiscoveryLayer = Layer.mergeAll(
+        McpToolAccess.HandlersLayer.layer(handlers),
+        Layer.mock(PeerForwarding.PeerForwarding)({
+          call: () => Effect.die("withRemote must not forward verbatim"),
+        }),
+        threadLayer,
+      );
+      const { result } = yield* RemoteCardToolkit.pipe(
+        Effect.flatMap((built) =>
+          built
+            .handle("propose_remote", { environmentId: box })
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+        ),
+        Effect.provide(behindDiscoveryLayer),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+      );
+      expect(result).toMatchObject({ code: "thread_credential_required" });
+    }),
+);
+
+it.effect("refuses misconfigured withRemote declarations at toolkit build time", () =>
+  Effect.gen(function* () {
+    const ExposedThreadRemote = Toolkit.make(
+      Tool.make("propose_exposed", {
+        ...probe,
+        parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+      }),
+    );
+    const exposedBuilt = yield* Layer.build(
+      McpToolAccess.HandlersLayer.layer(
+        McpToolAccess.toLayer(ExposedThreadRemote, {
+          propose_exposed: McpToolAccess.withRemote(
+            McpToolAccess.actsAsCaller(() => ran),
+            () => ran,
+            { requireFullAccessThread: true },
+          ),
+        }),
+      ),
+    ).pipe(Effect.scoped, Effect.exit);
+    expect(Exit.isFailure(exposedBuilt) && Cause.pretty(exposedBuilt.cause)).toContain(
+      "propose_exposed acts as its calling thread",
+    );
+
+    const NoEnvTarget = Toolkit.make(
+      Tool.make("no_env", probe).annotate(
+        McpSchema.EnabledWhen,
+        McpInvocationContext.hiddenFromOutsideClients,
+      ),
+    );
+    const noEnvBuilt = yield* Layer.build(
+      McpToolAccess.HandlersLayer.layer(
+        McpToolAccess.toLayer(NoEnvTarget, {
+          no_env: McpToolAccess.withRemote(
+            McpToolAccess.writesEnvironment(() => ran),
+            () => ran,
+          ),
+        }),
+      ),
+    ).pipe(Effect.scoped, Effect.exit);
+    expect(Exit.isFailure(noEnvBuilt) && Cause.pretty(noEnvBuilt.cause)).toContain(
+      "no_env declares a remote handler",
+    );
+
+    const BothHooks = Toolkit.make(
+      Tool.make("both_hooks", {
+        ...probe,
+        parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+      }),
+    );
+    const bothBuilt = yield* Layer.build(
+      McpToolAccess.HandlersLayer.layer(
+        McpToolAccess.toLayer(BothHooks, {
+          both_hooks: McpToolAccess.afterForwarding(
+            McpToolAccess.withRemote(
+              McpToolAccess.writesEnvironment(() => ran),
+              () => ran,
+            ),
+            (_params, _env, res) => Effect.succeed(res),
+          ),
+        }),
+      ),
+    ).pipe(Effect.scoped, Effect.exit);
+    expect(Exit.isFailure(bothBuilt) && Cause.pretty(bothBuilt.cause)).toContain(
+      "both_hooks cannot combine withRemote and afterForwarding",
     );
   }),
 );

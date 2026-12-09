@@ -95,6 +95,8 @@ export class InstructionsError extends Schema.TaggedError<InstructionsError>()(
 export const InstructionsProposalCard = Schema.Struct({
   scope: Schema.Literals(["environment", "project"]),
   projectTitle: Schema.optional(Schema.String),
+  /** The linked environment whose instructions will change; absent for this environment. */
+  environmentLabel: Schema.optional(Schema.String),
   /** Unified diff of the scope's text, old to proposed. */
   patch: Schema.String,
   patchTruncated: Schema.optional(Schema.Literal(true)),

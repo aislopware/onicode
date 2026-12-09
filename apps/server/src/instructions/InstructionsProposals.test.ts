@@ -197,3 +197,166 @@ it.effect("the same text asks nothing; a missing project counts as failed", () =
     }),
   ),
 );
+
+it.effect(
+  "proposeWith names a linked environment, rebases conflicts, and honors shouldWithdraw",
+  () =>
+    Effect.gen(function* () {
+      const cards = yield* Ref.make<ReadonlyArray<HubConfirmation>>([]);
+      const withdrawn = yield* Ref.make<ReadonlyArray<string>>([]);
+      const remoteState = yield* Ref.make({
+        text: "Line 1.\nLine 2.\nLine 3.\nLine 4.\nLine 5.",
+        updatedAt: "t1" as string | null,
+      });
+      const onConfirm = yield* Ref.make<() => Effect.Effect<void>>(() => Effect.void);
+      const writeMode = yield* Ref.make<"normal" | "denied" | "reply_lost">("normal");
+      let version = 1;
+      const services = InstructionsService.layer.pipe(
+        Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      );
+      const registry = Layer.succeed(
+        HubApprovalRegistry,
+        HubApprovalRegistry.of({
+          ask: () => Effect.die("unused"),
+          askScript: () => Effect.die("unused"),
+          respond: () => Effect.succeed(false),
+          cancelExec: () => Effect.void,
+          confirm: (input) =>
+            Ref.update(cards, (shown) => [...shown, input]).pipe(
+              Effect.andThen(Ref.get(onConfirm)),
+              Effect.flatMap((hook) => hook()),
+              Effect.as("accept" as const),
+            ),
+          withdrawApproval: (input) => Ref.update(withdrawn, (keys) => [...keys, input.key]),
+        }),
+      );
+      const layer = InstructionsProposals.layer.pipe(
+        Layer.provideMerge(registry),
+        Layer.provideMerge(services),
+      );
+      const remoteTarget = (
+        environmentLabel: string,
+      ): InstructionsProposals.InstructionsProposalTarget<{
+        readonly _tag: "RemoteDenied" | "ReplyLost";
+      }> => ({
+        read: Ref.get(remoteState).pipe(
+          Effect.map((state) => ({
+            text: state.text,
+            updatedAt: state.updatedAt,
+            bytes: Buffer.byteLength(state.text, "utf8"),
+            environmentLabel,
+          })),
+        ),
+        write: ({ text, expectedUpdatedAt }) =>
+          Ref.get(writeMode).pipe(
+            Effect.flatMap((mode) =>
+              mode === "reply_lost"
+                ? Effect.fail({ _tag: "ReplyLost" as const })
+                : Ref.modify<
+                    { readonly text: string; readonly updatedAt: string | null },
+                    InstructionsProposals.InstructionsProposalWriteOutcome
+                  >(remoteState, (state) =>
+                    state.updatedAt !== expectedUpdatedAt
+                      ? [{ status: "conflict" }, state]
+                      : [
+                          {
+                            status: "written",
+                            bytes: Buffer.byteLength(text, "utf8"),
+                            oversized: false,
+                          },
+                          { text, updatedAt: `t${++version}` },
+                        ],
+                  ),
+            ),
+          ),
+        beforeWrite: Ref.get(writeMode).pipe(
+          Effect.flatMap((mode) =>
+            mode === "denied" ? Effect.fail({ _tag: "RemoteDenied" as const }) : Effect.void,
+          ),
+        ),
+        isExpectedError: () => true,
+        shouldWithdraw: (error) =>
+          !(
+            typeof error === "object" &&
+            error !== null &&
+            "_tag" in error &&
+            error._tag === "ReplyLost"
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const proposals = yield* InstructionsProposals.InstructionsProposals;
+        // 1. Concurrent non-overlapping edit while card is open rebases cleanly without withdrawing.
+        yield* Ref.set(onConfirm, () =>
+          Ref.set(remoteState, {
+            text: "Line 1.\nLine 2.\nLine 3.\nLine 4.\nLine 5 edited elsewhere.",
+            updatedAt: "t-concurrent-1",
+          }),
+        );
+        const rebased = yield* proposals.proposeWith({
+          threadId,
+          runId,
+          scope: environment,
+          text: "Line 1 updated.\nLine 2.\nLine 3.\nLine 4.\nLine 5.",
+          reason: "Match MacBook Pro.",
+          target: remoteTarget("MacBook Pro"),
+        });
+        assert.strictEqual(rebased.status, "approved");
+        assert.strictEqual(
+          (yield* Ref.get(remoteState)).text,
+          "Line 1 updated.\nLine 2.\nLine 3.\nLine 4.\nLine 5 edited elsewhere.",
+        );
+        const [firstCard] = yield* Ref.get(cards);
+        assert.strictEqual(firstCard?.instructionsProposal?.environmentLabel, "MacBook Pro");
+        assert.include(firstCard?.prompt, "on MacBook Pro");
+        assert.deepEqual(yield* Ref.get(withdrawn), []);
+
+        // 2. Overlapping concurrent edit cannot rebase -> conflict and withdraws approval card.
+        yield* Ref.set(onConfirm, () =>
+          Ref.set(remoteState, {
+            text: "Completely rewritten while waiting.",
+            updatedAt: "t-concurrent-2",
+          }),
+        );
+        const conflicted = yield* proposals.proposeWith({
+          threadId,
+          runId,
+          scope: environment,
+          text: "Line 1 replaced again.\nLine 2.\nLine 3.\nLine 4.\nLine 5 edited elsewhere.",
+          target: remoteTarget("MacBook Pro"),
+        });
+        assert.strictEqual(conflicted.status, "conflict");
+        yield* Ref.set(onConfirm, () => Effect.void);
+
+        // 3. Definite post-approval beforeWrite failure withdraws the approval card.
+        yield* Ref.set(writeMode, "denied");
+        const denied = yield* proposals
+          .proposeWith({
+            threadId,
+            runId,
+            scope: environment,
+            text: "Use bun.",
+            target: remoteTarget("MacBook Pro"),
+          })
+          .pipe(Effect.flip);
+        assert.deepEqual(denied, { _tag: "RemoteDenied" });
+
+        // 4. Unknown-outcome transport failure (shouldWithdraw: false) leaves the card intact.
+        yield* Ref.set(writeMode, "reply_lost");
+        const lost = yield* proposals
+          .proposeWith({
+            threadId,
+            runId,
+            scope: environment,
+            text: "Use bun.",
+            target: remoteTarget("MacBook Pro"),
+          })
+          .pipe(Effect.flip);
+        assert.deepEqual(lost, { _tag: "ReplyLost" });
+
+        const shown = yield* Ref.get(cards);
+        assert.deepEqual(yield* Ref.get(withdrawn), [shown[1]?.key ?? "", shown[2]?.key ?? ""]);
+      }).pipe(Effect.provide(layer));
+    }),
+);

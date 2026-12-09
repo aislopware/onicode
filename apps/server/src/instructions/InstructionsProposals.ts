@@ -11,11 +11,13 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import { applyPatch, structuredPatch } from "diff";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -88,20 +90,28 @@ const instructionsPatch = (before: string, after: string): InstructionsPatch => 
     : { patch: patch.slice(0, PATCH_MAX_CHARS), truncated: true, addedLines, removedLines };
 };
 
-const scopeLabel = (scope: AgentInstructionsScope, projectTitle: string | undefined) =>
-  scope.type === "environment"
-    ? "your instructions for every project here"
-    : `your instructions for ${projectTitle ?? "this project"}`;
+const scopeLabel = (
+  scope: AgentInstructionsScope,
+  projectTitle: string | undefined,
+  environmentLabel: string | undefined,
+) => {
+  const where = environmentLabel === undefined ? "here" : `on ${environmentLabel}`;
+  if (scope.type === "environment") return `your instructions for every project ${where}`;
+  return environmentLabel === undefined
+    ? `your instructions for ${projectTitle ?? "this project"}`
+    : `your instructions for ${projectTitle ?? "this project"} ${where}`;
+};
 
 /** The plain-text card old clients render: question, reason, then as much diff as fits. */
 const proposalPrompt = (input: {
   readonly scope: AgentInstructionsScope;
   readonly projectTitle: string | undefined;
+  readonly environmentLabel: string | undefined;
   readonly reason: string | undefined;
   readonly patch: InstructionsPatch;
 }): string => {
   const head = [
-    `The agent asks to change ${scopeLabel(input.scope, input.projectTitle)} (+${input.patch.addedLines} −${input.patch.removedLines} lines). Approve to save it as written.`,
+    `The agent asks to change ${scopeLabel(input.scope, input.projectTitle, input.environmentLabel)} (+${input.patch.addedLines} −${input.patch.removedLines} lines). Approve to save it as written.`,
     ...(input.reason === undefined || input.reason.trim() === "" ? [] : [input.reason.trim()]),
   ].join("\n\n");
   const room = PROMPT_MAX_CHARS - head.length - 80;
@@ -111,6 +121,36 @@ const proposalPrompt = (input: {
       : `${input.patch.patch.slice(0, Math.max(0, room))}\n… (open Settings → Instructions to see the rest)`;
   return `${head}\n\n${diff}`;
 };
+
+export interface InstructionsProposalSnapshot {
+  readonly text: string;
+  readonly updatedAt: string | null;
+  readonly bytes: number;
+  readonly warnBytes?: number | undefined;
+  readonly projectTitle?: string | undefined;
+  readonly environmentLabel?: string | undefined;
+}
+
+export type InstructionsProposalWriteOutcome =
+  | { readonly status: "written"; readonly bytes: number; readonly oversized: boolean }
+  | { readonly status: "conflict" };
+
+const isInstructionsError = Schema.is(InstructionsError);
+
+/** Storage adapter for a proposal: local instructions by default, or a linked environment's. */
+export interface InstructionsProposalTarget<E = InstructionsError, R = never> {
+  readonly read: Effect.Effect<InstructionsProposalSnapshot, E, R>;
+  readonly write: (input: {
+    readonly text: string;
+    readonly expectedUpdatedAt: string | null;
+  }) => Effect.Effect<InstructionsProposalWriteOutcome, E, R>;
+  /** Rechecked after the card is approved, before writing. */
+  readonly beforeWrite?: Effect.Effect<void, E, R> | undefined;
+  /** Expected refusals/not-found failures that should not log as internal server errors. */
+  readonly isExpectedError?: (error: unknown) => boolean;
+  /** Whether a post-approval error means the write did not apply and the card should withdraw. */
+  readonly shouldWithdraw?: (error: unknown) => boolean;
+}
 
 export class InstructionsProposals extends Context.Service<
   InstructionsProposals,
@@ -126,6 +166,15 @@ export class InstructionsProposals extends Context.Service<
       readonly text: string;
       readonly reason?: string | undefined;
     }) => Effect.Effect<InstructionsProposalResult, InstructionsError>;
+    /** Same card, diff, rebase and withdrawal flow backed by a caller-provided target (e.g. a peer). */
+    readonly proposeWith: <E, R = never>(input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly scope: AgentInstructionsScope;
+      readonly text: string;
+      readonly reason?: string | undefined;
+      readonly target: InstructionsProposalTarget<E, R>;
+    }) => Effect.Effect<InstructionsProposalResult, E | InstructionsError, R>;
   }
 >()("onicode/instructions/InstructionsProposals") {}
 
@@ -141,38 +190,35 @@ const make = Effect.gen(function* () {
     return scope.type === "environment" ? read.environment : read.project;
   });
 
-  const proposeOnce = Effect.fnUntraced(function* (input: {
+  const proposeOnce = Effect.fnUntraced(function* <E, R>(input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scope: AgentInstructionsScope;
     readonly text: string;
     readonly reason?: string | undefined;
-  }) {
-    const current = yield* readScope(input.scope);
-    if (current === undefined) {
-      return yield* new InstructionsError({
-        reason: "project_not_found",
-        message: "The project was not found.",
-      });
-    }
+    readonly target: InstructionsProposalTarget<E, R>;
+  }): Effect.fn.Return<InstructionsProposalResult, E | InstructionsError, R> {
+    const current = yield* input.target.read;
+    const warnBytes = current.warnBytes ?? INSTRUCTIONS_WARN_BYTES;
     const proposed = input.text.trim() === "" ? "" : input.text.replace(/\s+$/u, "");
     if (proposed === current.text) {
       return {
         status: "unchanged" as const,
         bytes: current.bytes,
-        oversized: current.bytes > INSTRUCTIONS_WARN_BYTES,
+        oversized: current.bytes > warnBytes,
       };
     }
-    const projectTitle =
-      input.scope.type === "project"
-        ? Option.getOrUndefined(
-            yield* projects.get(input.scope.projectId).pipe(Effect.orElseSucceed(Option.none)),
-          )?.title
+    const projectTitle = current.projectTitle;
+    const rawEnvironmentLabel = current.environmentLabel?.trim();
+    const environmentLabel =
+      rawEnvironmentLabel !== undefined && rawEnvironmentLabel.length > 0
+        ? rawEnvironmentLabel
         : undefined;
     const patch = instructionsPatch(current.text, proposed);
     const card: InstructionsProposalCard = {
       scope: input.scope.type,
       ...(projectTitle === undefined ? {} : { projectTitle }),
+      ...(environmentLabel === undefined ? {} : { environmentLabel }),
       patch: patch.patch,
       ...(patch.truncated ? { patchTruncated: true as const } : {}),
       addedLines: patch.addedLines,
@@ -195,6 +241,7 @@ const make = Effect.gen(function* () {
       prompt: proposalPrompt({
         scope: input.scope,
         projectTitle,
+        environmentLabel,
         reason: input.reason,
         patch,
       }),
@@ -215,7 +262,7 @@ const make = Effect.gen(function* () {
     const unchanged = (status: InstructionsProposalStatus) => ({
       status,
       bytes: current.bytes,
-      oversized: current.bytes > INSTRUCTIONS_WARN_BYTES,
+      oversized: current.bytes > warnBytes,
     });
     yield* Effect.annotateCurrentSpan({
       "instructions.proposal.added_lines": patch.addedLines,
@@ -228,37 +275,40 @@ const make = Effect.gen(function* () {
       return unchanged(status);
     }
     const save = (text: string, expectedUpdatedAt: string | null) =>
-      instructions.write({ scope: input.scope, text, expectedUpdatedAt }).pipe(
-        Effect.map((written) => ({
-          status: "approved" as const,
-          bytes: written.entry.bytes,
-          oversized: written.oversized,
-        })),
-        Effect.catchIf(
-          (error) => error.reason === "conflict",
-          () => Effect.undefined,
+      input.target.write({ text, expectedUpdatedAt }).pipe(
+        Effect.map((outcome) =>
+          outcome.status === "written"
+            ? {
+                status: "approved" as const,
+                bytes: outcome.bytes,
+                oversized: outcome.oversized,
+              }
+            : undefined,
         ),
       );
-    // The card waited up to an hour: another approval or a Settings edit may have saved since.
+    // The card waited up to an hour: recheck caller authority, and rebase over edits made since.
     const saved = yield* Effect.gen(function* () {
+      if (input.target.beforeWrite !== undefined) yield* input.target.beforeWrite;
       const first = yield* save(proposed, current.updatedAt);
       if (first !== undefined) return first;
-      const entry = yield* readScope(input.scope);
-      if (entry === undefined) return undefined;
+      const entry = yield* input.target.read;
       if (entry.text === proposed) {
         return {
           status: "approved" as const,
           bytes: entry.bytes,
-          oversized: entry.bytes > INSTRUCTIONS_WARN_BYTES,
+          oversized: entry.bytes > (entry.warnBytes ?? warnBytes),
         };
       }
       const text = rebasedText({ before: current.text, proposed, latest: entry.text });
       return text === undefined ? undefined : yield* save(text, entry.updatedAt);
     }).pipe(
-      // Too long to save: the card must not read as saved either.
-      Effect.tapError((error) =>
-        error.reason === "too_large" ? cards.withdrawApproval(confirmation) : Effect.void,
-      ),
+      // If saving fails or is interrupted after approval, withdraw unless the peer may have applied it.
+      Effect.onError((cause) => {
+        const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+        return error !== undefined && input.target.shouldWithdraw?.(error) === false
+          ? Effect.void
+          : cards.withdrawApproval(confirmation);
+      }),
     );
     if (saved !== undefined) {
       yield* counted("approved");
@@ -270,6 +320,72 @@ const make = Effect.gen(function* () {
     return unchanged("conflict");
   });
 
+  const proposeWith: InstructionsProposals["Service"]["proposeWith"] = Effect.fn(
+    "InstructionsProposals.proposeWith",
+  )(function* <E, R>(input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly scope: AgentInstructionsScope;
+    readonly text: string;
+    readonly reason?: string | undefined;
+    readonly target: InstructionsProposalTarget<E, R>;
+  }) {
+    return yield* proposeOnce(input).pipe(
+      Effect.tapError((error) => {
+        const expected = isInstructionsError(error)
+          ? error.reason === "project_not_found"
+          : (input.target.isExpectedError?.(error) ?? false);
+        return Effect.all([
+          FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome: "failed" }),
+          expected
+            ? Effect.void
+            : Effect.logError(
+                `${typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : "Error"}: an instructions proposal failed`,
+                { error },
+              ),
+        ]);
+      }),
+    );
+  });
+
+  const localTarget = (scope: AgentInstructionsScope): InstructionsProposalTarget => ({
+    read: Effect.gen(function* () {
+      const current = yield* readScope(scope);
+      if (current === undefined) {
+        return yield* new InstructionsError({
+          reason: "project_not_found",
+          message: "The project was not found.",
+        });
+      }
+      const projectTitle =
+        scope.type === "project"
+          ? Option.getOrUndefined(
+              yield* projects.get(scope.projectId).pipe(Effect.orElseSucceed(Option.none)),
+            )?.title
+          : undefined;
+      return {
+        text: current.text,
+        updatedAt: current.updatedAt,
+        bytes: current.bytes,
+        warnBytes: INSTRUCTIONS_WARN_BYTES,
+        projectTitle,
+      };
+    }),
+    write: ({ text, expectedUpdatedAt }) =>
+      instructions.write({ scope, text, expectedUpdatedAt }).pipe(
+        Effect.map((written): InstructionsProposalWriteOutcome => ({
+          status: "written",
+          bytes: written.entry.bytes,
+          oversized: written.oversized,
+        })),
+        Effect.catchIf(
+          (error) => error.reason === "conflict",
+          (): Effect.Effect<InstructionsProposalWriteOutcome> =>
+            Effect.succeed({ status: "conflict" }),
+        ),
+      ),
+  });
+
   const propose = Effect.fn("InstructionsProposals.propose")(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -277,19 +393,10 @@ const make = Effect.gen(function* () {
     readonly text: string;
     readonly reason?: string | undefined;
   }) {
-    return yield* proposeOnce(input).pipe(
-      Effect.tapError((error) =>
-        Effect.all([
-          FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome: "failed" }),
-          error.reason === "project_not_found"
-            ? Effect.void
-            : Effect.logError(`${error._tag}: an instructions proposal failed`, { error }),
-        ]),
-      ),
-    );
+    return yield* proposeWith({ ...input, target: localTarget(input.scope) });
   });
 
-  return InstructionsProposals.of({ propose });
+  return InstructionsProposals.of({ propose, proposeWith });
 });
 
 export const layer = Layer.effect(InstructionsProposals, make);

@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   OrchestratorMcpFailure,
   type PeerLinkError,
   type ProviderInteractionMode,
@@ -50,6 +51,11 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `Onicode-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** Fails with `peer_too_old` before starting a session when the peer lacks this capability. */
+      readonly requiredCapability?: {
+        readonly key: keyof ExecutionEnvironmentCapabilities;
+        readonly message: string;
+      };
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -78,6 +84,14 @@ const NOTHING_SENT =
   "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
+
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
+
+/** True when a peer call failed after leaving this machine, so the peer may have applied it. */
+export const outcomeMayHaveRun = (error: unknown): boolean =>
+  isOrchestratorMcpFailure(error) &&
+  error.code === "orchestration_error" &&
+  error.message.includes(OUTCOME_UNKNOWN);
 
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
@@ -261,6 +275,17 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      if (
+        input.requiredCapability !== undefined &&
+        resolved.capabilities[input.requiredCapability.key] !== true
+      ) {
+        return Result.fail(
+          new OrchestratorMcpFailure({
+            code: "peer_too_old",
+            message: input.requiredCapability.message,
+          }),
+        );
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };

@@ -4060,6 +4060,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " y ", ["last"]],
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
   "6c9cb181dee397d3": ["Esperando · ", ["label"]],
   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
@@ -6414,6 +6415,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Actualizó las instrucciones desde otro entorno",
+        "declined": "Se rechazó actualizar las instrucciones desde otro entorno",
+        "failed": "No se pudieron actualizar las instrucciones desde otro entorno",
+        "inProgress": "Actualizando las instrucciones desde otro entorno",
+        "other": "Actualizando las instrucciones desde otro entorno",
+        "stopped": "Se dejó de actualizar las instrucciones desde otro entorno"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gestionó un plugin desde otro entorno",
+        "declined": "Se rechazó gestionar un plugin desde otro entorno",
+        "failed": "No se pudo gestionar un plugin desde otro entorno",
+        "inProgress": "Gestionando un plugin desde otro entorno",
+        "other": "Gestionando un plugin desde otro entorno",
+        "stopped": "Se dejó de gestionar un plugin desde otro entorno"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Falló la compactación del contexto",
   "e6f8df86f9a695b1": "Se detuvo la compactación del contexto",
   "9993eae2878cea04": "Compactando el contexto",
@@ -6727,10 +6756,12 @@
   "c3497a0567a9983e": "Pedir mover este hilo a otro entorno",
   "e1186a631f1ef9a1": "Leer tus instrucciones",
   "91239395e07b265c": "Proponer un cambio en las instrucciones",
+  "f8c4f52c381a3ffa": "Actualizar instrucciones desde otro entorno",
   "506f13ee4cc6b619": "Listar plugins",
   "ff4427a7ebaf9fe2": "Instalar un plugin",
   "e0a3beec68d01d19": "Actualizar un plugin",
   "b1ce90f2ffaea340": "Desinstalar un plugin",
+  "5b133c974bc2f33b": "Gestionar un plugin desde otro entorno",
   "187819f5c76a5d35": "Importar un hilo de otro entorno",
   "7820c77f1fedafc4": "Ejecutar un script",
   "ab21bda43feb62bf": "Confiar en un servidor MCP del proyecto",
@@ -7125,6 +7156,8 @@
   "dc7e5a6180d4c3c2": ["No se pudo leer «", ["name"], "»."],
   "272eb179bb3070e5": "La fototeca no está disponible en este momento.",
   "a8f24103897e078c": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
+  "b3e9819921187846": "No se pudo abrir la cámara.",
+  "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
   "669bcd01847bdf30": "No se pudo abrir la fototeca.",
   "ae8491fba28c9fc7": "Los adjuntos de vídeo no están disponibles aquí.",
   "7e6a42242727cb0a": ["Tipo de archivo no compatible para «", ["name"], "»."],
@@ -7294,7 +7327,6 @@
   "fb9f88eddde792e8": ["Ir al hilo ", ["index"]],
   "53f8c86c48b6c357": "Cita del asistente",
   "6c2de1d96da46394": "Abrir cita",
-  "0bb229440fb631b5": "Nueva tarea",
   "876f4159bfb0513b": "Ocultar teclado",
   "a0fc44bac27fef26": "Buscar",
   "350ec8605ea56527": "La transcripción de voz en el dispositivo no está disponible para el idioma de este dispositivo.",
@@ -8132,7 +8164,6 @@
   "c084c4ddc415080e": ["Copiar ID de traza ", ["traceId"]],
   "2ca15ba9ec14d00b": "Copiar ID de traza",
   "8250168b4848d840": "Se necesita acceso a la cámara",
-  "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
   "82d9625338708d43": "Abrir Ajustes",
   "01b45ad6a6f25940": "Código QR no válido",
   "67fd501fd7aa6a46": "No se reconoció el código QR escaneado.",
@@ -11588,6 +11619,7 @@
   "10f5f1cd2604f6b7": "Prueba",
   "0b1a5063ffd91314": "Valores separados por comas",
   "3bcdb4aa83c99ebf": "Valor",
+  "0bb229440fb631b5": "Nueva tarea",
   "ef53234e7822c472": "Conecta un entorno para ver y crear tareas programadas.",
   "a4a6198c6841fb28": "Guardando tarea",
   "2b79cc41a1d0bc6a": "Espera a que la tarea termine de guardarse antes de salir.",
@@ -11833,6 +11865,8 @@
   "8fad9df87dfc16db": "Buscar modelos o idiomas",
   "840f960ceb691cbb": "Cerrar modelos de transcripción",
   "0a70d902051d79b2": "Borrar búsqueda de modelos",
+  "45ec8af7ad5160ba": "No se pudieron cargar los modelos de transcripción",
+  "7ee572efc5170f66": [["environment"], " no devolvió su lista de modelos."],
   "e72fc91d7b66d8a9": "Ningún modelo coincide",
   "855412abbed9880e": "No hay modelos de transcripción",
   "bdd86981622f76e5": "Prueba con otro nombre o idioma.",
@@ -11902,6 +11936,8 @@
   "6274c9c302ffafc6": "Barra lateral",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
+  "2f50aa20dc2b1bf0": "Grupos de hilos",
+  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
   "1c1929d5704758d3": "Entornos vinculados",
   "c7bf5f50c9f01bd4": "Permite que los agentes de una máquina trabajen en tus otras máquinas, y los de ellas en esta. Actívalo en cada máquina. Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
@@ -12180,6 +12216,9 @@
   "5e1c8b8b6c8dc95c": "micrófono preferido",
   "344f18b7e0c9de55": "orden de micrófonos",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "leer en voz alta",
+  "546215171deda60b": "texto a voz",
+  "2146c98fa97a90de": "proveedor de voz",
   "e3e59889b55da4b1": "automatizaciones",
   "d1b6ae22b856c2b1": "programación",
   "2a2660f4ff5ab85f": "recurrente",
@@ -12384,6 +12423,7 @@
   "e8d429770e168b94": "Detener el script en segundo plano",
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar el mensaje completo",
+  "56ef974c72b05473": "Hacer foto",
   "9291d0f6e8eeb956": "Fototeca",
   "bff221736dc3a885": "Elegir archivos",
   "cfa7bb72203c70a8": "Añadir adjunto",
@@ -12807,6 +12847,9 @@
   "47e42d183b693f86": "Permitir una vez",
   "24f078c46b1fd531": "Permitir en la sesión",
   "92c2bd8b839ab9ac": "Rechazar",
+  "b70c4454e81d7ad2": ["Cambiar tus instrucciones para todos los proyectos en ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Cambiar tus instrucciones para este proyecto en ", ["environment"]],
+  "3cbd67047b01afc9": ["Cambiar tus instrucciones para ", ["project"], " en ", ["environment"]],
   "f1af5b87387f910b": "Cambiar tus instrucciones para todos los proyectos",
   "d5a4d5d896778dd5": "Cambiar tus instrucciones para este proyecto",
   "e22cfbd396abe8ce": ["Cambiar tus instrucciones para ", ["project"]],
@@ -13426,6 +13469,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modelo no disponible",
+  "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
   "3affeaee1763fbcb": "Favoritos",
   "9102cb0042528fe0": "Modo de ejecución",
   "eb063890f20c2cbb": "Catálogo",
@@ -13439,10 +13484,12 @@
   "c5d0d5f1f2266b17": "Buscar un modelo",
   "cd31d4062208981f": "Todos los proveedores",
   "fd0e3dabf28f6c06": "Ajustes del hilo",
+  "92482884b20a2264": "Cancelar ajustes del hilo",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Solo favoritos",
   "c1899370994a56c8": "Proveedor",
   "3810eda57e4cf9bb": "Mostrar modelos antiguos",
+  "6981a79a41fb2188": "Guardar",
   "44e006e05711cd76": "Opción",
   "7e1628e78b2e4870": "Opciones",
   "33b3a991b631fde5": ["Abrir el chat lateral ", ["title"]],
@@ -14884,19 +14931,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "56ef974c72b05473": "Hacer foto",
-  "b3e9819921187846": "No se pudo abrir la cámara.",
-  "de533f3b7a625f7b": "Modelo no disponible",
-  "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
-  "92482884b20a2264": "Cancelar ajustes del hilo",
-  "6981a79a41fb2188": "Guardar",
-  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
-  "2f50aa20dc2b1bf0": "Grupos de hilos",
-  "45ec8af7ad5160ba": "No se pudieron cargar los modelos de transcripción",
-  "7ee572efc5170f66": [["environment"], " no devolvió su lista de modelos."],
-  "4caa6ffee1092bb4": "leer en voz alta",
-  "546215171deda60b": "texto a voz",
-  "2146c98fa97a90de": "proveedor de voz"
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

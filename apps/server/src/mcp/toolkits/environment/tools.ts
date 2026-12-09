@@ -8,8 +8,10 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PluginId,
+  PluginInspection,
   PluginNativeEntry,
   PluginNativeProvider,
+  PluginStagingId,
   PluginSummary,
   ProjectId,
   RepositoryMcpServer,
@@ -210,6 +212,10 @@ const pluginShared = {
     HubApprovalRegistry.HubApprovalRegistry,
   ],
 };
+const PluginPlainConfigWrite = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
+);
 const PluginConfigWrite = Schema.Record(
   Schema.String,
   Schema.Union([
@@ -219,6 +225,18 @@ const PluginConfigWrite = Schema.Record(
     Schema.Struct({ secretRef: SecretRef }),
   ]),
 );
+const PluginInstallSource = Schema.Union([
+  Schema.Struct({ path: TrimmedNonEmptyString }),
+  Schema.Struct({
+    url: TrimmedNonEmptyString,
+    ref: Schema.optionalKey(TrimmedNonEmptyString),
+    subdir: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    nativeId: TrimmedNonEmptyString,
+    provider: Schema.optionalKey(PluginNativeProvider),
+  }),
+]);
 const PluginsReadTool = Tool.make("oni_plugins_read", {
   ...pluginShared,
   description:
@@ -236,8 +254,9 @@ const PluginsReadTool = Tool.make("oni_plugins_read", {
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
-    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads; what you infer from their corrections is a memory note instead. `project`: yours unless `projectId`. Waits for the answer.",
+    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads; what you infer from their corrections is a memory note instead. `project`: yours unless `projectId` (required on a linked `environmentId`, which needs a full-access caller outside plan mode). Waits for the answer.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     scope: Schema.Literals(["environment", "project"]),
     projectId: Schema.optional(ProjectId),
     text: AgentInstructionsText,
@@ -256,6 +275,30 @@ const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   .annotate(Tool.Destructive, false)
   // The card goes to the calling thread's user, which an outside client has none of.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+const InstructionsPeerTool = Tool.make("oni_instructions_peer", {
+  ...instructionsShared,
+  dependencies: [...instructionsShared.dependencies, Project.ProjectService],
+  description:
+    "Prepare or apply an approved instructions proposal from a linked environment. Linked environments only.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["prepare", "write"]),
+    scope: Schema.Literals(["environment", "project"]),
+    projectId: Schema.optional(ProjectId),
+    text: Schema.optional(Schema.String),
+    expectedUpdatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  success: Schema.Struct({
+    projectTitle: Schema.optionalKey(Schema.String),
+    text: Schema.optionalKey(Schema.String),
+    updatedAt: Schema.NullOr(Schema.String),
+    bytes: Schema.Number,
+    warnBytes: Schema.optionalKey(Schema.Number),
+    oversized: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Destructive, true)
+  // Only a linked environment coordinating an approval card calls this.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust", {
   ...repositoryShared,
   description:
@@ -273,18 +316,8 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
   description:
     "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` and its `provider` from `oni_plugins_read`). Live full-access caller outside plan mode only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
   parameters: Schema.Struct({
-    source: Schema.Union([
-      Schema.Struct({ path: TrimmedNonEmptyString }),
-      Schema.Struct({
-        url: TrimmedNonEmptyString,
-        ref: Schema.optionalKey(TrimmedNonEmptyString),
-        subdir: Schema.optionalKey(TrimmedNonEmptyString),
-      }),
-      Schema.Struct({
-        nativeId: TrimmedNonEmptyString,
-        provider: Schema.optionalKey(PluginNativeProvider),
-      }),
-    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    source: PluginInstallSource,
     userConfig: Schema.optional(PluginConfigWrite),
   }),
   success: Schema.Struct({
@@ -293,7 +326,7 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
   }),
 })
   .annotate(Tool.Destructive, true)
-  // The card goes to the calling thread's user; outside clients and linked hosts have none.
+  // The card goes to the calling thread's user, which an outside client has none of.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const PluginUpdateTool = Tool.make("oni_plugin_update", {
   ...pluginShared,
@@ -315,11 +348,52 @@ const PluginUninstallTool = Tool.make("oni_plugin_uninstall", {
   ...pluginShared,
   description:
     "Uninstall a plugin with its files, data and stored settings, once the user approves on a card. Live full-access caller outside plan mode only. A plugin imported from a provider's own install stays out until imported again. To pause one, use `oni_plugin_update` with `enabled: false`.",
-  parameters: Schema.Struct({ id: PluginId }),
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    id: PluginId,
+  }),
   success: Schema.Struct({ status: Schema.Literals(["uninstalled", "declined"]) }),
 })
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+const PluginPeerTool = Tool.make("oni_plugin_peer", {
+  ...pluginShared,
+  description:
+    "Stage, inspect, commit, discard or uninstall a plugin for a linked environment whose thread owns the approval card. Linked environments only.",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "inspect",
+      "install",
+      "check_update",
+      "apply_update",
+      "prepare_uninstall",
+      "uninstall",
+      "discard_staging",
+    ]),
+    source: Schema.optional(PluginInstallSource),
+    id: Schema.optional(PluginId),
+    stagingId: Schema.optional(PluginStagingId),
+    userConfig: Schema.optional(PluginPlainConfigWrite),
+    outcome: Schema.optional(Schema.Literals(["declined", "expired", "abandoned"])),
+  }),
+  success: Schema.Struct({
+    kind: Schema.Literals([
+      "already_imported",
+      "staged",
+      "installed",
+      "unchanged",
+      "updated",
+      "uninstall_ready",
+      "uninstalled",
+      "discarded",
+    ]),
+    inspection: Schema.optionalKey(PluginInspection),
+    plugin: Schema.optionalKey(PluginSummary),
+  }),
+})
+  .annotate(Tool.Destructive, true)
+  // Only a linked environment coordinating an approval card calls this.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
@@ -327,9 +401,11 @@ export const EnvironmentToolkit = Toolkit.make(
   McpServerUpdateTool,
   InstructionsReadTool,
   InstructionsProposeTool,
+  InstructionsPeerTool,
   McpRepositoryServerTrustTool,
   PluginsReadTool,
   PluginInstallTool,
   PluginUpdateTool,
   PluginUninstallTool,
+  PluginPeerTool,
 );

@@ -3,6 +3,7 @@ import {
   CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  OrchestratorMcpFailure,
   type Project,
   ProjectId,
   ProviderInstanceId,
@@ -19,7 +20,9 @@ import {
   RunId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -28,6 +31,8 @@ import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
 import * as InstructionsService from "../../../instructions/InstructionsService.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
 import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -834,5 +839,379 @@ it.effect(
       ]);
       expect(yield* Ref.get(prompts)).toHaveLength(3);
       expect((yield* Ref.get(prompts))[0]).toContain("- hook Stop: notify.sh");
+    }),
+);
+
+it.effect("oni_instructions_propose allows a thread a full-access link started", () => {
+  const proposals: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_propose", { scope: "environment", text: "Use pnpm." })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toEqual({ status: "approved", bytes: 9, oversized: false });
+    expect(proposals).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () =>
+                Effect.succeed({
+                  ...liveThreadShell(threadId),
+                  linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "full-access" },
+                }),
+            }),
+            Layer.mock(InstructionsService.InstructionsService)({}),
+            Layer.mock(InstructionsProposals.InstructionsProposals)({
+              propose: (input) =>
+                Effect.sync(() => {
+                  proposals.push(input);
+                  return { status: "approved" as const, bytes: 9, oversized: false };
+                }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "oni_instructions_peer and oni_plugin_peer refuse local threads, non-linked outside clients, and policy-capped linked callers",
+  () =>
+    Effect.gen(function* () {
+      const baseLayer = McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            }),
+            Layer.mock(InstructionsService.InstructionsService)({}),
+            Layer.mock(InstructionsProposals.InstructionsProposals)({}),
+            Layer.mock(PluginService.PluginService)({}),
+            Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({}),
+          ),
+        ),
+      );
+      const runPair = (scope?: McpInvocationContext.McpInvocationScope) =>
+        Effect.gen(function* () {
+          const toolkit = yield* EnvironmentToolkit;
+          const instr = yield* toolkit
+            .handle("oni_instructions_peer", { action: "prepare", scope: "environment" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const plugin = yield* toolkit
+            .handle("oni_plugin_peer", { action: "prepare_uninstall", id: PluginId.make("kit") })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          return [instr.at(-1)?.result, plugin.at(-1)?.result] as const;
+        }).pipe(
+          scope === undefined
+            ? (e) => e
+            : Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provide(baseLayer),
+        );
+
+      // 1. Local full-access thread.
+      const [localInstr, localPlugin] = yield* runPair();
+      expect(localInstr).toMatchObject({ code: "capability_denied" });
+      expect(localPlugin).toMatchObject({ code: "capability_denied" });
+
+      // 2. Non-linked full-access outside OAuth client (behind discovery).
+      const outsideClient: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        requestNamespace: "client:outside",
+        thread: undefined,
+        client: { sessionId: "session:outside", label: "Claude Code", access: "full-access" },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const [outsideInstr, outsidePlugin] = yield* runPair(outsideClient);
+      expect(outsideInstr).toMatchObject({ code: "capability_denied" });
+      expect(outsidePlugin).toMatchObject({ code: "capability_denied" });
+
+      // 3. Full-access linked caller narrowed by managed policy ceiling below full-access.
+      const policyCappedLink: McpInvocationContext.McpInvocationScope = {
+        ...outsideClient,
+        client: {
+          sessionId: "session:link",
+          label: "Onicode · Laptop",
+          access: "full-access",
+          linked: true,
+          narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
+        },
+        runtimeModeCeiling: "auto",
+      };
+      const [cappedInstr, cappedPlugin] = yield* runPair(policyCappedLink);
+      expect(cappedInstr).toMatchObject({ code: "capability_denied" });
+      expect(cappedPlugin).toMatchObject({ code: "capability_denied" });
+    }),
+);
+
+it.effect(
+  "remote oni_instructions_propose and oni_plugin_* reject missing projectId and secretRef before calling peer",
+  () => {
+    const forwarded: Array<string> = [];
+    const peerEnv = EnvironmentId.make("environment:remote-peer");
+    const run = {
+      id: RunId.make("run:remote"),
+      ordinal: 1,
+      status: "running",
+      rootNodeId: "node:1",
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const missingProject = yield* toolkit
+        .handle("oni_instructions_propose", {
+          environmentId: peerEnv,
+          scope: "project",
+          text: "Use pnpm.",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const installSecret = yield* toolkit
+        .handle("oni_plugin_install", {
+          environmentId: peerEnv,
+          source: { path: "/plugins/kit" },
+          userConfig: {
+            token: { secretRef: SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef") },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const updateSecret = yield* toolkit
+        .handle("oni_plugin_update", {
+          environmentId: peerEnv,
+          id: PluginId.make("kit"),
+          userConfig: {
+            token: { secretRef: SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef") },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(missingProject.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(installSecret.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(updateSecret.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(forwarded).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provide(
+            Layer.mock(PeerForwarding.PeerForwarding)({
+              call: (_scope, tool) => {
+                forwarded.push(tool.name);
+                return Effect.die("must not reach peer");
+              },
+              linkLabel: () => Effect.succeed("MacBook Pro"),
+            }),
+          ),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerEnvironment({
+                getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+                getLiveThreadRecords: () =>
+                  Effect.succeed({ runs: [run] } as unknown as OrchestrationV2ThreadProjection),
+              }),
+              Layer.mock(InstructionsService.InstructionsService)({}),
+              Layer.mock(InstructionsProposals.InstructionsProposals)({}),
+              Layer.mock(PluginService.PluginService)({}),
+              Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({}),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "remote plugin consent handles replyLost, partial apply_update, interruption, and whitespace number config",
+  () =>
+    Effect.gen(function* () {
+      const peerEnv = EnvironmentId.make("environment:macbook");
+      const run: OrchestrationV2Run = {
+        id: RunId.make("run:remote-consent"),
+        ordinal: 1,
+        status: "running",
+        rootNodeId: "node:1",
+      } as unknown as OrchestrationV2Run;
+      const surfaces = {
+        commands: [],
+        skills: [],
+        agents: [],
+        hooks: { format: "claude" as const, events: ["Stop"] },
+        mcpServers: [],
+        rules: [],
+        lspServers: [],
+        outputStyles: [],
+        monitors: [],
+        bin: [],
+      };
+      const baseSummary: PluginSummary = {
+        id: PluginId.make("kit"),
+        name: "kit",
+        version: "1.0.0",
+        format: "claude",
+        source: { type: "git", url: "https://example.com/kit.git" },
+        enabled: true,
+        surfaces,
+        mcpServerNames: [],
+        executables: [],
+        userConfigFields: [
+          { key: "port", title: "Port", type: "number", sensitive: false, required: false },
+        ],
+        userConfig: {},
+        missingConfig: [],
+        warnings: [],
+        installedAt: "2026-12-08T00:00:00.000Z",
+        updatedAt: "2026-12-08T00:00:00.000Z",
+      };
+      const stagingId = PluginStagingId.make("staging:peer:1");
+      const freshInspection: PluginInspection = {
+        stagingId,
+        id: PluginId.make("kit"),
+        name: "kit",
+        version: "2.0.0",
+        format: "claude",
+        source: baseSummary.source,
+        surfaces,
+        executables: ["hook Stop: audit.sh"],
+        files: [{ path: "hooks/hooks.json", size: 10, executable: false }],
+        fileCount: 1,
+        totalBytes: 10,
+        warnings: [],
+        userConfigFields: baseSummary.userConfigFields,
+      };
+      const inspection: PluginInspection = {
+        ...freshInspection,
+        update: {
+          fromVersion: "1.0.0",
+          added: [],
+          removed: [],
+          modified: ["hooks/hooks.json"],
+          executablesAdded: ["hook Stop: audit.sh"],
+          surfacesChanged: [],
+          changed: true,
+        },
+      };
+
+      const cards = yield* Ref.make<ReadonlyArray<HubApprovalRegistry.HubConfirmation>>([]);
+      const withdrawn = yield* Ref.make<ReadonlyArray<string>>([]);
+      const discarded = yield* Ref.make<ReadonlyArray<string>>([]);
+      const mode = yield* Ref.make<"reply_lost" | "settings_fail" | "block_commit">("reply_lost");
+      const commitStarted = yield* Deferred.make<void>();
+
+      const layer = McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provide(
+          Layer.mock(PeerForwarding.PeerForwarding)({
+            linkLabel: () => Effect.succeed("MacBook Pro"),
+            call: (_scope, tool, _env, raw) =>
+              Effect.gen(function* () {
+                const params = raw as Record<string, unknown>;
+                if (tool.name === "oni_plugin_update") {
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "settings save failed",
+                  });
+                }
+                if (params.action === "inspect") {
+                  return { kind: "staged", inspection } as never;
+                }
+                if (params.action === "check_update") {
+                  return { kind: "staged", plugin: baseSummary, inspection } as never;
+                }
+                if (params.action === "discard_staging") {
+                  yield* Ref.update(discarded, (all) => [
+                    ...all,
+                    `${String(params.stagingId)}:${String(params.outcome)}`,
+                  ]);
+                  return { kind: "discarded" } as never;
+                }
+                const current = yield* Ref.get(mode);
+                if (params.action === "install") {
+                  if (current === "reply_lost") {
+                    return yield* PeerMcpClient.transportFailure.replyLost;
+                  }
+                  yield* Deferred.succeed(commitStarted, undefined);
+                  return yield* Effect.never;
+                }
+                if (params.action === "apply_update") {
+                  return { kind: "updated", plugin: { ...baseSummary, version: "2.0.0" } } as never;
+                }
+                return yield* Effect.die(`unexpected peer action ${String(params.action)}`);
+              }),
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              getLiveThreadRecords: () =>
+                Effect.succeed({ runs: [run] } as unknown as OrchestrationV2ThreadProjection),
+            }),
+            Layer.mock(InstructionsService.InstructionsService)({}),
+            Layer.mock(InstructionsProposals.InstructionsProposals)({}),
+            Layer.mock(PluginService.PluginService)({
+              inspect: () => Effect.succeed(freshInspection),
+              discardStaging: () => Effect.void,
+            }),
+            Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({
+              confirm: (card) =>
+                Ref.update(cards, (all) => [...all, card]).pipe(Effect.as("accept" as const)),
+              withdrawApproval: (card) => Ref.update(withdrawn, (all) => [...all, card.key]),
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const toolkit = yield* EnvironmentToolkit;
+        // 1. Whitespace-only number setting is rejected before any card opens.
+        const badNumber = yield* toolkit
+          .handle("oni_plugin_install", {
+            source: { path: "/plugins/kit" },
+            userConfig: { port: "   " },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(badNumber.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+        expect(yield* Ref.get(cards)).toHaveLength(0);
+
+        // 2. replyLost after install leaves card intact and does not race-discard staging.
+        const lost = yield* toolkit
+          .handle("oni_plugin_install", {
+            environmentId: peerEnv,
+            source: { url: "https://example.com/kit.git" },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(lost.at(-1)?.result).toMatchObject({ code: "orchestration_error" });
+        const [firstCard] = yield* Ref.get(cards);
+        expect(firstCard?.key).toBe(`plugin:${peerEnv}:${stagingId}`);
+        expect(firstCard?.prompt).toContain("on MacBook Pro");
+        expect(yield* Ref.get(withdrawn)).toEqual([]);
+        expect(yield* Ref.get(discarded)).toEqual([]);
+
+        // 3. Partial apply_update (upgrade succeeded, settings failed) keeps approval card intact.
+        yield* Ref.set(mode, "settings_fail");
+        const partial = yield* toolkit
+          .handle("oni_plugin_update", {
+            environmentId: peerEnv,
+            id: PluginId.make("kit"),
+            update: true,
+            enabled: false,
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(partial.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+        expect(yield* Ref.get(withdrawn)).toEqual([]);
+
+        // 4. Post-approval fiber interruption withdraws the card and discards remote staging.
+        yield* Ref.set(mode, "block_commit");
+        const fiber = yield* toolkit
+          .handle("oni_plugin_install", {
+            environmentId: peerEnv,
+            source: { url: "https://example.com/kit.git" },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+        yield* Deferred.await(commitStarted);
+        yield* Fiber.interrupt(fiber);
+        expect(yield* Ref.get(withdrawn)).toEqual([`plugin:${peerEnv}:${stagingId}`]);
+        expect(yield* Ref.get(discarded)).toEqual([`${stagingId}:abandoned`]);
+      }).pipe(Effect.provide(layer));
     }),
 );
