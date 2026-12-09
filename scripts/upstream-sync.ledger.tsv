@@ -7845,3 +7845,4 @@ bb6bb947bf	take	kept @onicode/shared/paletteSearch and @onicode/client-runtime/e
 e8a36e838a	take	clean port
 6bf0941c9a	take	clean port
 2d433c0666	take	resolved EventNdjsonLogger.test.ts import/test conflicts keeping Onicode's existing tests, @onicode/* imports, and oni-provider-log- prefixes
+9db1fab1e6	skip	removed apps/mobile-nitro/src/state/reviewComments.{ts,test.ts}; classic RN apps/mobile/src/features/review/reviewCommentSelection.ts:367-376 (reviewCommentComposerDraft) already parses formatReviewCommentContext(target, "") with Schema.is(ReviewCommentContextRecord)
