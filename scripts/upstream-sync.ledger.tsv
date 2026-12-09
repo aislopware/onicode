@@ -7913,3 +7913,4 @@ c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDo
 23e5b9aa36	take	preserved Onicode IsServerChild / ProcessLauncher.isServerChild and requestAgentScan() in PortScanner.ts; updated darwin DevTools & ProcessLauncher tests for pgid
 0f9183ea7c	take	fix(web): closing the Device picker while a device starts keeps its tab closed (#51774)
 82e936ada7	take	preserved liveProjects/liveThreads recheck in cloneRepository alongside canClone fallback
+921c66c988	take	adopted upstream over Onicode's recordedOwnerRef (46c2990bb77): module-level held press + bindRecording() survives component unmount across thread switches and handles Escape cancel too

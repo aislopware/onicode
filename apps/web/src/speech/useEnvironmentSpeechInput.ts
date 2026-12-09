@@ -306,11 +306,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     session.queueSubmission(latestRef.current.input.ownerKey, submit);
   });
 
-  // A hold-to-record shortcut released after a thread switch must still end the recording it began.
-  const recordedOwnerRef = useRef<string | null>(null);
   const createTarget = useStableCallback((): VoiceInputTarget => {
     const owner = latestRef.current.input.ownerKey;
-    recordedOwnerRef.current = owner;
     const startFocus = document.activeElement;
     const readContext = () => {
       const current = latestRef.current;
@@ -578,11 +575,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
     submitAfterDictation,
-    stop: useStableCallback(() =>
-      session && (owns || session.ownerKey === recordedOwnerRef.current)
-        ? session.stop()
-        : Promise.resolve(),
-    ),
+    stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
+    /** Controls this draft's recording later, even once the editor shows another draft. */
+    bindRecording: useStableCallback(() => {
+      const owner = latestRef.current.input.ownerKey;
+      return {
+        stop: () => (session?.ownerKey === owner ? session.stop() : Promise.resolve()),
+        cancel: () => {
+          if (session?.ownerKey === owner) session.cancel();
+        },
+      };
+    }),
     cancel: useStableCallback(() => {
       startRequestRef.current += 1;
       setSetup(INITIAL_SETUP);

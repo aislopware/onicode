@@ -475,14 +475,17 @@ it.each([
   expect(mocks.committed).not.toHaveBeenCalled();
 });
 
-it("ends the recording this editor began after it switches to another thread", async () => {
+it("ends a bound recording after the editor switches to another thread", async () => {
   setup({ destination: "env-a" });
   mocks.storedDraft = "Earlier text";
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
+  const recording = mocks.voice.bindRecording();
   await act(() => mocks.voice.start());
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
-  // A held dictation shortcut released on thread B stops through B's editor.
+  // Thread B's own stop leaves A's recording running; the bound handle ends it.
   await act(() => mocks.voice.stop());
+  expect(mocks.storedDraft).toBe("Earlier text");
+  await act(() => recording.stop());
   await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
   expect(mocks.committed).not.toHaveBeenCalled();
 });
