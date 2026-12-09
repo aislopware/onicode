@@ -2004,8 +2004,9 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const stored = yield* findStored(id);
-      if (options?.movedFrom !== undefined) {
-        yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, options.movedFrom!));
+      const resolvedMovedFrom = options?.movedFrom ?? input.movedFrom;
+      if (resolvedMovedFrom !== undefined) {
+        yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, resolvedMovedFrom));
       }
       const existingTask = stored?.task ?? null;
       const sameProject = existingTask?.projectId === input.projectId ? existingTask : null;

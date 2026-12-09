@@ -27,10 +27,11 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import {
+  filterLegacySharedSettingsTargets,
   filterSharedServerPatch,
   splitSharedServerPatch,
-  supportsSharedSettingsSync,
 } from "@onicode/client-runtime/state/shared-settings";
+import { profileSyncEnvironment } from "~/state/profileSync";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -63,6 +64,7 @@ type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
 const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
+const localClientSettingsPatchListeners = new Set<(patch: ClientSettingsPatch) => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
@@ -200,9 +202,39 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
   return result;
 }
 
+export function subscribeLocalClientSettingsPatches(
+  listener: (patch: ClientSettingsPatch) => void,
+): () => void {
+  localClientSettingsPatchListeners.add(listener);
+  return () => {
+    localClientSettingsPatchListeners.delete(listener);
+  };
+}
+
+function emitLocalClientSettingsPatch(patch: ClientSettingsPatch): void {
+  for (const listener of localClientSettingsPatchListeners) {
+    listener(patch);
+  }
+}
+
+export function applySyncedClientSettingsPatch(
+  patch: ClientSettingsPatch,
+  persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+): Promise<void> {
+  return persistClientSettingsPatchInternal(patch, persist, false);
+}
+
 export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+): Promise<void> {
+  return persistClientSettingsPatchInternal(patch, persist, true);
+}
+
+function persistClientSettingsPatchInternal(
+  patch: ClientSettingsPatch,
+  persist: (settings: ClientSettings) => Promise<void>,
+  notifyLocalSync: boolean,
 ): Promise<void> {
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
@@ -230,6 +262,9 @@ export function persistClientSettingsPatch(
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(getClientSettingsSnapshot());
+    if (notifyLocalSync) {
+      emitLocalClientSettingsPatch(patch);
+    }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -253,6 +288,15 @@ export async function persistClientSettingsUpdate(
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);
+        const changed: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(next)) {
+          if (!Equal.equals(current[key as keyof ClientSettings], value)) {
+            changed[key] = value;
+          }
+        }
+        if (Object.keys(changed).length > 0) {
+          emitLocalClientSettingsPatch(changed as ClientSettingsPatch);
+        }
         return next;
       }
     }
@@ -547,11 +591,23 @@ const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
   "This setting is saved on a server, and no server is connected to save it. Connect an environment first.",
 );
 
-function useSharedSettingsSyncTargetIds(includePending = false): ReadonlyArray<EnvironmentId> {
+function useSharedSettingsSyncTargetIds(
+  sourceEnvironmentId: EnvironmentId | null,
+  includePending = false,
+): ReadonlyArray<EnvironmentId> {
   const { environments } = useEnvironments();
-  const targetIds = environments
-    .filter(supportsSharedSettingsSync)
-    .map(({ environmentId }) => environmentId);
+  const profileIdMap = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      environments.map(({ environmentId }) => environmentId),
+    ),
+  );
+  const source =
+    sourceEnvironmentId === null
+      ? null
+      : (environments.find((candidate) => candidate.environmentId === sourceEnvironmentId) ?? null);
+  const targetIds = filterLegacySharedSettingsTargets(environments, source, profileIdMap).map(
+    ({ environmentId }) => environmentId,
+  );
   const results = useAtomValue(environmentSessionStatesAtom(environmentIdsKey(targetIds)));
   return targetIds.flatMap((environmentId, index) => {
     const result = results[index]!;
@@ -606,7 +662,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     }
     return result;
   };
-  const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(true);
+  const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(environmentId, true);
   const updateSettings = (
     patch: UnifiedSettingsPatch,
     options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
@@ -780,6 +836,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
   unsubscribeOtherTabClientSettings = null;
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
+  localClientSettingsPatchListeners.clear();
 }
 
 export function __setClientSettingsForTests(settings: ClientSettings): void {

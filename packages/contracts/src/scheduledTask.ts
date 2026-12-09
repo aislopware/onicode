@@ -320,6 +320,13 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   /** What an editor loaded. The save is refused when another client changed any of it since. */
   expected: Schema.optional(ScheduledTaskExpected),
+  /** Links a moved task to its superseded replica on another synced member so the old owner auto-disables on reconcile. */
+  movedFrom: Schema.optionalKey(
+    Schema.Struct({
+      memberId: TrimmedNonEmptyString,
+      taskId: TrimmedNonEmptyString,
+    }),
+  ),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

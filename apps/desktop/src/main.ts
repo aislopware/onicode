@@ -57,6 +57,7 @@ import * as DesktopServerExposure from "./backend/DesktopServerExposure.ts";
 import * as DesktopClientSettings from "./settings/DesktopClientSettings.ts";
 import * as DesktopSavedEnvironments from "./settings/DesktopSavedEnvironments.ts";
 import * as DesktopSnapShot from "./snapShot/DesktopSnapShot.ts";
+import * as DesktopProfilePipe from "./profileSync/DesktopProfilePipe.ts";
 import * as DesktopAppSettings from "./settings/DesktopAppSettings.ts";
 import * as DesktopPreReadyFileSystem from "./app/DesktopPreReadyFileSystem.ts";
 import * as DesktopPreReadyPlatform from "./app/DesktopPreReadyPlatform.ts";
@@ -149,6 +150,7 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
   AppleSpeech.layer,
+  DesktopProfilePipe.layer.pipe(Layer.provide(DesktopManagedPolicy.layer)),
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 
 const layerDesktopSsh = layerDesktopSshEnvironment.pipe(

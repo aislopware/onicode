@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentsWithScope } from "../../state/session";
 import {
   requiredScopesForServerSettingsPatch,
@@ -141,12 +143,18 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly } = useSettingsScope();
+  const profileIdByEnvironment = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      environments.map((environment) => environment.environmentId),
+    ),
+  );
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
     run(
       environments,
-      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }),
+      (current) =>
+        planScopedSettingsPatch(scope, current, patch, { deviceOnly, profileIdByEnvironment }),
       options?.onFailed,
     );
 }

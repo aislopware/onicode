@@ -7,15 +7,18 @@ import {
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
+  type ProfileId,
   readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  SERVER_SETTINGS_SYNC,
   ServerSettings,
   type OniProjectFile,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
+import { filterLegacySharedSettingsTargets } from "@onicode/client-runtime/state/shared-settings";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import {
@@ -43,6 +46,7 @@ interface ScopedSettingsEnvironment {
   readonly label: string;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
+    readonly profileId?: ProfileId | null;
     readonly settings: ServerSettings;
     readonly environment?: {
       readonly capabilities: Pick<
@@ -329,7 +333,10 @@ export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: {
+    readonly deviceOnly?: boolean;
+    readonly profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>;
+  },
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const refusesClientKeys = isProjectScope && options?.deviceOnly !== true;
@@ -409,40 +416,70 @@ export function planScopedSettingsPatch(
               },
             )
         : scope.kind === "all" || scope.kind === "environment"
-          ? connectedEnvironments.flatMap((environment) => {
-              const previous = environment.serverConfig?.settings;
-              if (!previous) return [];
-              return [
-                {
-                  environmentId: environment.environmentId,
-                  label: environment.label,
-                  previous,
-                  patch: forDestination(
+          ? (() => {
+              const allSharedKeys =
+                scope.kind === "all" &&
+                options?.profileIdByEnvironment !== undefined &&
+                serverKeys.every(
+                  (key) =>
+                    Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
+                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
+                );
+              // Write once per Sync Profile so server-to-server sync propagates instead of legacy client fan-out.
+              const targetEnvironments = allSharedKeys
+                ? (() => {
+                    const chosen: ScopedSettingsEnvironment[] = [];
+                    let remaining = connectedEnvironments;
+                    while (remaining.length > 0) {
+                      const leader = remaining[0]!;
+                      chosen.push(leader);
+                      const filtered = filterLegacySharedSettingsTargets(
+                        remaining,
+                        leader,
+                        options.profileIdByEnvironment,
+                      );
+                      remaining = filtered.filter(
+                        (candidate) => candidate.environmentId !== leader.environmentId,
+                      );
+                    }
+                    return chosen;
+                  })()
+                : connectedEnvironments;
+              return targetEnvironments.flatMap((environment) => {
+                const previous = environment.serverConfig?.settings;
+                if (!previous) return [];
+                return [
+                  {
+                    environmentId: environment.environmentId,
+                    label: environment.label,
                     previous,
-                    previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
-                        key.startsWith("worktree"),
-                      )
-                      ? {
-                          ...serverPatch,
-                          worktreeCleanup: {
-                            mode: "custom",
-                            rules: {
-                              ...resolveWorktreeCleanup(previous, null),
-                              ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
-                                  key.startsWith("worktree"),
+                    patch: forDestination(
+                      previous,
+                      previous.worktreeCleanup != null &&
+                        serverPatch.storageCleanup &&
+                        Object.keys(serverPatch.storageCleanup).some((key) =>
+                          key.startsWith("worktree"),
+                        )
+                        ? {
+                            ...serverPatch,
+                            worktreeCleanup: {
+                              mode: "custom",
+                              rules: {
+                                ...resolveWorktreeCleanup(previous, null),
+                                ...Object.fromEntries(
+                                  Object.entries(serverPatch.storageCleanup).filter(([key]) =>
+                                    key.startsWith("worktree"),
+                                  ),
                                 ),
-                              ),
+                              },
                             },
-                          },
-                        }
-                      : serverPatch,
-                  ),
-                },
-              ];
-            })
+                          }
+                        : serverPatch,
+                    ),
+                  },
+                ];
+              });
+            })()
           : [];
   const hasClientWrite = Object.keys(clientPatch).length > 0;
   const hasWrite = hasClientWrite || serverWrites.length > 0;

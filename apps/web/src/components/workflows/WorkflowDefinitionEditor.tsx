@@ -18,13 +18,18 @@ import { useTheme } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
+import { useEnvironment } from "../../state/environments";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
+import { toastManager } from "../ui/toast";
 import {
   type DiskChange,
   diskChange,
@@ -87,6 +92,95 @@ function ProblemList({
   );
 }
 
+function uniqueWorkflowNames(tags: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const tag of tags) {
+    const name = tag.replace(/@\d+$/, "");
+    if (name.length === 0 || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+function WorkflowTriggerControlItem({
+  environmentId,
+  workflowName,
+  offline,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly workflowName: string;
+  readonly offline: boolean;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    profileSyncEnvironment.workflowControlState({
+      environmentId,
+      input: { workflowName },
+    }),
+    useMessages(),
+  );
+  const canToggle = useAtomValue(
+    profileSyncEnvironment.setWorkflowTriggersEnabled.permissionAtom(environmentId),
+  );
+  const setTriggersEnabled = useAtomCommand(profileSyncEnvironment.setWorkflowTriggersEnabled, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+
+  if (query.data === null) return null;
+  const controlState = query.data;
+  const switchId = `workflow-triggers-${environmentId}-${workflowName}`;
+
+  const handleToggle = async (enabled: boolean) => {
+    setBusy(true);
+    const result = await setTriggersEnabled({
+      environmentId,
+      input: { workflowName, enabled },
+    });
+    setBusy(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update local triggers for ${{ workflow: workflowName }}`,
+        description: String(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-mono text-foreground">{workflowName}</span>
+        {controlState.draining ? (
+          <Badge variant="warning" size="sm">
+            <T>Draining</T>
+          </Badge>
+        ) : null}
+        {controlState.syncOwned ? (
+          <Badge variant="outline" size="sm">
+            <T>Synced</T>
+          </Badge>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <label htmlFor={switchId} className="cursor-pointer text-muted-foreground">
+          <T>Local triggers</T>
+        </label>
+        <Switch
+          id={switchId}
+          size="sm"
+          checked={controlState.triggersEnabled}
+          disabled={offline || !canToggle || busy || controlState.draining}
+          aria-label={gt`Local triggers for ${{ workflow: workflowName }}`}
+          onCheckedChange={(checked) => void handleToggle(checked)}
+        />
+      </div>
+    </div>
+  );
+}
+
 function Surface({
   environmentId,
   name,
@@ -96,6 +190,8 @@ function Surface({
   onDisk,
   draft,
   offline,
+  workflowNames,
+  supportsProfileSync,
   onDelete,
   onClose,
   actions,
@@ -111,6 +207,8 @@ function Surface({
   readonly draft?: string;
   /** The environment is away: the draft stays, and nothing is sent until it is back. */
   readonly offline: boolean;
+  readonly workflowNames: ReadonlyArray<string>;
+  readonly supportsProfileSync: boolean;
   /** Take the file away, saying whether it went. Absent where that cannot be done. */
   readonly onDelete?: (() => Promise<boolean>) | undefined;
   /** Leave the file for the list. */
@@ -316,6 +414,18 @@ function Surface({
       {failure === null ? null : (
         <ProblemList title={gt`Could not save`} problems={[{ message: failure }]} />
       )}
+      {supportsProfileSync && workflowNames.length > 0 ? (
+        <div className="shrink-0 space-y-1.5 border-b border-border px-4 py-2">
+          {workflowNames.map((workflowName) => (
+            <WorkflowTriggerControlItem
+              key={workflowName}
+              environmentId={environmentId}
+              workflowName={workflowName}
+              offline={offline}
+            />
+          ))}
+        </div>
+      ) : null}
       <EditProvider createEditor={createEditor}>
         <Virtualizer
           className="min-h-0 flex-1 overflow-auto"
@@ -377,6 +487,8 @@ export default function WorkflowDefinitionEditor({
   readonly onOpen: (file: string | null) => void;
   readonly actions: HTMLElement | null;
 }) {
+  const environment = useEnvironment(environmentId);
+  const supportsProfileSync = offersProfileSync(environment?.serverConfig);
   const query = useEnvironmentQuery(
     serverEnvironment.workflowDefinition({ environmentId, input: {} }),
     useMessages(),
@@ -497,6 +609,8 @@ export default function WorkflowDefinitionEditor({
             onDisk={shown?.problems ?? []}
             {...(shown === null ? { draft: NEW_FILE } : {})}
             offline={away !== null}
+            workflowNames={uniqueWorkflowNames(shown?.workflows ?? [])}
+            supportsProfileSync={supportsProfileSync}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
             onClose={() => onOpen(null)}
             actions={actions}
@@ -560,30 +674,45 @@ export default function WorkflowDefinitionEditor({
             </p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {files.map((candidate) => (
-                <li key={candidate.name}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => open(candidate.name)}
-                  >
-                    <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-sm">{candidate.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {candidate.workflows.length === 0
-                          ? gt`Defines no workflows`
-                          : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+              {files.map((candidate) => {
+                const candidateWorkflowNames = uniqueWorkflowNames(candidate.workflows);
+                return (
+                  <li key={candidate.name}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => open(candidate.name)}
+                    >
+                      <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-mono text-sm">{candidate.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {candidateWorkflowNames.length === 0
+                            ? gt`Defines no workflows`
+                            : candidateWorkflowNames.join(", ")}
+                        </span>
                       </span>
-                    </span>
-                    {candidate.problems.length > 0 ? (
-                      <span className="shrink-0 text-xs font-medium text-destructive-foreground">
-                        <T>Does not load</T>
-                      </span>
+                      {candidate.problems.length > 0 ? (
+                        <span className="shrink-0 text-xs font-medium text-destructive-foreground">
+                          <T>Does not load</T>
+                        </span>
+                      ) : null}
+                    </button>
+                    {supportsProfileSync && candidateWorkflowNames.length > 0 ? (
+                      <div className="space-y-1.5 border-t border-border/60 bg-muted/20 px-3 py-2">
+                        {candidateWorkflowNames.map((workflowName) => (
+                          <WorkflowTriggerControlItem
+                            key={workflowName}
+                            environmentId={environmentId}
+                            workflowName={workflowName}
+                            offline={away !== null}
+                          />
+                        ))}
+                      </div>
                     ) : null}
-                  </button>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

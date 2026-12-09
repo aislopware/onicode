@@ -12,13 +12,23 @@ import {
   type RepositoryMcpServer,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "~/icons";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironment, useEnvironments } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import {
+  offersProfileSync,
+  profileSyncStatusesAtom,
+  repoBindingsListAtom,
+} from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -37,6 +47,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -1022,6 +1033,11 @@ function AgentMcpServerRows({
   );
 }
 
+const repositoryMcpTrustPermissionsAtom = environmentAtomList(
+  "web-repo-mcp-trust-permissions",
+  serverEnvironment.trustRepositoryMcpServer.permissionAtom,
+);
+
 /**
  * The servers a project's `.mcp.json` names. Onicode starts none of them until the user trusts it,
  * and keeps running the trusted copy when the file changes until the user reviews the change.
@@ -1041,6 +1057,59 @@ function RepositoryMcpServerRows({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { environments: allEnvironments } = useEnvironments();
+  const syncEnvs = allEnvironments.filter(
+    (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
+  );
+  const syncKey = environmentIdsKey(syncEnvs.map((entry) => entry.environmentId));
+  const syncStatuses = useAtomValue(profileSyncStatusesAtom(syncKey));
+  const syncBindings = useAtomValue(repoBindingsListAtom(syncKey));
+  const syncTrustPermissions = useAtomValue(repositoryMcpTrustPermissionsAtom(syncKey));
+
+  const currentSyncIndex = syncEnvs.findIndex((entry) => entry.environmentId === environmentId);
+  const currentStatusResult = currentSyncIndex >= 0 ? syncStatuses[currentSyncIndex] : undefined;
+  const currentBindingsResult = currentSyncIndex >= 0 ? syncBindings[currentSyncIndex] : undefined;
+  const currentProfileId =
+    currentStatusResult !== undefined
+      ? (AsyncResult.getOrElse(currentStatusResult, () => null)?.profileId ?? null)
+      : null;
+  const currentRepoScopeKey =
+    currentBindingsResult !== undefined
+      ? (AsyncResult.getOrElse(currentBindingsResult, () => null)?.bindings.find(
+          (binding) => binding.projectId === projectId && binding.boundVia !== "unlinked",
+        )?.repoScopeKey ?? null)
+      : null;
+
+  const eligiblePeerCheckouts: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly projectId: ProjectId;
+  }> = [];
+  if (currentProfileId !== null && currentRepoScopeKey !== null) {
+    for (let index = 0; index < syncEnvs.length; index += 1) {
+      if (index === currentSyncIndex) continue;
+      if (!syncTrustPermissions[index]) continue;
+      const peerStatusResult = syncStatuses[index];
+      const peerBindingsResult = syncBindings[index];
+      const peerStatus = peerStatusResult
+        ? AsyncResult.getOrElse(peerStatusResult, () => null)
+        : null;
+      if (peerStatus?.profileId !== currentProfileId) continue;
+      const peerBinding = peerBindingsResult
+        ? AsyncResult.getOrElse(peerBindingsResult, () => null)?.bindings.find(
+            (binding) =>
+              binding.repoScopeKey === currentRepoScopeKey && binding.boundVia !== "unlinked",
+          )
+        : undefined;
+      if (!peerBinding) continue;
+      eligiblePeerCheckouts.push({
+        environmentId: syncEnvs[index]!.environmentId,
+        label: syncEnvs[index]!.label,
+        projectId: peerBinding.projectId,
+      });
+    }
+  }
+
   const query = useEnvironmentQuery(
     serverEnvironment.repositoryMcpServers({ environmentId, input: { projectId } }),
     m,
@@ -1052,7 +1121,18 @@ function RepositoryMcpServerRows({
     reportFailure: false,
   });
   const [reviewing, setReviewing] = useState<RepositoryMcpServer | null>(null);
+  const [selectedPeerIds, setSelectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
   const [busy, setBusy] = useState<string | null>(null);
+  const openReview = (server: RepositoryMcpServer) => {
+    setReviewing(server);
+    setSelectedPeerIds(
+      server.runsWorkspaceFile
+        ? new Set()
+        : new Set(eligiblePeerCheckouts.map((peer) => peer.environmentId)),
+    );
+  };
   if (query.data === null || !query.data.found) {
     return query.error === null ? null : (
       <SettingsSection
@@ -1081,6 +1161,19 @@ function RepositoryMcpServerRows({
       environmentId,
       input: { projectId, name: server.name, sha256 },
     });
+    const failedPeers: string[] = [];
+    if (result._tag === "Success" && sha256 !== null && !server.runsWorkspaceFile) {
+      for (const peer of eligiblePeerCheckouts) {
+        if (!selectedPeerIds.has(peer.environmentId)) continue;
+        const peerResult = await trust({
+          environmentId: peer.environmentId,
+          input: { projectId: peer.projectId, name: server.name, sha256 },
+        });
+        if (peerResult._tag === "Failure") {
+          failedPeers.push(peer.label);
+        }
+      }
+    }
     setBusy(null);
     setReviewing(null);
     if (result._tag === "Failure") {
@@ -1093,6 +1186,12 @@ function RepositoryMcpServerRows({
         description: formatEnvironmentQueryError(result.cause, m),
       });
       query.refresh();
+    } else if (failedPeers.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Trusted here, but failed on ${{ machines: failedPeers.join(", ") }}`,
+        description: gt`Open repository MCP settings on those machines to trust the server there.`,
+      });
     }
   };
   const rows =
@@ -1129,7 +1228,7 @@ function RepositoryMcpServerRows({
                         ? gt`Review the change to ${{ server: server.name }}`
                         : gt`Trust ${{ server: server.name }}`
                     }
-                    onClick={() => setReviewing(server)}
+                    onClick={() => openReview(server)}
                   >
                     {server.state === "changed" ? <T>Review…</T> : <T>Trust…</T>}
                   </Button>
@@ -1205,12 +1304,56 @@ function RepositoryMcpServerRows({
                 </p>
               )}
               {reviewing.runsWorkspaceFile ? (
-                <p className="text-warning-foreground">
-                  <T>
-                    It runs a file in this project, which can change without the entry changing, so
-                    only Full access threads start it.
-                  </T>
-                </p>
+                <div className="space-y-1">
+                  <p className="text-warning-foreground">
+                    <T>
+                      It runs a file in this project, which can change without the entry changing,
+                      so only Full access threads start it.
+                    </T>
+                  </p>
+                  {eligiblePeerCheckouts.length > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Runs a file in the workspace: review and trust this server separately on
+                        each machine.
+                      </T>
+                    </p>
+                  ) : null}
+                </div>
+              ) : eligiblePeerCheckouts.length > 0 ? (
+                <div className="space-y-1.5 border-t border-border pt-2.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    <T>Also trust on:</T>
+                  </p>
+                  <div className="space-y-1.5">
+                    {eligiblePeerCheckouts.map((peer) => {
+                      const checkboxId = `repo-mcp-fanout-${peer.environmentId}`;
+                      return (
+                        <div key={peer.environmentId} className="flex items-center gap-2">
+                          <Checkbox
+                            id={checkboxId}
+                            checked={selectedPeerIds.has(peer.environmentId)}
+                            disabled={busy !== null}
+                            onCheckedChange={(next) => {
+                              setSelectedPeerIds((previous) => {
+                                const updated = new Set(previous);
+                                if (next === true) updated.add(peer.environmentId);
+                                else updated.delete(peer.environmentId);
+                                return updated;
+                              });
+                            }}
+                          />
+                          <label
+                            htmlFor={checkboxId}
+                            className="cursor-pointer text-xs text-foreground"
+                          >
+                            {peer.label}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               ) : null}
               {reviewing.replaces === undefined ? null : (
                 <p className="text-muted-foreground">

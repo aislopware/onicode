@@ -46,6 +46,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -179,6 +180,14 @@ function InstalledPlugins({
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const syncCapable = offersProfileSync(presentation?.serverConfig);
+  const pendingQuery = useEnvironmentQuery(
+    syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
+  );
+  const pendingPluginApprovals = (pendingQuery.data?.approvals ?? []).filter(
+    (entry) => entry.ns === "plugin",
+  );
   const canManage = useAtomValue(serverEnvironment.installPlugin.permissionAtom(environmentId));
   const attention = pluginNativeAttention(list);
   return (
@@ -189,6 +198,16 @@ function InstalledPlugins({
           this environment gets what its provider supports.
         </T>
       </Text>
+      {pendingPluginApprovals.length > 0 ? (
+        <SettingsSection title={gt`Pending sync approval`}>
+          <ListActionRow
+            icon="exclamationmark.shield"
+            label={gt`${{ count: pendingPluginApprovals.length }} synced plugins waiting`}
+            description={gt`Review and approve synced plugins before they run on this machine.`}
+            onPress={() => navigation.navigate("SettingsSyncAttention", { environmentId })}
+          />
+        </SettingsSection>
+      ) : null}
       <SettingsSection title={gt`Installed`}>
         {list.plugins.length === 0 ? (
           <Text className="px-4 py-3 text-sm text-foreground-muted">
@@ -198,27 +217,35 @@ function InstalledPlugins({
             </T>
           </Text>
         ) : (
-          list.plugins.map((plugin) => (
-            <ListActionRow
-              key={plugin.id}
-              icon="cube"
-              label={
-                plugin.version === undefined ? plugin.name : `${plugin.name} ${plugin.version}`
-              }
-              description={
-                plugin.missingConfig.length > 0
-                  ? gt`Needs settings before its servers start.`
-                  : (pluginNativeChangeNote(plugin, m) ??
-                    (plugin.enabled ? (plugin.description ?? gt`On`) : gt`Off`))
-              }
-              onPress={() =>
-                navigation.navigate("SettingsEnvironmentPlugin", {
-                  environmentId,
-                  pluginId: plugin.id,
-                })
-              }
-            />
-          ))
+          list.plugins.map((plugin) => {
+            const baseDescription =
+              plugin.missingConfig.length > 0
+                ? gt`Needs settings before its servers start.`
+                : (pluginNativeChangeNote(plugin, m) ??
+                  (plugin.enabled ? (plugin.description ?? gt`On`) : gt`Off`));
+            const syncedNote =
+              plugin.syncedFrom !== undefined
+                ? gt`Synced from ${{ machine: plugin.syncedFrom.label }}`
+                : null;
+            return (
+              <ListActionRow
+                key={plugin.id}
+                icon="cube"
+                label={
+                  plugin.version === undefined ? plugin.name : `${plugin.name} ${plugin.version}`
+                }
+                description={
+                  syncedNote !== null ? `${syncedNote} · ${baseDescription}` : baseDescription
+                }
+                onPress={() =>
+                  navigation.navigate("SettingsEnvironmentPlugin", {
+                    environmentId,
+                    pluginId: plugin.id,
+                  })
+                }
+              />
+            );
+          })
         )}
         {canManage ? (
           <ListActionRow

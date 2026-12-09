@@ -18,7 +18,7 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
-import type { StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { type ScrollViewInstance, View } from "react-native";
@@ -28,10 +28,12 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -110,6 +112,15 @@ function Skills({
   readonly onReveal: () => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const syncCapable = offersProfileSync(presentation?.serverConfig);
+  const pendingQuery = useEnvironmentQuery(
+    syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
+  );
+  const pendingSkillApprovals = (pendingQuery.data?.approvals ?? []).filter(
+    (entry) => entry.ns === "skill",
+  );
   const scope = projectId === undefined ? {} : { projectId };
   const query = useEnvironmentQuery(serverEnvironment.skillsLive({ environmentId, input: scope }));
   const canWrite = useAtomValue(serverEnvironment.skillsInstall.permissionAtom(environmentId));
@@ -120,6 +131,16 @@ function Skills({
   };
   return (
     <>
+      {pendingSkillApprovals.length > 0 && projectId === undefined ? (
+        <SettingsSection title={gt`Pending sync approval`}>
+          <ListActionRow
+            icon="exclamationmark.shield"
+            label={gt`${{ count: pendingSkillApprovals.length }} synced skills waiting`}
+            description={gt`Review synced skills or updates before they become active here.`}
+            onPress={() => navigation.navigate("SettingsSyncAttention", { environmentId })}
+          />
+        </SettingsSection>
+      ) : null}
       {detail?.kind === "view" ? (
         <SkillFileSection file={detail.file} onClose={() => setDetail(null)} />
       ) : detail?.kind === "update" ? (
@@ -209,6 +230,14 @@ function SkillListRow({
   });
   const importSkill = useAtomCommand(serverEnvironment.skillsImport, { reportFailure: false });
   const remove = useAtomCommand(serverEnvironment.skillsRemove, { reportFailure: false });
+  const rollbackSkill = useAtomCommand(profileSyncEnvironment.rollbackSkill, {
+    reportFailure: false,
+  });
+  const canRollback = useAtomValue(
+    profileSyncEnvironment.rollbackSkill.permissionAtom(environmentId),
+  );
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const inProfile = presentation?.serverConfig?.profileId !== undefined;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scope = projectId === undefined ? {} : { projectId };
@@ -231,6 +260,9 @@ function SkillListRow({
     { id: "view", title: gt`View SKILL.md`, image: "doc.text" },
     ...(owned && canWrite
       ? [{ id: "update", title: gt`Check for update`, image: "arrow.clockwise" }]
+      : []),
+    ...(owned && inProfile && canRollback
+      ? [{ id: "rollback", title: gt`Roll back synced update`, image: "arrow.uturn.backward" }]
       : []),
     ...(copyable && canWrite
       ? [{ id: "copy", title: gt`Copy to Onicode`, image: "doc.on.doc" }]
@@ -264,6 +296,19 @@ function SkillListRow({
             ? Dialog.alert(gt`${{ skill: row.name }} is up to date`)
             : onDetail({ kind: "update", check }),
       );
+    } else if (id === "rollback" && row.slug !== undefined) {
+      const skillSlug = row.slug;
+      Dialog.confirm({
+        title: gt`Roll back ${{ skill: row.name }}?`,
+        message: gt`Restores the previous approved version of this synced skill on this machine.`,
+        confirmText: gt`Roll back`,
+        destructive: true,
+        onConfirm: () =>
+          void run(
+            () => rollbackSkill({ environmentId, input: { skillSlug } }),
+            gt`Couldn't roll back ${{ skill: row.name }}.`,
+          ),
+      });
     } else if (id === "copy" && row.path !== undefined && row.driver !== undefined) {
       const input = { path: row.path, driver: row.driver };
       void run(

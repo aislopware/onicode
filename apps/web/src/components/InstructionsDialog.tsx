@@ -1,13 +1,13 @@
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T } from "gt-react";
 import { create } from "zustand";
 
 import { useProject } from "../state/entities";
 import {
   InstructionsAvailabilityNotice,
-  InstructionsEditor,
+  TieredInstructionsEditors,
   useInstructionsAvailability,
 } from "./InstructionsEditor";
 import { Button } from "./ui/button";
@@ -59,7 +59,6 @@ export function InstructionsDialogHost() {
 }
 
 function InstructionsDialogContent({ target }: { readonly target: InstructionsDialogTarget }) {
-  const gt = useGT();
   const navigate = useNavigate();
   const { environmentId, projectId } = target;
   const availability = useInstructionsAvailability(environmentId);
@@ -81,22 +80,11 @@ function InstructionsDialogContent({ target }: { readonly target: InstructionsDi
         {availability !== "available" ? (
           <InstructionsAvailabilityNotice availability={availability} />
         ) : (
-          <div className="flex flex-col gap-8">
-            {projectId !== null ? (
-              <InstructionsEditor
-                environmentId={environmentId}
-                projectId={projectId}
-                title={project?.title ?? gt`This project`}
-                description={gt`Only this project's threads get these, after the instructions for all projects.`}
-              />
-            ) : null}
-            <InstructionsEditor
-              environmentId={environmentId}
-              projectId={null}
-              title={gt`All projects`}
-              description={gt`Every agent on this environment gets these.`}
-            />
-          </div>
+          <TieredInstructionsEditors
+            environmentId={environmentId}
+            projectId={projectId}
+            {...(project?.title ? { checkoutLabel: project.title } : {})}
+          />
         )}
       </DialogPanel>
       <DialogFooter variant="bare">

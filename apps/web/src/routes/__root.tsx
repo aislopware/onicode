@@ -20,6 +20,7 @@ import { BugReportDialogHost } from "../components/BugReportDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { InstructionsDialogHost } from "../components/InstructionsDialog";
+import { NeedsAttentionSheetHost } from "../components/profileSync/NeedsAttentionSheetHost";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
@@ -179,6 +180,7 @@ function RootRouteBranch() {
       <BugReportDialogHost />
       <CustomSnoozeDialogHost />
       <InstructionsDialogHost />
+      <NeedsAttentionSheetHost />
       <ThreadGroupDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />

@@ -190,6 +190,7 @@ function EnvironmentMemory(props: {
     ) : null;
   }
   const empty = scopes.every((scope) => scope.notes.length === 0 && scope.deleted.length === 0);
+  const inProfile = props.environment.serverConfig.profileId !== undefined;
   return (
     <>
       <Text selectable className="px-2 text-xs text-foreground-muted">
@@ -212,6 +213,7 @@ function EnvironmentMemory(props: {
           title={heading(scope)}
           selectedProjectIds={projectIds}
           listRefreshing={query.isPending}
+          inProfile={inProfile}
         />
       ))}
     </>
@@ -224,6 +226,7 @@ function MemoryScopeSections(props: {
   readonly title: string;
   readonly selectedProjectIds: ReadonlySet<ProjectId> | null;
   readonly listRefreshing: boolean;
+  readonly inProfile: boolean;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -250,9 +253,17 @@ function MemoryScopeSections(props: {
       scope: scope.scope,
       ...(name === undefined ? {} : { name }),
     });
+  const scopeSyncFooter = props.inProfile
+    ? String(scope.scope).startsWith("repo:local:")
+      ? gt`Local to this checkout only. Bind this repository to sync notes across machines.`
+      : gt`Synced across machines in your profile.`
+    : undefined;
   return (
     <>
-      <SettingsSection title={props.title}>
+      <SettingsSection
+        title={props.title}
+        {...(scopeSyncFooter === undefined ? {} : { footer: scopeSyncFooter })}
+      >
         {scope.notes.map((note) => (
           <MemoryNoteRow key={note.name} note={note} onPress={() => open(note.name)} />
         ))}

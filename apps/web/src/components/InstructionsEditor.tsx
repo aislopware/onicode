@@ -4,9 +4,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { AgentInstructionsEntry, EnvironmentId, ProjectId } from "@onicode/contracts";
-import { T, useGT, useMessages } from "gt-react";
-import { useId, useState } from "react";
+import {
+  instructionsByteLength,
+  type AgentInstructionsEntry,
+  type EnvironmentId,
+  type ProjectId,
+  type SyncedInstructionsEntry,
+} from "@onicode/contracts";
+import { T, useGT, useMessages, Var } from "gt-react";
+import { SquareSplitVerticalIcon } from "~/icons";
+import { useId, useState, type ReactNode } from "react";
 
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { cn } from "../lib/utils";
@@ -25,9 +32,14 @@ import {
   savedInstructionsEditorState,
   type InstructionsSaveFailure,
 } from "./InstructionsEditor.logic";
+import { ShareSectionsDialog } from "./ShareSectionsDialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
+import { toastManager } from "./ui/toast";
+
+/** Antigravity drops instruction content beyond 24,000 bytes (AGENTS.md:3). */
+export const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
 
 export function useInstructionsAvailability(environmentId: EnvironmentId) {
   return useAtomValue(instructionsAvailabilityAtom(environmentId));
@@ -92,7 +104,7 @@ export function InstructionsEditor({
         <p className="text-ui leading-5 text-pretty text-muted-foreground">{description}</p>
       </div>
       {entry && query.data ? (
-        <InstructionsDraft
+        <LocalInstructionsDraft
           key={`${environmentId}:${projectId}`}
           environmentId={environmentId}
           entry={entry}
@@ -118,7 +130,258 @@ export function InstructionsEditor({
   );
 }
 
-function InstructionsDraft({
+/**
+ * 2-tier instructions view (never 4 boxes on one screen):
+ * - Environment mode (`projectId === null`): "All my machines" (shared) + "This machine" (local)
+ *   plus the `Share sections…` split wizard.
+ * - Project mode (`projectId !== null`): "This repo, all machines" (repo) + "This checkout" (local).
+ */
+export function TieredInstructionsEditors({
+  environmentId,
+  projectId,
+  checkoutLabel,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly checkoutLabel?: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const sharedHeadingId = useId();
+  const localHeadingId = useId();
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const query = useEnvironmentQuery(
+    instructionsEnvironment.read({
+      environmentId,
+      input: projectId === null ? {} : { projectId },
+    }),
+    m,
+  );
+  const canWriteShared = useAtomValue(
+    instructionsEnvironment.writeShared.permissionAtom(environmentId),
+  );
+  const writeShared = useAtomCommand(instructionsEnvironment.writeShared, {
+    reportFailure: false,
+  });
+  const writeLocal = useAtomCommand(instructionsEnvironment.write, {
+    reportFailure: false,
+  });
+
+  if (query.error !== null && !query.data) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="me-auto text-xs text-destructive">
+          {query.error}
+        </p>
+        <Button size="sm" variant="outline" disabled={query.isPending} onClick={query.refresh}>
+          <T>Try again</T>
+        </Button>
+      </div>
+    );
+  }
+  if (!query.data) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        <T>Loading…</T>
+      </p>
+    );
+  }
+
+  const data = query.data;
+  const localEntry = projectId === null ? data.environment : data.project;
+  const syncedEntry: SyncedInstructionsEntry | undefined =
+    projectId === null ? data.shared : data.repo;
+
+  // Combined bytes across all active tiers that an agent receives on this scope.
+  const combinedBytes =
+    instructionsByteLength(data.shared?.text ?? "") +
+    instructionsByteLength(data.environment.text) +
+    instructionsByteLength(data.repo?.text ?? "") +
+    instructionsByteLength(data.project?.text ?? "");
+  const combinedSize = formatBytes(combinedBytes, locale, m);
+  const generalLimit = formatBytes(data.warnBytes, locale, m);
+  const antigravityLimit = formatBytes(ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES, locale, m);
+
+  const handleApplyShareSplit = async ({
+    nextSharedText,
+    nextLocalText,
+  }: {
+    readonly nextSharedText: string;
+    readonly nextLocalText: string;
+  }) => {
+    const sharedResult = await writeShared({
+      environmentId,
+      input: {
+        scope: { type: "shared" },
+        text: nextSharedText,
+        ...(data.shared?.updatedAt !== undefined
+          ? { expectedUpdatedAt: data.shared.updatedAt }
+          : {}),
+      },
+    });
+    if (sharedResult._tag !== "Success") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save shared instructions`,
+      });
+      return false;
+    }
+    const localResult = await writeLocal({
+      environmentId,
+      input: {
+        scope: { type: "environment" },
+        text: nextLocalText,
+        expectedUpdatedAt: data.environment.updatedAt,
+      },
+    });
+    if (localResult._tag !== "Success") {
+      toastManager.add({
+        type: "error",
+        title: gt`Moved sections to All my machines, but could not trim This machine`,
+      });
+      query.refresh();
+      return false;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Moved selected sections to All my machines`,
+    });
+    query.refresh();
+    return true;
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
+        <span className="text-muted-foreground">
+          <T>Combined instruction size</T>
+        </span>
+        <span
+          className={cn(
+            "font-medium tabular-nums",
+            combinedBytes > data.warnBytes
+              ? "text-destructive"
+              : combinedBytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES
+                ? "text-warning-foreground"
+                : "text-foreground",
+          )}
+        >
+          {gt`${{ size: combinedSize }} / ${{ limit: generalLimit }}`}
+        </span>
+      </div>
+
+      {combinedBytes > data.warnBytes ? (
+        <Alert variant="warning" size="compact">
+          <AlertDescription>
+            {gt`Combined instructions are over ${{ limit: generalLimit }}. Long instructions crowd agent context and increase prompt cost.`}
+          </AlertDescription>
+        </Alert>
+      ) : combinedBytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES ? (
+        <Alert variant="warning" size="compact">
+          <AlertDescription>
+            {gt`Combined instructions are over ${{ limit: antigravityLimit }} (Antigravity truncates instructions past 24 KB).`}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {syncedEntry !== undefined ? (
+        <section aria-labelledby={sharedHeadingId} className="flex min-w-0 flex-col gap-3">
+          <div className="space-y-0.5">
+            <h3 id={sharedHeadingId} className="text-ui font-medium text-foreground">
+              {projectId === null ? <T>All my machines</T> : <T>This repo, all machines</T>}
+            </h3>
+            <p className="text-ui leading-5 text-pretty text-muted-foreground">
+              {projectId === null ? (
+                <T>
+                  Synced across every machine in your Sync Profile. Keep preferences, coding style,
+                  and non-machine-specific guidance here.
+                </T>
+              ) : data.repoScopeKey ? (
+                <T>
+                  Synced for every bound checkout of <Var>{data.repoScopeKey}</Var> across your
+                  machines.
+                </T>
+              ) : (
+                <T>Synced for every bound checkout of this repository across your machines.</T>
+              )}
+            </p>
+          </div>
+          <SyncedInstructionsDraft
+            key={`${environmentId}:synced:${projectId ?? "global"}`}
+            environmentId={environmentId}
+            entry={syncedEntry}
+            warnBytes={data.warnBytes}
+            labelId={sharedHeadingId}
+            disabled={!canWriteShared}
+            onReload={query.refresh}
+          />
+        </section>
+      ) : null}
+
+      {localEntry !== undefined ? (
+        <section aria-labelledby={localHeadingId} className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h3 id={localHeadingId} className="text-ui font-medium text-foreground">
+                {projectId === null ? (
+                  <T>This machine</T>
+                ) : checkoutLabel ? (
+                  gt`This checkout · ${{ checkout: checkoutLabel }}`
+                ) : (
+                  <T>This checkout</T>
+                )}
+              </h3>
+              <p className="text-ui leading-5 text-pretty text-muted-foreground">
+                {projectId === null ? (
+                  <T>
+                    Stays local to this machine. Good for machine-specific tools, paths, or host
+                    notes.
+                  </T>
+                ) : (
+                  <T>
+                    Applies only to this local checkout, after shared repository and machine
+                    instructions.
+                  </T>
+                )}
+              </p>
+            </div>
+            {projectId === null &&
+            syncedEntry !== undefined &&
+            canWriteShared &&
+            localEntry.text.trim().length > 0 ? (
+              <Button size="xs" variant="outline" onClick={() => setShareOpen(true)}>
+                <SquareSplitVerticalIcon className="size-3.5" />
+                <T>Share sections…</T>
+              </Button>
+            ) : null}
+          </div>
+          <LocalInstructionsDraft
+            key={`${environmentId}:local:${projectId ?? "global"}`}
+            environmentId={environmentId}
+            entry={localEntry}
+            warnBytes={data.warnBytes}
+            labelId={localHeadingId}
+            onReload={query.refresh}
+          />
+        </section>
+      ) : null}
+
+      {projectId === null && syncedEntry !== undefined && localEntry !== undefined ? (
+        <ShareSectionsDialog
+          open={shareOpen}
+          localText={localEntry.text}
+          sharedText={syncedEntry.text}
+          onClose={() => setShareOpen(false)}
+          onApply={handleApplyShareSplit}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function LocalInstructionsDraft({
   environmentId,
   entry,
   warnBytes,
@@ -131,10 +394,115 @@ function InstructionsDraft({
   readonly labelId: string;
   readonly onReload: () => void;
 }) {
+  const write = useAtomCommand(instructionsEnvironment.write, { reportFailure: false });
+  return (
+    <InstructionsDraftEditor
+      entry={entry}
+      warnBytes={warnBytes}
+      labelId={labelId}
+      onReload={onReload}
+      onSave={async (text, expectedUpdatedAt) => {
+        const result = await write({
+          environmentId,
+          input: {
+            scope: entry.scope,
+            text,
+            ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+          },
+        });
+        if (result._tag === "Success") {
+          return { ok: true as const, saved: result.value.entry };
+        }
+        return {
+          ok: false as const,
+          interrupted: isAtomCommandInterrupted(result),
+          failure: instructionsSaveFailure(squashAtomCommandFailure(result)),
+        };
+      }}
+    />
+  );
+}
+
+function SyncedInstructionsDraft({
+  environmentId,
+  entry,
+  warnBytes,
+  labelId,
+  disabled,
+  onReload,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly entry: SyncedInstructionsEntry;
+  readonly warnBytes: number;
+  readonly labelId: string;
+  readonly disabled: boolean;
+  readonly onReload: () => void;
+}) {
+  const writeShared = useAtomCommand(instructionsEnvironment.writeShared, {
+    reportFailure: false,
+  });
+  return (
+    <InstructionsDraftEditor
+      entry={entry}
+      warnBytes={warnBytes}
+      labelId={labelId}
+      disabled={disabled}
+      onReload={onReload}
+      onSave={async (text, expectedUpdatedAt) => {
+        const result = await writeShared({
+          environmentId,
+          input: {
+            scope: entry.scope,
+            text,
+            ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+          },
+        });
+        if (result._tag === "Success") {
+          return { ok: true as const, saved: result.value.entry };
+        }
+        return {
+          ok: false as const,
+          interrupted: isAtomCommandInterrupted(result),
+          failure: instructionsSaveFailure(squashAtomCommandFailure(result)),
+        };
+      }}
+    />
+  );
+}
+
+function InstructionsDraftEditor({
+  entry,
+  warnBytes,
+  labelId,
+  disabled = false,
+  footerPrefix,
+  onReload,
+  onSave,
+}: {
+  readonly entry: { readonly text: string; readonly updatedAt: string | null };
+  readonly warnBytes: number;
+  readonly labelId: string;
+  readonly disabled?: boolean;
+  readonly footerPrefix?: ReactNode;
+  readonly onReload: () => void;
+  readonly onSave: (
+    text: string,
+    expectedUpdatedAt: string | null | undefined,
+  ) => Promise<
+    | {
+        readonly ok: true;
+        readonly saved: { readonly text: string; readonly updatedAt: string | null };
+      }
+    | {
+        readonly ok: false;
+        readonly interrupted: boolean;
+        readonly failure: InstructionsSaveFailure;
+      }
+  >;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const write = useAtomCommand(instructionsEnvironment.write, { reportFailure: false });
   const [state, setState] = useState(() => initialInstructionsEditorState(entry));
   const current = observeInstructionsEntry(state, entry);
   if (current !== state) setState(current);
@@ -149,21 +517,14 @@ function InstructionsDraft({
     const sent = current.draft;
     setSaving(true);
     setFailure(null);
-    const result = await write({
-      environmentId,
-      input: {
-        scope: entry.scope,
-        text: sent,
-        ...(overwrite ? {} : { expectedUpdatedAt: current.base.updatedAt }),
-      },
-    });
+    const result = await onSave(sent, overwrite ? undefined : current.base.updatedAt);
     setSaving(false);
-    if (result._tag === "Success") {
-      setState((latest) => savedInstructionsEditorState(latest, sent, result.value.entry));
+    if (result.ok) {
+      setState((latest) => savedInstructionsEditorState(latest, sent, result.saved));
       return;
     }
-    if (!isAtomCommandInterrupted(result)) {
-      setFailure(instructionsSaveFailure(squashAtomCommandFailure(result)));
+    if (!result.interrupted) {
+      setFailure(result.failure);
     }
   };
   const revert = () => {
@@ -180,7 +541,8 @@ function InstructionsDraft({
     <div className="flex min-w-0 flex-col gap-2">
       <Textarea
         aria-labelledby={labelId}
-        rows={10}
+        rows={8}
+        disabled={disabled}
         value={current.draft}
         placeholder={gt`For example: Reply in British English. Run the tests before calling a change done.`}
         onChange={(event) => {
@@ -237,10 +599,20 @@ function InstructionsDraft({
             ? gt`Saving empty text removes these instructions.`
             : gt`${{ size }} of ${{ limit }}`}
         </span>
-        <Button size="sm" variant="ghost" disabled={!status.dirty || saving} onClick={revert}>
+        {footerPrefix}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={disabled || !status.dirty || saving}
+          onClick={revert}
+        >
           <T>Revert</T>
         </Button>
-        <Button size="sm" disabled={!status.dirty || saving} onClick={() => void save(false)}>
+        <Button
+          size="sm"
+          disabled={disabled || !status.dirty || saving}
+          onClick={() => void save(false)}
+        >
           <T>Save</T>
         </Button>
       </div>

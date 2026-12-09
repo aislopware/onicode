@@ -23,7 +23,10 @@ import { offersInstructions } from "@onicode/client-runtime/state/instructions";
 import { offersMemory } from "@onicode/client-runtime/state/memory";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { StatusPill } from "../../components/StatusPill";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { useProfileSyncFleetSummary } from "../../state/profileSync";
+import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -69,11 +72,48 @@ function useSettingsListPlacement() {
 function SettingsListContent() {
   const gt = useGT();
   const { savedConnectionsById } = useSavedRemoteConnections();
-  return (
-    <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
-    />
-  );
+  const syncFleet = useProfileSyncFleetSummary();
+  const syncValue =
+    syncFleet.primaryProfileName !== null
+      ? syncFleet.primaryProfileName
+      : syncFleet.capableEnvironments.length > 0
+        ? gt`Not joined`
+        : undefined;
+  const syncBadge =
+    syncFleet.totalBadgeCount > 0 ? (
+      <StatusPill
+        size="compact"
+        label={`${syncFleet.totalBadgeCount}`}
+        pillClassName={syncFleet.hasClockWarning ? "bg-danger" : "bg-warning"}
+        textClassName={
+          syncFleet.hasClockWarning ? "text-danger-foreground" : "text-warning-foreground"
+        }
+      />
+    ) : undefined;
+  const connections: SettingsListRow[] = [
+    environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+    {
+      id: "SettingsSyncedMachines",
+      icon: "arrow.triangle.2.circlepath",
+      label: gt`Synced machines`,
+      ...(syncValue === undefined ? {} : { value: syncValue }),
+      ...(syncBadge === undefined ? {} : { badge: syncBadge }),
+      disabled: syncFleet.capableEnvironments.length === 0,
+      target: "SettingsSyncedMachines",
+    },
+    ...(syncFleet.totalBadgeCount > 0 && syncBadge !== undefined
+      ? [
+          {
+            id: "SettingsSyncAttention",
+            icon: "exclamationmark.shield" as const,
+            label: gt`Needs attention`,
+            badge: syncBadge,
+            target: "SettingsSyncAttention" as const,
+          },
+        ]
+      : []),
+  ];
+  return <SettingsList connections={connections} />;
 }
 
 export function SettingsListScreen(props: {
@@ -229,6 +269,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
+        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secret providers`, {
+          disabled: !selectedTargets.some((target) =>
+            offersSecretProviderLifecycle(target.serverConfig),
+          ),
+        }),
         page("SettingsInstructions", "doc.text", gt`Instructions`, {
           disabled: !selectedTargets.some((target) => offersInstructions(target.serverConfig)),
         }),

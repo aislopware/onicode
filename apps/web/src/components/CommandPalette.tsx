@@ -69,16 +69,20 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
+  DownloadIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LaptopIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -89,6 +93,7 @@ import {
 } from "~/icons";
 import { openBugReport } from "../bugReportStore";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { openNeedsAttentionSheet } from "./profileSync/needsAttentionStore";
 import { bugReportsSupported } from "../observability/crashReportingStartup";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -129,6 +134,12 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  useProfileSyncAttentionSummary,
+} from "../state/profileSync";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { useDebouncedValue } from "../state/queries";
@@ -731,6 +742,13 @@ function OpenCommandPaletteDialog(props: {
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
+  const syncAttention = useProfileSyncAttentionSummary();
+  const reconcileSync = useAtomCommand(profileSyncEnvironment.reconcile, {
+    reportFailure: false,
+  });
+  const syncEnvironments = environments.filter(
+    (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
+  );
   const cloneLookupGeneration = useRef(0);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
@@ -2058,6 +2076,101 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/settings" });
     },
   });
+
+  if (syncEnvironments.length > 0) {
+    const joinedBucket = syncAttention.buckets.find((bucket) => bucket.status?.profileId !== null);
+    const syncStatusDescription = joinedBucket?.status?.profileName
+      ? gt`${{ profile: joinedBucket.status.profileName }} · ${{ peers: joinedBucket.status.connectedPeerCount }} connected`
+      : gt`Manage synced machines and profile settings`;
+
+    actionItems.push({
+      kind: "action",
+      value: "action:sync-status",
+      searchTerms: ["sync", "status", "synced machines", "profile", "devices", "peers"],
+      title: gt`Sync: Status`,
+      description: syncStatusDescription,
+      icon: <LaptopIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/settings/sync" });
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:sync-review-attention",
+      searchTerms: [
+        "sync",
+        "attention",
+        "approvals",
+        "review",
+        "pending",
+        "needs attention",
+        "inbox",
+      ],
+      title: gt`Sync: Review Attention Items`,
+      description:
+        syncAttention.totalCount > 0
+          ? gt`${{ count: syncAttention.totalCount }} pending across synced machines`
+          : gt`All synced items are up to date`,
+      icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openNeedsAttentionSheet();
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:sync-now",
+      searchTerms: ["sync", "reconcile", "now", "refresh", "pull", "push"],
+      title: gt`Sync: Sync Now`,
+      description: gt`Reconcile settings and state across synced machines`,
+      icon: <RefreshCwIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        let syncedCount = 0;
+        let failedCount = 0;
+        for (const entry of syncEnvironments) {
+          const permitted = appAtomRegistry.get(
+            profileSyncEnvironment.reconcile.permissionAtom(entry.environmentId),
+          );
+          if (!permitted) continue;
+          const result = await reconcileSync({
+            environmentId: entry.environmentId,
+            input: { force: true },
+          });
+          if (result._tag === "Success") syncedCount += 1;
+          else if (!isAtomCommandInterrupted(result)) failedCount += 1;
+        }
+        if (failedCount > 0) {
+          toastManager.add({
+            type: "warning",
+            title: gt`Synced ${{ synced: syncedCount }} machine(s); ${{ failed: failedCount }} failed`,
+          });
+        } else if (syncedCount > 0) {
+          toastManager.add({
+            type: "success",
+            title: gt`Synced ${{ synced: syncedCount }} machine(s)`,
+          });
+        } else {
+          toastManager.add({
+            type: "info",
+            title: gt`No connected environments permitted to sync`,
+          });
+        }
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:sync-export-backup",
+      searchTerms: ["sync", "export", "backup", "encrypted", "oniprofile", "recovery"],
+      title: gt`Sync: Export Encrypted Backup`,
+      description: gt`Export a passphrase-encrypted .oniprofile.enc backup`,
+      icon: <DownloadIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/settings/sync", search: { tab: "relay" }, hash: "sync-backup" });
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

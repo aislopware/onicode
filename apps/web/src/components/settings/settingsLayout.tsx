@@ -1,11 +1,15 @@
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
-import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
+import {
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+  usePrimaryEnvironment,
+} from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { InfoIcon, Undo2Icon } from "~/icons";
 import { isManagedSettingPath, type ServerSettings } from "@onicode/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
 
@@ -26,6 +30,7 @@ import {
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
   isEnvironmentSettingCustomized,
+  resolveUnavailableModelNotice,
   SettingInheritance,
   type SettingInheritanceState,
   type SettingOverridingProject,
@@ -349,6 +354,8 @@ export function SettingsRow({
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
+  const messages = useMessages();
+  const providersByEnvironment = useEnvironmentProviders();
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
   const writableIds = useEnvironmentsWithScope(
     context?.connectedEnvironments ?? [],
@@ -513,7 +520,35 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
+  const modelFallbackNotices =
+    context && serverScoped
+      ? settingKeys.flatMap((settingKey) =>
+          context.targets.flatMap((target) => {
+            const envSettings = environmentSettingsById.get(target.environmentId);
+            if (!envSettings) return [];
+            const tierLabel = target.projectId !== null ? gt`Shared repo` : gt`Shared profile`;
+            const notice = resolveUnavailableModelNotice({
+              key: settingKey,
+              value: target.settings[settingKey],
+              settings: envSettings,
+              providers: providersByEnvironment.get(target.environmentId),
+              tierLabel,
+              resolve: messages,
+            });
+            return notice ? [notice] : [];
+          }),
+        )
+      : [];
+  const uniqueModelFallbackNotice = modelFallbackNotices[0] ?? null;
+  const renderedStatus =
+    status || uniqueModelFallbackNotice ? (
+      <>
+        {status}
+        {uniqueModelFallbackNotice ? (
+          <p className="text-warning-foreground">{uniqueModelFallbackNotice}</p>
+        ) : null}
+      </>
+    ) : null;
 
   return (
     <div

@@ -18,6 +18,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -70,8 +71,9 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/diffs",
   "/settings/snap-shot",
   "/settings/connections",
-  // Access picks its environment on the page itself.
+  // Access and Synced Machines pick their environments on the page itself.
   "/settings/access",
+  "/settings/sync",
   "/settings/about",
 ]);
 
@@ -399,6 +401,13 @@ function EnvironmentScopeMenu({
   const gt = useGT();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const resolved = resolveSettingsScope(value, groups, environments, messages);
+  const profileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      environments.map((environment) => environment.environmentId),
+    ),
+  );
+  const hasActiveProfile = [...profileIds.values()].some((id) => id !== null);
+  const allEnvironmentsLabel = hasActiveProfile ? gt`Shared profile` : gt`All environments`;
   const environmentValue = environmentAxisValue(
     value,
     resolved.kind === "checkout" ? resolved.environmentId : null,
@@ -432,7 +441,7 @@ function EnvironmentScopeMenu({
             ? gt`Unavailable environment`
             : singleEnvironment
               ? gt`No environments`
-              : gt`All environments`
+              : allEnvironmentsLabel
       }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
@@ -442,7 +451,8 @@ function EnvironmentScopeMenu({
           ? null
           : {
               value: ALL_ENVIRONMENTS_VALUE,
-              label: gt`All environments`,
+              label: allEnvironmentsLabel,
+              ...(hasActiveProfile ? { secondary: gt`All machines in this profile` } : {}),
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }

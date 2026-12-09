@@ -5,6 +5,7 @@ import { connectionStatusTitle } from "@onicode/client-runtime/connection";
 import { threadTitleMatchesQuery } from "@onicode/client-runtime/state/thread-search";
 import { AsyncResult } from "effect/reactivity";
 import {
+  ArrowRightLeftIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -15,16 +16,19 @@ import {
   PlayIcon,
   PlusIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from "~/icons";
 import { type ReactNode, type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  RemoteScheduleReplica,
   ScheduledTask,
   ScheduledTaskId,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
+  ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookDeliverySummary,
   ThreadId,
 } from "@onicode/contracts";
@@ -68,8 +72,16 @@ import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
+  useEnvironments,
   type EnvironmentPresentation,
 } from "../../state/environments";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  profileSyncMembersListAtom,
+  profileSyncStatusesAtom,
+  repoBindingsListAtom,
+} from "../../state/profileSync";
 import {
   useProjects,
   useQuietThreadShell,
@@ -135,6 +147,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { createModelSelection } from "@onicode/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Combobox,
   ComboboxEmpty,
@@ -446,6 +459,9 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
+  const syncEnvironments = connectedEnvironments.filter((entry) =>
+    offersProfileSync(entry.serverConfig),
+  );
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -503,6 +519,12 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
+      {scope.kind !== "unavailable" && syncEnvironments.length > 0 ? (
+        <RemoteScheduledTasksSection
+          syncEnvironments={syncEnvironments}
+          destinationEnvironment={creationEnvironment}
+        />
+      ) : null}
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
@@ -2412,5 +2434,465 @@ function ScheduledTaskEditorForm({
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+const remoteSchedulesListAtom = environmentAtomList(
+  "web-remote-scheduled-tasks-list",
+  (environmentId) => profileSyncEnvironment.remoteSchedules({ environmentId, input: {} }),
+);
+
+function convertReplicaSchedule(
+  schedule: RemoteScheduleReplica["schedule"],
+): ScheduledTaskUpsertSchedule | null {
+  if (schedule.type === "webhook") return null;
+  if (schedule.type === "interval") {
+    return {
+      type: "interval",
+      everyMs: Math.max(MIN_SCHEDULED_TASK_INTERVAL_MS, schedule.everyMs),
+    };
+  }
+  return schedule;
+}
+
+function RemoteScheduledTasksSection({
+  syncEnvironments,
+  destinationEnvironment,
+}: {
+  readonly syncEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly destinationEnvironment: EnvironmentPresentation | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
+  const clientSettings = useClientSettings();
+  const { environments: allEnvironments } = useEnvironments();
+  const syncKey = environmentIdsKey(syncEnvironments.map((entry) => entry.environmentId));
+  const remoteQueries = useAtomValue(remoteSchedulesListAtom(syncKey));
+  const statusQueries = useAtomValue(profileSyncStatusesAtom(syncKey));
+  const memberQueries = useAtomValue(profileSyncMembersListAtom(syncKey));
+  const [movingReplica, setMovingReplica] = useState<RemoteScheduleReplica | null>(null);
+
+  const memberToEnvironment = new Map<string, EnvironmentPresentation>();
+  const destinationMemberIds = new Set<string>();
+  for (let index = 0; index < syncEnvironments.length; index += 1) {
+    const env = syncEnvironments[index]!;
+    const statusResult = statusQueries[index];
+    const membersResult = memberQueries[index];
+    const status = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
+    if (status?.memberId) {
+      memberToEnvironment.set(status.memberId, env);
+      if (destinationEnvironment && env.environmentId === destinationEnvironment.environmentId) {
+        destinationMemberIds.add(status.memberId);
+      }
+    }
+    const members = membersResult
+      ? (AsyncResult.getOrElse(membersResult, () => null)?.members ?? [])
+      : [];
+    for (const member of members) {
+      if (!member.environmentId) continue;
+      const connected = allEnvironments.find(
+        (candidate) =>
+          candidate.environmentId === member.environmentId &&
+          candidate.connection.phase === "connected" &&
+          candidate.serverConfig !== null,
+      );
+      if (connected && !memberToEnvironment.has(member.memberId)) {
+        memberToEnvironment.set(member.memberId, connected);
+      }
+    }
+  }
+
+  const deduped = new Map<string, RemoteScheduleReplica>();
+  for (const query of remoteQueries) {
+    const data = AsyncResult.getOrElse(query, () => null);
+    if (!data) continue;
+    for (const replica of data.schedules) {
+      if (destinationMemberIds.has(replica.ownerMemberId)) continue;
+      const key = `${replica.ownerMemberId}:${replica.taskId}`;
+      const existing = deduped.get(key);
+      if (!existing || replica.updatedAt > existing.updatedAt) {
+        deduped.set(key, replica);
+      }
+    }
+  }
+
+  const replicas = [...deduped.values()].toSorted((a, b) => a.title.localeCompare(b.title));
+  if (replicas.length === 0) return null;
+
+  return (
+    <>
+      <SettingsSection
+        id="remote-scheduled-tasks"
+        title={gt`Tasks on other synced machines`}
+        description={
+          <T>
+            Read-only schedule replicas from other machines in your sync profile. Move a task to run
+            it on this machine instead.
+          </T>
+        }
+      >
+        {replicas.map((replica) => {
+          const ownerEnv = memberToEnvironment.get(replica.ownerMemberId) ?? null;
+          const ownerLabel = replica.ownerLabel ?? ownerEnv?.label ?? replica.ownerMemberId;
+          const cannotMove = replica.hasBoundThread || replica.schedule.type === "webhook";
+          const moveButton = (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={cannotMove || destinationEnvironment === undefined}
+              onClick={() => setMovingReplica(replica)}
+            >
+              <ArrowRightLeftIcon className="size-3.5" />
+              <T>Move here</T>
+            </Button>
+          );
+          return (
+            <SettingsRow
+              key={`${replica.ownerMemberId}:${replica.taskId}`}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>{replica.title}</span>
+                  <Badge variant="outline" size="sm">
+                    {ownerLabel}
+                  </Badge>
+                  <Badge variant={ownerEnv !== null ? "success" : "secondary"} size="sm">
+                    {ownerEnv !== null ? <T>Online</T> : <T>Offline</T>}
+                  </Badge>
+                </span>
+              }
+              description={<span className="line-clamp-2">{replica.prompt}</span>}
+              status={
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {scheduleLabel(
+                      replica.schedule,
+                      clientSettings.timestampFormat,
+                      replica.timeZone,
+                      replica.nextRunAt,
+                      messages,
+                      locale,
+                    )}{" "}
+                    ·{" "}
+                    {!replica.enabled ? (
+                      gt`Paused`
+                    ) : replica.schedule.type === "webhook" ? (
+                      gt`Listening`
+                    ) : replica.nextRunAt ? (
+                      <T>
+                        Next run <ScheduledRelativeLabel value={replica.nextRunAt} />
+                      </T>
+                    ) : (
+                      gt`Not scheduled`
+                    )}
+                  </span>
+                  {replica.lastRunStatus !== "never" ? (
+                    <Badge variant={statusVariant(replica.lastRunStatus)}>
+                      {messages(RUN_STATUS_LABELS[replica.lastRunStatus])}
+                    </Badge>
+                  ) : null}
+                </div>
+              }
+              control={
+                cannotMove ? (
+                  <SharedTooltipTrigger
+                    render={<span className="inline-flex" />}
+                    label={gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`}
+                  >
+                    {moveButton}
+                  </SharedTooltipTrigger>
+                ) : (
+                  moveButton
+                )
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      {movingReplica && destinationEnvironment ? (
+        <MoveRemoteScheduleDialog
+          key={`${movingReplica.ownerMemberId}:${movingReplica.taskId}`}
+          replica={movingReplica}
+          destinationEnvironment={destinationEnvironment}
+          ownerEnvironment={memberToEnvironment.get(movingReplica.ownerMemberId) ?? null}
+          onClose={() => setMovingReplica(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function MoveRemoteScheduleDialog({
+  replica,
+  destinationEnvironment,
+  ownerEnvironment,
+  onClose,
+}: {
+  readonly replica: RemoteScheduleReplica;
+  readonly destinationEnvironment: EnvironmentPresentation;
+  readonly ownerEnvironment: EnvironmentPresentation | null;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const allProjects = useProjects();
+  const destProjects = allProjects.filter(
+    (project) => project.environmentId === destinationEnvironment.environmentId,
+  );
+  const bindingsQuery = useAtomValue(
+    repoBindingsListAtom(environmentIdsKey([destinationEnvironment.environmentId])),
+  );
+  const bindingsResult = bindingsQuery[0];
+  const bindings = bindingsResult
+    ? (AsyncResult.getOrElse(bindingsResult, () => null)?.bindings ?? [])
+    : [];
+  const matchedBinding = replica.repoScopeKey
+    ? bindings.find(
+        (binding) =>
+          binding.repoScopeKey === replica.repoScopeKey && binding.boundVia !== "unlinked",
+      )
+    : undefined;
+  const initialProjectId =
+    (matchedBinding && destProjects.some((project) => project.id === matchedBinding.projectId)
+      ? matchedBinding.projectId
+      : destProjects[0]?.id) ?? "";
+
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId);
+  const [offlineConfirmed, setOfflineConfirmed] = useState(false);
+  const [moving, setMoving] = useState(false);
+
+  const destProviders = useAtomValue(
+    serverEnvironment.providersValueAtom(destinationEnvironment.environmentId),
+  );
+  const destSettings = useEnvironmentSettings(destinationEnvironment.environmentId);
+  const selectedProject = destProjects.find((project) => project.id === selectedProjectId) ?? null;
+  const instanceEntries = providerInstanceEntriesFor(
+    destProviders ?? [],
+    destSettings,
+    selectedProject?.id ?? null,
+  );
+  const defaultModel = scheduledTaskDefaultModel(destSettings, selectedProject, instanceEntries);
+
+  const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    reportFailure: false,
+  });
+  const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    reportFailure: false,
+  });
+
+  const ownerLabel = replica.ownerLabel ?? ownerEnvironment?.label ?? replica.ownerMemberId;
+  const isOffline = ownerEnvironment === null;
+  const convertedSchedule = convertReplicaSchedule(replica.schedule);
+  const formattedNextRun = replica.nextRunAt
+    ? new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(replica.nextRunAt))
+    : null;
+
+  const canConfirm =
+    !moving &&
+    convertedSchedule !== null &&
+    selectedProject !== null &&
+    defaultModel !== null &&
+    (!isOffline || offlineConfirmed);
+
+  const handleConfirm = async () => {
+    if (!canConfirm || convertedSchedule === null || selectedProject === null || !defaultModel) {
+      return;
+    }
+    setMoving(true);
+    const input: ScheduledTaskUpsertInput = {
+      title: replica.title,
+      prompt: replica.prompt,
+      enabled: replica.enabled,
+      schedule: convertedSchedule,
+      projectId: selectedProject.id,
+      threadMode: replica.threadMode === "continue" ? "new_thread" : replica.threadMode,
+      workspaceStrategy: { type: "root" },
+      modelSelection: defaultModel,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      movedFrom: {
+        memberId: replica.ownerMemberId,
+        taskId: replica.taskId,
+      },
+    };
+    const createResult = await upsertTask({
+      environmentId: destinationEnvironment.environmentId,
+      input,
+    });
+    if (createResult._tag === "Failure") {
+      setMoving(false);
+      if (!isAtomCommandInterrupted(createResult)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not move scheduled task`,
+          description: String(squashAtomCommandFailure(createResult)),
+        });
+      }
+      return;
+    }
+
+    if (ownerEnvironment !== null) {
+      const disableResult = await setTaskEnabled({
+        environmentId: ownerEnvironment.environmentId,
+        input: { id: replica.taskId, enabled: false },
+      });
+      if (disableResult._tag === "Failure" && !isAtomCommandInterrupted(disableResult)) {
+        setMoving(false);
+        toastManager.add({
+          type: "warning",
+          title: gt`Created on ${{ destination: destinationEnvironment.label }}, but could not pause on ${{ owner: ownerLabel }}`,
+          description: String(squashAtomCommandFailure(disableResult)),
+        });
+        onClose();
+        return;
+      }
+    }
+
+    setMoving(false);
+    toastManager.add({
+      type: "success",
+      title: isOffline
+        ? gt`Moved "${{ title: replica.title }}" to ${{ destination: destinationEnvironment.label }}`
+        : gt`Moved "${{ title: replica.title }}" from ${{ owner: ownerLabel }}`,
+    });
+    onClose();
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !moving) onClose();
+      }}
+    >
+      <DialogPopup className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            <T>
+              Move “<Var>{replica.title}</Var>” to <Var>{destinationEnvironment.label}</Var>
+            </T>
+          </DialogTitle>
+          <DialogDescription>
+            {isOffline ? (
+              <T>
+                <Var>{ownerLabel}</Var> is offline. Creating a copy here takes over the schedule on{" "}
+                <Var>{destinationEnvironment.label}</Var>.
+              </T>
+            ) : (
+              <T>
+                Creates this task on <Var>{destinationEnvironment.label}</Var> and pauses the old
+                copy on <Var>{ownerLabel}</Var>.
+              </T>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="move-remote-schedule-project">
+                <T>
+                  Project on <Var>{destinationEnvironment.label}</Var>
+                </T>
+              </Label>
+              {destProjects.length === 0 ? (
+                <p className="text-xs text-destructive-foreground">
+                  <T>
+                    Add a project on <Var>{destinationEnvironment.label}</Var> before moving this
+                    task.
+                  </T>
+                </p>
+              ) : (
+                <Select
+                  value={selectedProjectId}
+                  onValueChange={(value) => {
+                    if (typeof value === "string") setSelectedProjectId(value);
+                  }}
+                >
+                  <SelectTrigger id="move-remote-schedule-project" size="sm">
+                    <SelectValue>{selectedProject?.title}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {destProjects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.title}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              )}
+            </div>
+
+            {defaultModel === null ? (
+              <p className="text-xs text-destructive-foreground">
+                <T>
+                  Configure at least one available provider on{" "}
+                  <Var>{destinationEnvironment.label}</Var> before moving this task.
+                </T>
+              </p>
+            ) : null}
+
+            {isOffline ? (
+              <div className="space-y-3 rounded-lg border border-warning/30 bg-warning/6 p-3 text-xs">
+                <div className="flex items-start gap-2 text-warning-foreground">
+                  <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+                  <div className="space-y-1">
+                    <p className="font-medium">
+                      <T>
+                        <Var>{ownerLabel}</Var> is currently offline
+                      </T>
+                    </p>
+                    <p className="text-muted-foreground">
+                      {formattedNextRun !== null ? (
+                        <T>
+                          Next scheduled run on <Var>{ownerLabel}</Var>:{" "}
+                          <span className="tabular-nums font-medium text-foreground">
+                            <Var>{formattedNextRun}</Var>
+                          </span>
+                          . If <Var>{ownerLabel}</Var> wakes up before syncing, this task may fire
+                          once on both machines.
+                        </T>
+                      ) : (
+                        <T>
+                          If <Var>{ownerLabel}</Var> wakes up before syncing, this task may fire
+                          once on both machines.
+                        </T>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id="move-remote-schedule-offline-confirm"
+                    checked={offlineConfirmed}
+                    disabled={moving}
+                    onCheckedChange={(checked) => setOfflineConfirmed(checked === true)}
+                  />
+                  <label
+                    htmlFor="move-remote-schedule-offline-confirm"
+                    className="cursor-pointer text-xs text-foreground"
+                  >
+                    <T>
+                      I understand this task may run once on both machines before{" "}
+                      <Var>{ownerLabel}</Var> syncs.
+                    </T>
+                  </label>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" size="sm" disabled={moving} />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button size="sm" disabled={!canConfirm} onClick={() => void handleConfirm()}>
+            <T>Move here</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }
