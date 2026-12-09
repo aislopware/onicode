@@ -19793,6 +19793,7 @@
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
+  "98353076b6cf5540": "Port callbacku, jeśli klient został z nim zarejestrowany",
   "27b44316eab62b46": "Dodaj serwer",
   "8070e6c5eafe5b88": "Onicode ma już serwer o tej nazwie.",
   "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",

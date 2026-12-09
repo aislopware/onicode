@@ -33,8 +33,11 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+     * Connect), only in the challenge to an unauthenticated request, or only at the origin,
+     * naming the origin as its resource (Slack). */
+    readonly discovery?: "standard" | "oidc-appended" | "challenge" | "origin";
+    /** No registration endpoint: clients are registered with it by hand. */
+    readonly noRegistration?: boolean;
     /** Metadata past the size Onicode reads. */
     readonly oversizedMetadata?: boolean;
     /** The metadata promises an `iss` on every authorization response (RFC 9207). */
@@ -49,6 +52,7 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          readonly tokenForms: Array<URLSearchParams>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           readonly close: () => void;
@@ -56,6 +60,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          const tokenForms: Array<URLSearchParams> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -69,11 +74,14 @@ const oauthServer = (
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
-                resource: `${base}/mcp`,
+                resource: discovery === "origin" ? base : `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
+                return discovery === "challenge" ||
+                  (discovery === "origin" && path !== "/.well-known/oauth-protected-resource")
+                  ? json(404, {})
+                  : json(200, resourceDocument);
               }
               if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
               if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
@@ -95,7 +103,9 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.noRegistration
+                    ? {}
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -107,6 +117,7 @@ const oauthServer = (
               if (path === "/register") return json(201, { client_id: "registered" });
               if (path === "/token") {
                 const form = new URLSearchParams(body);
+                tokenForms.push(form);
                 grants.push(form.get("grant_type") ?? "");
                 tokenRequests.push({
                   grant: form.get("grant_type") ?? "",
@@ -131,6 +142,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            tokenForms,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             close: () => server.close(),
           };
@@ -442,6 +454,36 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "signs in a hand-registered client with a fixed callback port and an origin resource",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer({ discovery: "origin", noRegistration: true });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "chat",
+        transport: {
+          type: "http",
+          url: mock.url,
+          headers: [],
+          oauth: { clientId: "claude-client", callbackPort: 3118 },
+        },
+      };
+      assert.strictEqual(yield* oauth.status(server), "signedOut");
+      const approved = new URL((yield* oauth.start(server)).authorizationUrl);
+      assert.strictEqual(approved.searchParams.get("client_id"), "claude-client");
+      assert.strictEqual(
+        approved.searchParams.get("redirect_uri"),
+        "http://localhost:3118/callback",
+      );
+      assert.strictEqual(approved.searchParams.get("resource"), mock.base);
+      yield* oauth.complete(server, approve(approved.toString()).toString());
+      assert.strictEqual(mock.tokenForms[0]?.get("redirect_uri"), "http://localhost:3118/callback");
+      assert.strictEqual(mock.tokenForms[0]?.get("resource"), mock.base);
+      assert.strictEqual(yield* oauth.status(server), "signedIn");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>

@@ -2,6 +2,7 @@
 // user trusts an entry, which copies it into the project's own servers with a hash of the entry,
 // and a later edit to the file only asks for review.
 import {
+  claudeMcpOAuth,
   McpServerName,
   type McpServerProjectOverride,
   McpServerTransport,
@@ -91,10 +92,12 @@ function entryTransport(raw: unknown): Pick<RepositoryMcpEntry, "transport" | "u
     ) {
       return { unsupported: "invalid" };
     }
+    const oauth = claudeMcpOAuth(entry);
     return checked({
       type: "http",
       url: entry.url.trim(),
       headers: variables(entry.headers as Readonly<Record<string, string>> | undefined),
+      ...(oauth === undefined ? {} : { oauth }),
     });
   }
   return { unsupported: "invalid" };

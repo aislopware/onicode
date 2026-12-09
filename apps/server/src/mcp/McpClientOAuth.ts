@@ -67,6 +67,8 @@ const encodeRegistration = Schema.encodeEffect(
 );
 
 interface Discovery {
+  /** The resource identifier tokens are requested for: the one its metadata names, else the URL. */
+  readonly resource: string;
   readonly issuer: string;
   /** The issuer exactly as its metadata names it; RFC 9207 compares `iss` to this string. */
   readonly issuerIdentifier: string;
@@ -161,6 +163,21 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+/**
+ * The resource a metadata document names covers the server's URL: the same origin, at or above
+ * its path. Slack names its origin from the origin's document, as the MCP SDK accepts.
+ */
+const coversResource = (named: string, url: URL) => {
+  if (!URL.canParse(named)) return false;
+  const resource = new URL(named);
+  const path = resource.pathname.replace(/\/$/, "");
+  return (
+    resource.origin === url.origin &&
+    resource.search === "" &&
+    (url.pathname === path || url.pathname.startsWith(`${path}/`))
+  );
+};
+
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
@@ -222,6 +239,7 @@ const grantAddressesAllowed = (grant: StoredToken) => {
 
 function discoveryFrom(
   server: URL,
+  resource: string,
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
@@ -245,6 +263,7 @@ function discoveryFrom(
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
+    resource,
     issuer,
     issuerIdentifier: named,
     issParameterSupported: authServer?.authorization_response_iss_parameter_supported === true,
@@ -408,7 +427,7 @@ const make = Effect.gen(function* () {
       (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
-    if (named !== undefined && !sameIdentifier(named, url)) {
+    if (named !== undefined && !coversResource(named, resource)) {
       discovered.set(url, { at: now, value: null });
       return null;
     }
@@ -428,7 +447,13 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(resource, issuer.toString(), protectedResource, authServer);
+    const value = discoveryFrom(
+      resource,
+      named ?? url,
+      issuer.toString(),
+      protectedResource,
+      authServer,
+    );
     discovered.set(url, { at: now, value });
     return value;
   });
@@ -557,11 +582,14 @@ const make = Effect.gen(function* () {
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
-    // Nothing listens here: the user pastes back the address the browser was sent to.
-    const port = yield* random.intBetween(20_000, 60_000);
-    const redirectUri = `http://127.0.0.1:${port}/callback`;
-    const registered =
-      server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
+    // Nothing listens here: the user pastes back the address the browser was sent to. A client
+    // registered with a fixed port is sent where Claude Code sends it, so one registration serves both.
+    const callbackPort = configuredOAuth(server)?.callbackPort;
+    const redirectUri =
+      callbackPort === undefined
+        ? `http://127.0.0.1:${yield* random.intBetween(20_000, 60_000)}/callback`
+        : `http://localhost:${callbackPort}/callback`;
+    const registered = configuredOAuth(server)?.clientId;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
@@ -589,7 +617,7 @@ const make = Effect.gen(function* () {
     params.set("state", state);
     params.set("code_challenge", challenge);
     params.set("code_challenge_method", "S256");
-    params.set("resource", url);
+    params.set("resource", discovery.resource);
     if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
     // Google issues a refresh token only when asked for offline access.
     if (authorization.hostname.endsWith("google.com")) {
@@ -684,7 +712,7 @@ const make = Effect.gen(function* () {
         code,
         redirect_uri: attempt.redirectUri,
         code_verifier: attempt.verifier,
-        resource: attempt.url,
+        resource: attempt.discovery.resource,
       },
       {
         id: attempt.clientId,
@@ -704,7 +732,7 @@ const make = Effect.gen(function* () {
       ...(attempt.issuedClientSecret === undefined
         ? {}
         : { issuedClientSecret: attempt.issuedClientSecret }),
-      resource: attempt.url,
+      resource: attempt.discovery.resource,
       url: attempt.url,
     };
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The

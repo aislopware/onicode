@@ -36,6 +36,7 @@ describe("mapPluginMcpServers", () => {
           config: {
             url: "https://example.test/mcp",
             headers: { Authorization: "Bearer ${user_config.token}" },
+            oauth: { clientId: "registered", callbackPort: 3118 },
           },
         },
       ],
@@ -64,6 +65,7 @@ describe("mapPluginMcpServers", () => {
           type: "http",
           url: "https://example.test/mcp",
           headers: [{ name: "Authorization", value: "Bearer s3cret", sensitive: true }],
+          oauth: { clientId: "registered", callbackPort: 3118 },
         },
       ],
     ]);

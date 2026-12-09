@@ -3,6 +3,7 @@
  * to add them to Onicode's list. Read-only: Onicode never writes a provider's config.
  */
 import {
+  claudeMcpOAuth,
   ProviderDriverKind,
   type AgentMcpServer,
   type AgentMcpServerSource,
@@ -98,7 +99,10 @@ function jsonEntry(
 ): FoundMcpServer | undefined {
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
-  const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
+  const oauth = claudeMcpOAuth(entry);
+  const dropped = Object.keys(entry).filter(
+    (key) => !JSON_ENTRY_KEYS.has(key) && !(key === "oauth" && oauth !== undefined),
+  );
   const disabled = entry.disabled === true || entry.enabled === false;
   const common = {
     valuesToEnter,
@@ -121,7 +125,11 @@ function jsonEntry(
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
   const headers = variables(entry.headers, valuesToEnter, keep, (header) => `${header} header`);
-  return found(name, { type: "http", url, headers }, common);
+  return found(
+    name,
+    { type: "http", url, headers, ...(oauth === undefined ? {} : { oauth }) },
+    common,
+  );
 }
 
 function jsonServers(
