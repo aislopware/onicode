@@ -633,5 +633,98 @@ describe("validateImageBytes", () => {
       mimeType: "image/bmp",
       detail: expect.stringMatching(/truncated BMP pixel data/i),
     });
+
+    // GIF LZW stream hitting EOF before emitting all frame pixels (and without EOI) must fail.
+    const gifTruncatedNoEoi = Buffer.from([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x02, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0xff, 0xff, 0xff, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x02,
+      // 1 byte of LZW data: clear(4) + 1 pixel (need 4), no EOI.
+      0x01, 0x44, 0x00, 0x3b,
+    ]);
+    expect(validateImageBytes(gifTruncatedNoEoi)).toEqual({
+      ok: false,
+      mimeType: "image/gif",
+      detail: expect.stringMatching(/missing EOI/i),
+    });
+
+    // Simple lossy VP8 advertising 16,383x16,383 (> 64M pixels) must fail before decoding.
+    const oversizedVp8 = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.from([24, 0, 0, 0]),
+      Buffer.from("WEBP"),
+      Buffer.from("VP8 "),
+      Buffer.from([12, 0, 0, 0]),
+      Buffer.from([0x40, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f, 0x00, 0x00]),
+    ]);
+    expect(validateImageBytes(oversizedVp8)).toEqual({
+      ok: false,
+      mimeType: "image/webp",
+      detail: expect.stringMatching(/exceeds|exceed/i),
+    });
+
+    // Animated WebP ANMF frame whose embedded VP8L dimensions mismatch frameW/frameH must fail.
+    const vp8lChunk = VALID_WEBP_VP8L_1X1.subarray(12); // valid 1x1 VP8L chunk (with 8-byte header)
+    const anmfPayload = Buffer.concat([
+      Buffer.from([
+        0,
+        0,
+        0, // frameX = 0
+        0,
+        0,
+        0, // frameY = 0
+        1,
+        0,
+        0, // frameW = 2 (mismatches 1x1 VP8L)
+        1,
+        0,
+        0, // frameH = 2
+        10,
+        0,
+        0, // duration
+        0, // flags
+      ]),
+      vp8lChunk,
+      vp8lChunk.length % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0),
+    ]);
+    const anmfHeader = Buffer.alloc(8);
+    anmfHeader.write("ANMF", 0, "ascii");
+    anmfHeader.writeUInt32LE(anmfPayload.length, 4);
+    const vp8xAnimBody = Buffer.concat([
+      Buffer.from("WEBP"),
+      Buffer.from("VP8X"),
+      Buffer.from([10, 0, 0, 0]),
+      Buffer.from([0x02, 0, 0, 0, 1, 0, 0, 1, 0, 0]), // animation flag, 2x2 canvas
+      Buffer.from("ANIM"),
+      Buffer.from([6, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      anmfHeader,
+      anmfPayload,
+    ]);
+    const riffHdr = Buffer.alloc(8);
+    riffHdr.write("RIFF", 0, "ascii");
+    riffHdr.writeUInt32LE(vp8xAnimBody.length, 4);
+    expect(validateImageBytes(Buffer.concat([riffHdr, vp8xAnimBody]))).toEqual({
+      ok: false,
+      mimeType: "image/webp",
+      detail: expect.stringMatching(/ANMF.*match/i),
+    });
+
+    // Progressive JPEG with an AC-only scan (no DC scan) must fail.
+    const acOnlyProgressive = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      Buffer.from([0xff, 0xdb, 0x00, 0x43, 0x00]),
+      Buffer.alloc(64, 16),
+      Buffer.from([0xff, 0xc2, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
+      Buffer.from([
+        0xff, 0xc4, 0x00, 0x14, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00,
+      ]),
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x01, 0x3f, 0x00]),
+      Buffer.from([0x00]),
+      Buffer.from([0xff, 0xd9]),
+    ]);
+    expect(validateImageBytes(acOnlyProgressive)).toEqual({
+      ok: false,
+      mimeType: "image/jpeg",
+      detail: expect.stringMatching(/AC scan before DC scan/i),
+    });
   });
 });

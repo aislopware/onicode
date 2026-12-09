@@ -194,6 +194,9 @@ export function validateVp8Chunk(bytes: Uint8Array, start: number, size: number)
   const width = view.getUint16(start + 6, true) & 0x3fff;
   const height = view.getUint16(start + 8, true) & 0x3fff;
   if (width === 0 || height === 0) return { ok: false, detail: "invalid WebP VP8 dimensions" };
+  if (width * height > MAX_WEBP_WORK_UNITS) {
+    return { ok: false, detail: "WebP VP8 dimensions exceed safety limit" };
+  }
   if (firstPartSize === 0 || 10 + firstPartSize > size) {
     return { ok: false, detail: "truncated WebP VP8 first partition" };
   }
@@ -873,6 +876,9 @@ export function validateVp8lStream(
   width: number,
   height: number,
 ): WebpChunkResult {
+  if (width <= 0 || height <= 0 || width * height > MAX_WEBP_WORK_UNITS) {
+    return { ok: false, detail: "WebP VP8L dimensions exceed safety limit" };
+  }
   const reader = new Vp8lBitReader(bytes, start, end);
   const budget = { work: 0 };
   let curWidth = width;

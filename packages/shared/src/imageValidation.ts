@@ -535,6 +535,7 @@ interface JpegComponent {
   readonly blocksPerLine: number;
   readonly blocksPerColumn: number;
   readonly totalBlocks: number;
+  readonly coefBits: Int8Array;
   nonZeroMask?: Uint8Array;
 }
 
@@ -1150,7 +1151,13 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         const blocksPerColumn = Math.ceil(Math.ceil((height * comp.v) / maxV) / 8);
         const compBlocks = blocksPerLine * blocksPerColumn;
         totalBlocks += compBlocks;
-        return { ...comp, blocksPerLine, blocksPerColumn, totalBlocks: compBlocks };
+        return {
+          ...comp,
+          blocksPerLine,
+          blocksPerColumn,
+          totalBlocks: compBlocks,
+          coefBits: new Int8Array(64).fill(-1),
+        };
       });
       if (totalBlocks > MAX_JPEG_BLOCKS) {
         return fail("image/jpeg", "JPEG dimensions exceed decode safety limit");
@@ -1256,6 +1263,25 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         if (scanComponents.some((sc) => !qTables.has(sc.component.qTable))) {
           return fail("image/jpeg", "missing JPEG quantization table");
         }
+        if (ss === 0) {
+          for (const sc of scanComponents) {
+            const prev = sc.component.coefBits[0]!;
+            if (ah === 0 ? prev !== -1 : prev !== ah) {
+              return fail("image/jpeg", "invalid progressive JPEG DC scan progression");
+            }
+          }
+        } else {
+          const comp = scanComponents[0]!.component;
+          if (comp.coefBits[0]! < 0) {
+            return fail("image/jpeg", "progressive JPEG AC scan before DC scan");
+          }
+          for (let k = ss; k <= se; k += 1) {
+            const prev = comp.coefBits[k]!;
+            if (ah === 0 ? prev !== -1 : prev !== ah) {
+              return fail("image/jpeg", "invalid progressive JPEG AC scan progression");
+            }
+          }
+        }
         const scanCost =
           ss === 0
             ? scanComponents.length > 1
@@ -1287,7 +1313,10 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         if (nextOffset === null) {
           return fail("image/jpeg", "truncated progressive JPEG (missing EOI marker after scan)");
         }
-        for (const sc of scanComponents) scannedComponentIds.add(sc.component.id);
+        for (const sc of scanComponents) {
+          scannedComponentIds.add(sc.component.id);
+          for (let k = ss; k <= se; k += 1) sc.component.coefBits[k] = al;
+        }
         offset = nextOffset;
       }
     }
@@ -1295,7 +1324,11 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
 
   if (frame === null) return fail("image/jpeg", "missing JPEG frame header");
   if (!sawSos) return fail("image/jpeg", "missing JPEG scan data");
-  if (frame.components.some((c) => !scannedComponentIds.has(c.id))) {
+  if (
+    frame.components.some((c) =>
+      frame.sofMarker === 0xc2 ? c.coefBits[0]! < 0 : !scannedComponentIds.has(c.id),
+    )
+  ) {
     return fail("image/jpeg", "incomplete JPEG frame (missing component scan)");
   }
   if (!sawEoi) return fail("image/jpeg", "truncated JPEG (missing EOI marker)");
@@ -1384,10 +1417,16 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
     if (tag === "VP8 ") {
       const res = validateVp8Chunk(bytes, start, size);
       if (!res.ok) return fail("image/webp", res.detail);
+      if (res.width !== canvasWidth || res.height !== canvasHeight) {
+        return fail("image/webp", "WebP VP8 dimensions do not match VP8X canvas");
+      }
       sawVp8 = true;
     } else if (tag === "VP8L") {
       const res = validateVp8lChunk(bytes, start, size);
       if (!res.ok) return fail("image/webp", res.detail);
+      if (res.width !== canvasWidth || res.height !== canvasHeight) {
+        return fail("image/webp", "WebP VP8L dimensions do not match VP8X canvas");
+      }
       sawVp8l = true;
     } else if (tag === "ALPH") {
       if (size < 1) return fail("image/webp", "truncated WebP ALPH chunk");
@@ -1432,10 +1471,16 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
         if (subTag === "VP8 ") {
           const res = validateVp8Chunk(bytes, subStart, subSize);
           if (!res.ok) return fail("image/webp", res.detail);
+          if (res.width !== frameW || res.height !== frameH) {
+            return fail("image/webp", "WebP ANMF VP8 dimensions do not match frame header");
+          }
           frameHasImage = true;
         } else if (subTag === "VP8L") {
           const res = validateVp8lChunk(bytes, subStart, subSize);
           if (!res.ok) return fail("image/webp", res.detail);
+          if (res.width !== frameW || res.height !== frameH) {
+            return fail("image/webp", "WebP ANMF VP8L dimensions do not match frame header");
+          }
           frameHasImage = true;
         } else if (subTag === "ALPH") {
           if (subSize < 1 || (bytes[subStart]! & 0x03) > 1) {
@@ -1504,6 +1549,7 @@ function validateGifLzw(data: Uint8Array, minCodeSize: number, maxPixels: number
   for (;;) {
     const code = readCode();
     if (code < 0) {
+      // Real decoders (Pillow, giflib, Skia, ImageIO) accept EOF once all frame pixels are decoded (e.g. 42-byte 1x1 GIF89a).
       return pixels >= maxPixels ? null : "truncated GIF LZW stream (missing EOI code)";
     }
     if (code === eoiCode) {
