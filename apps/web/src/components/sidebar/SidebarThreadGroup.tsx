@@ -173,21 +173,35 @@ export function useSidebarOutlines(input: {
     input.settledThreads,
   );
   // The route can arrive before its thread loads, and an open thread can move sections when it wakes.
-  const [previousRouteLocation, setPreviousRouteLocation] = useState<string | null>(null);
+  // Key by collapse identity so Active <-> Pinned keeps an explicit collapse, and keep the last
+  // outline identity while a shelf is closed so reopening that shelf does not re-reveal it.
+  const [previousRoute, setPreviousRoute] = useState<{
+    readonly routeKey: string | null;
+    readonly collapseKey: string | null;
+  }>({ routeKey: null, collapseKey: null });
   const activeOutline = routeKey ? outlines.get(routeKey) : null;
-  const routeLocation =
+  const activeCollapseKey = activeOutline
+    ? collapseKey(activeOutline.section, activeOutline.group.id)
+    : null;
+  const nextRoute =
     routeKey === null
-      ? null
-      : activeOutline
-        ? `${routeKey}:${activeOutline.section}`
-        : threadKeys.includes(routeKey)
-          ? routeKey
-          : undefined;
-  if (routeLocation !== undefined && previousRouteLocation !== routeLocation) {
+      ? { routeKey: null, collapseKey: null }
+      : activeCollapseKey !== null
+        ? { routeKey, collapseKey: activeCollapseKey }
+        : previousRoute.routeKey === routeKey && previousRoute.collapseKey !== null
+          ? undefined
+          : threadKeys.includes(routeKey)
+            ? { routeKey, collapseKey: null }
+            : undefined;
+  if (
+    nextRoute !== undefined &&
+    (previousRoute.routeKey !== nextRoute.routeKey ||
+      previousRoute.collapseKey !== nextRoute.collapseKey)
+  ) {
     if (activeOutline?.collapsed) {
-      setRevealedKey(collapseKey(activeOutline.section, activeOutline.group.id));
+      setRevealedKey(activeCollapseKey);
     }
-    setPreviousRouteLocation(routeLocation);
+    setPreviousRoute(nextRoute);
   }
   return {
     /** By thread key. */

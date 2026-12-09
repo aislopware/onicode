@@ -1323,4 +1323,90 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("active"));
     await expect.element(heading("active")).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("keeps an explicit collapse across Active-to-Pinned moves and Snoozed shelf toggles", async () => {
+    using stack = new DisposableStack();
+    for (const key of ["onicode:sidebar:collapsed-groups", "onicode:sidebar:snoozed-expanded"]) {
+      const previous = window.localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null
+          ? window.localStorage.removeItem(key)
+          : window.localStorage.setItem(key, previous),
+      );
+    }
+    window.localStorage.removeItem("onicode:sidebar:collapsed-groups");
+    window.localStorage.setItem("onicode:sidebar:snoozed-expanded", "true");
+
+    const proj = project("onicode");
+    const group = { id: "shared-group", name: "Shared Group" };
+    const thread = (id: string, opts: { snoozed?: boolean; pinned?: boolean } = {}) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+        ...(opts.snoozed
+          ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
+          : {}),
+        ...(opts.pinned ? { pinnedAt: "2026-01-01T00:00:00.000Z" } : {}),
+      });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread("open-1", { snoozed: true })]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: {
+        environmentId: proj.environmentId,
+        threadId: ThreadId.make("open-1"),
+      },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: proj.environmentId, threadId: ThreadId.make("open-1") },
+    });
+
+    const tree = () => (
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+
+    const heading = (section: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:${section}:shared-group"]`,
+      )!;
+    const snoozedShelfToggle = () => screen.getByTestId("sidebar-snoozed-shelf-toggle");
+
+    // Collapse the Snoozed group, close the Snoozed shelf, and reopen it: stays collapsed.
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(snoozedShelfToggle());
+    expect(heading("snoozed")).toBeNull();
+    await userEvent.click(snoozedShelfToggle());
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+
+    // Wake into Active, explicitly collapse in Active, then pin: stays collapsed in Pinned.
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread("open-1")]);
+    await screen.rerender(tree());
+    await userEvent.click(heading("active"));
+    await expect.element(heading("active")).toHaveAttribute("aria-expanded", "false");
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread("open-1", { pinned: true })]);
+    await screen.rerender(tree());
+    await expect.element(heading("pinned")).toHaveAttribute("aria-expanded", "false");
+  });
 });
