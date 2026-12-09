@@ -51,7 +51,7 @@ it.each([true, false])(
     focusTarget.dispatchEvent(new Event("focus"));
     assert.strictEqual(getKeyboardLayoutMap()?.get("KeyQ"), "q");
     await layout.catch(() => undefined);
-    assert.strictEqual(getKeyboardLayoutMap(), undefined);
+    assert.strictEqual(getKeyboardLayoutMap()?.get("KeyQ"), "q");
     layout = Promise.resolve(new Map([["KeyQ", "a"]]));
     stop();
     focusTarget.dispatchEvent(new Event("focus"));

@@ -7924,3 +7924,4 @@ d8685bbd7f	skip	removed surface: T3 Connect ConnectOnboardingDialog and CloudEnv
 e648001251	take	kept Onicode's namesLoopback (60c8de8c2d9) and openInSystemBrowser.ts (d4e776df8ed) which already handle [::], 127.0.0.2, mapped IPv6, and *.localhost; ported [::] LAN-mapping test
 a4509decf0	take	preserved Onicode xmlns/xmlns: attribute protection while adding pptx firstSlideNum
 1c6dcdc27c	skip	removed surface: T3 Connect useGate tunnel polling removed; Onicode UseInAnotherAppDialog uses live WebSocket usePublicAccess (Tailscale Funnel)
+01ceec5221	take	preserved keyboardLayoutLetters and ghostty runtime/contrast imports
