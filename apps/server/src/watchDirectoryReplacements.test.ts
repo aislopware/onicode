@@ -68,3 +68,33 @@ it.effect.each([
     assert.equal(Option.isSome(yield* Fiber.join(next)), expected);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("reports symlink replacement even when the resolved target stays unchanged", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    silent.root = yield* fs.makeTempDirectoryScoped();
+    const target = path.join(silent.root, "target");
+    const hopA = path.join(silent.root, "hop-a");
+    const hopB = path.join(silent.root, "hop-b");
+    const entry = path.join(silent.root, "entry");
+    yield* fs.makeDirectory(target);
+    yield* fs.symlink(target, hopA);
+    yield* fs.symlink(target, hopB);
+    yield* fs.symlink(hopA, entry);
+
+    const ready = yield* Deferred.make<void>();
+    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready));
+    const next = yield* pull.pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
+    yield* Deferred.await(ready);
+
+    yield* fs.remove(entry);
+    yield* fs.symlink(hopB, entry);
+    const listener = silent.listeners.get(silent.root);
+    assert.isDefined(listener);
+    listener("rename", "entry");
+
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(Option.isSome(yield* Fiber.join(next)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
