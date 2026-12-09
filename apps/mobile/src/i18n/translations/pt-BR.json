@@ -3392,7 +3392,11 @@
   "061db4286660c980": "Este dispositivo está offline",
   "39815d187e40e09b": [["host"], " usa uma versão antiga do Onicode"],
   "bd4cc54e0b51e479": ["Outro Onicode responde no endereço de ", ["host"]],
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "b997cb14745821fe": ["O Onicode em ", ["host"], " não recebeu o login deste dispositivo"],
   "0e7c41f9168ff3d4": "Este dispositivo não conseguiu preparar a conexão",
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "a3cef4dfb271a459": ["O Onicode em ", ["host"], " não aceitou este dispositivo"],
   "775c496e0a449680": ["Não foi possível conectar ao Onicode em ", ["host"]],
   "a631a1a00876b7ac": ["O Onicode em ", ["host"], " não respondeu"],
@@ -3407,10 +3411,38 @@
     ["host"],
     " e pareie de novo."
   ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Se continuar falhando, remova ",
     ["host"],
     " deste dispositivo e adicione-o novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
   ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
@@ -3435,6 +3467,9 @@
   "1b71a62f4551088c": ["A credencial de conexão ", ["connectionId"], " não está disponível."],
   "bf4c2c7d2c36677e": "Outra instalação do Onicode responde neste endereço.",
   "49e6b7ec1a79408a": "Essa máquina não autentica este dispositivo pela tailnet. Pareie-o com um código dessa máquina.",
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -3954,6 +3989,8 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "4c754cb7b77914db": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o Onicode.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -11315,10 +11352,10 @@
   "9c6936e59bee4e74": "Nenhuma skill ainda. Adicione uma abaixo.",
   "1e846a5f149d02b8": "Use letras minúsculas, dígitos, - e _, começando com uma letra ou dígito.",
   "c2012eda0b042861": "Nenhuma skill corresponde.",
-  "a8b9e81f72db2d5e": "Esta conexão não tem permissão para alterar as configurações neste ambiente.",
   "d3262164682ff1f5": ["Editar ", ["server"]],
   "26eacaf03df5e772": ["Adicionar ", ["server"]],
   "6b5aadecca829d02": "Adicionar servidor MCP",
+  "a8b9e81f72db2d5e": "Esta conexão não tem permissão para alterar as configurações neste ambiente.",
   "f0636125267e255b": ["Não foi possível sair de ", ["server"]],
   "cbf47c59b0ae22c4": "Conectado",
   "a41f942a5d5544d7": "Precisa de login",
@@ -14167,6 +14204,7 @@
   ],
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
+  "be6c0490c4588049": "Agrupado",
   "1d27750e85c2b8dc": "Conta",
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
@@ -15007,6 +15045,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "be6c0490c4588049": "Agrupado"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

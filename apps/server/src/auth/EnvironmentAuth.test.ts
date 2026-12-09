@@ -595,5 +595,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
     );
+
+    it.effect("reports session_revoked and session_expired without leaking forged tokens", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const expired = yield* serverAuth.issueSession();
+        const revoked = yield* serverAuth.issueSession();
+        yield* serverAuth.revokeSession(revoked.sessionId);
+
+        const revokedErr = yield* serverAuth
+          .authenticateHttpRequest(makeBearerRequest(revoked.token))
+          .pipe(Effect.flip);
+        expect(revokedErr._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(EnvironmentAuth.serverAuthCredentialFailureReason(revokedErr)).toBe(
+          "session_revoked",
+        );
+
+        yield* TestClock.adjust("31 days");
+        const expiredErr = yield* serverAuth
+          .authenticateHttpRequest(makeBearerRequest(expired.token))
+          .pipe(Effect.flip);
+        expect(expiredErr._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(EnvironmentAuth.serverAuthCredentialFailureReason(expiredErr)).toBe(
+          "session_expired",
+        );
+
+        const forgedErr = yield* serverAuth
+          .authenticateHttpRequest(makeBearerRequest("forged.token"))
+          .pipe(Effect.flip);
+        expect(forgedErr._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(EnvironmentAuth.serverAuthCredentialFailureReason(forgedErr)).toBeUndefined();
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
   },
 );

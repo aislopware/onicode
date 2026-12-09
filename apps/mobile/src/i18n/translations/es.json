@@ -3395,7 +3395,15 @@
   "061db4286660c980": "Este dispositivo no tiene conexión",
   "39815d187e40e09b": [["host"], " ejecuta una versión antigua de Onicode"],
   "bd4cc54e0b51e479": ["Otro Onicode responde en la dirección de ", ["host"]],
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "b997cb14745821fe": [
+    "Onicode en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
   "0e7c41f9168ff3d4": "Este dispositivo no pudo preparar la conexión",
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "a3cef4dfb271a459": ["Onicode en ", ["host"], " no aceptó este dispositivo"],
   "775c496e0a449680": ["No se pudo conectar con Onicode en ", ["host"]],
   "a631a1a00876b7ac": ["Onicode en ", ["host"], " no respondió"],
@@ -3410,10 +3418,38 @@
     ["host"],
     " y vuelve a vincularlo."
   ],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si sigue fallando, quita ",
     ["host"],
     " de este dispositivo y vuelve a añadirlo."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
   ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
@@ -3438,6 +3474,9 @@
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
   "bf4c2c7d2c36677e": "Otra instalación de Onicode responde en esta dirección.",
   "49e6b7ec1a79408a": "Esa máquina no inicia sesión de este dispositivo desde la tailnet. Vincúlalo con un código de esa máquina.",
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "6a7eefcdebd51956": "La credencial del entorno no es válida.",
   "0a923bdf389555ac": "La credencial del entorno no concede el acceso necesario.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -3949,6 +3988,8 @@
   "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "4c754cb7b77914db": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir Onicode.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -11311,10 +11352,10 @@
   "9c6936e59bee4e74": "Aún no hay skills. Añade una abajo.",
   "1e846a5f149d02b8": "Usa minúsculas, dígitos, - y _, empezando por una letra o un dígito.",
   "c2012eda0b042861": "Ninguna skill coincide.",
-  "a8b9e81f72db2d5e": "Esta conexión no tiene permiso para cambiar la configuración en este entorno.",
   "d3262164682ff1f5": ["Editar ", ["server"]],
   "26eacaf03df5e772": ["Añadir ", ["server"]],
   "6b5aadecca829d02": "Añadir servidor MCP",
+  "a8b9e81f72db2d5e": "Esta conexión no tiene permiso para cambiar la configuración en este entorno.",
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
   "cbf47c59b0ae22c4": "Con sesión iniciada",
   "a41f942a5d5544d7": "Requiere inicio de sesión",
@@ -14169,6 +14210,7 @@
   ],
   "748868c96e771b99": "Selecciona un entorno para ver los límites.",
   "51aa0219340d940c": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
+  "be6c0490c4588049": "Agrupado",
   "1d27750e85c2b8dc": "Cuenta",
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
@@ -15014,6 +15056,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "be6c0490c4588049": "Agrupado"
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

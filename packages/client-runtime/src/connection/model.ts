@@ -69,9 +69,18 @@ export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 export const ConnectionHop = Schema.Literals(["device", "server"]);
 export type ConnectionHop = typeof ConnectionHop.Type;
 
-/** Where a failure happened, when the code that saw it knows. See `presentConnectionDiagnosis`. */
+/** Specific authentication failure causes the client can name from server errors. */
+export const ConnectionFailureCause = Schema.Literals([
+  "session_expired",
+  "session_revoked",
+  "missing_credential",
+]);
+export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
+
+/** Where and why a failure happened, when the code that saw it knows. See `presentConnectionDiagnosis`. */
 const ConnectionFailureFields = {
   hop: Schema.optionalKey(ConnectionHop),
+  failureCause: Schema.optionalKey(ConnectionFailureCause),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(

@@ -3399,7 +3399,11 @@
   "061db4286660c980": "Den här enheten är offline",
   "39815d187e40e09b": [["host"], " kör en äldre Onicode"],
   "bd4cc54e0b51e479": ["En annan Onicode svarar på adressen till ", ["host"]],
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "a3cef4dfb271a459": ["Onicode på ", ["host"], " godtog inte den här enheten"],
   "775c496e0a449680": ["Det gick inte att ansluta till Onicode på ", ["host"]],
   "a631a1a00876b7ac": ["Onicode på ", ["host"], " svarade inte"],
@@ -3414,10 +3418,38 @@
     ["host"],
     " och parkopplar det igen."
   ],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
   ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
@@ -3446,6 +3478,9 @@
   ],
   "bf4c2c7d2c36677e": "En annan Onicode-installation svarar på den här adressen.",
   "49e6b7ec1a79408a": "Den datorn loggar inte in den här enheten från tailnet. Parkoppla den med en kod från den datorn i stället.",
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -3927,6 +3962,8 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "4c754cb7b77914db": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna Onicode igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -11224,10 +11261,10 @@
   "9c6936e59bee4e74": "Inga skills ännu. Lägg till en nedan.",
   "1e846a5f149d02b8": "Använd små bokstäver, siffror, - och _, med en bokstav eller siffra först.",
   "c2012eda0b042861": "Inga skills matchar.",
-  "a8b9e81f72db2d5e": "Den här anslutningen saknar behörighet att ändra inställningar i den här miljön.",
   "d3262164682ff1f5": ["Redigera ", ["server"]],
   "26eacaf03df5e772": ["Lägg till ", ["server"]],
   "6b5aadecca829d02": "Lägg till MCP-server",
+  "a8b9e81f72db2d5e": "Den här anslutningen saknar behörighet att ändra inställningar i den här miljön.",
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "cbf47c59b0ae22c4": "Inloggad",
   "a41f942a5d5544d7": "Kräver inloggning",
@@ -14054,6 +14091,7 @@
   ],
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
+  "be6c0490c4588049": "Delad pool",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Dölj kontots e-postadress",
   "9028c87074e02483": "Visa kontots e-postadress",
@@ -14869,6 +14907,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "be6c0490c4588049": "Delad pool"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

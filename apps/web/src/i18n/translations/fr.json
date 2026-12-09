@@ -3407,7 +3407,11 @@
   "061db4286660c980": "Cet appareil est hors ligne",
   "39815d187e40e09b": [["host"], " utilise une ancienne version de Onicode"],
   "bd4cc54e0b51e479": ["Un autre Onicode répond à l’adresse de ", ["host"]],
+  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
+  "b997cb14745821fe": ["Onicode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
+  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
   "a3cef4dfb271a459": ["Onicode sur ", ["host"], " n’a pas accepté cet appareil"],
   "775c496e0a449680": ["Impossible de se connecter à Onicode sur ", ["host"]],
   "a631a1a00876b7ac": ["Onicode sur ", ["host"], " n’a pas répondu"],
@@ -3422,10 +3426,38 @@
     ["host"],
     " et associez-le à nouveau."
   ],
+  "296de0abdaad2844": [
+    "La session de cet appareil sur ",
+    ["host"],
+    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "L’accès de cet appareil à ",
+    ["host"],
+    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Vérifiez si un proxy inverse devant ",
+    ["host"],
+    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
+  ],
+  "be9c037310085460": [
+    "La connexion de cet appareil à ",
+    ["host"],
+    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
+    ["host"],
+    " qui accorde les permissions nécessaires."
   ],
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
@@ -3454,6 +3486,9 @@
   ],
   "bf4c2c7d2c36677e": "Une autre installation d’Onicode répond à cette adresse.",
   "49e6b7ec1a79408a": "Cette machine n'authentifie pas cet appareil depuis le tailnet. Associez-le plutôt avec un code de cette machine.",
+  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
+  "4e35f20768655e8d": "La session de l’environnement a expiré.",
+  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "0a923bdf389555ac": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
   "b554ce38015db36b": "L’environnement a rejeté la demande d’authentification.",
@@ -3965,6 +4000,8 @@
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
+  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
+  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "4c754cb7b77914db": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Onicode.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
@@ -22860,6 +22897,7 @@
   "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Plafond de 0 $",
+  "be6c0490c4588049": "Mutualisé",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "a00e74aaa421c524": "restant",
   "79dc57b3b1a40f91": [
@@ -23718,6 +23756,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "be6c0490c4588049": "Mutualisé"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

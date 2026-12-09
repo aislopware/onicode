@@ -3395,7 +3395,15 @@
   "061db4286660c980": "Este dispositivo no tiene conexión",
   "39815d187e40e09b": [["host"], " ejecuta una versión antigua de Onicode"],
   "bd4cc54e0b51e479": ["Otro Onicode responde en la dirección de ", ["host"]],
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "b997cb14745821fe": [
+    "Onicode en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
   "0e7c41f9168ff3d4": "Este dispositivo no pudo preparar la conexión",
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "a3cef4dfb271a459": ["Onicode en ", ["host"], " no aceptó este dispositivo"],
   "775c496e0a449680": ["No se pudo conectar con Onicode en ", ["host"]],
   "a631a1a00876b7ac": ["Onicode en ", ["host"], " no respondió"],
@@ -3410,10 +3418,38 @@
     ["host"],
     " y vuelve a vincularlo."
   ],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Si sigue fallando, quita ",
     ["host"],
     " de este dispositivo y vuelve a añadirlo."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
   ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
@@ -3438,6 +3474,9 @@
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
   "bf4c2c7d2c36677e": "Otra instalación de Onicode responde en esta dirección.",
   "49e6b7ec1a79408a": "Esa máquina no inicia sesión de este dispositivo desde la tailnet. Vincúlalo con un código de esa máquina.",
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "6a7eefcdebd51956": "La credencial del entorno no es válida.",
   "0a923bdf389555ac": "La credencial del entorno no concede el acceso necesario.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -3949,6 +3988,8 @@
   "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "4c754cb7b77914db": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir Onicode.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -22767,6 +22808,7 @@
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Límite de 0 $",
+  "be6c0490c4588049": "Agrupado",
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
@@ -23629,6 +23671,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "be6c0490c4588049": "Agrupado"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

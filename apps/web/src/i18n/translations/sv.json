@@ -3399,7 +3399,11 @@
   "061db4286660c980": "Den här enheten är offline",
   "39815d187e40e09b": [["host"], " kör en äldre Onicode"],
   "bd4cc54e0b51e479": ["En annan Onicode svarar på adressen till ", ["host"]],
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "a3cef4dfb271a459": ["Onicode på ", ["host"], " godtog inte den här enheten"],
   "775c496e0a449680": ["Det gick inte att ansluta till Onicode på ", ["host"]],
   "a631a1a00876b7ac": ["Onicode på ", ["host"], " svarade inte"],
@@ -3414,10 +3418,38 @@
     ["host"],
     " och parkopplar det igen."
   ],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
   ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
@@ -3446,6 +3478,9 @@
   ],
   "bf4c2c7d2c36677e": "En annan Onicode-installation svarar på den här adressen.",
   "49e6b7ec1a79408a": "Den datorn loggar inte in den här enheten från tailnet. Parkoppla den med en kod från den datorn i stället.",
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -3927,6 +3962,8 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "4c754cb7b77914db": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna Onicode igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -22650,6 +22687,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Tak på 0 $",
+  "be6c0490c4588049": "Delad pool",
   "809a44f7d19a7a67": "Hantera användning",
   "a00e74aaa421c524": "kvar",
   "79dc57b3b1a40f91": [
@@ -23476,6 +23514,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "be6c0490c4588049": "Delad pool"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

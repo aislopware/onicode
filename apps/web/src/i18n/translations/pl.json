@@ -4234,7 +4234,11 @@
   "061db4286660c980": "To urządzenie jest offline",
   "39815d187e40e09b": [["host"], " ma starszą wersję Onicode"],
   "bd4cc54e0b51e479": ["Pod adresem ", ["host"], " odpowiada inne Onicode"],
+  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
+  "b997cb14745821fe": ["Onicode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
+  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "a3cef4dfb271a459": ["Onicode na ", ["host"], " nie zaakceptował tego urządzenia"],
   "775c496e0a449680": ["Nie udało się połączyć z Onicode na ", ["host"]],
   "a631a1a00876b7ac": ["Onicode na ", ["host"], " nie odpowiedział"],
@@ -4249,10 +4253,38 @@
     ["host"],
     " i sparuj je ponownie."
   ],
+  "296de0abdaad2844": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Sprawdź, czy reverse proxy przed ",
+    ["host"],
+    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
     " z tego urządzenia i dodaj go ponownie."
+  ],
+  "be9c037310085460": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
+    ["host"],
+    ", który przyznaje potrzebne uprawnienia."
   ],
   "a13e24621d73dee1": [
     "Logowanie tego urządzenia do ",
@@ -4277,6 +4309,9 @@
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "bf4c2c7d2c36677e": "Pod tym adresem odpowiada inna instalacja Onicode.",
   "49e6b7ec1a79408a": "Ten komputer nie loguje tego urządzenia z tailnetu. Zamiast tego sparuj je kodem z tamtego komputera.",
+  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
+  "4e35f20768655e8d": "Sesja środowiska wygasła.",
+  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
@@ -4799,6 +4834,8 @@
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
+  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "4c754cb7b77914db": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie Onicode.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
@@ -24567,6 +24604,7 @@
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Limit $0",
+  "be6c0490c4588049": "Wspólna pula",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
   "79dc57b3b1a40f91": [
@@ -25431,6 +25469,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "be6c0490c4588049": "Wspólna pula"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

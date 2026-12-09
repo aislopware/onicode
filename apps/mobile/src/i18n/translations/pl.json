@@ -4183,7 +4183,11 @@
   "061db4286660c980": "To urządzenie jest offline",
   "39815d187e40e09b": [["host"], " uruchamia starszy Onicode"],
   "bd4cc54e0b51e479": ["Pod adresem ", ["host"], " odpowiada inne Onicode"],
+  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
+  "b997cb14745821fe": ["Onicode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
+  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "a3cef4dfb271a459": ["Onicode na ", ["host"], " nie zaakceptował tego urządzenia"],
   "775c496e0a449680": ["Nie udało się połączyć z Onicode na ", ["host"]],
   "a631a1a00876b7ac": ["Onicode na ", ["host"], " nie odpowiedział"],
@@ -4198,10 +4202,38 @@
     ["host"],
     " i sparuj je ponownie."
   ],
+  "296de0abdaad2844": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Sprawdź, czy reverse proxy przed ",
+    ["host"],
+    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
     " z tego urządzenia i dodaj ponownie."
+  ],
+  "be9c037310085460": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
+    ["host"],
+    ", który przyznaje potrzebne uprawnienia."
   ],
   "a13e24621d73dee1": [
     "Logowanie tego urządzenia do ",
@@ -4226,6 +4258,9 @@
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "bf4c2c7d2c36677e": "Pod tym adresem odpowiada inna instalacja Onicode.",
   "49e6b7ec1a79408a": "Ten komputer nie loguje tego urządzenia z tailnetu. Zamiast tego sparuj je kodem z tamtego komputera.",
+  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
+  "4e35f20768655e8d": "Sesja środowiska wygasła.",
+  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
@@ -4748,6 +4783,8 @@
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
+  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "4c754cb7b77914db": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie Onicode.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
@@ -12521,10 +12558,10 @@
   "9c6936e59bee4e74": "Brak umiejętności. Dodaj ją poniżej.",
   "1e846a5f149d02b8": "Użyj małych liter, cyfr, - i _, zaczynając od litery lub cyfry.",
   "c2012eda0b042861": "Brak pasujących umiejętności.",
-  "a8b9e81f72db2d5e": "To połączenie nie ma uprawnień do zmiany ustawień w tym środowisku.",
   "d3262164682ff1f5": ["Edytuj ", ["server"]],
   "26eacaf03df5e772": ["Dodaj ", ["server"]],
   "6b5aadecca829d02": "Dodaj serwer MCP",
+  "a8b9e81f72db2d5e": "To połączenie nie ma uprawnień do zmiany ustawień w tym środowisku.",
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "cbf47c59b0ae22c4": "Zalogowane",
   "a41f942a5d5544d7": "Wymagają logowania",
@@ -15455,6 +15492,7 @@
   ],
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "51aa0219340d940c": "Żaden dostawca w wybranych środowiskach nie zgłasza limitów subskrypcji.",
+  "be6c0490c4588049": "Wspólna pula",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
@@ -16306,6 +16344,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "be6c0490c4588049": "Wspólna pula"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }
