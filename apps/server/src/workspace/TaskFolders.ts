@@ -1,4 +1,5 @@
 import {
+  type GitCommandError,
   isRuntimeModeAbove,
   linkOriginIsFenced,
   managedPolicyDeniedMessage,
