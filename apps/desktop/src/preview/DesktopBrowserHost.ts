@@ -546,6 +546,7 @@ export const make = Effect.gen(function* () {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
     releaseFocusWhenIdle(tab);
+    stopNudgingWithoutLiveWaits(tab);
   };
 
   /**
