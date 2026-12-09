@@ -7992,3 +7992,4 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 c0e5046f2c	take	Omitted 3 removed mobile-nitro files; preserved trackPastedRestores in queuedMessageEdit.ts and closeDraftThreadTerminals in discardComposerDraft.test.ts
 ee2db2cc0f	take	Ported watchDirectoryEntry Linux chmod fix + watchDirectoryReplacements.test.ts regression test
 48308f146c	take	Clean port preserving Onicode's saved project favicon override test
+aaca97824e	take	clean port

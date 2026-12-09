@@ -676,6 +676,7 @@ export function ThreadLinkBadge({
       {...(side === "right" ? { align: "start" as const } : {})}
       collisionAvoidance={HOVER_CARD_COLLISION}
       sideOffset={0}
+      holdPositionOnExit={side === "right"}
       variant="glass"
       className="w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal"
       label={
