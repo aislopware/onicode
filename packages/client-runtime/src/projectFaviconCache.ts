@@ -127,6 +127,8 @@ export function createProjectFaviconCache(input: {
   let generation = 0;
   let hydration: Promise<void> | undefined;
   let clearing: Promise<void> | undefined;
+  let pendingClearAll = false;
+  const pendingClearEnvironments = new Set<EnvironmentId>();
   const pending = new Set<Promise<void>>();
 
   const persist = (operation: () => Promise<void>) => {
@@ -159,15 +161,33 @@ export function createProjectFaviconCache(input: {
 
   const hydrate = () =>
     (hydration ??= (async () => {
+      const clearAll = pendingClearAll;
+      const clearedEnvironments =
+        pendingClearEnvironments.size > 0 ? new Set(pendingClearEnvironments) : null;
       const records = await input.storage.list();
       const loaded = [...entries];
+      const loadedKeys = new Set(entries.keys());
       for (const record of records) {
         const entry = decodeEntry(record);
-        if (Option.isSome(entry)) entries.set(keyFor(entry.value), entry.value);
+        if (Option.isNone(entry)) continue;
+        const key = keyFor(entry.value);
+        if (clearAll || clearedEnvironments?.has(entry.value.environmentId)) {
+          if (!loadedKeys.has(key)) {
+            persist(() => input.storage.remove(key, entry.value));
+          }
+          continue;
+        }
+        entries.set(key, entry.value);
       }
       // Icons loaded while storage was failing are newer than their saved copies.
       for (const [key] of loaded) entries.delete(key);
       for (const [key, entry] of loaded) entries.set(key, entry);
+      if (clearAll) pendingClearAll = false;
+      if (clearedEnvironments) {
+        for (const environmentId of clearedEnvironments) {
+          pendingClearEnvironments.delete(environmentId);
+        }
+      }
       trim();
     })().catch(() => (hydration = undefined)));
 
@@ -237,6 +257,14 @@ export function createProjectFaviconCache(input: {
     const task = (async () => {
       await previous;
       await hydrate();
+      if (hydration === undefined) {
+        if (environmentId === undefined) {
+          pendingClearAll = true;
+          pendingClearEnvironments.clear();
+        } else if (!pendingClearAll) {
+          pendingClearEnvironments.add(environmentId);
+        }
+      }
       for (const [key, entry] of entries) {
         if (environmentId === undefined || entry.environmentId === environmentId) remove(key);
       }

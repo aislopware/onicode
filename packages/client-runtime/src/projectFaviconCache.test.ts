@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@onicode/contracts";
+import { getProjectFaviconResourceKey } from "@onicode/shared/projectFavicon";
 
 import {
   createProjectFaviconCache,
@@ -101,6 +102,44 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek(target)).toBe(fresh);
     expect(cache.peek({ ...target, cwd: "/old-0" })).toBeNull();
     expect(cache.peek({ ...target, cwd: "/old-1" })).toBe(image);
+  });
+
+  it("applies clearEnvironment once storage recovers from a failed hydration read", async () => {
+    const { storage, records } = fixture();
+    const otherTarget = { environmentId: EnvironmentId.make("other"), cwd: "/other" };
+    const remoteKey = getProjectFaviconResourceKey(target.environmentId, target.cwd, null);
+    const otherKey = getProjectFaviconResourceKey(otherTarget.environmentId, otherTarget.cwd, null);
+    records.set(remoteKey, {
+      ...target,
+      faviconPath: null,
+      revision: "old-remote",
+      dataUrl: image,
+    });
+    records.set(otherKey, {
+      ...otherTarget,
+      faviconPath: null,
+      revision: "old-other",
+      dataUrl: image,
+    });
+    const remove = vi.fn(storage.remove);
+    const cache = createProjectFaviconCache({
+      storage: {
+        ...storage,
+        list: vi.fn(storage.list).mockRejectedValueOnce(new Error("blocked")),
+        remove,
+      },
+      load: async () => image,
+    });
+
+    await cache.clearEnvironment(target.environmentId);
+    await cache.hydrate();
+    await cache.flush();
+
+    expect(cache.peek(target)).toBeNull();
+    expect(cache.peek(otherTarget)).toBe(image);
+    expect(records.has(remoteKey)).toBe(false);
+    expect(records.has(otherKey)).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {

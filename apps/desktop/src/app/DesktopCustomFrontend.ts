@@ -92,7 +92,11 @@ const make = Effect.gen(function* () {
           Stream.filterEffect(() =>
             indexVersion.pipe(
               Effect.map((version) => {
-                if (version === undefined || version === loadedVersion) return false;
+                if (version === undefined) {
+                  loadedVersion = undefined;
+                  return false;
+                }
+                if (version === loadedVersion) return false;
                 loadedVersion = version;
                 return true;
               }),

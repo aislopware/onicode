@@ -89,6 +89,23 @@ describe("DesktopCustomFrontend", () => {
         yield* testClock.adjust("1 second");
         yield* Queue.take(reloaded);
         assert.strictEqual(yield* Ref.get(reloads), 2);
+
+        // Moving index.html away clears the baseline, so restoring the exact file still reloads.
+        const backup = path.join(root, "index.html.bak");
+        yield* realFs.rename(path.join(dist, "index.html"), backup);
+        yield* Queue.offer(events, { _tag: "Remove", path: path.join(dist, "index.html") });
+        yield* Queue.take(timers);
+        yield* testClock.adjust("1 second");
+
+        // The next timer proves the missing-index check finished before index.html returns.
+        yield* Queue.offer(events, { _tag: "Create", path: path.join(dist, "index.html") });
+        yield* Queue.take(timers);
+        assert.strictEqual(yield* Ref.get(reloads), 2);
+
+        yield* realFs.rename(backup, path.join(dist, "index.html"));
+        yield* testClock.adjust("1 second");
+        yield* Queue.take(reloaded);
+        assert.strictEqual(yield* Ref.get(reloads), 3);
       }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, clock));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
