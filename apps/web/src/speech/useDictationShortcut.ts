@@ -93,6 +93,7 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
 }
 
 type HoldPress = {
+  ownerId: symbol;
   generation: number;
   code: string;
   modifiers: string[];
@@ -206,6 +207,7 @@ export function useDictationShortcut(input: ShortcutInput) {
         return;
       }
       beginHold({
+        ownerId: id.current,
         generation: holdGeneration,
         code: event.code || event.key,
         modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
@@ -222,7 +224,9 @@ export function useDictationShortcut(input: ShortcutInput) {
     const unsubscribe = subscribeKeys?.({
       keydown: relay,
       keyup: relay,
-      blur: releaseHoldOnBlur,
+      blur: () => {
+        if (held?.ownerId === id.current) releaseHold(null);
+      },
     });
     window.addEventListener("keydown", onKeyDown, true);
     return () => {

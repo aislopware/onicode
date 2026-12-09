@@ -146,9 +146,9 @@ export function DevicePanel(props: {
     const hostRef = rightPanelHostRef(props.threadRef);
     let pickerClosed = false;
     const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
-      const pickerShown = selectThreadRightPanelState(store.byThreadKey, hostRef).surfaces.some(
-        (surface) => surface.id === props.surface.id,
-      );
+      const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
+      const pickerShown =
+        panel.isOpen && panel.surfaces.some((surface) => surface.id === props.surface.id);
       if (!pickerShown) pickerClosed = true;
     });
     const result = await open({

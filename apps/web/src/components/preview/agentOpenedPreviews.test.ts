@@ -32,6 +32,7 @@ import {
   shouldWatchEnvironmentDevices,
   startAgentOpenedPreviews,
   startEnvironmentDeviceWatches,
+  trackUserDeviceOpen,
 } from "./agentOpenedPreviews";
 
 vi.mock("../../state/entities", () => ({
@@ -61,7 +62,7 @@ const session = {
 
 const deviceState = (input: {
   readonly sessions?: ReadonlyArray<
-    Omit<typeof session, "openedAt"> & { readonly openedAt: string }
+    Omit<typeof session, "openedAt"> & { readonly openedAt: string; readonly openedAs?: string }
   >;
   readonly devices?: ReadonlyArray<typeof device>;
 }) =>
@@ -885,5 +886,32 @@ describe("startEnvironmentDeviceWatches", () => {
 
     stop();
     registry.dispose();
+  });
+
+  it("suppresses floating preview when reopening a booted device whose openedAs differs from deviceId", () => {
+    setup();
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+    const untrack = trackUserDeviceOpen(ref.environmentId, ref.threadId, {
+      hostId: "local",
+      deviceId: "pixel",
+    });
+    try {
+      applyDeviceSnapshot(
+        ref.environmentId,
+        deviceState({
+          sessions: [
+            {
+              ...session,
+              openedAs: "Pixel_8_API_35",
+              openedAt: "2026-01-01T00:01:00.000Z",
+            },
+          ],
+        }),
+        floating,
+      );
+      expect(miniPlayerSource()).toBeUndefined();
+    } finally {
+      untrack();
+    }
   });
 });

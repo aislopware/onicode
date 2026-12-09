@@ -15,10 +15,12 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  ownsFocus,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  ownsFocus?: () => boolean;
 }) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -27,7 +29,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
-    ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
+    ...(subscribeKeys ? { subscribeKeys, ownsFocus: ownsFocus ?? (() => true) } : {}),
   });
   return null;
 }
@@ -203,6 +205,33 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.dispatchEvent(escape());
   }
   expect(speech.cancel).toHaveBeenCalledTimes(2);
+});
+
+it("ignores a relayed blur from another shortcut target while the composer holds dictation", async () => {
+  const composerSpeech = actions(true);
+  const previewSpeech = actions(true);
+  let blurPreview: (() => void) | undefined;
+  const subscribePreviewKeys: ShortcutInput["subscribeKeys"] = (handlers) => {
+    blurPreview = handlers.blur;
+    return () => {
+      blurPreview = undefined;
+    };
+  };
+  await using _screen = await render(
+    <>
+      <Probe speech={composerSpeech} />
+      <Probe speech={previewSpeech} subscribeKeys={subscribePreviewKeys} ownsFocus={() => false} />
+    </>,
+  );
+
+  expect(press()).toBe(false);
+  expect(composerSpeech.start).toHaveBeenCalledOnce();
+  blurPreview?.();
+  await Promise.resolve();
+  expect(composerSpeech.stop).not.toHaveBeenCalled();
+
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "D", code: "KeyD" }));
+  await vi.waitFor(() => expect(composerSpeech.stop).toHaveBeenCalledOnce());
 });
 
 function SubmissionProbe({

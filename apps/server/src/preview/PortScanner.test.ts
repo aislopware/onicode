@@ -1162,6 +1162,66 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
+effectIt.effect(
+  "retries macOS group-leader lookup instead of caching unresolved MCP listeners as dev servers",
+  () => {
+    let leaderLookups = 0;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({}),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "lsof") {
+                return Effect.succeed(processOutput("p4600\ncpython\nn127.0.0.1:52757\n"));
+              }
+              if (input.args.includes("-E")) {
+                return Effect.succeed(
+                  processOutput(
+                    `4600 4400 4300 python colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`,
+                  ),
+                );
+              }
+              leaderLookups += 1;
+              if (leaderLookups === 1) {
+                return Effect.fail(
+                  new ProcessRunner.ProcessTimeoutError({
+                    command: "ps",
+                    argumentCount: input.args.length,
+                    timeoutMs: 2_000,
+                  }),
+                );
+              }
+              return Effect.succeed(processOutput(`4300 ${process.pid}\n`));
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      // Retaining runs the first scan, where the leader lookup fails and queues a retry.
+      yield* scanner.retain;
+      expect(leaderLookups).toBe(1);
+      // The retry scan re-queries the uncached PID and resolves it as CLI-owned.
+      expect(yield* scanner.scan()).toEqual([]);
+      expect(leaderLookups).toBe(2);
+      // Once resolved, the CLI-owned PID stays cached and does not re-query its leader.
+      expect(yield* scanner.scan()).toEqual([]);
+      expect(leaderLookups).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
 effectIt.effect.each(["linux", "darwin"] as const)(
   "still lists servers started by code-mode Bun scripts in their own process group on %s",
   (platform) => {

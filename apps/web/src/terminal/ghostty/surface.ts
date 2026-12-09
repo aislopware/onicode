@@ -1857,7 +1857,7 @@ export class GhosttyTerminalSurface {
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       const button = rows < 0 ? 4 : 5;
       for (let index = 0; index < magnitude; index += 1) {
-        this.sendMouse("press", button, event);
+        this.sendMouse("press", button, event, true);
       }
       return;
     }
@@ -2362,8 +2362,15 @@ export class GhosttyTerminalSurface {
     );
   }
 
-  private sendMouse(action: TerminalMouseAction, button: number | null, event: MouseEvent): void {
+  private sendMouse(
+    action: TerminalMouseAction,
+    button: number | null,
+    event: MouseEvent,
+    clampToViewport = false,
+  ): void {
     const bounds = this.canvas.getBoundingClientRect();
+    const rawX = Math.max(0, event.clientX - bounds.left);
+    const rawY = Math.max(0, event.clientY - bounds.top);
     const report = this.core.encodeMouse({
       action,
       button,
@@ -2372,8 +2379,8 @@ export class GhosttyTerminalSurface {
         (event.ctrlKey ? 1 << 1 : 0) |
         (event.altKey ? 1 << 2 : 0) |
         (event.metaKey ? 1 << 3 : 0),
-      x: Math.max(0, event.clientX - bounds.left),
-      y: Math.max(0, event.clientY - bounds.top),
+      x: clampToViewport ? Math.min(rawX, Math.max(0, bounds.width - 1)) : rawX,
+      y: clampToViewport ? Math.min(rawY, Math.max(0, bounds.height - 1)) : rawY,
       screenWidth: bounds.width,
       screenHeight: bounds.height,
       cellWidth: this.metrics.width,

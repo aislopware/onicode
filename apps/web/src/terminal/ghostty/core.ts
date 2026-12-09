@@ -253,9 +253,13 @@ function encoderAxis(
   const scale = wholeCell / cell;
   const start = Math.round(paddingStart);
   const end = Math.round(paddingEnd);
+  const encodedScreen =
+    start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell;
+  const scaledPosition = Math.max(0, start + (position - paddingStart) * scale);
   return {
-    position: Math.max(0, start + (position - paddingStart) * scale),
-    screen: start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell,
+    position:
+      position < screen ? Math.min(scaledPosition, Math.max(0, encodedScreen - 1)) : scaledPosition,
+    screen: encodedScreen,
     cell: wholeCell,
     paddingStart: start,
     paddingEnd: end,

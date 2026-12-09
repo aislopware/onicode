@@ -5,6 +5,7 @@ import {
 } from "@onicode/contracts";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
+import { abortTerminalPlainWrite } from "@onicode/client-runtime/state/terminal";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@onicode/shared/projectScripts";
 import { nextTerminalId } from "@onicode/shared/terminalLabels";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -15,6 +16,7 @@ import {
   terminalIdsClaimedByPanel,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
@@ -145,6 +147,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     if (!threadRef || !canWrite()) return null;
     const { environmentId, threadId } = threadRef;
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
+    let aborted = false;
     await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
       data,
       async (chunk, framing) => {
@@ -155,8 +158,26 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         results.push(result);
         return result._tag === "Success";
       },
+      async (bracketed) => {
+        aborted = true;
+        if (bracketed) {
+          const result = await writeTerminal({
+            environmentId,
+            input: { threadId, terminalId, data: "\x1b[201~", bracketedPaste: "abort" },
+          });
+          return result._tag === "Success";
+        }
+        const result = await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
+          environmentId,
+          input: { threadId, terminalId },
+        });
+        return result._tag === "Success";
+      },
     );
-    return results.find((result) => result._tag === "Failure") ?? results.at(-1) ?? null;
+    const failure = results.find((result) => result._tag === "Failure");
+    if (failure) return failure;
+    if (aborted) return null;
+    return results.at(-1) ?? null;
   };
 
   return {

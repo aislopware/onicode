@@ -695,31 +695,38 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
         ),
       ];
+      let leaderLookupFailed = false;
       const leaderParents =
         leaders.length === 0
           ? new Map<number, number>()
           : yield* ps(["-o", "pid=,ppid=", "-p", leaders.join(",")]).pipe(
               Effect.map((result) => parsePsParents(result.stdout)),
-              Effect.orElseSucceed(() => new Map<number, number>()),
+              Effect.orElseSucceed(() => {
+                leaderLookupFailed = true;
+                requestAgentScan();
+                return new Map<number, number>();
+              }),
             );
       const leaderParent = (group: number) =>
         isCodeMode(group) ? null : (rows.get(group)?.parent ?? leaderParents.get(group) ?? null);
-      return new Map<number, AgentListener | null>(
-        [...rows].map(([pid, { parent, group, threadId }]) => {
-          const groupLeaderParent = leaderParent(group);
-          return [
-            pid,
-            threadId === null
-              ? null
-              : {
-                  threadId,
-                  isAgentCli:
-                    (!isCodeMode(pid) && isServerChild(parent)) ||
-                    (groupLeaderParent !== null && isServerChild(groupLeaderParent)),
-                },
-          ];
-        }),
-      );
+      const listeners = new Map<number, AgentListener | null>();
+      for (const [pid, { parent, group, threadId }] of rows) {
+        if (threadId === null) {
+          listeners.set(pid, null);
+          continue;
+        }
+        const directAgentCli = !isCodeMode(pid) && isServerChild(parent);
+        if (leaderLookupFailed && !directAgentCli && !isCodeMode(group) && !rows.has(group)) {
+          continue;
+        }
+        const groupLeaderParent = leaderParent(group);
+        listeners.set(pid, {
+          threadId,
+          isAgentCli:
+            directAgentCli || (groupLeaderParent !== null && isServerChild(groupLeaderParent)),
+        });
+      }
+      return listeners;
     });
     const readWindowsListeners = WindowsProcessEnvironment.queryWindowsProcessEnvironments(
       processRunner,

@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
+  panelOpen: true,
+  panelListeners: new Set<(store: { byThreadKey: Record<string, unknown> }) => void>(),
 }));
 const phone = {
   hostId: "local",
@@ -96,11 +98,16 @@ vi.mock("~/rightPanelStore", () => ({
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
     }),
-    subscribe: () => () => undefined,
+    subscribe: (listener: (store: { byThreadKey: Record<string, unknown> }) => void) => {
+      mocks.panelListeners.add(listener);
+      return () => {
+        mocks.panelListeners.delete(listener);
+      };
+    },
   },
   rightPanelHostRef: (ref: unknown) => ref,
   selectThreadRightPanelState: () => ({
-    isOpen: true,
+    isOpen: mocks.panelOpen,
     activeSurfaceId: "device",
     surfaces: [picker],
   }),
@@ -208,6 +215,25 @@ describe("DevicePanel thread switches", () => {
       [threadB, phoneTarget],
       [threadA, phoneTarget],
     ]);
+  });
+
+  it("does not reopen the right panel when the panel is hidden while a device boots", async () => {
+    setup();
+    mocks.panelOpen = true;
+    const booting = deferred();
+    mocks.open.mockReturnValueOnce(booting.promise);
+    await using _screen = await render(devicePanel(threadA), { container });
+
+    await click(startButton());
+    mocks.panelOpen = false;
+    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+    // Even if reopened before boot settles, the dismissal stays in effect.
+    mocks.panelOpen = true;
+    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+
+    await act(async () => booting.settle(opened));
+
+    expect(mocks.openDevice).not.toHaveBeenCalled();
   });
 });
 

@@ -492,6 +492,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
   });
 
+  it("reports mouse wheel over the scrollbar when mouse tracking is active on a non-multiple width", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    vi.spyOn(surface.canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 173,
+      bottom: 120,
+      width: 173,
+      height: 120,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    const wheel = Object.assign(new Event("wheel", { cancelable: true }), {
+      deltaY: 100,
+      deltaMode: 0,
+      clientX: 171,
+      clientY: 50,
+      buttons: 0,
+    });
+    surface.scrollbar.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<65;"));
+  });
+
   it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },

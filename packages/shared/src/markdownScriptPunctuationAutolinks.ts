@@ -139,6 +139,8 @@ function reparseAtScriptPunctuation(
   return false;
 }
 
+const TRAILING_PUNCTUATION = new Set("!\"'),*.:;?_~");
+
 /** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
 function splitAtScriptPunctuation(node: RootContent, source: string) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
@@ -155,7 +157,8 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
     // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
     const text = label.value.slice(0, at);
-    let length = text.search(/[!"'),*.:;?_~]*$/);
+    let length = text.length;
+    while (length > 0 && TRAILING_PUNCTUATION.has(text[length - 1]!)) length--;
     const opens = text.split("(").length - 1;
     let closes = text.slice(0, length).split(")").length - 1;
     while (text[length] === ")" && closes < opens) {
