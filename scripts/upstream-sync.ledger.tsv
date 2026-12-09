@@ -7942,3 +7942,4 @@ b9f4ceb235	take	preserved Onicode Capy solid border-border token
 03fbf6a0af	take	clean 1-line port
 de952225af	take	adapted CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS and THREAD_GATE_HINTS.forge for no-forge CLI fallback (verified Opus 5.5 0/3->3/3 and Gemini 4 Neon 1/3->3/3 on no-forge-approve-pr-by-url); updated agentContextBudget.json, 8 muse fixtures, eval harness gpt-6.2-astra, and eval cases
 04746d9da2	take	clean port
+d7f5fbedc0	take	rebranded onicode/ branches in test, preserved Onicode parent-blocking tests, removed obsolete 100-suffix exhaustion test
