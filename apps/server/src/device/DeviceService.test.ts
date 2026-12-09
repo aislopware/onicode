@@ -2502,4 +2502,87 @@ describe("agentBinding", () => {
       );
     }).pipe(Effect.provide(agentSettings)),
   );
+
+  it.effect("finds a lease by the template id it was opened as, unless two leases share it", () =>
+    Effect.gen(function* () {
+      const templateId = DeviceId.make("farm:ios:iPhone 17 Pro");
+      let nextLease = 0;
+      const leases = new Set<DeviceId>();
+      const shutDown: Array<DeviceId> = [];
+      const baseHost = agentHost("farm");
+      const baseReady = yield* baseHost.ensureReady(() => Effect.void);
+      const ready: DeviceHost.DeviceHostReady = {
+        ...baseReady,
+        devices: {
+          ...baseReady.devices,
+          list: Effect.sync(() => ({
+            devices: [
+              {
+                id: templateId,
+                name: "iPhone 17 Pro",
+                platform: "ios" as const,
+                version: "26.0",
+                booted: false,
+                physical: false,
+              },
+              ...[...leases].map((id) => ({
+                id,
+                name: "iPhone 17 Pro",
+                platform: "ios" as const,
+                version: "26.0",
+                booted: true,
+                physical: false,
+              })),
+            ],
+            detail: undefined,
+            available: { ios: true, android: false },
+          })),
+          boot: (device) =>
+            Effect.sync(() => {
+              if (device.id !== templateId) return device.id;
+              nextLease += 1;
+              const leaseId = DeviceId.make(`lease-${nextLease}`);
+              leases.add(leaseId);
+              return leaseId;
+            }),
+          shutdown: (device) =>
+            Effect.sync(() => {
+              shutDown.push(device.id);
+              leases.delete(device.id);
+            }),
+        },
+      };
+      const host: DeviceHost.DeviceHost["Service"] = {
+        ...baseHost,
+        ensureReady: () => Effect.succeed(ready),
+        current: Effect.succeed(ready),
+      };
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([[LOCAL_DEVICE_HOST_ID, host]]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      const threadId = ThreadId.make("thread-opened-as");
+      const open = {
+        threadId,
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId: templateId,
+        platform: "ios",
+      } as const;
+      expect((yield* service.open(open)).deviceId).toBe("lease-1");
+      expect((yield* service.open(open)).deviceId).toBe("lease-2");
+
+      expect(Option.isNone(yield* service.locateSession({ threadId, deviceId: templateId }))).toBe(
+        true,
+      );
+      yield* service.close({ threadId, deviceId: templateId, shutdown: true });
+      expect((yield* service.state).sessions).toHaveLength(2);
+
+      yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });
+      yield* service.open({ ...open, deviceId: DeviceId.make("lease-1") });
+      const located = yield* service.locateSession({ threadId, deviceId: templateId });
+      expect(Option.getOrUndefined(located)?.deviceId).toBe("lease-1");
+      yield* service.close({ threadId, deviceId: templateId, shutdown: true });
+      expect((yield* service.state).sessions).toEqual([]);
+      expect(shutDown).toEqual([DeviceId.make("lease-2"), DeviceId.make("lease-1")]);
+    }).pipe(Effect.provide(agentSettings)),
+  );
 });

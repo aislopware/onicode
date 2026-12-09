@@ -653,6 +653,7 @@ const REMOTE_ENSURE_ONI_HOME_SCRIPT = `if [ -L "$HOME/.onicode" ] && [ ! -e "$HO
   )
 fi`;
 
+// The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
 const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@ONICODE_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"

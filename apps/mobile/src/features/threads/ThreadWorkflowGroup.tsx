@@ -5,6 +5,7 @@ import {
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@onicode/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@onicode/client-runtime/state/thread-subagents";
 import {
   ThreadId,
   type EnvironmentId,
@@ -14,7 +15,7 @@ import {
 import { deriveSubagentElapsedMs } from "@onicode/shared/orchestrationTiming";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -50,6 +51,8 @@ export function ThreadWorkflowGroup(props: {
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId) => void;
+  readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
+  readonly renderDescendant?: (row: ThreadSubagentOverviewRow) => ReactNode;
 }) {
   const { group } = props;
   const gt = useGT();
@@ -152,15 +155,25 @@ export function ThreadWorkflowGroup(props: {
             <T>No agents yet</T>
           </Text>
         ) : (
-          open.members.map((member) => (
-            <WorkflowMemberRow
-              key={member.id}
-              environmentId={props.environmentId}
-              member={member}
-              provider={provider}
-              onOpen={props.onOpen}
-            />
-          ))
+          open.members.map((member) => {
+            const memberThreadId =
+              member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
+            const descendants =
+              memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
+            return (
+              <Fragment key={member.id}>
+                <WorkflowMemberRow
+                  environmentId={props.environmentId}
+                  member={member}
+                  provider={provider}
+                  onOpen={props.onOpen}
+                />
+                {descendants && props.renderDescendant
+                  ? descendants.map((descendant) => props.renderDescendant!(descendant))
+                  : null}
+              </Fragment>
+            );
+          })
         )}
       </ListSection>
     </View>

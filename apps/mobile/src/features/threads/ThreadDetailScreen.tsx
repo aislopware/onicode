@@ -277,6 +277,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
+  readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
   readonly syncing?: boolean;
@@ -1900,6 +1901,11 @@ function ThreadDetailBody(
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
+                      const openAgentsInspector = props.onOpenAgentsInspector;
+                      if (openAgentsInspector) {
+                        openAgentsInspector();
+                        return;
+                      }
                       navigation.navigate("ThreadAgents", {
                         environmentId: props.environmentId,
                         threadId: props.selectedThread.id,

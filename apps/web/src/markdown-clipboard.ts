@@ -8,6 +8,9 @@ import {
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
+export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
+  (className) => `.${className}`,
+).join(", ");
 const SANITIZED_HTML_SELECTOR = [
   "button",
   "input",
@@ -15,7 +18,7 @@ const SANITIZED_HTML_SELECTOR = [
   "style",
   "svg",
   '[aria-hidden="true"]',
-  ...SKIPPED_CLASS_NAMES.map((className) => `.${className}`),
+  MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
 const ALERT_ATTRIBUTE = "data-markdown-alert";

@@ -76,6 +76,7 @@ import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityCli
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
@@ -310,7 +311,9 @@ export function makeAntigravityAcpAdapterFlavor(
   const claimsOnicodePermission = (request: EffectAcpSchema.RequestPermissionRequest) =>
     claimsRunCode(request) || (pushHookServices !== undefined && claimsPullRequestCreate(request));
   const claimsRead = (request: EffectAcpSchema.RequestPermissionRequest) =>
-    request.toolCall.kind === "read" && antigravityReadPaths(request).length > 0;
+    request.subject?.type !== "command" &&
+    request.toolCall.kind === "read" &&
+    antigravityReadPaths(request).length > 0;
   /** Paths outside a thread's folders the person let agy read; they stay readable for the session. */
   const approvedReads = new Map<ThreadId, Set<string>>();
   /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12); Plan asks. */
@@ -929,6 +932,7 @@ export function makeAntigravityAcpAdapterFlavor(
         stateDir: options.host.paths.stateDir,
       }),
     approvalOptions: antigravityApprovalOptions,
+    approvalPresentation: antigravityApprovalPresentation,
     ownsRunCodeApproval: true,
     claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
       claimsRead(request) || claimsOnicodePermission(request),

@@ -31,7 +31,14 @@ export interface ConnectionDiagnosisInput {
 
 interface Located {
   readonly hop: ConnectionHop;
-  readonly cause: "offline" | "outdated" | "mismatch" | null;
+  readonly cause:
+    | "offline"
+    | "outdated"
+    | "mismatch"
+    | "session_expired"
+    | "session_revoked"
+    | "missing_credential"
+    | null;
   /** The failure named no hop, so the hops before this one were never probed. */
   readonly guessed?: true;
 }
@@ -48,10 +55,10 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
     return { hop: "server", cause: "mismatch" };
   }
   if (failure?.hop !== undefined) {
-    return { hop: failure.hop, cause: null };
+    return { hop: failure.hop, cause: failure.failureCause ?? null };
   }
   if (failure !== null) {
-    return { hop: "server", cause: null, guessed: true };
+    return { hop: "server", cause: failure.failureCause ?? null, guessed: true };
   }
   return null;
 }
@@ -69,6 +76,12 @@ function headline(
       return resolve(msg`${{ host }} runs an older Onicode`);
     case "mismatch":
       return resolve(msg`Another Onicode answers at the address of ${{ host }}`);
+    case "session_expired":
+      return resolve(msg`This device's session on ${{ host }} expired`);
+    case "session_revoked":
+      return resolve(msg`This device's access to ${{ host }} was revoked`);
+    case "missing_credential":
+      return resolve(msg`Onicode on ${{ host }} did not receive this device's sign-in`);
     case null:
       break;
   }
@@ -76,7 +89,10 @@ function headline(
     case "device":
       return resolve(msg("This device could not prepare the connection"));
     case "server":
-      return failure?.reason === "authentication" || failure?.reason === "permission"
+      if (failure?.reason === "permission") {
+        return resolve(msg`This device does not have permission to access ${{ host }}`);
+      }
+      return failure?.reason === "authentication"
         ? resolve(msg`Onicode on ${{ host }} did not accept this device`)
         : failure?.reason === "configuration"
           ? resolve(msg`Could not connect to Onicode on ${{ host }}`)
@@ -109,6 +125,24 @@ function steps(
               msg`If Onicode on ${{ host }} was reinstalled, remove ${{ host }} and pair it again.`,
             ),
       ];
+    case "session_expired":
+      return [
+        resolve(
+          msg`This device's session on ${{ host }} expired. Pair it again with a new pairing link from ${{ host }}.`,
+        ),
+      ];
+    case "session_revoked":
+      return [
+        resolve(
+          msg`This device's access to ${{ host }} was revoked. Pair it again with a new pairing link from ${{ host }}.`,
+        ),
+      ];
+    case "missing_credential":
+      return [
+        resolve(
+          msg`Check whether a reverse proxy in front of ${{ host }} is stripping the Authorization header, or pair this device again with a new pairing link from ${{ host }}.`,
+        ),
+      ];
     case null:
       break;
   }
@@ -119,6 +153,13 @@ function steps(
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "server":
+      if (failure?.reason === "permission") {
+        return [
+          resolve(
+            msg`This device's sign-in to ${{ host }} does not grant the required access. Pair it again with a pairing link from ${{ host }} that grants the needed permissions.`,
+          ),
+        ];
+      }
       return failure?.reason === "authentication"
         ? [
             resolve(
