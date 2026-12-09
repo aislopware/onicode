@@ -1,3 +1,4 @@
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import type { ProjectThreadAwarenessV2Input } from "@onicode/shared/agentAwareness";
 import {
   applyOrchestrationV2ThreadVisit,
@@ -6464,6 +6465,63 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly exclude?: ReadonlyArray<string>;
         },
       ) {
+        if (kind === "unread-delegated-steers") {
+          const rows = yield* sql<{
+            readonly thread_id: string;
+            readonly turn_item_id: string;
+            readonly message_id: string;
+          }>`
+            SELECT DISTINCT item.thread_id, item.turn_item_id, msg.message_id
+            FROM orchestration_v2_projection_turn_items AS item
+            -- Drive from the narrow partial index on unread notification steers instead of
+            -- letting SQLite reorder the join to scan every user message.
+            CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+            CROSS JOIN orchestration_v2_projection_messages AS msg
+              ON msg.run_id = item.run_id
+              AND msg.role = 'user'
+            CROSS JOIN orchestration_v2_projection_runs AS parent
+              ON parent.run_id = CASE WHEN json_valid(msg.payload_json)
+                THEN json_extract(msg.payload_json, '$.delegatedCompletion.parentRunId')
+                ELSE NULL END
+            CROSS JOIN orchestration_v2_projection_threads AS thread
+              ON thread.thread_id = item.thread_id
+            WHERE thread.deleted_at IS NULL
+              AND item.type = 'notification'
+              AND item.status IN ('pending', 'cancelled')
+              AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+              AND CASE WHEN json_valid(item.payload_json)
+                THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
+                ELSE 0 END
+              AND CASE WHEN json_valid(parent.payload_json)
+                THEN json_extract(parent.payload_json, '$.delegatedCompletion.disposition') = 'open'
+                ELSE 0 END
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS stop
+                WHERE stop.thread_id = item.thread_id
+                  AND stop.run_id = item.run_id
+                  AND stop.type = 'run_interrupt_request'
+                  AND stop.status <> 'cancelled'
+              )
+              ${projects?.include === undefined ? sql`` : sql`AND thread.project_id IN (SELECT value FROM json_each(${encodeIdList(projects.include)}))`}
+              ${projects?.exclude === undefined ? sql`` : sql`AND thread.project_id NOT IN (SELECT value FROM json_each(${encodeIdList(projects.exclude)}))`}
+            ORDER BY thread.updated_at ASC, thread.thread_id ASC
+          `;
+          const seen = new Set<ThreadId>();
+          const matched: Array<ThreadId> = [];
+          for (const row of rows) {
+            if (
+              row.turn_item_id !==
+              IdAllocator.derive.userTurnItem({ messageId: MessageId.make(row.message_id) })
+            ) {
+              continue;
+            }
+            const threadId = ThreadId.make(row.thread_id);
+            if (seen.has(threadId)) continue;
+            seen.add(threadId);
+            matched.push(threadId);
+          }
+          return matched;
+        }
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
@@ -6493,35 +6551,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE item.type = 'notification' AND item.status = 'pending'
                   AND item.status IN ('pending', 'running', 'waiting')
                   AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-              `;
-            case "unread-delegated-steers":
-              return sql`
-                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
-                -- Drive from the narrow partial index on unread notification steers instead of
-                -- letting SQLite reorder the join to scan every user message.
-                CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-                CROSS JOIN orchestration_v2_projection_messages AS msg
-                  ON msg.run_id = item.run_id
-                  AND msg.role = 'user'
-                CROSS JOIN orchestration_v2_projection_runs AS parent
-                  ON parent.run_id = CASE WHEN json_valid(msg.payload_json)
-                    THEN json_extract(msg.payload_json, '$.delegatedCompletion.parentRunId')
-                    ELSE NULL END
-                WHERE item.type = 'notification'
-                  AND item.status IN ('pending', 'cancelled')
-                  AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-                  AND CASE WHEN json_valid(item.payload_json)
-                    THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
-                    ELSE 0 END
-                  AND CASE WHEN json_valid(parent.payload_json)
-                    THEN json_extract(parent.payload_json, '$.delegatedCompletion.disposition') = 'open'
-                    ELSE 0 END
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_turn_items AS stop
-                    WHERE stop.thread_id = item.thread_id
-                      AND stop.run_id = item.run_id
-                      AND stop.type = 'run_interrupt_request'
-                  )
               `;
             case "delegated-completions":
               return sql`
