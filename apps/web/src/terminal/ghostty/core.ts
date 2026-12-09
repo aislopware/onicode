@@ -1,10 +1,5 @@
-import {
-  type GhosttyKeyboardLayoutMap,
-  ghosttyConsumedMods,
-  ghosttyKeyForEvent,
-  ghosttyUnshiftedCodepoint,
-  loadGhosttyKeyboardLayoutMap,
-} from "./keyCodes";
+import { ghosttyConsumedMods, ghosttyKeyForEvent, ghosttyUnshiftedCodepoint } from "./keyCodes";
+import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { type GhosttyPtyCallbacks, GhosttyRuntime, loadGhosttyRuntime } from "./runtime";
 import { isContrastExemptText, isDarkBackground, TerminalContrastCache } from "./contrast";
 
@@ -55,8 +50,6 @@ const MOUSE_ENCODER_OPT = { size: 3, anyButtonPressed: 4, trackLastCell: 5 } as 
 
 const FORMATTER_OPT = { unwrap: 2, trim: 3, selection: 4 } as const;
 
-const GHOSTTY_STYLE_COLOR_RGB = 2;
-
 const RENDER_DATA = {
   cols: 1,
   rows: 2,
@@ -66,6 +59,7 @@ const RENDER_DATA = {
   foreground: 6,
   cursor: 7,
   cursorHasValue: 8,
+  palette: 9,
   cursorStyle: 10,
   cursorVisible: 11,
   cursorBlinking: 12,
@@ -103,6 +97,11 @@ const CELL_QUERY = {
   foreground: 52,
   written: 56,
   size: 60,
+} as const;
+
+const STYLE_COLOR_TAG = {
+  palette: 1,
+  rgb: 2,
 } as const;
 
 const RAW_CELL_DATA = {
@@ -143,6 +142,8 @@ export interface GhosttyCell {
   readonly strikethrough: boolean;
   readonly overline: boolean;
   readonly underline: boolean;
+  /** Set by SGR 58; underlines otherwise use the foreground. */
+  readonly underlineColor?: GhosttyColor;
   readonly selected: boolean;
 }
 
@@ -247,9 +248,13 @@ function encoderAxis(
   const scale = wholeCell / cell;
   const start = Math.round(paddingStart);
   const end = Math.round(paddingEnd);
+  const encodedScreen =
+    start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell;
+  const scaledPosition = Math.max(0, start + (position - paddingStart) * scale);
   return {
-    position: Math.max(0, start + (position - paddingStart) * scale),
-    screen: start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell,
+    position:
+      position < screen ? Math.min(scaledPosition, Math.max(0, encodedScreen - 1)) : scaledPosition,
+    screen: encodedScreen,
     cell: wholeCell,
     paddingStart: start,
     paddingEnd: end,
@@ -312,16 +317,14 @@ export class GhosttyTerminalCore {
   private scrollbar = 0;
   private rows: GhosttyRow[] = [];
   private contrast: TerminalContrastCache | null = null;
+  // Read at most once per snapshot, only when a dirty cell names a palette underline color.
+  private palette: Uint8Array | null = null;
   // Defaults the cached rows resolved; Ghostty marks no row dirty when OSC 10/11 change them.
   private rowColors: Pick<GhosttySnapshot, "foreground" | "background"> | null = null;
   private disposed = false;
-  private keyboardLayoutMap: GhosttyKeyboardLayoutMap | undefined;
 
   private constructor(runtime: GhosttyRuntime) {
     this.runtime = runtime;
-    void loadGhosttyKeyboardLayoutMap().then((layoutMap) => {
-      if (!this.disposed) this.keyboardLayoutMap = layoutMap;
-    });
   }
 
   static async create(
@@ -691,7 +694,7 @@ export class GhosttyTerminalCore {
     this.runtime.call(
       "ghostty_key_event_set_unshifted_codepoint",
       this.keyEvent,
-      ghosttyUnshiftedCodepoint(event, this.keyboardLayoutMap),
+      ghosttyUnshiftedCodepoint(event, getKeyboardLayoutMap()),
     );
 
     const text = event.key.length === 1 ? event.key : "";
@@ -1024,6 +1027,7 @@ export class GhosttyTerminalCore {
     }
 
     const dirtyRows = new Set<number>();
+    this.palette = null;
     if (dirty !== 0) {
       this.assertSuccess(
         "ghostty_render_state_get(row iterator)",
@@ -1352,13 +1356,17 @@ export class GhosttyTerminalCore {
         !sameColor(foreground, background) &&
         !(sameColor(foreground, defaultForeground) && sameColor(background, defaultBackground)) &&
         !(
-          styleView.getUint8(fgTagOffset) === GHOSTTY_STYLE_COLOR_RGB &&
-          styleView.getUint8(bgTagOffset) === GHOSTTY_STYLE_COLOR_RGB
+          styleView.getUint8(fgTagOffset) === STYLE_COLOR_TAG.rgb &&
+          styleView.getUint8(bgTagOffset) === STYLE_COLOR_TAG.rgb
         ) &&
         !isContrastExemptText(text)
       ) {
         foreground = this.contrast.adjust(foreground, background, faint);
       }
+      const underline = (flags & UNDERLINE) !== 0;
+      const underlineColor = underline
+        ? this.styleColor(this.style + styleFields.underline_color!.offset)
+        : undefined;
       cells.push({
         text,
         wide,
@@ -1369,7 +1377,8 @@ export class GhosttyTerminalCore {
         invisible: (flags & INVISIBLE) !== 0,
         strikethrough: (flags & STRIKETHROUGH) !== 0,
         overline: (flags & OVERLINE) !== 0,
-        underline: (flags & UNDERLINE) !== 0,
+        underline,
+        ...(underlineColor && { underlineColor }),
         selected,
       });
     }
@@ -1547,6 +1556,29 @@ export class GhosttyTerminalCore {
       this.scratch,
     );
     return result === GHOSTTY_SUCCESS ? this.readColor(this.scratch) : fallback;
+  }
+
+  /** Resolves a GhosttyStyleColor; NONE yields undefined. */
+  private styleColor(pointer: number): GhosttyColor | undefined {
+    const tag = this.runtime.memoryDataView().getUint8(pointer);
+    if (tag === STYLE_COLOR_TAG.rgb) return this.readColor(pointer + 1);
+    if (tag !== STYLE_COLOR_TAG.palette) return undefined;
+    const index = this.runtime.memoryDataView().getUint8(pointer + 1);
+    if (this.palette === null) {
+      const palette = this.runtime.alloc(PALETTE_BYTES);
+      const result = this.runtime.call(
+        "ghostty_render_state_get",
+        this.renderState,
+        RENDER_DATA.palette,
+        palette,
+      );
+      this.palette =
+        result === GHOSTTY_SUCCESS ? this.runtime.bytes(palette, PALETTE_BYTES).slice() : null;
+      this.runtime.free(palette, PALETTE_BYTES);
+      if (this.palette === null) return undefined;
+    }
+    const [r = 0, g = 0, b = 0] = this.palette.subarray(index * 3, index * 3 + 3);
+    return { r, g, b };
   }
 
   private readColor(pointer: number): GhosttyColor {

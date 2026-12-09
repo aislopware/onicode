@@ -247,7 +247,7 @@ export function createPageScrollController({
         return;
       }
 
-      const deltaMs = now - state.lastFrameTime;
+      const deltaMs = Math.max(0, now - state.lastFrameTime);
       state.lastFrameTime = now;
 
       const velocityPxPerMs = getPageScrollVelocityPxPerMs({

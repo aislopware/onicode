@@ -33,7 +33,6 @@ import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
-import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { RemoteDesktopHosting } from "../components/desktop/RemoteDesktopHosting";
@@ -160,15 +159,13 @@ function RootRouteBranch() {
     return <PrimaryAuthErrorSurface errorMessage={authGateState.errorMessage} />;
   }
 
-  // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
-  // first-run gate and the event router, whose first navigation would leave the page.
+  // Settings can reopen /welcome mid-session, so it mounts everything the app does while
+  // bypassing the first-run gate and skipping the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
+      {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
+        <DesktopWebLinkCoordinator />
       ) : null}
       <RunningThreadKeepAlive />
       {primaryEnvironmentAuthenticated ? <RemoteDesktopHosting /> : null}
@@ -204,23 +201,18 @@ function RootRouteBranch() {
   return (
     <>
       <ChatGptWelcomeCoordinator />
-      {isWelcome ? (
-        <>
-          {appHosts}
-          {appShell}
-        </>
-      ) : (
-        <FirstRunGate
-          enabled={primaryEnvironmentAuthenticated}
-          hostedStatic={authGateState.status === "hosted-static"}
-        >
-          {appHosts}
-          {primaryEnvironmentAuthenticated ? (
-            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
-          ) : null}
-          {appShell}
-        </FirstRunGate>
-      )}
+      <FirstRunGate
+        bypass={isWelcome}
+        enabled={primaryEnvironmentAuthenticated}
+        hostedStatic={authGateState.status === "hosted-static"}
+        activationCoordinator={primaryEnvironmentAuthenticated || localEnvironmentDisabled}
+      >
+        {appHosts}
+        {!isWelcome && primaryEnvironmentAuthenticated ? (
+          <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+        ) : null}
+        {appShell}
+      </FirstRunGate>
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
     </>

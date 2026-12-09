@@ -50,6 +50,7 @@ import {
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
+import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
   ANTIGRAVITY_READ_PATH_KEYS,
   normalizeAntigravitySessionUpdate,
@@ -750,6 +751,32 @@ const decodeAntigravityPluginPreferences = Schema.decodeEffect(
   ),
 );
 
+const decodeAntigravityPluginManifest = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ disabled: Schema.optional(Schema.Boolean) })),
+);
+
+// agy skips a plugin without a manifest, with one that does not parse, or with
+// `"disabled": true` unless config.json enables it.
+const isAntigravityPluginLoaded = Effect.fn("isAntigravityPluginLoaded")(function* (
+  pluginDirectory: string,
+  enabled: boolean | undefined,
+) {
+  if (enabled === false) return false;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
+    const raw = yield* fs
+      .readFileString(path.join(pluginDirectory, ...segments))
+      .pipe(Effect.option);
+    if (Option.isNone(raw)) continue;
+    const manifest = yield* decodeAntigravityPluginManifest(raw.value.replace(/^\uFEFF/, "")).pipe(
+      Effect.option,
+    );
+    return Option.isSome(manifest) && (manifest.value.disabled !== true || enabled === true);
+  }
+  return false;
+});
+
 const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFile: string) {
   const fs = yield* FileSystem.FileSystem;
   const config = yield* fs
@@ -761,38 +788,41 @@ const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFi
     .map(([name]) => name);
 });
 
-const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(function* (
-  profileDirectory: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const configDirectory = path.join(profileDirectory, "config");
-  const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
+  function* (profileDirectory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configDirectory = path.join(profileDirectory, "config");
+    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
-  const pluginsDirectory = path.join(configDirectory, "plugins");
-  const plugins = yield* fs
-    .readDirectory(pluginsDirectory)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  if (plugins.length === 0) return names;
-  const preferences = yield* fs
-    .readFileString(path.join(configDirectory, "config.json"))
-    .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
-  const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
-  for (const plugin of plugins.toSorted()) {
-    if (pluginPreferences?.[plugin]?.enabled === false) continue;
-    // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
-    // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
-    const pluginNames = yield* readEnabledMcpNames(
-      path.join(pluginsDirectory, plugin, "mcp_config.json"),
-    );
-    names.push(
-      ...pluginNames
-        .map((name) => `${plugin}_${name}`)
-        .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
-    );
-  }
-  return names;
-});
+    const pluginsDirectory = path.join(configDirectory, "plugins");
+    const plugins = yield* fs
+      .readDirectory(pluginsDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (plugins.length === 0) return names;
+    const preferences = yield* fs
+      .readFileString(path.join(configDirectory, "config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+    for (const plugin of plugins.toSorted()) {
+      const pluginDirectory = path.join(pluginsDirectory, plugin);
+      if (
+        !(yield* isAntigravityPluginLoaded(pluginDirectory, pluginPreferences?.[plugin]?.enabled))
+      ) {
+        continue;
+      }
+      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+      // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
+      const pluginNames = yield* readEnabledMcpNames(path.join(pluginDirectory, "mcp_config.json"));
+      names.push(
+        ...pluginNames
+          .map((name) => `${plugin}_${name}`)
+          .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
+      );
+    }
+    return names;
+  },
+);
 
 const AntigravityMcpStates = Schema.Struct({
   states: Schema.optionalKey(

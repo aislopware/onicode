@@ -6308,7 +6308,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
 
       for (const run of runs) expect(prompt).toContain(run.text);
-      expect(prompt).not.toContain("Change produced by");
+      expect(prompt).not.toContain("Implementation metadata");
       expect(prompt).not.toContain("gpt-6.2-picker");
     }),
   );

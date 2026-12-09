@@ -4674,3 +4674,43 @@ it("classifies ACP process setup failures as refused before the prompt, session 
     ),
   ).toBe(false);
 });
+
+effectIt.effect(
+  "readLatestProviderTurnOrdinal treats a missing child thread as 0 and a read error as undefined",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        manualContinuation: true,
+        nativeResumeUnsupported: true,
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* harness.start;
+      const readLatest = harness.startRootRun.mock.calls[0]?.[0]?.readLatestProviderTurnOrdinal;
+      expect(readLatest).toBeTypeOf("function");
+
+      const childThreadId = ThreadId.make("child-thread-unobserved");
+      const childProviderThreadId = ProviderThreadId.make("provider-thread-child");
+
+      harness.getThreadRecords.mockImplementationOnce(() =>
+        Effect.fail(
+          new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: childThreadId }),
+        ),
+      );
+      expect(
+        yield* readLatest!({ threadId: childThreadId, providerThreadId: childProviderThreadId }),
+      ).toBe(0);
+
+      harness.getThreadRecords.mockImplementationOnce(() =>
+        Effect.fail(
+          new ProjectionStore.ProjectionStoreReadError({
+            threadId: childThreadId,
+            cause: new Error("database is locked"),
+          }),
+        ),
+      );
+      expect(
+        yield* readLatest!({ threadId: childThreadId, providerThreadId: childProviderThreadId }),
+      ).toBeUndefined();
+    }),
+);

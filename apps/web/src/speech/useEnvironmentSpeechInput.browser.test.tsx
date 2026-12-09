@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   prepared: new Map<string, unknown>(),
   primaryEnvironmentId: "primary-env",
   statusRequests: [] as string[],
+  statusGate: null as (() => Promise<void>) | null,
   statusUnavailable: false,
   statusTier: "accelerated" as "cpu" | "accelerated",
   modelState: "ready" as "ready" | "missing-model",
@@ -125,8 +126,13 @@ vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@onicode/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       mocks.statusRequests.push(prepared.environmentId);
+      const gate = mocks.statusGate;
+      if (gate) {
+        mocks.statusGate = null;
+        await gate();
+      }
       if (mocks.statusUnavailable) throw new Error("Temporarily offline");
       return {
         supported: true,
@@ -239,6 +245,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.canDictate = new Set(mocks.voiceCapable);
   mocks.prepared.clear();
   mocks.statusRequests = [];
+  mocks.statusGate = null;
   mocks.statusUnavailable = false;
   mocks.modelState = "ready";
   mocks.statusTier = "accelerated";
@@ -475,16 +482,47 @@ it.each([
   expect(mocks.committed).not.toHaveBeenCalled();
 });
 
-it("ends the recording this editor began after it switches to another thread", async () => {
+it("ends a bound recording after the editor switches to another thread", async () => {
   setup({ destination: "env-a" });
   mocks.storedDraft = "Earlier text";
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
+  const recording = mocks.voice.bindRecording();
   await act(() => mocks.voice.start());
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
-  // A held dictation shortcut released on thread B stops through B's editor.
+  // Thread B's own stop leaves A's recording running; the bound handle ends it.
   await act(() => mocks.voice.stop());
+  expect(mocks.storedDraft).toBe("Earlier text");
+  await act(() => recording.stop());
   await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
   expect(mocks.committed).not.toHaveBeenCalled();
+});
+
+it("invalidates a pending missing-model probe when cancelling its bound handle", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  await using _screen = await render(<Probe ownerKey="thread-a" persistent />);
+  await vi.waitFor(() =>
+    expect(mocks.voice.status).toMatchObject({ supported: true, state: "missing-model" }),
+  );
+
+  let releaseProbe = () => {};
+  mocks.statusGate = () =>
+    new Promise<void>((resolve) => {
+      releaseProbe = () => {
+        mocks.modelState = "ready";
+        resolve();
+      };
+    });
+  const recording = mocks.voice.bindRecording();
+  const starting = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.statusGate).toBeNull());
+
+  recording.cancel();
+  releaseProbe();
+  await act(() => starting);
+
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.voice.state.phase).toBe("idle");
 });
 
 it("stores the words of a draft retired before its editor re-renders", async () => {
@@ -667,6 +705,40 @@ it.each([
   expect(mocks.voice.setup.error).toBe(error);
   expect(mocks.voice.setup.downloading).toBe(false);
   expect(mocks.voice.setup.step).toBe(landedState === "installed" && !error ? 1 : 0);
+});
+
+it("reopens setup on a running download without abandoning it", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  mocks.statusModelId = "english";
+  mocks.models = [catalogModel("english", ["en"], true)];
+  let finish = () => {};
+  mocks.download.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          mocks.models = [{ ...mocks.models[0]!, state: "installed", active: true }];
+          mocks.modelState = "ready";
+          resolve();
+        };
+      }),
+  );
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  const download = mocks.voice.setup.download();
+  await vi.waitFor(() => expect(mocks.voice.setup.downloading).toBe(true));
+  await act(() => mocks.voice.setup.setOpen(false));
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.setup.open).toBe(true);
+  expect(mocks.voice.setup.downloading).toBe(true);
+  expect(mocks.voice.setup.model?.id).toBe("english");
+  await act(async () => {
+    finish();
+    await download;
+  });
+  await vi.waitFor(() => expect(mocks.voice.setup.step).toBe(1));
+  expect(mocks.download).toHaveBeenCalledOnce();
+  expect(mocks.voice.setup.downloading).toBe(false);
 });
 
 it("revokes across windows even before the storage event and survives stale preference writes", async () => {

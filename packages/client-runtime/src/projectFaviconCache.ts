@@ -125,8 +125,10 @@ export function createProjectFaviconCache(input: {
   const entries = new Map<string, ProjectFaviconEntry>();
   const environmentRevisions = new Map<EnvironmentId, number>();
   let generation = 0;
-  let hydration: Promise<void> | undefined;
+  let hydration: Promise<boolean> | undefined;
   let clearing: Promise<void> | undefined;
+  let pendingClearAll = false;
+  const pendingClearEnvironments = new Set<EnvironmentId>();
   const pending = new Set<Promise<void>>();
 
   const persist = (operation: () => Promise<void>) => {
@@ -157,16 +159,49 @@ export function createProjectFaviconCache(input: {
     }
   };
 
-  const hydrate = () =>
+  const hydrateAttempt = (): Promise<boolean> =>
     (hydration ??= (async () => {
-      try {
-        for (const record of await input.storage.list()) {
-          const entry = decodeEntry(record);
-          if (Option.isSome(entry)) entries.set(keyFor(entry.value), entry.value);
+      const records = await input.storage.list();
+      const clearAll = pendingClearAll;
+      const clearedEnvironments =
+        pendingClearEnvironments.size > 0 ? new Set(pendingClearEnvironments) : null;
+      const loaded = [...entries];
+      const loadedByKey = new Map(loaded);
+      for (const record of records) {
+        const entry = decodeEntry(record);
+        if (Option.isNone(entry)) continue;
+        const key = keyFor(entry.value);
+        if (clearAll || clearedEnvironments?.has(entry.value.environmentId)) {
+          const loadedEntry = loadedByKey.get(key);
+          if (!loadedEntry) {
+            persist(() => input.storage.remove(key, entry.value));
+          } else if (
+            loadedEntry.revision !== entry.value.revision ||
+            loadedEntry.dataUrl !== entry.value.dataUrl
+          ) {
+            persist(() => input.storage.put(key, loadedEntry));
+          }
+          continue;
         }
-        trim();
-      } catch {}
-    })());
+        entries.set(key, entry.value);
+      }
+      // Icons loaded while storage was failing are newer than their saved copies.
+      for (const [key] of loaded) entries.delete(key);
+      for (const [key, entry] of loaded) entries.set(key, entry);
+      if (clearAll) pendingClearAll = false;
+      if (clearedEnvironments) {
+        for (const environmentId of clearedEnvironments) {
+          pendingClearEnvironments.delete(environmentId);
+        }
+      }
+      trim();
+      return true;
+    })().catch(() => {
+      hydration = undefined;
+      return false;
+    }));
+
+  const hydrate = (): Promise<void> => hydrateAttempt().then(() => undefined);
 
   const peek = (target: ProjectFaviconTarget) => entries.get(keyFor(target))?.dataUrl ?? null;
 
@@ -233,7 +268,20 @@ export function createProjectFaviconCache(input: {
     const previous = clearing;
     const task = (async () => {
       await previous;
-      await hydrate();
+      let hydrated = await hydrateAttempt();
+      while (!hydrated) {
+        const next = hydration;
+        if (next === undefined) break;
+        hydrated = await next;
+      }
+      if (!hydrated) {
+        if (environmentId === undefined) {
+          pendingClearAll = true;
+          pendingClearEnvironments.clear();
+        } else if (!pendingClearAll) {
+          pendingClearEnvironments.add(environmentId);
+        }
+      }
       for (const [key, entry] of entries) {
         if (environmentId === undefined || entry.environmentId === environmentId) remove(key);
       }

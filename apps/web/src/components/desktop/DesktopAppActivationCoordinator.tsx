@@ -4,21 +4,26 @@ import { useEffect, useEffectEvent } from "react";
 import { setDesktopAppActivationHandler } from "../../desktopAppActivation";
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 
-export function DesktopAppActivationCoordinator() {
+export function DesktopAppActivationCoordinator({
+  allowed = true,
+}: {
+  readonly allowed?: boolean;
+}) {
   const openLocalWorkspace = useOpenLocalWorkspace();
   const activation = window.desktopBridge?.appActivation;
   // With no environment to wait for, requests get their failure now instead of timing out.
-  const ready = activation !== undefined && openLocalWorkspace.state !== "pending";
+  const ready = allowed && activation !== undefined && openLocalWorkspace.state !== "pending";
 
   const processRequest = useEffectEvent(async (request: DesktopAppActivationRequest) =>
     openLocalWorkspace.open(request),
   );
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- hands desktop activation requests to this mounted handler
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- hands desktop activation requests to this mounted handler only while allowed by the app gate
   useEffect(() => {
+    if (!allowed) return;
     setDesktopAppActivationHandler((request) => processRequest(request));
     return () => setDesktopAppActivationHandler(null);
-  }, []);
+  }, [allowed]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- tells the desktop app whether this renderer can take requests now
   useEffect(() => {

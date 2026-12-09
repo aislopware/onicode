@@ -15,10 +15,12 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  ownsFocus,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  ownsFocus?: () => boolean;
 }) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -27,7 +29,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
-    ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
+    ...(subscribeKeys ? { subscribeKeys, ownsFocus: ownsFocus ?? (() => true) } : {}),
   });
   return null;
 }
@@ -47,11 +49,13 @@ const press = (repeat = false) =>
 
 function actions(available: boolean, mode: typeof settings.mode = "hold") {
   settings.mode = mode;
+  const stop = vi.fn(async () => {});
   return {
     available,
     state: { phase: "idle" as const, error: null, errorAction: null },
     start: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
+    stop,
+    bindRecording: () => ({ stop, cancel: () => {} }),
     cancel: vi.fn(),
   };
 }
@@ -68,6 +72,30 @@ it("stops on a new press when the OS omitted keyup, but ignores autorepeat", asy
   expect(speech.stop).not.toHaveBeenCalled();
   press();
   expect(speech.stop).toHaveBeenCalledOnce();
+});
+
+it("stops the draft that started a hold when the chord is released after its editor unmounts", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe speech={speech} />);
+  press();
+  await screen.unmount();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+  await speech.start.mock.results[0]?.value;
+  expect(bound.stop).toHaveBeenCalledOnce();
+  expect(speech.stop).not.toHaveBeenCalled();
+});
+
+it("cancels the draft that started a hold on Escape after another editor replaced it", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe key="first" speech={speech} />);
+  press();
+  await screen.rerender(<Probe key="second" speech={actions(true)} />);
+  window.dispatchEvent(escape());
+  expect(bound.cancel).toHaveBeenCalledOnce();
 });
 
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
@@ -89,6 +117,59 @@ it("finishes a released hold after startup even if the chord was pressed again w
   await startup;
   expect(speech.start).toHaveBeenCalledOnce();
   expect(speech.stop).toHaveBeenCalledOnce();
+});
+
+it("still stops composer A's released hold when composer B starts another hold before A finishes starting", async () => {
+  const speechA = actions(true);
+  const boundA = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speechA.bindRecording = () => boundA;
+  let finishStartA!: () => void;
+  const startupA = new Promise<void>((resolve) => {
+    finishStartA = resolve;
+  });
+  speechA.start.mockReturnValue(startupA);
+
+  const speechB = actions(true);
+  const refA = createRef<HTMLTextAreaElement>();
+  const refB = createRef<HTMLTextAreaElement>();
+  let activeOwner: "a" | "b" = "a";
+
+  await using _screen = await render(
+    <>
+      <textarea ref={refA} />
+      <textarea ref={refB} />
+      <Probe
+        speech={speechA}
+        targetRef={refA}
+        subscribeKeys={() => () => {}}
+        ownsFocus={() => activeOwner === "a"}
+      />
+      <Probe
+        speech={speechB}
+        targetRef={refB}
+        subscribeKeys={() => () => {}}
+        ownsFocus={() => activeOwner === "b"}
+      />
+    </>,
+  );
+
+  // Composer A starts a hold and releases while its async probe is still pending.
+  press();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+
+  // Composer B starts a hold before A's async start settles.
+  activeOwner = "b";
+  press();
+  expect(speechB.start).toHaveBeenCalledOnce();
+
+  // When A's start resolves, its own deferred stop must still run.
+  finishStartA();
+  await startupA;
+  await Promise.resolve();
+  expect(boundA.stop).toHaveBeenCalledOnce();
+
+  // Clean up B's active hold.
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
 });
 
 it.each([
@@ -177,6 +258,33 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.dispatchEvent(escape());
   }
   expect(speech.cancel).toHaveBeenCalledTimes(2);
+});
+
+it("ignores a relayed blur from another shortcut target while the composer holds dictation", async () => {
+  const composerSpeech = actions(true);
+  const previewSpeech = actions(true);
+  let blurPreview: (() => void) | undefined;
+  const subscribePreviewKeys: ShortcutInput["subscribeKeys"] = (handlers) => {
+    blurPreview = handlers.blur;
+    return () => {
+      blurPreview = undefined;
+    };
+  };
+  await using _screen = await render(
+    <>
+      <Probe speech={composerSpeech} />
+      <Probe speech={previewSpeech} subscribeKeys={subscribePreviewKeys} ownsFocus={() => false} />
+    </>,
+  );
+
+  expect(press()).toBe(false);
+  expect(composerSpeech.start).toHaveBeenCalledOnce();
+  blurPreview?.();
+  await Promise.resolve();
+  expect(composerSpeech.stop).not.toHaveBeenCalled();
+
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "D", code: "KeyD" }));
+  await vi.waitFor(() => expect(composerSpeech.stop).toHaveBeenCalledOnce());
 });
 
 function SubmissionProbe({

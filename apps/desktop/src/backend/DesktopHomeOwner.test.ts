@@ -75,32 +75,36 @@ describe("DesktopHomeOwner.awaitHomeOwnershipRelease", () => {
   );
 });
 
+// A process holding the ownership lock with the command line the SSH launch script starts.
+const spawnSshLaunchedOwner = (userdata: string) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          "-e",
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(`${userdata}/server-owner.sqlite`)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
+          "serve",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "3999",
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      return child;
+    }),
+    (child) => Effect.sync(() => child.kill("SIGKILL")),
+  );
+
 describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
   it.live("stops only a same-or-older server launched over SSH and holds the launch lock", () =>
     withTempHome((userdata) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = userdata.slice(0, -"/userdata".length);
-        const owner = yield* Effect.acquireRelease(
-          Effect.promise(async () => {
-            const child = NodeChildProcess.spawn(
-              process.execPath,
-              [
-                "-e",
-                `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(`${userdata}/server-owner.sqlite`)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "3999",
-              ],
-              { stdio: ["ignore", "pipe", "inherit"] },
-            );
-            await new Promise((resolve) => child.stdout.once("data", resolve));
-            return child;
-          }),
-          (child) => Effect.sync(() => child.kill("SIGKILL")),
-        );
+        const owner = yield* spawnSshLaunchedOwner(userdata);
         const writeRuntime = (serverVersion: string) =>
           fs.writeFileString(
             `${userdata}/server-runtime.json`,
@@ -144,6 +148,80 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
         yield* Deferred.await(lockRemoved);
         assert.isFalse(yield* fs.exists(launchLock));
         backend.close();
+      }).pipe(Effect.scoped),
+    ),
+  );
+});
+
+describe("DesktopHomeOwner.awaitHomeAvailable", () => {
+  it.live("reclaims a server launched over SSH that records itself while startup waits", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = userdata.slice(0, -"/userdata".length);
+        const runtimePath = `${userdata}/server-runtime.json`;
+        const owner = yield* spawnSshLaunchedOwner(userdata);
+        yield* fs.makeDirectory(`${home}/ssh-launch/key`, { recursive: true });
+        yield* fs.writeFileString(`${home}/ssh-launch/key/managed`, "managed\n");
+        yield* fs.writeFileString(`${home}/ssh-launch/key/pid`, `${owner.pid}\n`);
+        const runtime = JSON.stringify({
+          version: 1,
+          pid: owner.pid,
+          port: 3999,
+          serverVersion: "0.0.0",
+        });
+
+        // The server writes its runtime metadata only after the first reclaim attempt found none.
+        const available = yield* DesktopHomeOwner.awaitHomeAvailable().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (file, encoding) =>
+              fs
+                .readFileString(file, encoding)
+                .pipe(
+                  Effect.tapError(() =>
+                    file === runtimePath ? fs.writeFileString(runtimePath, runtime) : Effect.void,
+                  ),
+                ),
+          }),
+        );
+        assert.isTrue(available);
+        if (owner.signalCode === null) {
+          yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
+        }
+        assert.strictEqual(owner.signalCode, "SIGTERM");
+      }).pipe(Effect.scoped),
+    ),
+  );
+
+  it.effect("returns true when the ownership lock frees during a reclaim past the deadline", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const testClock = yield* TestClock.testClockWith(Effect.succeed);
+        const lock = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
+        lock.exec("BEGIN EXCLUSIVE;");
+        let closed = false;
+        const closeLock = () => {
+          if (!closed) {
+            closed = true;
+            lock.close();
+          }
+        };
+        yield* Effect.addFinalizer(() => Effect.sync(closeLock));
+
+        // While reclaim inspects the runtime file, the lock frees and time passes the deadline.
+        const available = yield* DesktopHomeOwner.awaitHomeAvailable().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (file, encoding) =>
+              Effect.sync(closeLock).pipe(
+                Effect.andThen(testClock.adjust("1 minute")),
+                Effect.andThen(fs.readFileString(file, encoding)),
+              ),
+          }),
+        );
+        assert.isTrue(available);
       }).pipe(Effect.scoped),
     ),
   );

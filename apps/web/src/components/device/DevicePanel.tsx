@@ -20,6 +20,7 @@ import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
+  rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
@@ -49,10 +50,27 @@ import {
   isAndroidDiscoveryUncertain,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
+import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
+
+// Marks synchronous picker replacement so another concurrent open in the same host does not treat it as dismissal.
+let replacingPickerHostKey: string | null = null;
+
+function openDeviceFromPicker(
+  hostKey: string,
+  threadRef: ScopedThreadRef,
+  target: Parameters<ReturnType<typeof useRightPanelStore.getState>["openDevice"]>[1],
+) {
+  replacingPickerHostKey = hostKey;
+  try {
+    useRightPanelStore.getState().openDevice(threadRef, target);
+  } finally {
+    replacingPickerHostKey = null;
+  }
+}
 
 export function DevicePanel(props: {
   readonly mode: PreviewPanelMode;
@@ -135,6 +153,29 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
+    // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
+    const untrack = trackUserDeviceOpen(environmentId, threadId, {
+      hostId: device.hostId,
+      deviceId: device.id,
+    });
+    // Closing the picker while the device boots keeps its tab closed, even if it is reopened.
+    const hostRef = rightPanelHostRef(props.threadRef);
+    const hostKey = `${hostRef.environmentId}\0${hostRef.threadId}`;
+    let pickerClosed = false;
+    let pickerReplaced = false;
+    const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
+      const panel = selectThreadRightPanelState(store.byThreadKey, hostRef);
+      if (replacingPickerHostKey === hostKey) {
+        if (!panel.surfaces.some((surface) => surface.id === props.surface.id)) {
+          pickerReplaced = true;
+        }
+        return;
+      }
+      const pickerShown =
+        panel.isOpen &&
+        (pickerReplaced || panel.surfaces.some((surface) => surface.id === props.surface.id));
+      if (!pickerShown) pickerClosed = true;
+    });
     const result = await open({
       environmentId,
       input: {
@@ -143,16 +184,21 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
+    }).finally(() => {
+      untrack();
+      stopWatchingPicker();
     });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
-      useRightPanelStore.getState().openDevice(props.threadRef, {
-        hostId: result.value.hostId,
-        deviceId: result.value.deviceId,
-        platform: device.platform,
-        name: device.name,
-      });
+      if (!pickerClosed) {
+        openDeviceFromPicker(hostKey, props.threadRef, {
+          hostId: result.value.hostId,
+          deviceId: result.value.deviceId,
+          platform: device.platform,
+          name: device.name,
+        });
+      }
       settleOperation(null);
     }
   };

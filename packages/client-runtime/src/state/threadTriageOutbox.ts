@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
@@ -58,6 +59,10 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
     ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
   ]);
 }
+
+const matchesSeenState = (thread: OrchestrationV2ThreadShell, entry: PendingThreadTriage) =>
+  // A change stored before order keys were compared has none, so it matches without them.
+  seenState(thread) === entry.seen || seenState(thread, false) === entry.seen;
 
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
@@ -155,8 +160,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
-        // A change stored before order keys were compared has none, so it matches without them.
-        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+        matchesSeenState(thread, entry) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
@@ -174,9 +178,18 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
+  // Another tab's change arrives only through storage; read it without replaying so a lagging live
+  // tab cannot drop a newer offline entry or send behind an offline tab's local Undo.
+  const storeChangesAtom = input.runtime.atom((get) =>
+    Effect.gen(function* () {
+      const store = yield* ThreadTriageOutboxStore;
+      yield* Stream.runForEach(store.changes, () => Effect.ignore(read(get.registry)));
+    }),
+  );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       get.mount(syncAtom(environmentId));
+      get.mount(storeChangesAtom);
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
     }),
   );
@@ -191,17 +204,30 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         ...snapshot,
         threads: snapshot.threads.map((thread) => {
           const entry = byThread.get(thread.id);
-          return entry === undefined ? thread : input.apply(thread, entry.action, entry.queuedAt);
+          return entry === undefined || !matchesSeenState(thread, entry)
+            ? thread
+            : input.apply(thread, entry.action, entry.queuedAt);
         }),
       };
     }),
   );
 
   const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get): ReadonlySet<ThreadId> =>
-        new Set(get(environmentEntriesAtom(environmentId)).map((entry) => entry.threadId)),
-    ),
+    Atom.make((get): ReadonlySet<ThreadId> => {
+      const snapshot = get(input.sourceSnapshotAtom(environmentId));
+      const threads =
+        snapshot === null
+          ? undefined
+          : new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+      return new Set(
+        get(environmentEntriesAtom(environmentId))
+          .filter((entry) => {
+            const thread = threads?.get(entry.threadId);
+            return thread === undefined || matchesSeenState(thread, entry);
+          })
+          .map((entry) => entry.threadId),
+      );
+    }),
   );
 
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (

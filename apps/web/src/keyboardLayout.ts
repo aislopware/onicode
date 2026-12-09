@@ -68,8 +68,7 @@ export function trackKeyboardLayout(
       const layout = await keyboard?.getLayoutMap();
       if (request === revision) setKeyboardLayoutMap(layout);
     } catch {
-      // Unsupported or permission-blocked browsers keep the existing fallback.
-      if (request === revision) setKeyboardLayoutMap(undefined);
+      // A failed focus refresh keeps the last layout; a layout change already cleared it.
     }
   };
   const onLayoutChange = () => void refresh(true);

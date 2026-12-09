@@ -19,6 +19,7 @@ type SpeechActions = {
   state: VoiceInputState;
   start(): Promise<void>;
   stop(): Promise<void>;
+  bindRecording(): { stop(): Promise<void>; cancel(): void };
   cancel(): void;
 };
 
@@ -91,8 +92,61 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
   return !!dialog && !dialog.contains(own ?? null);
 }
 
+type HoldPress = {
+  ownerId: symbol;
+  generationRef: { value: number };
+  generation: number;
+  code: string;
+  modifiers: string[];
+  startedAt: number;
+  mode: "auto" | "hold" | "toggle";
+  starting: Promise<void>;
+  recording: ReturnType<SpeechActions["bindRecording"]>;
+};
+
+// The held chord outlives the editor that started it: switching threads can unmount that editor.
+let held: HoldPress | null = null;
+
+function releaseHold(event: KeyboardEvent | null) {
+  const press = held;
+  if (!press) return;
+  // macOS can omit the letter keyup while Command is held; releasing a chord modifier ends it too.
+  if (event && (event.code || event.key) !== press.code && !press.modifiers.includes(event.key))
+    return;
+  endHold();
+  if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
+    void press.starting.then(() => {
+      if (press.generationRef.value === press.generation) return press.recording.stop();
+    });
+  }
+}
+const releaseHoldOnBlur = () => releaseHold(null);
+
+function endHold() {
+  held = null;
+  window.removeEventListener("keyup", releaseHold, true);
+  window.removeEventListener("blur", releaseHoldOnBlur);
+}
+
+// Outside the hook on purpose: the React Compiler inlines a local copy of `held` in the
+// hook's handlers, so the copy would read null once endHold() ran.
+function cancelHold() {
+  const press = held;
+  endHold();
+  if (press) press.generationRef.value += 1;
+  press?.recording.cancel();
+}
+
+function beginHold(press: HoldPress) {
+  endHold();
+  held = press;
+  window.addEventListener("keyup", releaseHold, true);
+  window.addEventListener("blur", releaseHoldOnBlur);
+}
+
 export function useDictationShortcut(input: ShortcutInput) {
   const id = useRef(Symbol("dictation-target"));
+  const ownerGeneration = useRef({ value: 0 });
   const subscribeKeys = input.subscribeKeys;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
   const current = useRef(input);
@@ -100,35 +154,11 @@ export function useDictationShortcut(input: ShortcutInput) {
   useEffect(() => {
     current.current = input;
   });
-  const generation = useRef(0);
-  const pressed = useRef<{
-    generation: number;
-    code: string;
-    modifiers: string[];
-    startedAt: number;
-    mode: typeof mode;
-    starting: Promise<void>;
-  } | null>(null);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
   useEffect(() => {
     if (typeof window === "undefined") return;
-    let disposed = false;
     shortcutTargets.set(id.current, () => current.current);
-    const finish = (event: KeyboardEvent | null) => {
-      const press = pressed.current;
-      if (!press) return;
-      // macOS can omit the letter keyup while Command is held; releasing a chord modifier ends it too.
-      if (event && (event.code || event.key) !== press.code && !press.modifiers.includes(event.key))
-        return;
-      pressed.current = null;
-      if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
-        void press.starting.then(() => {
-          if (!disposed && generation.current === press.generation)
-            return current.current.speech.stop();
-        });
-      }
-    };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(id.current)) return;
@@ -142,15 +172,13 @@ export function useDictationShortcut(input: ShortcutInput) {
         return;
       if (
         event.key === "Escape" &&
-        (pressed.current !== null ||
-          (speech.state.phase !== "idle" && speech.state.phase !== "error")) &&
+        (held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")) &&
         !inOtherShortcutTarget(id.current, event)
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        pressed.current = null;
-        generation.current += 1;
         speech.cancel();
+        cancelHold();
         return;
       }
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
@@ -173,22 +201,25 @@ export function useDictationShortcut(input: ShortcutInput) {
       event.stopPropagation();
       if (event.repeat || (!canStart && speech.state.phase !== "recording")) return;
       // macOS may omit the previous non-modifier keyup while Command is held.
-      pressed.current = null;
-      generation.current += 1;
+      if (held && held.ownerId !== id.current) cancelHold();
+      else endHold();
+      ownerGeneration.current.value += 1;
       if (speech.state.phase === "recording") {
         void speech.stop();
         return;
       }
-      pressed.current = {
-        generation: generation.current,
+      beginHold({
+        ownerId: id.current,
+        generationRef: ownerGeneration.current,
+        generation: ownerGeneration.current.value,
         code: event.code || event.key,
         modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
         startedAt: performance.now(),
         mode,
         starting: speech.start(),
-      };
+        recording: speech.bindRecording(),
+      });
     };
-    const onBlur = () => finish(null);
     const relay = (event: KeyboardEvent) => {
       relayedFrom.set(event, id.current);
       window.dispatchEvent(event);
@@ -196,19 +227,15 @@ export function useDictationShortcut(input: ShortcutInput) {
     const unsubscribe = subscribeKeys?.({
       keydown: relay,
       keyup: relay,
-      blur: onBlur,
+      blur: () => {
+        if (held?.ownerId === id.current) releaseHold(null);
+      },
     });
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", finish, true);
-    window.addEventListener("blur", onBlur);
     return () => {
-      disposed = true;
-      pressed.current = null;
       shortcutTargets.delete(id.current);
       unsubscribe?.();
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", finish, true);
-      window.removeEventListener("blur", onBlur);
     };
   }, [mode, subscribeKeys]);
 

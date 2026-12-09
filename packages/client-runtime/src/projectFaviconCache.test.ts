@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@onicode/contracts";
+import { getProjectFaviconResourceKey } from "@onicode/shared/projectFavicon";
 
 import {
   createProjectFaviconCache,
@@ -71,6 +72,150 @@ describe("persistent project favicon cache", () => {
     await cache.flush();
     expect(records.size).toBe(PROJECT_FAVICON_CACHE_MAX_ENTRIES);
     expect(cache.peek({ ...target, cwd: "/small-0" })).toBeNull();
+  });
+
+  it("loads saved icons once storage recovers from a failed read, keeping newer ones", async () => {
+    const { storage, records } = fixture();
+    const saved = (cwd: string) => ({
+      ...target,
+      cwd,
+      faviconPath: null,
+      revision: "old",
+      dataUrl: image,
+    });
+    records.set("target", saved(target.cwd));
+    for (let i = 0; i < PROJECT_FAVICON_CACHE_MAX_ENTRIES; i++) {
+      records.set(`old-${i}`, saved(`/old-${i}`));
+    }
+    const blocked = new Error("Project icon cache is blocked.");
+    const fresh = "data:image/png;base64,bmV3";
+    const cache = createProjectFaviconCache({
+      storage: {
+        ...storage,
+        list: vi.fn(storage.list).mockRejectedValueOnce(blocked),
+        put: vi.fn(storage.put).mockRejectedValueOnce(blocked),
+      },
+      load: async () => fresh,
+    });
+    expect(await cache.resolve(target, url, signal())).toBe(fresh);
+    await cache.hydrate();
+    expect(cache.peek(target)).toBe(fresh);
+    expect(cache.peek({ ...target, cwd: "/old-0" })).toBeNull();
+    expect(cache.peek({ ...target, cwd: "/old-1" })).toBe(image);
+  });
+
+  it("applies clearEnvironment once storage recovers from a failed hydration read", async () => {
+    const { storage, records } = fixture();
+    const otherTarget = { environmentId: EnvironmentId.make("other"), cwd: "/other" };
+    const remoteKey = getProjectFaviconResourceKey(target.environmentId, target.cwd, null);
+    const otherKey = getProjectFaviconResourceKey(otherTarget.environmentId, otherTarget.cwd, null);
+    records.set(remoteKey, {
+      ...target,
+      faviconPath: null,
+      revision: "old-remote",
+      dataUrl: image,
+    });
+    records.set(otherKey, {
+      ...otherTarget,
+      faviconPath: null,
+      revision: "old-other",
+      dataUrl: image,
+    });
+    const remove = vi.fn(storage.remove);
+    const cache = createProjectFaviconCache({
+      storage: {
+        ...storage,
+        list: vi.fn(storage.list).mockRejectedValueOnce(new Error("blocked")),
+        remove,
+      },
+      load: async () => image,
+    });
+
+    await cache.clearEnvironment(target.environmentId);
+    await cache.hydrate();
+    await cache.flush();
+
+    expect(cache.peek(target)).toBeNull();
+    expect(cache.peek(otherTarget)).toBe(image);
+    expect(records.has(remoteKey)).toBe(false);
+    expect(records.has(otherKey)).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles a concurrent hydration retry after failure and overwrites stale storage with newer icons", async () => {
+    const { storage, records } = fixture();
+    const fresh = "data:image/png;base64,bmV3";
+    const remoteKey = getProjectFaviconResourceKey(target.environmentId, target.cwd, null);
+    const secondTarget = { environmentId: target.environmentId, cwd: "/workspace-2" };
+    const secondKey = getProjectFaviconResourceKey(
+      secondTarget.environmentId,
+      secondTarget.cwd,
+      null,
+    );
+    records.set(remoteKey, {
+      ...target,
+      faviconPath: null,
+      revision: "old-remote",
+      dataUrl: image,
+    });
+    records.set(secondKey, {
+      ...secondTarget,
+      faviconPath: null,
+      revision: "old-second",
+      dataUrl: image,
+    });
+
+    // N1: Caller 1 triggers a retry on P1's rejection before clearEnvironment resumes.
+    let rejectFirst!: (error: Error) => void;
+    const firstList = new Promise<ReadonlyArray<unknown>>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const list = vi.fn(storage.list).mockReturnValueOnce(firstList);
+    const cache = createProjectFaviconCache({
+      storage: { ...storage, list },
+      load: async () => fresh,
+    });
+
+    let retryPromise: Promise<void> | undefined;
+    const firstHydrate = cache.hydrate().then(() => {
+      retryPromise = cache.hydrate();
+    });
+    const clearing = cache.clearEnvironment(target.environmentId);
+    rejectFirst(new Error("blocked"));
+    await Promise.all([firstHydrate, clearing]);
+    await retryPromise;
+    await cache.flush();
+
+    expect(cache.peek(target)).toBeNull();
+    expect(cache.peek(secondTarget)).toBeNull();
+    expect(records.size).toBe(0);
+
+    // N2: During a full outage (list + put fail), clear + resolve leaves old storage until recovery.
+    records.set(remoteKey, {
+      ...target,
+      faviconPath: null,
+      revision: "old-remote",
+      dataUrl: image,
+    });
+    const outageCache = createProjectFaviconCache({
+      storage: {
+        ...storage,
+        list: vi
+          .fn(storage.list)
+          .mockRejectedValueOnce(new Error("blocked"))
+          .mockRejectedValueOnce(new Error("blocked")),
+        put: vi.fn(storage.put).mockRejectedValueOnce(new Error("blocked")),
+      },
+      load: async () => fresh,
+    });
+
+    await outageCache.clearEnvironment(target.environmentId);
+    expect(await outageCache.resolve(target, url, signal())).toBe(fresh);
+    await outageCache.hydrate();
+    await outageCache.flush();
+
+    expect(outageCache.peek(target)).toBe(fresh);
+    expect(records.get(remoteKey)?.dataUrl).toBe(fresh);
   });
 
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {

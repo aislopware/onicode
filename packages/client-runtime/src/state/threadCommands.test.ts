@@ -114,7 +114,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly client?: Record<string, unknown>;
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
-  readonly storage?: { value: string | null };
+  readonly storage?: { value: string | null; onRead?: () => void };
+  readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -156,10 +157,17 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
-  const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
-      storage.value = next(storage.value) ?? storage.value;
-    }),
+  const store = makeThreadTriageOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        const updated = next(storage.value);
+        if (updated !== null) {
+          storage.value = updated;
+        } else {
+          storage.onRead?.();
+        }
+      }),
+    options?.changes,
   );
   const runtime = Atom.runtime(
     Layer.mergeAll(
@@ -697,6 +705,146 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
     }),
+  );
+
+  it.effect(
+    "does not overlay or mark pendingSync for a stale cross-tab settle on a live shell",
+    () =>
+      Effect.gen(function* () {
+        let onLiveRead: (() => void) | undefined;
+        const storage = {
+          value: null as string | null,
+          onRead: () => onLiveRead?.(),
+        };
+        const changes = yield* Queue.unbounded<void>();
+        const olderSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-1"),
+              itemCount: 2,
+            },
+          ],
+        };
+        const newerSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-2"),
+              itemCount: 4,
+            },
+          ],
+        };
+
+        const liveTab = yield* makeHarness({
+          connected: true,
+          storage,
+          changes: Stream.fromQueue(changes),
+        });
+        liveTab.registry.set(liveTab.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
+        let sawStaleSettle = false;
+        const unsubscribe = liveTab.registry.subscribe(liveTab.visibleAtom, (snapshot) => {
+          if (snapshot?.threads[0]?.settledOverride === "settled") sawStaleSettle = true;
+        });
+        try {
+          expect(liveTab.registry.get(liveTab.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+          expect(yield* queued(liveTab)).toEqual([]);
+
+          const offlineTab = yield* makeHarness({ connected: false, storage });
+          offlineTab.registry.set(offlineTab.snapshotAtom(ENVIRONMENT_ID), olderSnapshot);
+          yield* Effect.exit(offlineTab.commands.settle.run(offlineTab.registry, target));
+          expect(yield* queued(offlineTab)).toHaveLength(1);
+
+          const liveRead = yield* Deferred.make<void>();
+          onLiveRead = () => {
+            Deferred.doneUnsafe(liveRead, Exit.void);
+          };
+          yield* Queue.offer(changes, undefined);
+          yield* Deferred.await(liveRead);
+          onLiveRead = undefined;
+          expect(sawStaleSettle).toBe(false);
+          expect(liveTab.registry.get(liveTab.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+          expect(liveTab.registry.get(liveTab.pendingSyncAtom).has(THREAD_ID)).toBe(false);
+          yield* expectNothingSent(liveTab);
+        } finally {
+          unsubscribe();
+        }
+      }),
+  );
+
+  it.effect(
+    "preserves a newer offline settle when a lagging live tab sees the storage event and keeps offline Undo local",
+    () =>
+      Effect.gen(function* () {
+        let onLiveRead: (() => void) | undefined;
+        const storage = {
+          value: null as string | null,
+          onRead: () => onLiveRead?.(),
+        };
+        const changes = yield* Queue.unbounded<void>();
+        const olderSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-1"),
+              itemCount: 2,
+            },
+          ],
+        };
+        const newerSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-2"),
+              itemCount: 4,
+            },
+          ],
+        };
+
+        const laggingLiveTab = yield* makeHarness({
+          connected: true,
+          storage,
+          changes: Stream.fromQueue(changes),
+        });
+        laggingLiveTab.registry.set(laggingLiveTab.snapshotAtom(ENVIRONMENT_ID), olderSnapshot);
+        expect(
+          laggingLiveTab.registry.get(laggingLiveTab.visibleAtom)?.threads[0]?.settledOverride,
+        ).toBeNull();
+
+        // Tab A observed run-2 before disconnecting and queues a settle.
+        const offlineTab = yield* makeHarness({ connected: false, storage });
+        offlineTab.registry.set(offlineTab.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
+        yield* Effect.exit(offlineTab.commands.settle.run(offlineTab.registry, target));
+        expect(yield* queued(offlineTab)).toHaveLength(1);
+
+        // Lagging live tab must neither discard Tab A's entry nor send behind its back.
+        const liveRead = yield* Deferred.make<void>();
+        onLiveRead = () => {
+          Deferred.doneUnsafe(liveRead, Exit.void);
+        };
+        yield* Queue.offer(changes, undefined);
+        yield* Deferred.await(liveRead);
+        onLiveRead = undefined;
+        expect(yield* queued(offlineTab)).toHaveLength(1);
+        yield* expectNothingSent(laggingLiveTab);
+
+        // Offline Undo in Tab A cancels locally because nothing was dispatched.
+        expect(yield* offlineTab.commands.unsettle.run(offlineTab.registry, undo)).toEqual({
+          sequence: 0,
+          cancelledOnDevice: true,
+        });
+        expect(yield* queued(offlineTab)).toEqual([]);
+      }),
   );
 
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out

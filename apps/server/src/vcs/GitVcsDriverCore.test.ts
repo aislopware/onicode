@@ -9161,6 +9161,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("still names the branch after 101 earlier runs left the same name behind", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        // A recurring scheduled task generates the same name on every run; each run's worktree is
+        // removed but its renamed branch, with no worktree and no commits of its own, stays behind.
+        yield* git(cwd, ["branch", "onicode/run-nightly-sync"]);
+        for (let suffix = 1; suffix <= 100; suffix += 1) {
+          yield* git(cwd, ["branch", `onicode/run-nightly-sync-${suffix}`]);
+        }
+        yield* git(cwd, ["checkout", "-b", "onicode/5d81e54a"]);
+
+        const renamed = yield* driver.renameBranch({
+          cwd,
+          oldBranch: "onicode/5d81e54a",
+          newBranch: "onicode/run-nightly-sync",
+        });
+
+        assert.match(renamed.branch, /^onicode\/run-nightly-sync/);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), renamed.branch);
+      }),
+    );
+
     it.effect.each(["onicode", "Onicode"])(
       "flattens a generated name when parent %s blocks it",
       (parent) =>
@@ -9204,31 +9228,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(renamed.branch, "onicode-fix-login-1");
           assert.equal(yield* git(cwd, ["branch", "--show-current"]), "onicode-fix-login-1");
         }),
-    );
-
-    it.effect("refuses exhausted automatic suffixes without changing existing branches", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const oid = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* gitWithStdin(
-          cwd,
-          ["update-ref", "--stdin"],
-          Array.from(
-            { length: 101 },
-            (_, index) => `create refs/heads/${index === 0 ? "topic" : `topic-${index}`} ${oid}\n`,
-          ).join(""),
-        );
-        const result = yield* driver
-          .renameBranch({ cwd, oldBranch: initialBranch, newBranch: "topic" })
-          .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result))
-          assert.include(result.failure.detail, "Could not find an available branch name");
-        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
-        assert.equal((yield* driver.listLocalBranchNames(cwd)).length, 102);
-      }),
     );
 
     it.effect.each(["rename", "createWorktree"] as const)(

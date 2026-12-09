@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
+  panelOpen: true,
+  panelListeners: new Set<(store: { byThreadKey: Record<string, unknown> }) => void>(),
 }));
 const phone = {
   hostId: "local",
@@ -96,8 +98,22 @@ vi.mock("~/rightPanelStore", () => ({
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
     }),
+    subscribe: (listener: (store: { byThreadKey: Record<string, unknown> }) => void) => {
+      mocks.panelListeners.add(listener);
+      return () => {
+        mocks.panelListeners.delete(listener);
+      };
+    },
   },
-  selectThreadRightPanelState: () => ({ isOpen: false, activeSurfaceId: null, surfaces: [] }),
+  rightPanelHostRef: (ref: unknown) => ref,
+  selectThreadRightPanelState: () => ({
+    isOpen: mocks.panelOpen,
+    activeSurfaceId: "device",
+    surfaces: [picker],
+  }),
+}));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
@@ -137,12 +153,12 @@ const deferred = () => {
 
 let container: HTMLDivElement;
 // Fixed key and a changing threadRef, as RightPanelSurfaceContent mounts it.
-const devicePanel = (threadRef: ScopedThreadRef, surface = picker) => (
+const devicePanel = (threadRef: ScopedThreadRef) => (
   <DevicePanel
     key="device-panel"
     mode="embedded"
     threadRef={threadRef}
-    surface={surface}
+    surface={picker}
     visible
     onDismissSetup={() => undefined}
   />
@@ -156,6 +172,7 @@ const errors = () => container.querySelectorAll('[role="alert"]');
 
 function setup() {
   vi.resetAllMocks();
+  mocks.panelOpen = true;
   mocks.list.mockResolvedValue({ _tag: "Success", value: { hostId: "local", deviceId: "" } });
   currentState = deviceState;
   container = document.createElement("div");
@@ -199,6 +216,25 @@ describe("DevicePanel thread switches", () => {
       [threadB, phoneTarget],
       [threadA, phoneTarget],
     ]);
+  });
+
+  it("does not reopen the right panel when the panel is hidden while a device boots", async () => {
+    setup();
+    mocks.panelOpen = true;
+    const booting = deferred();
+    mocks.open.mockReturnValueOnce(booting.promise);
+    await using _screen = await render(devicePanel(threadA), { container });
+
+    await click(startButton());
+    mocks.panelOpen = false;
+    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+    // Even if reopened before boot settles, the dismissal stays in effect.
+    mocks.panelOpen = true;
+    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+
+    await act(async () => booting.settle(opened));
+
+    expect(mocks.openDevice).not.toHaveBeenCalled();
   });
 });
 
