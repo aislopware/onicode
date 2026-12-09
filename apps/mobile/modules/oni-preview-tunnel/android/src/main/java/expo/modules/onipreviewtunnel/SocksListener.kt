@@ -116,6 +116,7 @@ internal class SocksListener(private val requestAccess: () -> String?) {
     /** `host` is a loopback address the page named; null means the environment's `localhost`. */
     data class Connect(val port: Int, val host: String?, val reply: (Boolean) -> ByteArray) :
       Handshake
+
     data class Refuse(val reply: ByteArray) : Handshake
   }
 

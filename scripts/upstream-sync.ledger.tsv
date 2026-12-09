@@ -7960,3 +7960,4 @@ afdba59e69	take	preserved pullCurrentBranchWhenIdle under withoutRoutineSpans, p
 9c2f55756f	take	kept Onicode's FarmDeviceHost notifyChange + makeFarmRefreshScheduler (#1015, replaces SimlockDeviceHost); took DeviceHubProxy endsDevices 404 refresh, stream.ts serveSimOnly 404 failure, and 11-locale web/mobile i18n key fb333d76045b519b
 b6d672fdde	skip	kept Onicode's PushNotifications 8m keepalive + push-gateway staleAtSeconds (PR #993): b6d672fdde only touches removed Relay/infra/relay files; Onicode already refreshes active/waiting Live Activities without re-alerting and sets staleAtSeconds for lingering results
 bb3d32f7cd	take	clean port
+d21f9b5936	take	ported 21 Kotlin files across 6 oni-* modules (omitted removed T3DpopKeys.kt; adapted SocksListener.kt & OniTunnelWebView.kt); vp run lint:mobile clean

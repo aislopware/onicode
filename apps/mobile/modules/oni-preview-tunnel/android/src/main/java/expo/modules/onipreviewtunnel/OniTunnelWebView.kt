@@ -111,6 +111,7 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
       }
 
       override fun onPageFinished(view: WebView, url: String?) = report(false)
+
       override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) =
         report(null)
 
@@ -277,7 +278,9 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   }
 
   fun goBack() = main.post { webView?.goBack() }
+
   fun goForward() = main.post { webView?.goForward() }
+
   fun reload() = main.post {
     // Unproxied, the page waits for the override like any load, and says why while it can't come.
     if (proxied) webView?.reload() else (pendingUrl ?: webView?.url)?.let { loadUrl(it) }
