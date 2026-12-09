@@ -125,7 +125,7 @@ export function createProjectFaviconCache(input: {
   const entries = new Map<string, ProjectFaviconEntry>();
   const environmentRevisions = new Map<EnvironmentId, number>();
   let generation = 0;
-  let hydration: Promise<void> | undefined;
+  let hydration: Promise<boolean> | undefined;
   let clearing: Promise<void> | undefined;
   let pendingClearAll = false;
   const pendingClearEnvironments = new Set<EnvironmentId>();
@@ -159,21 +159,27 @@ export function createProjectFaviconCache(input: {
     }
   };
 
-  const hydrate = () =>
+  const hydrateAttempt = (): Promise<boolean> =>
     (hydration ??= (async () => {
+      const records = await input.storage.list();
       const clearAll = pendingClearAll;
       const clearedEnvironments =
         pendingClearEnvironments.size > 0 ? new Set(pendingClearEnvironments) : null;
-      const records = await input.storage.list();
       const loaded = [...entries];
-      const loadedKeys = new Set(entries.keys());
+      const loadedByKey = new Map(loaded);
       for (const record of records) {
         const entry = decodeEntry(record);
         if (Option.isNone(entry)) continue;
         const key = keyFor(entry.value);
         if (clearAll || clearedEnvironments?.has(entry.value.environmentId)) {
-          if (!loadedKeys.has(key)) {
+          const loadedEntry = loadedByKey.get(key);
+          if (!loadedEntry) {
             persist(() => input.storage.remove(key, entry.value));
+          } else if (
+            loadedEntry.revision !== entry.value.revision ||
+            loadedEntry.dataUrl !== entry.value.dataUrl
+          ) {
+            persist(() => input.storage.put(key, loadedEntry));
           }
           continue;
         }
@@ -189,7 +195,13 @@ export function createProjectFaviconCache(input: {
         }
       }
       trim();
-    })().catch(() => (hydration = undefined)));
+      return true;
+    })().catch(() => {
+      hydration = undefined;
+      return false;
+    }));
+
+  const hydrate = (): Promise<void> => hydrateAttempt().then(() => undefined);
 
   const peek = (target: ProjectFaviconTarget) => entries.get(keyFor(target))?.dataUrl ?? null;
 
@@ -256,8 +268,13 @@ export function createProjectFaviconCache(input: {
     const previous = clearing;
     const task = (async () => {
       await previous;
-      await hydrate();
-      if (hydration === undefined) {
+      let hydrated = await hydrateAttempt();
+      while (!hydrated) {
+        const next = hydration;
+        if (next === undefined) break;
+        hydrated = await next;
+      }
+      if (!hydrated) {
         if (environmentId === undefined) {
           pendingClearAll = true;
           pendingClearEnvironments.clear();
