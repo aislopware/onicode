@@ -7987,3 +7987,4 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 2d0c1199e7	take	Clean port (0 oxlint warnings/errors on SecretRequestCard.tsx)
 540f8b23ba	take	Clean 1:1 port of useRightPanelSheetLayout and browser test
 453f2bf212	take	Clean 1:1 port of +run_id turn-fold index seek fix + EXPLAIN/vmStep test
+2577855115	take	Clean 10-file port of isSameOrInsideProjectPath + insideWorktreePath worktree cleanup guard (verified 111_WorktreePathKeyIndex + ProjectionStore/worktreeCleanup/useThreadActions tests)
