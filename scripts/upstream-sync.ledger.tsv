@@ -7864,3 +7864,4 @@ f69601c98b	take	kept Onicode's threadShowsConnection / threadShell.ts base-objec
 af6f625d28	take	adopted upstream adapter-boundary approvalPresentation, extractPermissionFilePaths, and tracked inheritance over Onicode #701 runtimeModel CommandLine/TargetFile/formatPermissionLocations; preserved #968 claim/OnicodeApprovalCard priority in provider-acp adapter; dropped mobile-nitro RequestCards
 919deb0185	take	Ported structured environment auth credential failure reasons and diagnosis copy; omitted removed DPoP/Relay/direct-header surfaces and rebranded T3 Code to Onicode in 11 locales
 33b80b322f	take	Rebranded @onicode/shared/semver, Onicode app/home, and adapted docs/user/remote-access.md
+f121120812	take	Preserved windowsSystem32Path in externalLauncher.ts and rebranded windowsShellOpen service/prefix to Onicode
