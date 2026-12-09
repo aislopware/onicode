@@ -6646,6 +6646,145 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
       }).pipe(Effect.provide(layerSession)),
     );
+
+    it.effect(
+      "keeps ordinals aligned when steer A's retry succeeds ahead of steer B and only A is delivered",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-retry-a-first-",
+          });
+          const logsDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(logsDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(logsDir, { recursive: true });
+
+          let aAttempts = 0;
+          const aAttempt1Rejected = yield* Deferred.make<void>();
+          const aRetryAccepted = yield* Deferred.make<void>();
+          const bDispatched = yield* Deferred.make<void>();
+          const finishTurn = yield* Deferred.make<void>();
+          const dispatchOrder: Array<string> = [];
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              initialToolCalls: [],
+              afterInitialToolCalls: Deferred.await(finishTurn),
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onSteerPrompt: ({ prompt, send }) =>
+                Effect.gen(function* () {
+                  const text = prompt
+                    .map((block) => (block.type === "text" ? block.text : ""))
+                    .join("\n");
+                  if (text.includes("Steer A")) {
+                    aAttempts += 1;
+                    if (aAttempts === 1) {
+                      yield* Deferred.succeed(aAttempt1Rejected, undefined);
+                      return yield* new EffectAcpErrors.AcpRequestError({
+                        method: "session/prompt",
+                        code: -32603,
+                        errorMessage:
+                          "the running prompt is waiting for a permission or question answer; answer it or send session/cancel",
+                      });
+                    }
+                    dispatchOrder.push("A");
+                    yield* Deferred.succeed(aRetryAccepted, undefined);
+                    // Only A is read by the model (1 USER_INPUT total); B remains unread.
+                    yield* Deferred.await(bDispatched);
+                    yield* fileSystem
+                      .writeFileString(
+                        transcriptPath,
+                        `${JSON.stringify({ step_index: 2, type: "USER_INPUT" })}\n`,
+                        { flag: "a" },
+                      )
+                      .pipe(Effect.orDie);
+                    yield* send({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Handled A only." },
+                    });
+                    yield* send({ sessionUpdate: "usage_update", used: 9300, size: 1048576 });
+                    yield* Deferred.succeed(finishTurn, undefined);
+                    return { stopReason: "end_turn" as const };
+                  }
+                  dispatchOrder.push("B");
+                  yield* Deferred.succeed(bDispatched, undefined);
+                  yield* Deferred.await(finishTurn);
+                  return { stopReason: "end_turn" as const };
+                }),
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const steerA = MessageId.make("message-antigravity-retry-first-a");
+          const steerB = MessageId.make("message-antigravity-retry-first-b");
+
+          yield* startTurn(1, false);
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            `${JSON.stringify({ step_index: 0, type: "USER_INPUT" })}\n`,
+          );
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working..." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          // A gets -32603, compacts its ordinal to 0, and installs its retry gate.
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerA, "Steer A"),
+          });
+          yield* Deferred.await(aAttempt1Rejected);
+
+          // B queues during A's backoff and waits behind A's retry gate without taking ordinal 1.
+          const steerBFiber = yield* session
+            .steerTurn({
+              threadId: opened.threadId,
+              runId: RunId.make("run-antigravity-wake-1"),
+              providerThread,
+              providerTurnId,
+              message: makeSteerMessage(steerB, "Steer B"),
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Effect.yieldNow;
+
+          // A retries first (ordinal 1), then B dispatches second (ordinal 2).
+          yield* TestClock.adjust("250 millis");
+          if (!(yield* Deferred.isDone(aRetryAccepted))) {
+            yield* TestClock.adjust("250 millis");
+          }
+          yield* Deferred.await(aRetryAccepted);
+          yield* Fiber.join(steerBFiber);
+          const rest = yield* until((event) => event.type === "turn.terminal");
+
+          assert.deepEqual(dispatchOrder, ["A", "B"]);
+          assert.deepEqual(
+            steerEvents(rest).filter(([, status]) => status === "completed"),
+            [[steerA, "completed", true]],
+          );
+          const terminal = rest.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report

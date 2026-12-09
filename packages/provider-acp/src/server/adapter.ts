@@ -14270,7 +14270,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.backgroundFinalizeGeneration += 1;
                     context.promptSentAt = yield* Clock.currentTimeMillis;
                     const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
-                    const expectedUserInputOrdinal = ++context.sentSteerUserInputCount;
+                    // Defer ordinal allocation to dispatch time inside `createSteerPromptRunner`
+                    // so a steer waiting behind an earlier retry gate never receives a lower ordinal.
                     if (trackSteer && context.steerBoundary !== undefined) {
                       const existingReply = lastAssistantReply(context);
                       const decision = context.steerBoundary.onSteerQueued({
@@ -14290,7 +14291,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           messageId: turnInput.message.messageId,
                           prompt: steerPrompt,
                           appContext: steerAppContext,
-                          expectedUserInputOrdinal,
+                          expectedUserInputOrdinal: 0,
                           resendGeneration: 0,
                           dispatched,
                           attemptDispatched: null,
@@ -14335,7 +14336,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? []
                         : [[trackedSteer, trackedSteer.resendGeneration]],
                     );
-                    const untrackedOrdinal = { value: expectedUserInputOrdinal };
+                    const untrackedOrdinal = { value: 0 };
                     untrackedOrdinalRef = untrackedOrdinal;
                     const runner = createSteerPromptRunner({
                       context,
@@ -14488,9 +14489,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const fiber = yield* Effect.raceFirst(
                   Deferred.await(dispatched).pipe(Effect.as(true)),
                   Effect.raceFirst(
-                    Deferred.await(steerSettled),
-                    Deferred.await(context.completed),
-                  ).pipe(Effect.andThen(Deferred.isDone(dispatched))),
+                    Deferred.await(steerSettled).pipe(
+                      Effect.flatMap(() =>
+                        pendingSteer !== undefined && pendingSteer.resendGeneration > 0
+                          ? Effect.raceFirst(
+                              Deferred.await(dispatched).pipe(Effect.as(true)),
+                              Deferred.await(context.completed).pipe(
+                                Effect.andThen(Deferred.isDone(dispatched)),
+                              ),
+                            )
+                          : Deferred.isDone(dispatched),
+                      ),
+                    ),
+                    Deferred.await(context.completed).pipe(
+                      Effect.andThen(Deferred.isDone(dispatched)),
+                    ),
+                  ),
                 ).pipe(
                   Effect.tap((accepted) =>
                     Effect.gen(function* () {
@@ -14507,6 +14521,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         Effect.gen(function* () {
                           if (!accepted) {
                             if (steer !== undefined) {
+                              if (steer.resendGeneration > 0) return;
                               const idx = context.pendingPromptSteers.indexOf(steer);
                               if (idx !== -1) {
                                 context.pendingPromptSteers.splice(idx, 1);
@@ -15257,6 +15272,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               yield* Effect.raceFirst(
                                 Deferred.await(resendDispatched).pipe(
                                   Effect.andThen(Deferred.succeed(promptDispatched, undefined)),
+                                  Effect.andThen(
+                                    Effect.forEach(
+                                      toResend,
+                                      (steer) => Deferred.succeed(steer.dispatched, undefined),
+                                      { discard: true },
+                                    ),
+                                  ),
                                 ),
                                 Effect.raceFirst(
                                   Deferred.await(resendFinished),
