@@ -7799,3 +7799,4 @@ bb18f08ce5	take	fix(shared): read aloud highlights the word before an &nbsp; que
 f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershell.exe is on PATH (#51462)
 48498f15a5	take	ported cleanly with @onicode/client-runtime/state/shell and onicode/no-unreasoned-state-sync
 0dc4875d38	take	clean port
+28cd326822	take	clean port
