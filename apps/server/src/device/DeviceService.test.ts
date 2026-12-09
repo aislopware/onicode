@@ -2305,7 +2305,7 @@ describe("Android boot and stream readiness", () => {
       const firstListing = yield* Deferred.make<void>();
       const operations = makeOps(
         HttpClient.make((request) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             if (new URL(request.url).pathname === "/api/devices/shutdown") {
               if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
               shutdowns.push(new TextDecoder().decode(request.body.body));

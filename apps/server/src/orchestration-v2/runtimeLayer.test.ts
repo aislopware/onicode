@@ -10626,6 +10626,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         runId: (yield* runFor("queued")).id,
         beforeRunId: null,
       });
+      yield* TestClock.adjust("1 second");
       yield* dispatch("late-wake", true);
       assert.isUndefined((yield* runFor("early-wake")).workStartedAt);
 
