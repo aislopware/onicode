@@ -12178,6 +12178,8 @@
   "47fe8ccb0390a6ed": "Retenido por reloj adelantado",
   "dba1b8a455e26bb9": "Las entradas con una marca de tiempo más de 5 minutos por delante del reloj de esta máquina esperan hasta que llegue su hora, salvo que se descarten.",
   "7a67ba2b824320de": "Otros avisos de sincronización",
+  "d5d0078620717ddb": "Reanudar disparadores",
+  "89e7a900a3125950": "No se pudieron reanudar los disparadores de flujos de trabajo.",
   "56a820af6908a6dc": "No se pudo revocar la aceptación automática.",
   "60a0c6b435c4e0a2": [
     "Restaura la versión aprobada anterior de este skill en ",

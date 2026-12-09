@@ -354,6 +354,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.secretProvidersSearchItems]: "secretProviders",
   [WS_METHODS.workflowsSetTriggersEnabled]: "workflows",
   [WS_METHODS.workflowsGetControlState]: "workflows",
+  [WS_METHODS.workflowsClearTriggerQuarantine]: "workflows",
   [WS_METHODS.scheduledTasksListRemote]: "scheduledTasks",
   [WS_METHODS.profileSyncStatus]: "profileSync",
   [WS_METHODS.profileSyncMembers]: "profileSync",

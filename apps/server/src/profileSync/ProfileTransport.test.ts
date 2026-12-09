@@ -35,6 +35,7 @@ import {
 import {
   PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
   PROFILE_SYNC_PATH,
+  PROFILE_SYNC_PIPE_PATH,
   type SyncByteStream,
   createBlindBinaryPipe,
   createMemoryByteStreamPair,
@@ -43,6 +44,7 @@ import {
   createProfilePipeHub,
   createSessionRegistry,
   dialProfileSyncWebSocket,
+  isProfileSyncUpgradePath,
   makeProfileSyncRouteLayer,
   pipeRoleFor,
   runSigmaHandshakeInitiator,
@@ -1085,6 +1087,69 @@ describe("ProfileTransport", () => {
         assert.isUndefined(sawDeflateHeader);
         assert.isTrue(dialed.isClosed?.() ?? false);
         assert.isDefined(closedInfo.code);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "R3 Blocker #1: isProfileSyncUpgradePath normalizes trailing slashes, duplicate slashes, case, and percent-encoding",
+    () =>
+      Effect.gen(function* () {
+        for (const matching of [
+          PROFILE_SYNC_PATH,
+          `${PROFILE_SYNC_PATH}/`,
+          `//profile-sync`,
+          `//profile-sync///`,
+          `/PROFILE-SYNC`,
+          `/PROFILE-SYNC/?foo=1`,
+          `/profile%2Dsync`,
+          `/profile%2dsync/`,
+          `http://127.0.0.1:8080/PROFILE-SYNC/`,
+          PROFILE_SYNC_PIPE_PATH,
+          `${PROFILE_SYNC_PIPE_PATH}/`,
+          `//profile-sync//pipe?wsTicket=abc&peerMemberId=m1`,
+          `/PROFILE-SYNC/PIPE/`,
+          `/profile%2Dsync/pipe`,
+          `/profile%2Dsync%2Fpipe`,
+        ]) {
+          assert.isTrue(isProfileSyncUpgradePath(matching), `expected match for ${matching}`);
+        }
+        for (const nonMatching of [
+          undefined,
+          "",
+          "/ws",
+          "/profile-sync/other",
+          "/profile-sync-extra",
+          "/profile-sync%ZZ",
+        ]) {
+          assert.isFalse(
+            isProfileSyncUpgradePath(nonMatching),
+            `expected non-match for ${String(nonMatching)}`,
+          );
+        }
+
+        // Verify live router matches normalized path variants without slipping past upgrade routing.
+        const [, peerB] = yield* createPairedPeers({ profileId: pid("prof-path-norm") });
+        const routeLayer = makeProfileSyncRouteLayer(
+          () =>
+            Effect.succeed({
+              ledger: peerB.ledger,
+              keys: peerB.keys,
+              sessionOptions: { wallNowMs: () => T0, handshakeTimeoutMs: 5_000 },
+            }),
+          "oneshot",
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const baseUrl = HttpServer.formatAddress(server.address);
+        for (const variant of ["/profile-sync/", "/PROFILE-SYNC", "/profile%2Dsync"]) {
+          // Non-upgrade GET reaches handleProfileSyncUpgrade and returns 426 (not 404).
+          const status = yield* Effect.promise(() => rawHttpStatus(`${baseUrl}${variant}`, {}));
+          assert.equal(status, 426, `expected 426 for ${variant}`);
+        }
       }).pipe(Effect.scoped),
   );
 });

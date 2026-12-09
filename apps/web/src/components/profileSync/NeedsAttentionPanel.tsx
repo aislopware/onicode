@@ -673,6 +673,9 @@ function AttentionNoticeCard({
     profileSyncEnvironment.resolveDispute.permissionAtom(environmentId),
   );
   const canBindRepo = useAtomValue(profileSyncEnvironment.bindRepo.permissionAtom(environmentId));
+  const canClearWorkflowQuarantine = useAtomValue(
+    profileSyncEnvironment.clearWorkflowTriggerQuarantine.permissionAtom(environmentId),
+  );
   const discardFuture = useAtomCommand(profileSyncEnvironment.discardFutureEntry, {
     reportFailure: false,
   });
@@ -681,6 +684,10 @@ function AttentionNoticeCard({
   });
   const bindRepo = useAtomCommand(profileSyncEnvironment.bindRepo, { reportFailure: false });
   const unlinkRepo = useAtomCommand(profileSyncEnvironment.unlinkRepo, { reportFailure: false });
+  const clearWorkflowQuarantine = useAtomCommand(
+    profileSyncEnvironment.clearWorkflowTriggerQuarantine,
+    { reportFailure: false },
+  );
   const [busy, setBusy] = useState(false);
 
   const jumpTo = (
@@ -689,9 +696,14 @@ function AttentionNoticeCard({
       | "/settings/providers"
       | "/settings/plugins"
       | "/settings/instructions"
-      | "/settings/sync",
+      | "/settings/sync"
+      | "/workflows",
   ) => {
     onNavigateAway?.();
+    if (to === "/workflows") {
+      void navigate({ to: "/workflows", search: { env: environmentId } });
+      return;
+    }
     void navigate({ to, search: to === "/settings/sync" ? {} : { machine: environmentId } });
   };
 
@@ -752,13 +764,23 @@ function AttentionNoticeCard({
     }
   };
 
+  const handleClearWorkflowQuarantine = async () => {
+    setBusy(true);
+    const result = await clearWorkflowQuarantine({ environmentId, input: {} });
+    setBusy(false);
+    if (result._tag !== "Success") {
+      toastManager.add({ type: "error", title: gt`Could not resume workflow triggers` });
+    }
+  };
+
   const isWarning =
     item.kind === "future_clock" ||
     item.kind === "clock_ahead" ||
     item.kind === "clock_behind" ||
     item.kind === "duplicate_replica" ||
     item.kind === "mutual_removal" ||
-    item.kind === "relay_gap";
+    item.kind === "relay_gap" ||
+    item.kind === "workflow_triggers_quarantined";
 
   return (
     <article
@@ -894,6 +916,23 @@ function AttentionNoticeCard({
           <Button size="xs" variant="outline" onClick={() => jumpTo("/settings/sync")}>
             <T>Open Synced Machines</T>
           </Button>
+        ) : null}
+
+        {item.kind === "workflow_triggers_quarantined" ? (
+          <>
+            <Button size="xs" variant="ghost" onClick={() => jumpTo("/workflows")}>
+              <T>Open Workflows</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy || !canClearWorkflowQuarantine}
+              onClick={() => void handleClearWorkflowQuarantine()}
+            >
+              {busy ? <Spinner size="sm" /> : null}
+              <T>Resume triggers</T>
+            </Button>
+          </>
         ) : null}
       </div>
     </article>

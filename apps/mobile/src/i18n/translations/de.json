@@ -12169,6 +12169,8 @@
   "47fe8ccb0390a6ed": "Wegen vorgestellter Uhr zurückgehalten",
   "dba1b8a455e26bb9": "Einträge mit einem Zeitstempel mehr als 5 Minuten vor der Uhr dieses Rechners warten bis zum Erreichen ihres Zeitstempels, sofern sie nicht verworfen werden.",
   "7a67ba2b824320de": "Weitere Sync-Hinweise",
+  "d5d0078620717ddb": "Trigger fortsetzen",
+  "89e7a900a3125950": "Workflow-Trigger konnten nicht fortgesetzt werden.",
   "56a820af6908a6dc": "Automatische Annahme konnte nicht widerrufen werden.",
   "60a0c6b435c4e0a2": [
     "Stellt die zuvor genehmigte Version dieses Skills auf ",

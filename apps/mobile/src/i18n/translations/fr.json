@@ -12209,6 +12209,8 @@
   "47fe8ccb0390a6ed": "Retenu pour horloge en avance",
   "dba1b8a455e26bb9": "Les entrées horodatées avec plus de 5 minutes d’avance sur l’horloge de cette machine attendent que leur date arrive, sauf si elles sont écartées.",
   "7a67ba2b824320de": "Autres avis de synchronisation",
+  "d5d0078620717ddb": "Reprendre les déclencheurs",
+  "89e7a900a3125950": "Impossible de reprendre les déclencheurs de workflow.",
   "56a820af6908a6dc": "Impossible de révoquer l'acceptation automatique.",
   "60a0c6b435c4e0a2": [
     "Restaure la version approuvée précédente de ce skill sur ",

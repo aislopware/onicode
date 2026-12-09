@@ -334,7 +334,7 @@ function SyncedMachinesBody({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <h2 id="synced-machines" className="text-base font-medium text-foreground">
             <T>Synced machines</T>
           </h2>
@@ -345,7 +345,7 @@ function SyncedMachinesBody({
             </T>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {allSyncEnvironments.length > 1 ? (
             <Select
               value={environmentId}

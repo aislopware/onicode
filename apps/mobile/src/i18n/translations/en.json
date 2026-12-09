@@ -12010,6 +12010,8 @@
   "47fe8ccb0390a6ed": "Held for future clock",
   "dba1b8a455e26bb9": "Entries stamped more than 5 minutes ahead of this machine's clock wait until their timestamp arrives unless discarded.",
   "7a67ba2b824320de": "Other sync notices",
+  "d5d0078620717ddb": "Resume triggers",
+  "89e7a900a3125950": "Could not resume workflow triggers.",
   "56a820af6908a6dc": "Could not revoke auto-accept.",
   "60a0c6b435c4e0a2": [
     "Restores the previous approved version of this skill on ",

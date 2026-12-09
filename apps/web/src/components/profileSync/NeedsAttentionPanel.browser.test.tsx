@@ -64,6 +64,7 @@ vi.mock("../../state/profileSync", () => {
       resolveDispute: cmd,
       bindRepo: cmd,
       unlinkRepo: cmd,
+      clearWorkflowTriggerQuarantine: cmd,
       history: Object.assign(
         (target: { readonly environmentId: EnvironmentId; readonly input: unknown }) => ({
           kind: "history",

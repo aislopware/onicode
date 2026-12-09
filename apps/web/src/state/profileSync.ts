@@ -104,6 +104,7 @@ const CRITICAL_ATTENTION_KINDS = new Set([
   "clock_ahead",
   "clock_behind",
   "future_clock",
+  "workflow_triggers_quarantined",
 ]);
 
 export function useProfileSyncAttentionSummary(): {

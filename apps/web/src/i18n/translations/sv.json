@@ -14189,6 +14189,7 @@
   "1807e48efa766811": "Kunde inte kassera framtidsdaterad post",
   "ca5537756af4abb3": "Kunde inte spara konfliktbeslut",
   "b97da25b3e52663e": "Kunde inte uppdatera repokoppling",
+  "1af3c2c1cba7638d": "Det gick inte att återuppta arbetsflödesutlösare",
   "ea0e4ba9fe677696": ["Aktiveras om ", ["remaining"]],
   "970fc456c50aa21e": ["Återkallade automatiskt godkännande för ", ["skill"]],
   "452fd89bfdeb4c12": ["Kunde inte återkalla automatiskt godkännande för ", ["skill"]],
@@ -14250,6 +14251,8 @@
   "0ada1db07f111bc0": "Håll isolerad",
   "e321d312eb7386a8": "Tillämpa",
   "c9030e703a03c895": "Öppna Synkade datorer",
+  "4357d7635680c7fb": "Öppna arbetsflöden",
+  "750a24b00f08b7b5": "Återuppta utlösare",
   "90d172466274a50d": "Senaste skill-uppdateringarna",
   "b3576ada75d19ec0": "Återkalla auto-acceptera",
   "7193ce455921f6a8": "Återställ",
@@ -23738,6 +23741,15 @@
     ]
   ],
   "ca238566fb4e2e4a": "Kortkommandon",
+  "52b47dcce481c44b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Arbetsflödesutlösare är pausade."
+    },
+    " ",
+    "Kontrollfilen för utlösare var skadad och sattes i karantän, så okända arbetsflöden förblir avstängda tills du granskar och återupptar dem."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",

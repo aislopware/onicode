@@ -1023,7 +1023,7 @@ Onicode.workflow("ab-under", { version: 1, payload: Schema.Struct({}), returns: 
 );
 
 it.live(
-  "quarantines corrupt workflow-triggers.json and fails closed for unrecognized workflows",
+  "quarantines corrupt workflow-triggers.json, persists quarantine across restarts, and fails closed until cleared",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1034,10 +1034,10 @@ it.live(
 
       const control = yield* makeFileWorkflowTriggerControl(controlPath);
 
-      // Original corrupt file quarantined to `<filePath>.corrupt.<nowMs>`.
-      assert.isFalse(yield* fs.exists(controlPath));
+      // Original corrupt file quarantined to `<filePath>.corrupt.<nowMs>`, and sentinel persisted.
       const entries = yield* fs.readDirectory(dir);
       assert.isTrue(entries.some((name) => name.startsWith("workflow-triggers.json.corrupt.")));
+      assert.isTrue(yield* fs.exists(controlPath));
 
       // Fail-closed: any unrecognized workflow defaults to triggersEnabled=false.
       assert.isTrue(yield* control.isQuarantined!());
@@ -1045,10 +1045,38 @@ it.live(
       assert.isFalse(state.triggersEnabled);
       assert.isFalse(yield* control.isTriggersAllowed("synced-wf"));
 
-      // Explicitly enabling one workflow persists it while other unrecognized workflows stay disabled.
-      yield* control.setState("allowed-wf", { triggersEnabled: true, draining: false });
-      assert.isTrue(yield* control.isTriggersAllowed("allowed-wf"));
-      assert.isFalse(yield* control.isTriggersAllowed("still-unrecognized-wf"));
+      // Restart immediately without any writes: quarantine sentinel must remain active.
+      const restartedBeforeWrite = yield* makeFileWorkflowTriggerControl(controlPath);
+      assert.isTrue(yield* restartedBeforeWrite.isQuarantined!());
+      assert.isFalse(yield* restartedBeforeWrite.isTriggersAllowed("synced-wf"));
+
+      // Explicitly enabling one workflow persists it while keeping quarantine active across restart.
+      yield* restartedBeforeWrite.setState("allowed-wf", {
+        triggersEnabled: true,
+        draining: false,
+      });
+      assert.isTrue(yield* restartedBeforeWrite.isTriggersAllowed("allowed-wf"));
+      assert.isFalse(yield* restartedBeforeWrite.isTriggersAllowed("still-unrecognized-wf"));
+
+      const restartedAfterWrite = yield* makeFileWorkflowTriggerControl(controlPath);
+      assert.isTrue(yield* restartedAfterWrite.isQuarantined!());
+      assert.isTrue(yield* restartedAfterWrite.isTriggersAllowed("allowed-wf"));
+      assert.isFalse(yield* restartedAfterWrite.isTriggersAllowed("still-unrecognized-wf"));
+
+      // Clearing quarantine lifts fail-closed defaults across restarts while preserving explicit states.
+      yield* restartedAfterWrite.setState("disabled-wf", {
+        triggersEnabled: false,
+        draining: false,
+      });
+      yield* restartedAfterWrite.clearQuarantine!();
+      assert.isFalse(yield* restartedAfterWrite.isQuarantined!());
+      assert.isTrue(yield* restartedAfterWrite.isTriggersAllowed("still-unrecognized-wf"));
+      assert.isFalse(yield* restartedAfterWrite.isTriggersAllowed("disabled-wf"));
+
+      const restartedAfterClear = yield* makeFileWorkflowTriggerControl(controlPath);
+      assert.isFalse(yield* restartedAfterClear.isQuarantined!());
+      assert.isTrue(yield* restartedAfterClear.isTriggersAllowed("still-unrecognized-wf"));
+      assert.isFalse(yield* restartedAfterClear.isTriggersAllowed("disabled-wf"));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

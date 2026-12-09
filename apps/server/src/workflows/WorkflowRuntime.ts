@@ -450,6 +450,8 @@ export class WorkflowDefinitions extends Context.Service<
     readonly getWorkflowControlState: (
       workflowName: string,
     ) => Effect.Effect<WorkflowLocalControlState>;
+    /** Clears a corrupt-file quarantine sentinel after the user reviews trigger switches. */
+    readonly clearTriggerQuarantine: () => Effect.Effect<boolean>;
     /** Stages strictly outside `<home>/workflows` and activates an approved synced import closure. */
     readonly applyApprovedSyncedWorkflow: (input: {
       readonly workflowKey: string;
@@ -775,17 +777,29 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
   let retrying = false;
   let unstarted = false;
-  const state = yield* SubscriptionRef.make<{ revision: number; problem: string | null }>({
+  const readQuarantined =
+    triggerControl.isQuarantined !== undefined
+      ? triggerControl.isQuarantined()
+      : Effect.succeed(false);
+  const initialQuarantined = yield* readQuarantined;
+  const state = yield* SubscriptionRef.make<{
+    revision: number;
+    problem: string | null;
+    triggersQuarantined?: boolean;
+  }>({
     revision: 0,
     problem: null,
+    ...(initialQuarantined ? { triggersQuarantined: true } : {}),
   });
   const told = (problem: WorkflowDefinitionProblem) =>
     problem.file === undefined ? problem.message : `${problem.file}: ${problem.message}`;
-  const report = Effect.suspend(() => {
+  const report = Effect.gen(function* () {
     const problems = [...broken.values(), ...[...held.values()].flat(), ...misnamed, ...between];
-    return SubscriptionRef.update(state, (current) => ({
+    const isQuarantined = yield* readQuarantined;
+    yield* SubscriptionRef.update(state, (current) => ({
       revision: current.revision + 1,
       problem: problems.length === 0 ? null : problems.map(told).join("\n"),
+      ...(isQuarantined ? { triggersQuarantined: true } : {}),
     }));
   });
 
@@ -1757,6 +1771,18 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
             return yield* triggerControl.getState(workflowName);
           },
         ),
+        clearTriggerQuarantine: Effect.fn("WorkflowDefinitions.clearTriggerQuarantine")(
+          function* () {
+            const wasQuarantined = yield* readQuarantined;
+            if (triggerControl.clearQuarantine !== undefined) {
+              yield* triggerControl.clearQuarantine();
+            }
+            if (wasQuarantined) {
+              yield* report;
+            }
+            return wasQuarantined;
+          },
+        ),
         applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(
           function* (input) {
             return yield* lock.withPermits(1)(applyApprovedSyncedWorkflow(input));
@@ -1816,6 +1842,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     ),
     getWorkflowControlState: Effect.fn("WorkflowDefinitions.getWorkflowControlState")(() =>
       Effect.succeed(DEFAULT_WORKFLOW_CONTROL_STATE),
+    ),
+    clearTriggerQuarantine: Effect.fn("WorkflowDefinitions.clearTriggerQuarantine")(() =>
+      Effect.succeed(false),
     ),
     applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(() =>
       Effect.succeed({ changed: false, problems: [off] }),
@@ -1968,6 +1997,11 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
           getWorkflowControlState: Effect.fn("WorkflowDefinitions.getWorkflowControlState")(
             function* (workflowName) {
               return yield* (yield* definitions).getWorkflowControlState(workflowName);
+            },
+          ),
+          clearTriggerQuarantine: Effect.fn("WorkflowDefinitions.clearTriggerQuarantine")(
+            function* () {
+              return yield* (yield* definitions).clearTriggerQuarantine();
             },
           ),
           applyApprovedSyncedWorkflow: Effect.fn("WorkflowDefinitions.applyApprovedSyncedWorkflow")(

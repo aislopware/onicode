@@ -288,5 +288,14 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
           );
         }),
     }),
+    clearWorkflowTriggerQuarantine: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workflows:clear-trigger-quarantine",
+      tag: WS_METHODS.workflowsClearTriggerQuarantine,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+      onSuccess: ({ environmentId }, registry) => refreshCore(registry, environmentId),
+    }),
   };
 }

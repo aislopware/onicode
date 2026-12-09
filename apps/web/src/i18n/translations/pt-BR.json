@@ -14265,6 +14265,7 @@
   "1807e48efa766811": "Não foi possível descartar a entrada com data futura",
   "ca5537756af4abb3": "Não foi possível registrar a decisão da disputa",
   "b97da25b3e52663e": "Não foi possível atualizar o vínculo do repositório",
+  "1af3c2c1cba7638d": "Não foi possível retomar os gatilhos de fluxo de trabalho",
   "ea0e4ba9fe677696": ["Ativa em ", ["remaining"]],
   "970fc456c50aa21e": ["Aceitação automática revogada para ", ["skill"]],
   "452fd89bfdeb4c12": ["Não foi possível revogar a aceitação automática de ", ["skill"]],
@@ -14326,6 +14327,8 @@
   "0ada1db07f111bc0": "Manter isolado",
   "e321d312eb7386a8": "Aplicar",
   "c9030e703a03c895": "Abrir Máquinas sincronizadas",
+  "4357d7635680c7fb": "Abrir fluxos de trabalho",
+  "750a24b00f08b7b5": "Retomar gatilhos",
   "90d172466274a50d": "Atualizações recentes de skills",
   "b3576ada75d19ec0": "Revogar aceitação automática",
   "7193ce455921f6a8": "Reverter",
@@ -23892,6 +23895,15 @@
     ]
   ],
   "ca238566fb4e2e4a": "Atalhos de teclado",
+  "52b47dcce481c44b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Os gatilhos de fluxo de trabalho estão pausados."
+    },
+    " ",
+    "O arquivo de controle de gatilhos estava corrompido e foi colocado em quarentena, então fluxos não reconhecidos permanecem desativados até você revisar e retomar."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",

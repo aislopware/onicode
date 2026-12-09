@@ -69,6 +69,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowTriggerControl from "../workflows/workflowTriggerControl.ts";
 import { exportProfileBackup, importProfileBackup, ProfileBackupError } from "./ProfileBackup.ts";
 import { createClockStateTracker, isFutureClockEntry } from "./ProfileClock.ts";
 import {
@@ -754,6 +755,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const skillStoreOpt = yield* Effect.serviceOption(SkillStore.SkillStore);
   const pluginServiceOpt = yield* Effect.serviceOption(PluginService.PluginService);
   const workflowDefsOpt = yield* Effect.serviceOption(WorkflowRuntime.WorkflowDefinitions);
+  const workflowTriggerControlOpt = yield* Effect.serviceOption(
+    WorkflowTriggerControl.WorkflowTriggerControl,
+  );
   const scheduledTasksOpt = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const themeServiceOpt = yield* Effect.serviceOption(EnvironmentTheme.EnvironmentThemeService);
   const keybindingsOpt = yield* Effect.serviceOption(Keybindings.Keybindings);
@@ -2012,6 +2016,26 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             createdAt: nowIso,
           });
         }
+      }
+    }
+
+    if (
+      Option.isSome(workflowTriggerControlOpt) &&
+      workflowTriggerControlOpt.value.isQuarantined !== undefined &&
+      (yield* workflowTriggerControlOpt.value.isQuarantined())
+    ) {
+      const id = "local:workflow_triggers_quarantined";
+      if (!itemsById.has(id)) {
+        itemsById.set(id, {
+          id,
+          ns: "workflow",
+          key: "workflow-triggers.json",
+          kind: "workflow_triggers_quarantined",
+          title: "Workflow triggers paused",
+          detail:
+            "workflow-triggers.json was corrupt and quarantined. Unrecognized workflows will not trigger automatically until reviewed.",
+          createdAt: nowIso,
+        });
       }
     }
 

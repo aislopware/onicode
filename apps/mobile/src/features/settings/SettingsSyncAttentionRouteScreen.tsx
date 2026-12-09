@@ -129,6 +129,9 @@ function EnvironmentAttentionBlock(props: {
   const canResolveDispute = useAtomValue(
     profileSyncEnvironment.resolveDispute.permissionAtom(environmentId),
   );
+  const canClearWorkflowQuarantine = useAtomValue(
+    profileSyncEnvironment.clearWorkflowTriggerQuarantine.permissionAtom(environmentId),
+  );
 
   const startProviderAuth = useAtomCommand(serverEnvironment.startProviderAuth, {
     reportFailure: false,
@@ -139,6 +142,10 @@ function EnvironmentAttentionBlock(props: {
   const resolveDispute = useAtomCommand(profileSyncEnvironment.resolveDispute, {
     reportFailure: false,
   });
+  const clearWorkflowQuarantine = useAtomCommand(
+    profileSyncEnvironment.clearWorkflowTriggerQuarantine,
+    { reportFailure: false },
+  );
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -557,10 +564,35 @@ function EnvironmentAttentionBlock(props: {
           {otherAlerts.map((item, index) => (
             <View
               key={item.id}
-              className={index > 0 ? "gap-1 border-t border-border-subtle p-4" : "gap-1 p-4"}
+              className={index > 0 ? "gap-2 border-t border-border-subtle p-4" : "gap-2 p-4"}
             >
               <Text className="font-oni-medium text-base text-foreground">{item.title}</Text>
               <Text className="text-sm text-foreground-muted">{item.detail}</Text>
+              {item.kind === "workflow_triggers_quarantined" ? (
+                <Button
+                  label={gt`Resume triggers`}
+                  tone="secondary"
+                  size="compact"
+                  disabled={!canClearWorkflowQuarantine || busyId !== null}
+                  loading={busyId === item.id}
+                  onPress={() => {
+                    void (async () => {
+                      setBusyId(item.id);
+                      setActionError(null);
+                      const result = await clearWorkflowQuarantine({ environmentId, input: {} });
+                      setBusyId(null);
+                      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                        const cause = squashAtomCommandFailure(result);
+                        setActionError(
+                          cause instanceof Error
+                            ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                            : gt`Could not resume workflow triggers.`,
+                        );
+                      }
+                    })();
+                  }}
+                />
+              ) : null}
             </View>
           ))}
         </SettingsSection>

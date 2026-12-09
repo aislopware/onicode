@@ -76,6 +76,35 @@ import {
 export const PROFILE_SYNC_PATH = "/profile-sync";
 export const PROFILE_SYNC_PIPE_PATH = "/profile-sync/pipe";
 
+/** Matches `/profile-sync` and `/profile-sync/pipe` after FindMyWay-equivalent path normalization. */
+export function isProfileSyncUpgradePath(rawUrl: string | undefined): boolean {
+  if (rawUrl === undefined || rawUrl.length === 0) return false;
+  let path = rawUrl;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(path)) {
+    try {
+      path = new URL(path).pathname;
+    } catch {
+      return false;
+    }
+  } else {
+    const hashIndex = path.indexOf("#");
+    if (hashIndex !== -1) path = path.slice(0, hashIndex);
+    const queryIndex = path.indexOf("?");
+    if (queryIndex !== -1) path = path.slice(0, queryIndex);
+  }
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  path = path.replace(/\/+/g, "/");
+  if (path.length > 1 && path.endsWith("/")) {
+    path = path.slice(0, -1);
+  }
+  const normalized = path.toLowerCase();
+  return normalized === PROFILE_SYNC_PATH || normalized === PROFILE_SYNC_PIPE_PATH;
+}
+
 const PROFILE_SYNC_PIPE_MAX_ACTIVE = 2;
 const PROFILE_SYNC_PIPE_IDLE_TIMEOUT_MS = 60_000;
 const PROFILE_SYNC_PIPE_MAX_LIFETIME_MS = 5 * 60 * 1000;
@@ -3677,6 +3706,10 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
     });
     return HttpServerResponse.text("Forbidden", { status: 403 });
   }
+  // Defense-in-depth: refuse any path variant that bypassed routedUpgrade's 1 MiB WebSocketServer.
+  if (!isProfileSyncUpgradePath(request.url)) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
   if (request.headers.upgrade?.toLowerCase() !== "websocket") {
     return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });
   }
@@ -3825,6 +3858,9 @@ const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade
       outcome: "rejected",
     });
     return HttpServerResponse.text("Forbidden", { status: 403 });
+  }
+  if (!isProfileSyncUpgradePath(request.url)) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
   }
   if (request.headers.upgrade?.toLowerCase() !== "websocket") {
     return HttpServerResponse.text("WebSocket upgrade required.", { status: 426 });

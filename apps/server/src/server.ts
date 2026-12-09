@@ -85,9 +85,8 @@ import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
 import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
+  isProfileSyncUpgradePath,
   PROFILE_SYNC_MAX_FRAME_BYTES,
-  PROFILE_SYNC_PATH,
-  PROFILE_SYNC_PIPE_PATH,
 } from "./profileSync/ProfileTransport.ts";
 import * as PluginRepository from "./persistence/Plugins.ts";
 import * as PluginService from "./plugins/PluginService.ts";
@@ -418,13 +417,6 @@ type UpgradeListener = (
   socket: NodeStream.Duplex,
   head: Buffer,
 ) => void;
-
-const isProfileSyncUpgradePath = (rawUrl: string | undefined): boolean => {
-  if (rawUrl === undefined) return false;
-  const queryIndex = rawUrl.indexOf("?");
-  const pathname = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
-  return pathname === PROFILE_SYNC_PATH || pathname === PROFILE_SYNC_PIPE_PATH;
-};
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {

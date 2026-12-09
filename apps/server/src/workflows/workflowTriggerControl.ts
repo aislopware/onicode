@@ -43,6 +43,7 @@ const PersistedWorkflowControlState = Schema.Struct({
 const PersistedWorkflowControlFile = Schema.fromJsonString(
   Schema.Struct({
     version: Schema.Literal(1),
+    quarantined: Schema.optionalKey(Schema.Boolean),
     workflows: Schema.Record(Schema.String, PersistedWorkflowControlState),
   }),
 );
@@ -63,6 +64,7 @@ export class WorkflowTriggerControl extends Context.Service<
     ) => Effect.Effect<void>;
     readonly deleteState: (workflowName: string) => Effect.Effect<void>;
     readonly isQuarantined?: () => Effect.Effect<boolean>;
+    readonly clearQuarantine?: () => Effect.Effect<void>;
   }
 >()("onicode/workflows/workflowTriggerControl") {}
 
@@ -77,6 +79,8 @@ export const makeInMemoryWorkflowTriggerControl = Effect.fn("WorkflowTriggerCont
     return WorkflowTriggerControl.of({
       getState,
       listStates: Effect.fn("WorkflowTriggerControl.listStates")(() => Ref.get(map)),
+      isQuarantined: Effect.fn("WorkflowTriggerControl.isQuarantined")(() => Effect.succeed(false)),
+      clearQuarantine: Effect.fn("WorkflowTriggerControl.clearQuarantine")(() => Effect.void),
       isTriggersAllowed: Effect.fn("WorkflowTriggerControl.isTriggersAllowed")(function* (
         workflowName: string,
       ) {
@@ -111,17 +115,20 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
     const path = yield* Path.Path;
     const writeLock = yield* Semaphore.make(1);
 
-    let quarantined = false;
+    let initialQuarantined = false;
+    let needsQuarantinePersist = false;
     const initialEntries = new Map<string, WorkflowLocalControlState>();
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
     if (Option.isSome(raw)) {
       const decoded = decodePersistedControlFile(raw.value);
       if (Option.isSome(decoded)) {
+        initialQuarantined = decoded.value.quarantined === true;
         for (const [name, entry] of Object.entries(decoded.value.workflows)) {
           initialEntries.set(name, entry);
         }
       } else {
-        quarantined = true;
+        initialQuarantined = true;
+        needsQuarantinePersist = true;
         const nowMs = yield* Clock.currentTimeMillis;
         const quarantinePath = `${filePath}.corrupt.${nowMs}`;
         yield* fs.rename(filePath, quarantinePath).pipe(
@@ -141,10 +148,12 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
       }
     }
 
+    const quarantinedRef = yield* Ref.make(initialQuarantined);
     const map = yield* Ref.make<ReadonlyMap<string, WorkflowLocalControlState>>(initialEntries);
 
     const persistLocked = Effect.fn("WorkflowTriggerControl.persistLocked")(function* (
       next: ReadonlyMap<string, WorkflowLocalControlState>,
+      quarantined: boolean,
     ) {
       const parent = path.dirname(filePath);
       const mkdirResult = yield* fs.makeDirectory(parent, { recursive: true }).pipe(Effect.result);
@@ -160,6 +169,7 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
       const staging = `${filePath}.tmp.${process.pid}.${nowMs}`;
       const serialized = encodePersistedControlFile({
         version: 1,
+        ...(quarantined ? { quarantined: true } : {}),
         workflows: Object.fromEntries(next.entries()),
       });
       yield* fs.writeFileString(staging, `${serialized}\n`).pipe(
@@ -184,17 +194,34 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
       );
     });
 
+    // Persist quarantine sentinel immediately so subsequent restarts continue failing closed.
+    if (needsQuarantinePersist) {
+      yield* persistLocked(initialEntries, true);
+    }
+
     const getState = Effect.fn("WorkflowTriggerControl.getState")(function* (workflowName: string) {
       const existing = (yield* Ref.get(map)).get(workflowName);
       if (existing !== undefined) return existing;
-      return quarantined ? FAIL_CLOSED_WORKFLOW_CONTROL_STATE : DEFAULT_WORKFLOW_CONTROL_STATE;
+      const isQuarantined = yield* Ref.get(quarantinedRef);
+      return isQuarantined ? FAIL_CLOSED_WORKFLOW_CONTROL_STATE : DEFAULT_WORKFLOW_CONTROL_STATE;
     });
 
     return WorkflowTriggerControl.of({
       getState,
       listStates: Effect.fn("WorkflowTriggerControl.listStates")(() => Ref.get(map)),
       isQuarantined: Effect.fn("WorkflowTriggerControl.isQuarantined")(() =>
-        Effect.succeed(quarantined),
+        Ref.get(quarantinedRef),
+      ),
+      clearQuarantine: Effect.fn("WorkflowTriggerControl.clearQuarantine")(() =>
+        writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const wasQuarantined = yield* Ref.get(quarantinedRef);
+            if (!wasQuarantined) return;
+            yield* Ref.set(quarantinedRef, false);
+            const current = yield* Ref.get(map);
+            yield* persistLocked(current, false);
+          }),
+        ),
       ),
       isTriggersAllowed: Effect.fn("WorkflowTriggerControl.isTriggersAllowed")(function* (
         workflowName: string,
@@ -214,7 +241,7 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
             const next = new Map(yield* Ref.get(map));
             next.set(workflowName, state);
             yield* Ref.set(map, next);
-            yield* persistLocked(next);
+            yield* persistLocked(next, yield* Ref.get(quarantinedRef));
           }),
         );
       }),
@@ -226,7 +253,7 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
             const next = new Map(yield* Ref.get(map));
             if (!next.delete(workflowName)) return;
             yield* Ref.set(map, next);
-            yield* persistLocked(next);
+            yield* persistLocked(next, yield* Ref.get(quarantinedRef));
           }),
         );
       }),

@@ -12179,6 +12179,8 @@
   "47fe8ccb0390a6ed": "Retido por relógio adiantado",
   "dba1b8a455e26bb9": "Entradas com carimbo de data/hora mais de 5 minutos à frente do relógio desta máquina aguardam até esse horário chegar, a menos que sejam descartadas.",
   "7a67ba2b824320de": "Outros avisos de sincronização",
+  "d5d0078620717ddb": "Retomar gatilhos",
+  "89e7a900a3125950": "Não foi possível retomar os gatilhos de fluxo de trabalho.",
   "56a820af6908a6dc": "Não foi possível revogar a aceitação automática.",
   "60a0c6b435c4e0a2": [
     "Restaura a versão aprovada anterior deste skill em ",

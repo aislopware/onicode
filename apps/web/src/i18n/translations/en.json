@@ -14032,6 +14032,7 @@
   "1807e48efa766811": "Could not discard future-dated entry",
   "ca5537756af4abb3": "Could not record dispute decision",
   "b97da25b3e52663e": "Could not update repository binding",
+  "1af3c2c1cba7638d": "Could not resume workflow triggers",
   "ea0e4ba9fe677696": ["Activates in ", ["remaining"]],
   "970fc456c50aa21e": ["Revoked auto-accept for ", ["skill"]],
   "452fd89bfdeb4c12": ["Could not revoke auto-accept for ", ["skill"]],
@@ -14093,6 +14094,8 @@
   "0ada1db07f111bc0": "Keep isolated",
   "e321d312eb7386a8": "Apply",
   "c9030e703a03c895": "Open Synced Machines",
+  "4357d7635680c7fb": "Open Workflows",
+  "750a24b00f08b7b5": "Resume triggers",
   "90d172466274a50d": "Recent skill updates",
   "b3576ada75d19ec0": "Revoke auto-accept",
   "7193ce455921f6a8": "Roll back",
@@ -23609,6 +23612,15 @@
     ]
   ],
   "ca238566fb4e2e4a": "Keyboard shortcuts",
+  "52b47dcce481c44b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Workflow triggers are paused."
+    },
+    " ",
+    "The trigger control file was corrupt and quarantined, so unrecognized workflows stay off until you review and resume them."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",

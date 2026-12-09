@@ -474,6 +474,7 @@ export const ProfileSyncAttentionKind = Schema.Literals([
   "relay_gap",
   "repo_bind_prompt",
   "repo_remote_changed",
+  "workflow_triggers_quarantined",
 ]);
 export type ProfileSyncAttentionKind = typeof ProfileSyncAttentionKind.Type;
 
@@ -1069,8 +1070,17 @@ export const WorkflowLocalControlStateResult = Schema.Struct({
   draining: Schema.Boolean,
   syncOwned: Schema.optionalKey(Schema.Boolean),
   closureDir: Schema.optionalKey(Schema.String),
+  quarantined: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkflowLocalControlStateResult = typeof WorkflowLocalControlStateResult.Type;
+
+export const WorkflowClearTriggerQuarantineInput = Schema.Struct({});
+export type WorkflowClearTriggerQuarantineInput = typeof WorkflowClearTriggerQuarantineInput.Type;
+
+export const WorkflowClearTriggerQuarantineResult = Schema.Struct({
+  cleared: Schema.Boolean,
+});
+export type WorkflowClearTriggerQuarantineResult = typeof WorkflowClearTriggerQuarantineResult.Type;
 
 export const WorkflowSetTriggersEnabledInput = Schema.Struct({
   workflowName: TrimmedNonEmptyString,

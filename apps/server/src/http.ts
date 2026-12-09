@@ -70,10 +70,9 @@ import {
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
+  isProfileSyncUpgradePath,
   makeProfilePipeRouteLayer,
   makeProfileSyncRouteLayer,
-  PROFILE_SYNC_PATH,
-  PROFILE_SYNC_PIPE_PATH,
 } from "./profileSync/ProfileTransport.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
@@ -546,8 +545,7 @@ export const layerApiCors = HttpRouter.middleware(
       const path = request.url.split("?", 1)[0];
       return path === MCP_HTTP_PATH ||
         path?.startsWith(`${MCP_HTTP_PATH}/up/`) ||
-        path === PROFILE_SYNC_PATH ||
-        path === PROFILE_SYNC_PIPE_PATH
+        isProfileSyncUpgradePath(request.url)
         ? httpEffect
         : withCors;
     });

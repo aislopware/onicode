@@ -13419,6 +13419,8 @@
   "47fe8ccb0390a6ed": "Wstrzymane z powodu przyszłego zegara",
   "dba1b8a455e26bb9": "Wpisy oznaczone czasem ponad 5 minut przed zegarem tego komputera czekają na nadejście swojego czasu, chyba że zostaną odrzucone.",
   "7a67ba2b824320de": "Inne powiadomienia synchronizacji",
+  "d5d0078620717ddb": "Wznów wyzwalacze",
+  "89e7a900a3125950": "Nie udało się wznowić wyzwalaczy przepływów pracy.",
   "56a820af6908a6dc": "Nie udało się cofnąć automatycznego akceptowania.",
   "60a0c6b435c4e0a2": [
     "Przywraca poprzednią zatwierdzoną wersję tej umiejętności na ",

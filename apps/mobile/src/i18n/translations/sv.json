@@ -12087,6 +12087,8 @@
   "47fe8ccb0390a6ed": "Tillbakahållen på grund av klocka före",
   "dba1b8a455e26bb9": "Poster som är tidsstämplade mer än 5 minuter före den här datorns klocka väntar tills deras tidpunkt inträffar om de inte kasseras.",
   "7a67ba2b824320de": "Övriga synkmeddelanden",
+  "d5d0078620717ddb": "Återuppta utlösare",
+  "89e7a900a3125950": "Det gick inte att återuppta arbetsflödesutlösare.",
   "56a820af6908a6dc": "Kunde inte återkalla automatiskt godkännande.",
   "60a0c6b435c4e0a2": [
     "Återställer föregående godkända version av denna skill på ",

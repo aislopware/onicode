@@ -138,6 +138,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsSetTriggersEnabled]: AuthTerminalOperateScope,
+  [WS_METHODS.workflowsClearTriggerQuarantine]: AuthTerminalOperateScope,
   // Sync profile operations, repo bindings, and secret provider lifecycle controls.
   [WS_METHODS.profileSyncReconcile]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncOfferRoute]: AuthSettingsWriteScope,

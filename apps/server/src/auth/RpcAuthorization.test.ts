@@ -1139,6 +1139,12 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
     expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowsSetTriggersEnabled]).toBe(
       AuthTerminalOperateScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.workflowsClearTriggerQuarantine)).toBe(
+      AuthTerminalOperateScope,
+    );
+    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.workflowsClearTriggerQuarantine]).toBe(
+      AuthTerminalOperateScope,
+    );
   });
 
   it.effect(

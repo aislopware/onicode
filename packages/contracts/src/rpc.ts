@@ -172,6 +172,8 @@ import {
   SecretProviderSearchItemsResult,
   SecretProviderStatusResult,
   SecretProviderUnlockInput,
+  WorkflowClearTriggerQuarantineInput,
+  WorkflowClearTriggerQuarantineResult,
   WorkflowGetControlStateInput,
   WorkflowLocalControlStateResult,
   WorkflowSetTriggersEnabledInput,
@@ -892,6 +894,7 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
   workflowsSetTriggersEnabled: "workflows.setTriggersEnabled",
   workflowsGetControlState: "workflows.getControlState",
+  workflowsClearTriggerQuarantine: "workflows.clearTriggerQuarantine",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -3141,6 +3144,12 @@ const WsWorkflowsGetControlStateRpc = Rpc.make(WS_METHODS.workflowsGetControlSta
   error: EnvironmentAuthorizationError,
 });
 
+const WsWorkflowsClearTriggerQuarantineRpc = Rpc.make(WS_METHODS.workflowsClearTriggerQuarantine, {
+  payload: WorkflowClearTriggerQuarantineInput,
+  success: WorkflowClearTriggerQuarantineResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksListRemoteRpc = Rpc.make(WS_METHODS.scheduledTasksListRemote, {
   payload: Schema.Struct({}),
   success: ScheduledTasksListRemoteResult,
@@ -3642,6 +3651,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsDeleteDefinitionRpc,
   WsWorkflowsSetTriggersEnabledRpc,
   WsWorkflowsGetControlStateRpc,
+  WsWorkflowsClearTriggerQuarantineRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

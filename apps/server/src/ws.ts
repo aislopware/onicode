@@ -56,6 +56,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
@@ -1361,6 +1362,140 @@ function normalizeSocketIp(address: string | undefined): string {
 
 const TAILNET_WHOIS_TIMEOUT = Duration.millis(1_500);
 
+interface WsUnlockTransportSnapshot {
+  readonly desktopBootstrap: boolean;
+  readonly peerIp: string;
+  readonly localIp: string;
+  readonly peerPort: number | undefined;
+  readonly directTls: boolean;
+  readonly sessionIsTailnet: boolean;
+  readonly forwarded: string;
+  readonly hostname: string;
+  readonly tailscaleServeEnabled: boolean;
+}
+
+function captureWsUnlockTransportSnapshot(
+  request: HttpServerRequest.HttpServerRequest,
+  url: URL,
+  session: EnvironmentAuth.AuthenticatedSession,
+  tailscaleServeEnabled: boolean,
+): WsUnlockTransportSnapshot {
+  if (session.subject === "desktop-bootstrap") {
+    return {
+      desktopBootstrap: true,
+      peerIp: "",
+      localIp: "",
+      peerPort: undefined,
+      directTls: false,
+      sessionIsTailnet: false,
+      forwarded: "",
+      hostname: url.hostname,
+      tailscaleServeEnabled,
+    };
+  }
+  const source = request.source as
+    | {
+        readonly socket?: {
+          readonly remoteAddress?: string;
+          readonly remotePort?: number;
+          readonly localAddress?: string;
+          readonly encrypted?: boolean;
+        };
+      }
+    | undefined;
+  // Only trust actual socket TLS state; never spoofable X-Forwarded-Proto or url.protocol.
+  return {
+    desktopBootstrap: false,
+    peerIp: normalizeSocketIp(source?.socket?.remoteAddress),
+    localIp: normalizeSocketIp(source?.socket?.localAddress),
+    peerPort: source?.socket?.remotePort,
+    directTls: source?.socket?.encrypted === true,
+    sessionIsTailnet: session.subject.startsWith(EnvironmentAuth.TAILNET_SESSION_SUBJECT_PREFIX),
+    forwarded: normalizeSocketIp(request.headers["x-forwarded-for"]?.split(",").at(-1)),
+    hostname: url.hostname,
+    tailscaleServeEnabled,
+  };
+}
+
+const resolveWsUnlockTransportSnapshot = Effect.fn("ws.resolveWsUnlockTransportSnapshot")(
+  function* (
+    snapshot: WsUnlockTransportSnapshot,
+    options?: {
+      readonly childProcessSpawner?: Option.Option<
+        ChildProcessSpawner.ChildProcessSpawner["Service"]
+      >;
+      readonly verifyTailnetPeer?: (target: string) => Effect.Effect<boolean>;
+    },
+  ) {
+    if (snapshot.desktopBootstrap) {
+      return {
+        isLoopback: true,
+        isTls: false,
+        isTailscale: false,
+      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+    }
+
+    const peerIsLoopback = snapshot.peerIp.length > 0 && isLocalLoopbackHost(snapshot.peerIp);
+    if (peerIsLoopback) {
+      if (snapshot.forwarded.length === 0 || isLocalLoopbackHost(snapshot.forwarded)) {
+        return {
+          isLoopback: true,
+          isTls: snapshot.directTls,
+          isTailscale: snapshot.sessionIsTailnet,
+        } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+      }
+      const serveTailnet = snapshot.tailscaleServeEnabled && isTailnetHost(snapshot.hostname);
+      return {
+        isLoopback: false,
+        isTls: snapshot.directTls,
+        isTailscale: snapshot.sessionIsTailnet || serveTailnet || isTailnetHost(snapshot.forwarded),
+      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+    }
+
+    let isTailscale =
+      snapshot.sessionIsTailnet || (snapshot.peerIp.length > 0 && isTailnetHost(snapshot.peerIp));
+    // Paired token sessions over plain ws:// on Tailscale IPv4 (100.64.0.0/10) must be confirmed
+    // by tailscaled whois with both socket ends on the tailnet, keeping unverified CGNAT blocked.
+    if (
+      !isTailscale &&
+      !snapshot.directTls &&
+      snapshot.peerIp.length > 0 &&
+      snapshot.peerPort !== undefined &&
+      isSharedAddressSpaceHost(snapshot.peerIp) &&
+      snapshot.localIp.length > 0 &&
+      (isSharedAddressSpaceHost(snapshot.localIp) || isTailnetHost(snapshot.localIp))
+    ) {
+      const target = snapshot.peerIp.includes(":")
+        ? `[${snapshot.peerIp}]:${snapshot.peerPort}`
+        : `${snapshot.peerIp}:${snapshot.peerPort}`;
+      if (options?.verifyTailnetPeer !== undefined) {
+        isTailscale = yield* options
+          .verifyTailnetPeer(target)
+          .pipe(Effect.orElseSucceed(() => false));
+      } else if (
+        options?.childProcessSpawner !== undefined &&
+        Option.isSome(options.childProcessSpawner)
+      ) {
+        isTailscale = yield* readTailscaleWhois(target).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            options.childProcessSpawner.value,
+          ),
+          Effect.timeoutOption(TAILNET_WHOIS_TIMEOUT),
+          Effect.map((result) => Option.isSome(result)),
+          Effect.orElseSucceed(() => false),
+        );
+      }
+    }
+
+    return {
+      isLoopback: false,
+      isTls: snapshot.directTls,
+      isTailscale,
+    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+  },
+);
+
 export const readWsUnlockTransportContext = Effect.fn("ws.readWsUnlockTransportContext")(function* (
   request: HttpServerRequest.HttpServerRequest,
   url: URL,
@@ -1373,88 +1508,13 @@ export const readWsUnlockTransportContext = Effect.fn("ws.readWsUnlockTransportC
     readonly verifyTailnetPeer?: (target: string) => Effect.Effect<boolean>;
   },
 ) {
-  if (session.subject === "desktop-bootstrap") {
-    return {
-      isLoopback: true,
-      isTls: false,
-      isTailscale: false,
-    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
-  }
-  const source = request.source as
-    | {
-        readonly socket?: {
-          readonly remoteAddress?: string;
-          readonly remotePort?: number;
-          readonly localAddress?: string;
-          readonly encrypted?: boolean;
-        };
-      }
-    | undefined;
-  const peerIp = normalizeSocketIp(source?.socket?.remoteAddress);
-  const localIp = normalizeSocketIp(source?.socket?.localAddress);
-  const peerPort = source?.socket?.remotePort;
-  // Only trust actual socket TLS state; never spoofable X-Forwarded-Proto or url.protocol.
-  const directTls = source?.socket?.encrypted === true;
-  const peerIsLoopback = peerIp.length > 0 && isLocalLoopbackHost(peerIp);
-  const sessionIsTailnet = session.subject.startsWith(
-    EnvironmentAuth.TAILNET_SESSION_SUBJECT_PREFIX,
+  const snapshot = captureWsUnlockTransportSnapshot(
+    request,
+    url,
+    session,
+    options?.tailscaleServeEnabled === true,
   );
-
-  if (peerIsLoopback) {
-    const forwarded = normalizeSocketIp(request.headers["x-forwarded-for"]?.split(",").at(-1));
-    if (forwarded.length === 0 || isLocalLoopbackHost(forwarded)) {
-      return {
-        isLoopback: true,
-        isTls: directTls,
-        isTailscale: sessionIsTailnet,
-      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
-    }
-    const serveTailnet = options?.tailscaleServeEnabled === true && isTailnetHost(url.hostname);
-    return {
-      isLoopback: false,
-      isTls: directTls,
-      isTailscale: sessionIsTailnet || serveTailnet || isTailnetHost(forwarded),
-    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
-  }
-
-  let isTailscale = sessionIsTailnet || (peerIp.length > 0 && isTailnetHost(peerIp));
-  // Paired token sessions over plain ws:// on Tailscale IPv4 (100.64.0.0/10) must be confirmed
-  // by tailscaled whois with both socket ends on the tailnet, keeping unverified CGNAT blocked.
-  if (
-    !isTailscale &&
-    !directTls &&
-    peerIp.length > 0 &&
-    peerPort !== undefined &&
-    isSharedAddressSpaceHost(peerIp) &&
-    localIp.length > 0 &&
-    (isSharedAddressSpaceHost(localIp) || isTailnetHost(localIp))
-  ) {
-    const target = peerIp.includes(":") ? `[${peerIp}]:${peerPort}` : `${peerIp}:${peerPort}`;
-    if (options?.verifyTailnetPeer !== undefined) {
-      isTailscale = yield* options
-        .verifyTailnetPeer(target)
-        .pipe(Effect.orElseSucceed(() => false));
-    } else if (
-      options?.childProcessSpawner !== undefined &&
-      Option.isSome(options.childProcessSpawner)
-    ) {
-      isTailscale = yield* readTailscaleWhois(target).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          options.childProcessSpawner.value,
-        ),
-        Effect.timeoutOption(TAILNET_WHOIS_TIMEOUT),
-        Effect.map((result) => Option.isSome(result)),
-        Effect.orElseSucceed(() => false),
-      );
-    }
-  }
-
-  return {
-    isLoopback: false,
-    isTls: directTls,
-    isTailscale,
-  } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+  return yield* resolveWsUnlockTransportSnapshot(snapshot, options);
 });
 
 function shouldUseBoundedThreadSnapshot(input: {
@@ -2108,7 +2168,9 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: WsClientCapabilities,
-  unlockTransport: BitwardenDriver.BitwardenUnlockTransportContext = DEFAULT_WS_UNLOCK_TRANSPORT,
+  unlockTransport:
+    | BitwardenDriver.BitwardenUnlockTransportContext
+    | Effect.Effect<BitwardenDriver.BitwardenUnlockTransportContext> = DEFAULT_WS_UNLOCK_TRANSPORT,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2423,13 +2485,30 @@ export const layerWsRpc = (
       const toWorkflowControlStateResult = (
         workflowName: string,
         state: WorkflowTriggerControl.WorkflowLocalControlState,
+        quarantined = false,
       ) => ({
         workflowName,
         triggersEnabled: state.triggersEnabled,
         draining: state.draining,
         ...(state.syncOwned !== undefined ? { syncOwned: state.syncOwned } : {}),
         ...(state.closureDir !== undefined ? { closureDir: state.closureDir } : {}),
+        ...(quarantined ? { quarantined: true } : {}),
       });
+      const cachedUnlockTransportRef = yield* Ref.make<
+        Option.Option<BitwardenDriver.BitwardenUnlockTransportContext>
+      >(Effect.isEffect(unlockTransport) ? Option.none() : Option.some(unlockTransport));
+      const unlockTransportLock = yield* Semaphore.make(1);
+      const resolveUnlockTransport = Effect.isEffect(unlockTransport)
+        ? unlockTransportLock.withPermits(1)(
+            Effect.gen(function* () {
+              const cached = yield* Ref.get(cachedUnlockTransportRef);
+              if (Option.isSome(cached)) return cached.value;
+              const resolved = yield* unlockTransport;
+              yield* Ref.set(cachedUnlockTransportRef, Option.some(resolved));
+              return resolved;
+            }),
+          )
+        : Effect.succeed(unlockTransport);
       const assertSecureBitwardenRpcTransport = Effect.fnUntraced(function* (
         providerId: SecretProviderId,
         operation: "unlock" | "authenticate",
@@ -2441,8 +2520,9 @@ export const layerWsRpc = (
             : undefined;
         // Fail closed when settings cannot be read or whenever the provider is Bitwarden.
         if (settingsResult._tag === "Failure" || configured?.kind === "bitwarden") {
+          const resolvedUnlockTransport = yield* resolveUnlockTransport;
           yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-            ...unlockTransport,
+            ...resolvedUnlockTransport,
             providerId,
             operation,
           }).pipe(Effect.mapError(toSecretProviderLifecycleError));
@@ -3493,11 +3573,14 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.workflowsGetControlState]: (input) =>
           Option.isSome(workflowTriggerControlOpt)
-            ? workflowTriggerControlOpt.value
-                .getState(input.workflowName)
-                .pipe(
-                  Effect.map((state) => toWorkflowControlStateResult(input.workflowName, state)),
-                )
+            ? Effect.gen(function* () {
+                const state = yield* workflowTriggerControlOpt.value.getState(input.workflowName);
+                const quarantined =
+                  workflowTriggerControlOpt.value.isQuarantined !== undefined
+                    ? yield* workflowTriggerControlOpt.value.isQuarantined()
+                    : false;
+                return toWorkflowControlStateResult(input.workflowName, state, quarantined);
+              })
             : Effect.succeed(
                 toWorkflowControlStateResult(
                   input.workflowName,
@@ -3506,14 +3589,36 @@ export const layerWsRpc = (
               ),
         [WS_METHODS.workflowsSetTriggersEnabled]: (input) =>
           Option.isSome(workflowTriggerControlOpt)
-            ? workflowTriggerControlOpt.value.getState(input.workflowName).pipe(
-                Effect.flatMap((previous) => {
-                  const next = { ...previous, triggersEnabled: input.enabled };
-                  return workflowTriggerControlOpt.value
-                    .setState(input.workflowName, next)
-                    .pipe(Effect.as(toWorkflowControlStateResult(input.workflowName, next)));
+            ? Effect.gen(function* () {
+                const previous = yield* workflowTriggerControlOpt.value.getState(
+                  input.workflowName,
+                );
+                const next = { ...previous, triggersEnabled: input.enabled };
+                yield* workflowTriggerControlOpt.value.setState(input.workflowName, next);
+                const quarantined =
+                  workflowTriggerControlOpt.value.isQuarantined !== undefined
+                    ? yield* workflowTriggerControlOpt.value.isQuarantined()
+                    : false;
+                return toWorkflowControlStateResult(input.workflowName, next, quarantined);
+              })
+            : Effect.fail(
+                new WorkflowRequestError({
+                  message: "Workflow trigger control is not available on this server.",
                 }),
-              )
+              ),
+        [WS_METHODS.workflowsClearTriggerQuarantine]: () =>
+          Option.isSome(workflowTriggerControlOpt)
+            ? Effect.gen(function* () {
+                const wasQuarantined =
+                  workflowTriggerControlOpt.value.isQuarantined !== undefined
+                    ? yield* workflowTriggerControlOpt.value.isQuarantined()
+                    : false;
+                const clearedViaDefs = yield* workflowDefinitions.clearTriggerQuarantine();
+                if (workflowTriggerControlOpt.value.clearQuarantine !== undefined) {
+                  yield* workflowTriggerControlOpt.value.clearQuarantine();
+                }
+                return { cleared: wasQuarantined || clearedViaDefs };
+              })
             : Effect.fail(
                 new WorkflowRequestError({
                   message: "Workflow trigger control is not available on this server.",
@@ -5631,8 +5736,14 @@ export const layer = Layer.unwrap(
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
         );
-        const unlockTransport = yield* readWsUnlockTransportContext(request, url.value, session, {
-          tailscaleServeEnabled: serverConfig.tailscaleServeEnabled,
+        // Capture socket metadata synchronously on upgrade, deferring tailscale whois until unlock.
+        const unlockTransportSnapshot = captureWsUnlockTransportSnapshot(
+          request,
+          url.value,
+          session,
+          serverConfig.tailscaleServeEnabled,
+        );
+        const unlockTransport = resolveWsUnlockTransportSnapshot(unlockTransportSnapshot, {
           childProcessSpawner,
         });
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
