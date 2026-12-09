@@ -78,6 +78,9 @@ describe("browser target resolver", () => {
         "http://192.168.1.25:3000/app",
       );
     }
+    expect(resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::]:8000/")).toBe(
+      "http://192.168.1.25:8000/",
+    );
   });
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
