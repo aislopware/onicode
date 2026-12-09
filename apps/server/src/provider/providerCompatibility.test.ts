@@ -79,6 +79,41 @@ describe("provider compatibility", () => {
     );
   });
 
+  it("keeps Antigravity releases before 0.34 on the 1.5.1 policy while requiring 1.5.25 from 0.34", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    for (const [version, expected] of [
+      ["1.5.0", "broken"],
+      ["1.5.1", "supported"],
+      ["1.5.24", "supported"],
+      ["1.5.25", "supported"],
+    ] as const) {
+      const advisory = resolveProviderCompatibility(
+        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+        antigravity,
+        version,
+        "0.33.0",
+      );
+      assert.strictEqual(advisory?.status, expected, `Antigravity ${version} on 0.33.0`);
+      assert.strictEqual(advisory?.recommendedRange, ">=1.5.22 <2");
+    }
+    for (const onicodeVersion of ["0.34.0", undefined] as const) {
+      const label = onicodeVersion ?? "default";
+      for (const [version, expected] of [
+        ["1.5.24", "broken"],
+        ["1.5.25", "supported"],
+      ] as const) {
+        const advisory = resolveProviderCompatibility(
+          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+          antigravity,
+          version,
+          onicodeVersion,
+        );
+        assert.strictEqual(advisory?.status, expected, `Antigravity ${version} on ${label}`);
+        assert.strictEqual(advisory?.recommendedRange, ">=1.5.25 <2");
+      }
+    }
+  });
+
   it("compares Cursor build dates without treating semver prereleases as stable", () => {
     const cursor = ProviderDriverKind.make("cursor");
     const cursorPolicy: ProviderCompatibilityPolicy = {

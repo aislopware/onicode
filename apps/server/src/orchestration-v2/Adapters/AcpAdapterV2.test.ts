@@ -8957,6 +8957,110 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "replaces the ACP runtime when session/new fails on rollback without an exit callback",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-rollback-new-session-fallback");
+        let createdRuntimes = 0;
+        let closedRuntimes = 0;
+        let newSessionCalls = 0;
+        let runtime3SessionId: string | undefined;
+        const makeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          wrapRuntime: (runtime, ordinal) => ({
+            ...runtime,
+            start: () =>
+              ordinal === 2
+                ? Effect.fail(
+                    new EffectAcpErrors.AcpTransportError({
+                      detail: "replacement start failed",
+                      cause: "test",
+                    }),
+                  )
+                : runtime.start().pipe(
+                    Effect.tap((started) =>
+                      Effect.sync(() => {
+                        if (ordinal === 3) runtime3SessionId = started.sessionId;
+                      }),
+                    ),
+                  ),
+            newSession: (activationOptions) =>
+              Effect.suspend(() => {
+                newSessionCalls += 1;
+                if (ordinal === 1) {
+                  return Effect.fail(
+                    new EffectAcpErrors.AcpTransportError({
+                      detail: "session/new failed without onTermination",
+                      cause: "test",
+                    }),
+                  );
+                }
+                return runtime.newSession(activationOptions);
+              }),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: (runtimeInput) =>
+              Effect.gen(function* () {
+                createdRuntimes += 1;
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    closedRuntimes += 1;
+                  }),
+                );
+                return yield* makeRuntime(runtimeInput);
+              }),
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-rollback-new-session-fallback");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-acp-rollback-new-session-fallback",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const rolledBack = yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-rollback-new-session-fallback"),
+            appRunOrdinal: 0,
+          },
+        });
+
+        assert.isDefined(runtime3SessionId);
+        assert.equal(rolledBack.providerThread.nativeThreadRef?.nativeId, runtime3SessionId);
+        assert.equal(newSessionCalls, 1);
+        assert.equal(createdRuntimes, 3);
+        assert.equal(closedRuntimes, 2);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("closes the ACP runtime when the agent never answers session/close", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

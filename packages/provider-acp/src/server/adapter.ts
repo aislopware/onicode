@@ -10727,21 +10727,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
-            return yield* startReplacementAcpRuntime(threadId, (candidate) =>
+          const replaceRuntime = () =>
+            startReplacementAcpRuntime(threadId, (candidate) =>
               commitReplacementSession(threadId, candidate),
             );
+          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+            return yield* replaceRuntime();
           }
-          const started = yield* runtime.newSession(
-            acpMcpActivation(yield* readMcpContext(threadId)),
-          );
-          yield* runtimeCallbackPermit.withPermit(
+          const mcpContext = yield* readMcpContext(threadId);
+          const started = yield* Effect.result(runtime.newSession(acpMcpActivation(mcpContext)));
+          if (Result.isFailure(started)) {
+            yield* requireRuntimeRestart;
+            return yield* replaceRuntime();
+          }
+          const committed = yield* runtimeCallbackPermit.withPermit(
             Effect.gen(function* () {
+              if (yield* Ref.get(runtimeRestartRequired)) return false;
               yield* cancelPendingRuntimeRequests();
-              yield* commitReplacementSession(threadId, started);
+              yield* commitReplacementSession(threadId, started.success);
+              return true;
             }),
           );
-          return started;
+          if (!committed) return yield* replaceRuntime();
+          return started.success;
         });
 
         // Read before the session exists: its own config updates replace what the client showed.
