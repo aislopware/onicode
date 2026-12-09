@@ -4781,6 +4781,7 @@
   "c999fb26bb4191ae": "Zaimportowana z Claude Code",
   "c293190e82375800": "Zaimportowana z Codex",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "850be5871b726e45": "Wszędzie",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -19983,7 +19984,6 @@
   "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
   "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
   "5528dc2da8d80128": "Sekret",
-  "850be5871b726e45": "Wszędzie",
   "109e1e57a230ca20": "Nie udało się otworzyć wątku do aktualizacji notatki",
   "e08dcda12bac961b": "Najpierw otwórz projekt w tym środowisku, aby Onicode mogło zaktualizować tę notatkę.",
   "9c963087a14a2aad": "Nie udało się otworzyć nowego wątku.",
@@ -20131,7 +20131,6 @@
   "f51150868613c9c1": "Współdzielona między wszystkimi projektami.",
   "e83528b339ed6d35": "Folder lokalny bez aktywnego projektu.",
   "b1c98476f1f6b1d4": "Brak powiązanego aktywnego projektu.",
-  "dd69244e001e978d": "Folder lokalny bez zdalnego repozytorium Git.",
   "f013408af7f516d5": "Nie udało się zmienić nocnego porządkowania.",
   "e6c9590ac9bcc8ac": "Nie udało się uruchomić porządkowania.",
   "b377294f316c50e5": "Nie można teraz uruchomić wątku porządkowania.",

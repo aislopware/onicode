@@ -3915,6 +3915,7 @@
   "c999fb26bb4191ae": "Importerad från Claude Code",
   "c293190e82375800": "Importerad från Codex",
   "b80b9f86f2172c46": "Alla projekt",
+  "850be5871b726e45": "Överallt",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18276,7 +18277,6 @@
   "25a4a012dd886310": "Det här namnet används redan ovan.",
   "00d8e3b4b0df9b81": "Ange ett värde eller ta bort det.",
   "5528dc2da8d80128": "Hemlig",
-  "850be5871b726e45": "Överallt",
   "109e1e57a230ca20": "Kunde inte öppna en tråd för att uppdatera anteckningen",
   "e08dcda12bac961b": "Öppna ett projekt i den här miljön först så att Onicode kan uppdatera anteckningen.",
   "9c963087a14a2aad": "Kunde inte öppna en ny tråd.",
@@ -18403,7 +18403,6 @@
   "f51150868613c9c1": "Delas i alla projekt.",
   "e83528b339ed6d35": "Lokal mapp utan aktivt projekt.",
   "b1c98476f1f6b1d4": "Inget aktivt projekt kopplat.",
-  "dd69244e001e978d": "Lokal mapp utan Git-fjärrarkiv.",
   "f013408af7f516d5": "Kunde inte ändra nattlig städning.",
   "e6c9590ac9bcc8ac": "Kunde inte starta städning.",
   "b377294f316c50e5": "Det gick inte att starta en städtråd just nu.",

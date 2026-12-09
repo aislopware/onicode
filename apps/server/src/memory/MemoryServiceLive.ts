@@ -1299,7 +1299,7 @@ export const make = Effect.gen(function* () {
               return yield* new MemoryError({
                 code: "conflict",
                 message:
-                  "This note changed after the save, or the save was already undone. Its history in Settings → Memory keeps every version.",
+                  "This note changed after the save, or the save was already undone. Ask Onicode in a thread to update or remove it.",
               });
             }
           }

@@ -3961,6 +3961,7 @@
   "c999fb26bb4191ae": "Aus Claude Code importiert",
   "c293190e82375800": "Aus Codex importiert",
   "b80b9f86f2172c46": "Alle Projekte",
+  "850be5871b726e45": "Überall",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18414,7 +18415,6 @@
   "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
   "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
-  "850be5871b726e45": "Überall",
   "109e1e57a230ca20": "Thread zum Aktualisieren dieser Notiz konnte nicht geöffnet werden",
   "e08dcda12bac961b": "Öffne zuerst ein Projekt in dieser Umgebung, damit Onicode diese Notiz aktualisieren kann.",
   "9c963087a14a2aad": "Neuer Thread konnte nicht geöffnet werden.",
@@ -18541,7 +18541,6 @@
   "f51150868613c9c1": "Projektübergreifend geteilt.",
   "e83528b339ed6d35": "Lokaler Ordner ohne aktives Projekt.",
   "b1c98476f1f6b1d4": "Kein aktives Projekt verknüpft.",
-  "dd69244e001e978d": "Lokaler Ordner ohne Git-Remote.",
   "f013408af7f516d5": "Nächtliches Aufräumen konnte nicht aktualisiert werden.",
   "e6c9590ac9bcc8ac": "Aufräumen konnte nicht gestartet werden.",
   "b377294f316c50e5": "Es konnte gerade kein Aufräum-Thread gestartet werden.",

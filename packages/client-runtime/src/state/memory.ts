@@ -142,7 +142,7 @@ function isPreferenceMemoryType(type: MemoryNoteType): boolean {
   return type === "user" || type === "feedback";
 }
 
-/** Whether a repository scope points to a local folder without a Git remote. */
+/** Whether a repository scope points to a local folder without a resolved Git remote. */
 export function isLocalMemoryScope(scopeId: MemoryScopeId): boolean {
   return scopeId.startsWith("repo:local:");
 }
@@ -352,8 +352,11 @@ export function searchMemoryScopes(
   const matchedNotes: Array<MemorySearchNoteHit> = [];
   for (const scope of scopes) {
     const label = memoryScopeLabel(scope, resolve);
+    const everywhereLabel = scope.scope === "global" ? resolve(msg("Everywhere")) : "";
     const scopeHaystack = foldSearchText(
-      scope.scope === "global" ? `${label} Everywhere ${scope.scope}` : `${label} ${scope.scope}`,
+      scope.scope === "global"
+        ? `${label} ${everywhereLabel} Everywhere ${scope.scope}`
+        : `${label} ${scope.scope}`,
     );
     const stats = memoryScopeStats(scope);
     if (
@@ -365,7 +368,7 @@ export function searchMemoryScopes(
     for (const note of scope.notes) {
       const noteHaystack = foldSearchText(
         scope.scope === "global"
-          ? `${note.title} ${note.description} ${note.name} ${label} Everywhere`
+          ? `${note.title} ${note.description} ${note.name} ${label} ${everywhereLabel} Everywhere`
           : `${note.title} ${note.description} ${note.name} ${label}`,
       );
       if (matchesAll(noteHaystack)) {

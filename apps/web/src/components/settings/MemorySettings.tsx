@@ -864,7 +864,7 @@ function MemoryScopeDetailView({
         ? gt`Local folder with no active project.`
         : gt`No active project attached.`
       : isLocalMemoryScope(scope.scope)
-        ? gt`Local folder without a Git remote.`
+        ? gt`Local folder`
         : null;
   const totalSizeLabel = formatSize(stats.bytes, locale, messages);
   const indexSizeLabel = formatSize(stats.indexBytes, locale, messages);

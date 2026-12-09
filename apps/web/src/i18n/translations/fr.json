@@ -3953,6 +3953,7 @@
   "c999fb26bb4191ae": "Importée depuis Claude Code",
   "c293190e82375800": "Importée depuis Codex",
   "b80b9f86f2172c46": "Tous les projets",
+  "850be5871b726e45": "Partout",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18443,7 +18444,6 @@
   "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
   "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
   "5528dc2da8d80128": "Secret",
-  "850be5871b726e45": "Partout",
   "109e1e57a230ca20": "Impossible d’ouvrir un fil pour mettre à jour cette note",
   "e08dcda12bac961b": "Ouvrez d’abord un projet dans cet environnement pour qu’Onicode puisse mettre à jour cette note.",
   "9c963087a14a2aad": "Impossible d’ouvrir un nouveau fil.",
@@ -18576,7 +18576,6 @@
   "f51150868613c9c1": "Partagée dans tous les projets.",
   "e83528b339ed6d35": "Dossier local sans projet actif.",
   "b1c98476f1f6b1d4": "Aucun projet actif associé.",
-  "dd69244e001e978d": "Dossier local sans dépôt distant Git.",
   "f013408af7f516d5": "Impossible de modifier le rangement nocturne.",
   "e6c9590ac9bcc8ac": "Impossible de lancer le rangement.",
   "b377294f316c50e5": "Impossible de démarrer un fil de rangement pour le moment.",

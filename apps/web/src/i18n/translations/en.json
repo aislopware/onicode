@@ -3863,6 +3863,7 @@
   "c999fb26bb4191ae": "Imported from Claude Code",
   "c293190e82375800": "Imported from Codex",
   "b80b9f86f2172c46": "All projects",
+  "850be5871b726e45": "Everywhere",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18169,7 +18170,6 @@
   "25a4a012dd886310": "This name is already used above.",
   "00d8e3b4b0df9b81": "Enter a value, or remove it.",
   "5528dc2da8d80128": "Secret",
-  "850be5871b726e45": "Everywhere",
   "109e1e57a230ca20": "Could not open a thread to update this note",
   "e08dcda12bac961b": "Open a project on this environment first so Onicode can update this note.",
   "9c963087a14a2aad": "Could not open a new thread.",
@@ -18296,7 +18296,6 @@
   "f51150868613c9c1": "Shared across every project.",
   "e83528b339ed6d35": "Local folder with no active project.",
   "b1c98476f1f6b1d4": "No active project attached.",
-  "dd69244e001e978d": "Local folder without a Git remote.",
   "f013408af7f516d5": "Could not update nightly tidying.",
   "e6c9590ac9bcc8ac": "Could not start memory tidying.",
   "b377294f316c50e5": "Could not start a tidying thread right now.",

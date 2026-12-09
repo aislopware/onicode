@@ -3930,6 +3930,7 @@
   "c999fb26bb4191ae": "Importada do Claude Code",
   "c293190e82375800": "Importada do Codex",
   "b80b9f86f2172c46": "Todos os projetos",
+  "850be5871b726e45": "Em todo lugar",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18394,7 +18395,6 @@
   "25a4a012dd886310": "Este nome já está em uso acima.",
   "00d8e3b4b0df9b81": "Digite um valor ou remova-o.",
   "5528dc2da8d80128": "Secreto",
-  "850be5871b726e45": "Em todo lugar",
   "109e1e57a230ca20": "Não foi possível abrir um tópico para atualizar esta nota",
   "e08dcda12bac961b": "Abra primeiro um projeto neste ambiente para que o Onicode possa atualizar esta nota.",
   "9c963087a14a2aad": "Não foi possível abrir um novo tópico.",
@@ -18521,7 +18521,6 @@
   "f51150868613c9c1": "Compartilhada em todos os projetos.",
   "e83528b339ed6d35": "Pasta local sem projeto ativo.",
   "b1c98476f1f6b1d4": "Nenhum projeto ativo vinculado.",
-  "dd69244e001e978d": "Pasta local sem remoto Git.",
   "f013408af7f516d5": "Não foi possível atualizar a organização noturna.",
   "e6c9590ac9bcc8ac": "Não foi possível iniciar a organização.",
   "b377294f316c50e5": "Não foi possível iniciar um tópico de organização agora.",

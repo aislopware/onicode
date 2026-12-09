@@ -908,6 +908,14 @@ export function SettingsMemoryScopeRouteScreen({
           ))
         )}
       </SettingsSection>
+
+      {listQuery.data !== null ? (
+        <Text selectable className="px-2 text-xs text-foreground-muted">
+          <T>
+            Stored in <Var>{listQuery.data.directory}</Var>
+          </T>
+        </Text>
+      ) : null}
     </MemoryPage>
   );
 }

@@ -4,6 +4,7 @@ import {
   ScheduledTaskId,
   type MemoryScopeSummary,
 } from "@onicode/contracts";
+import { mFallback, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -199,6 +200,26 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     expect(
       searchMemoryScopes(scopes, "everywhere vietnamese").notes.map((hit) => hit.note.name),
     ).toEqual(["prefs"]);
+    const resolveGerman = ((entry: Parameters<M>[0]) => {
+      const text = mFallback(entry);
+      if (text === "Everywhere") return "Überall";
+      if (text === "All projects") return "Alle Projekte";
+      return text;
+    }) as M;
+    expect(
+      searchMemoryScopes(scopes, "überall", resolveGerman).scopes.map((s) => s.scope.scope),
+    ).toEqual(["global"]);
+    expect(
+      searchMemoryScopes(scopes, "überall vietnamese", resolveGerman).notes.map(
+        (hit) => hit.note.name,
+      ),
+    ).toEqual(["prefs"]);
+    expect(
+      searchMemoryScopes(scopes, "alle projekte", resolveGerman).scopes.map((s) => s.scope.scope),
+    ).toEqual(["global"]);
+    expect(
+      searchMemoryScopes(scopes, "everywhere", resolveGerman).scopes.map((s) => s.scope.scope),
+    ).toEqual(["global"]);
     const prompt = buildAskOnicodeMemoryPrompt({
       scope: scopes[1]!,
       note: scopes[1]!.notes[0]!,

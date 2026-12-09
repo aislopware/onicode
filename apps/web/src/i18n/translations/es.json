@@ -3941,6 +3941,7 @@
   "c999fb26bb4191ae": "Importada de Claude Code",
   "c293190e82375800": "Importada de Codex",
   "b80b9f86f2172c46": "Todos los proyectos",
+  "850be5871b726e45": "En todos lados",
   "bcc95f937afe5ba0": [
     [
       "count",
@@ -18386,7 +18387,6 @@
   "25a4a012dd886310": "Este nombre ya se usa arriba.",
   "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
   "5528dc2da8d80128": "Secreto",
-  "850be5871b726e45": "En todos lados",
   "109e1e57a230ca20": "No se pudo abrir un hilo para actualizar esta nota",
   "e08dcda12bac961b": "Abre primero un proyecto en este entorno para que Onicode pueda actualizar esta nota.",
   "9c963087a14a2aad": "No se pudo abrir un nuevo hilo.",
@@ -18516,7 +18516,6 @@
   "f51150868613c9c1": "Compartida entre todos los proyectos.",
   "e83528b339ed6d35": "Carpeta local sin proyecto activo.",
   "b1c98476f1f6b1d4": "No hay ningún proyecto activo asociado.",
-  "dd69244e001e978d": "Carpeta local sin remoto de Git.",
   "f013408af7f516d5": "No se pudo actualizar el ordenamiento nocturno.",
   "e6c9590ac9bcc8ac": "No se pudo iniciar el ordenamiento.",
   "b377294f316c50e5": "No se pudo iniciar un hilo de limpieza en este momento.",
