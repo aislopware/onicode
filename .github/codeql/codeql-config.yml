@@ -1,0 +1,10 @@
+name: "Onicode CodeQL config"
+
+paths-ignore:
+  - ".repos/**"
+  - "third-party-licenses/**"
+  - "**/dist/**"
+  - "**/dist-electron/**"
+  - "**/build/**"
+  - "**/*.test.*"
+  - "**/*.spec.*"
