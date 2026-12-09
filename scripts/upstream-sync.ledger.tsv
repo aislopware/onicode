@@ -7860,3 +7860,4 @@ a420643d40	take	rebranded all T3 Code/T3 to Onicode (incl. 3 eval cases), used x
 27a4a4c80b	take	clean port
 f69601c98b	take	kept Onicode's threadShowsConnection / threadShell.ts base-object reuse + IDLE_SIDEBAR_SORTING_STRATEGY + memo(SortableThreadRow): avoids allocating { ...shell, remoteWorking: false } per idle thread and avoids rebuilding sorting strategy on route/item changes outside a drag; took only the Sidebar.browser.test.tsx rowRenders jump-hint assertion and threadShell.test.ts quietThreadShellsAtom identity check
 90c97bd529	take	resolved @onicode/contracts import conflict in ProjectService.deletion.test.ts
+9b99be4ce5	take	rebranded oni-preview-page* in DesktopBrowserHost.test.ts, kept @onicode/desktop/electron/ElectronDialog, resolved Manager.{ts,test.ts} conflicts (keeping Onicode auth-challenge and download tests with ElectronDialog mock), and added 4 desktop i18n keys across all 11 locales preserving 4afdfa3989d77100
