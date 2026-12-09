@@ -7996,3 +7996,4 @@ aaca97824e	take	clean port
 1e8587c7d5	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal over absent formatBytes.ts formatFixed
 b59afcdcb0	take	clean port
 5f670db047	take	clean port (kept TestArchive/Map archive.set)
+0b07a9f5db	skip	removed hosted web app shell-less routes (/approve-agent, /connect-agent, /pair, /connect absent; desktop uses AgentSignInDialogHost modal)
