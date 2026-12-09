@@ -27,7 +27,7 @@ import * as ServerConfig from "../config.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
-import { codeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
 
 const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
 /** Per message, as `chatAttachment.ts` limits a turn's images. */
@@ -175,6 +175,8 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const execs = new Map<ExecId, ExecMedia>();
   const dirOf = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).media;
+  const legacyDirOf = (threadId: ThreadId) =>
+    legacyCodeModeThreadDirs(config.stateDir, threadId).media;
   const execMedia = (execId: ExecId) => {
     let entry = execs.get(execId);
     if (entry === undefined) {
@@ -285,26 +287,26 @@ const make = Effect.gen(function* () {
     sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
   });
 
-  const fileOf = (threadId: ThreadId, ref: Pick<ImageRef, "id" | "mimeType">) => {
+  const fileOf = (dir: string, ref: Pick<ImageRef, "id" | "mimeType">) => {
     const ext = MIME_EXT[ref.mimeType];
     if (!REF_ID.test(ref.id) || ext === undefined) return undefined;
-    return path.join(dirOf(threadId), `${ref.id}.${ext}`);
+    return path.join(dir, `${ref.id}.${ext}`);
   };
 
   const readRef = Effect.fnUntraced(function* (ctx: ExecContext, ref: ImageRef) {
-    const file = fileOf(ctx.threadId, ref);
-    if (file === undefined) {
+    const file = fileOf(dirOf(ctx.threadId), ref);
+    const legacyFile = fileOf(legacyDirOf(ctx.threadId), ref);
+    if (file === undefined || legacyFile === undefined) {
       return yield* oniError("invalid_arguments", "That is not an image reference.", {
         reason: "decode_failed",
       });
     }
-    return yield* fs
-      .readFile(file)
-      .pipe(
-        Effect.mapError(() =>
-          oniError("not_found", "The image expired; take it again.", { data: { id: ref.id } }),
-        ),
-      );
+    return yield* fs.readFile(file).pipe(
+      Effect.catch(() => fs.readFile(legacyFile)),
+      Effect.mapError(() =>
+        oniError("not_found", "The image expired; take it again.", { data: { id: ref.id } }),
+      ),
+    );
   });
 
   // Untraced: internal helper inside traced ingest/refOf operations.
@@ -511,6 +513,7 @@ const make = Effect.gen(function* () {
     attachedPath: (image: RunCodeImage) => attachmentFile(image.attachmentId, image.mimeType),
     cleanupThread: Effect.fn("CodeModeMedia.cleanupThread")(function* (threadId: ThreadId) {
       yield* fs.remove(dirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
+      yield* fs.remove(legacyDirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
     }),
   });
 });

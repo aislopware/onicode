@@ -38,7 +38,11 @@ import {
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
-import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
+import {
+  codeModeRoots,
+  codeModeThreadDirs,
+  legacyCodeModeThreadDirs,
+} from "../../codeMode/codeModePaths.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
 import type * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import {
@@ -427,6 +431,7 @@ export function makeAntigravityAcpAdapterFlavor(
     threadId: ThreadId,
   ) => {
     const threadDirs = codeModeThreadDirs(options.host.paths.stateDir, threadId);
+    const legacyDirs = legacyCodeModeThreadDirs(options.host.paths.stateDir, threadId);
     return [
       ...(cwd === null ? [] : [cwd]),
       ...extraRoots,
@@ -439,6 +444,9 @@ export function makeAntigravityAcpAdapterFlavor(
       threadDirs.spills,
       threadDirs.media,
       threadDirs.mcpDocs,
+      legacyDirs.spills,
+      legacyDirs.media,
+      legacyDirs.mcpDocs,
       // Onicode's skills: agy follows the view's links into the store, plugins and other
       // providers' folders, and reads the rest of each plugin from Onicode's copy in its profile.
       ...(skillDelivery === undefined ? [] : [skillDelivery.storeRoot, skillDelivery.viewsRoot]),
@@ -966,7 +974,10 @@ export function makeAntigravityAcpAdapterFlavor(
           readAnywhere: readsAnywhere(policy),
           approved: [...(approvedReads.get(threadId) ?? [])],
           // A spill is one long JSON line; a line window would hand agy all of it.
-          lineSliceRoots: [codeModeThreadDirs(options.host.paths.stateDir, threadId).spills],
+          lineSliceRoots: [
+            codeModeThreadDirs(options.host.paths.stateDir, threadId).spills,
+            legacyCodeModeThreadDirs(options.host.paths.stateDir, threadId).spills,
+          ],
           request,
         }),
     },

@@ -406,6 +406,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     state: ThreadState,
   ) {
+    state.indexDirty = true;
     yield* writeFile(threadId, MCP_DOCS_INDEX, indexTypings([...state.servers]));
     const names = [...state.servers].flatMap(([server, entry]) =>
       entry.kind === "listed"
@@ -500,8 +501,8 @@ const make = Effect.gen(function* () {
             state.servers.set(server, { kind: "loading" });
             if (state.primed) state.changes.add(server);
           }
-          if (state.indexDirty) yield* writeIndex(threadId, state);
           state.primed = true;
+          if (state.indexDirty) yield* writeIndex(threadId, state);
         }),
       )
       .pipe(logFailure("setServers", threadId));

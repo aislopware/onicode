@@ -49,7 +49,11 @@ import {
   ONICODE_READ_ONLY_MCP_TOOL_NAMES,
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
-import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
+import {
+  codeModeRoots,
+  codeModeThreadDirs,
+  legacyCodeModeThreadDirs,
+} from "../../codeMode/codeModePaths.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
   ANTIGRAVITY_READ_PATH_KEYS,
@@ -306,8 +310,16 @@ export function antigravityReadDisposition(
   // Code mode's per-thread directories; one thread never reads another's.
   const roots = codeModeRoots(scope.stateDir);
   const own = codeModeThreadDirs(scope.stateDir, scope.threadId);
+  const legacyOwn = legacyCodeModeThreadDirs(scope.stateDir, scope.threadId);
   const anyThreads = canonical([roots.spills, roots.media, roots.mcpDocs]);
-  const ownThread = canonical([own.spills, own.media, own.mcpDocs]);
+  const ownThread = canonical([
+    own.spills,
+    own.media,
+    own.mcpDocs,
+    legacyOwn.spills,
+    legacyOwn.media,
+    legacyOwn.mcpDocs,
+  ]);
   const anotherThreads = (path: string) =>
     anyThreads.some((dir) => acpPathIsWithinRoot(path, dir)) &&
     !ownThread.some((dir) => acpPathIsWithinRoot(path, dir));
@@ -337,8 +349,16 @@ export function antigravityDeniedCodeModeThreadDirs(
     items.map((item) => acpCanonicalPathForContainment(item)).filter((item) => item !== undefined);
   const roots = codeModeRoots(scope.stateDir);
   const own = codeModeThreadDirs(scope.stateDir, scope.threadId);
+  const legacyOwn = legacyCodeModeThreadDirs(scope.stateDir, scope.threadId);
   const anyThreads = canonical([roots.spills, roots.media, roots.mcpDocs]);
-  const ownThread = canonical([own.spills, own.media, own.mcpDocs]);
+  const ownThread = canonical([
+    own.spills,
+    own.media,
+    own.mcpDocs,
+    legacyOwn.spills,
+    legacyOwn.media,
+    legacyOwn.mcpDocs,
+  ]);
   const readRoots = canonical(scope.readRoots);
   const candidateDirs = new Set<string>();
   for (const target of paths) {

@@ -181,6 +181,23 @@ describe("compactResult", () => {
       },
       "{unresolvedThreads?: number, conversation?: {reviewThreads?, comments?, truncated, nextCursor}}",
     ],
+    [
+      "a list whose item union references a null def first",
+      {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: { anyOf: [{ $ref: "#/$defs/N" }, { $ref: "#/$defs/I" }] },
+          },
+        },
+        $defs: {
+          N: { type: "null" },
+          I: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+        },
+      },
+      "{items?: {id}[]}",
+    ],
   ])("writes %s", (_, schema, expected) => {
     expect(compactResult(schema)).toBe(expected);
   });

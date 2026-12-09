@@ -712,13 +712,14 @@ export const compactResult = (schema: JsonObject): string => {
     if (!Array.isArray(variants)) return [{ node, refs }];
     const inner = refs.length === 0 ? seen : new Set([...seen, ...refs]);
     return variants
-      .filter((variant) => !nonFinite(variant) && !(isObject(variant) && variant.type === "null"))
+      .filter((variant) => !nonFinite(variant))
       .flatMap((variant) =>
         branches(variant, inner, visited).map((branch) => ({
           node: branch.node,
           refs: refs.length === 0 ? branch.refs : [...refs, ...branch.refs],
         })),
-      );
+      )
+      .filter((branch) => branch.node.type !== "null");
   };
   const field = (key: string, value: Json, required: boolean, seen: ReadonlySet<string>) => {
     const name = `${propertyKey(key)}${required ? "" : "?"}`;

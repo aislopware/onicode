@@ -7,7 +7,7 @@ import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
-import { codeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
 
 export interface CodeModeThreadDirs {
   readonly docs: string;
@@ -55,8 +55,10 @@ const make = Effect.gen(function* () {
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
-      yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
-        fs.remove(path, { recursive: true, force: true }),
+      const legacy = legacyCodeModeThreadDirs(config.stateDir, threadId);
+      yield* Effect.forEach(
+        [dirs.spills, dirs.media, dirs.mcpDocs, legacy.spills, legacy.media, legacy.mcpDocs],
+        (path) => fs.remove(path, { recursive: true, force: true }),
       );
     }),
   });
