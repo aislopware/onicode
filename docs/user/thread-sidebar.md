@@ -177,7 +177,7 @@ That includes subagents, watched pull requests with checks still running, Claude
 `sleep` timers, and background commands or other monitors the agent says it is waiting on. A dev server or other process an agent leaves running does not keep a thread
 there. A thread returns to the top of the active list when it finishes, fails, or needs an approval or
 answer. The Working section lists the thread you last sent work to first. Pinned threads stay in
-the pinned section.
+the pinned section. Threads in a group (beta) stay with their group in Active or Pinned.
 
 This is on by default. Turn it off with **Settings → General → Working section** on desktop,
 or **Settings → General → Working section** on iOS and Android. Each device keeps its own
@@ -196,7 +196,7 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized.
 - **What each row shows**: Only the details that differ between the group's threads: machine, model, pull request, or project. Details that all threads share are left out.
 - **Act on the group** (desktop): Right-click the group's heading or open its **⋯** menu. It renames or ungroups the group's threads. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
-- **Working section**: While one thread in a group is running, the group's active threads wait in **Working** with it. They return when every thread finishes or one needs your input. Snoozed and settled threads stay in their sections. Pin the group, or any thread in it, to keep the group in view.
+- **Order**: A group stays in place while its threads run, ask for input, or finish, also with the **Working** section on. The first thread in the group lists first, and new threads join below the others. Snoozed and settled threads stay in their sections.
 
 While the setting is off for a machine, its threads list as normal threads on every device, and its agents cannot see or change groups. The threads keep their groups, which show again when you turn the setting on. A group with threads on several machines shows only the threads from machines that have it on.
 

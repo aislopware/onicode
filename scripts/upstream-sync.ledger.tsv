@@ -7821,3 +7821,14 @@ bd209b237b	take	clean port
 29e707e07d	skip	apps/mobile-nitro/ only; classic RN apps/mobile/src/features/connection/ConnectionDiagnosisDetails.tsx:40 already passes clientVersion: Constants.expoConfig?.version
 1b130c22d2	take	clean port
 fb92eae9aa	take	rebranded T3.workflow to Onicode.workflow in WorkflowRuntime.test.ts
+dc31290b8d	take	resolved import conflict in AssistantCitationCommentEditor.tsx (kept isImeKeyDown alongside assistantCitationCommentChanged); +2 web i18n keys across all 11 locales
+7afb7e0143	skip	removed apps/marketing/, removed .github/scripts/vercel-deployment-output.test.cjs, and absent Vercel marketing deploy job in .github/workflows/release.yml
+fa678e8788	take	omitted removed apps/mobile-nitro/ and absent packages/client-runtime/src/state/threadListV2.ts; remapped threadOrder.ts changes into apps/mobile/src/features/threads/threadOrder.ts; @onicode/* imports in Sidebar.tsx; adapted docs/user/thread-sidebar.md preserving desktop-only wording
+6fdafcb22d	take	kept apps/web/test/fakeEnvironment.ts untouched (appHarness.tsx and AppHarness.browser.test.tsx actively import assistantItem and emitThreadEvent); removed flaky leak test and unused imports in ChatView.browser.test.tsx while keeping appAtomRegistry and openSideChatThread
+8432bce005	take	resolved conflict in ThreadHandoff.ts by keeping notGit check before Onicode's importsThreads(link.environmentId) guard
+cb3b74721b	take	ported cleanly with @onicode/shared/url
+d26bff47af	take	kept archiveText(archive, target)! (zero JSZip) in epubPreview.ts and rebranded --oni-epub-anonymous-0 in FilePreviewPanel.test.ts
+aab6588fc4	skip	removed apps/server/src/cloud/ManagedEndpointRuntime.{ts,test.ts} (Relay/T3 Connect absent on Onicode)
+bbe358e01e	take	clean port
+600d3dde51	take	preserved !String(event["type"]).startsWith("onicode.") in packages/provider-pi/src/server/adapter.ts
+2de4d34308	skip	removed apps/server/src/cloud/ManagedEndpointRuntime.{ts,test.ts} (Relay/T3 Connect absent on Onicode)

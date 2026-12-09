@@ -109,13 +109,29 @@ it("clears the sent prompt when an empty citation comment sends it", async () =>
 
 it.each([
   {
+    label: "{Enter}",
+    typed: "note",
     close: "{Enter}",
+    confirmDiscard: false,
     prompt: `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "note"))} x`,
   },
-  { close: "{Escape}", prompt: "See x" },
+  {
+    label: "{Escape} on an empty comment",
+    typed: "",
+    close: "{Escape}",
+    confirmDiscard: false,
+    prompt: "See x",
+  },
+  {
+    label: "confirming Discard after {Escape}",
+    typed: "note",
+    close: "{Escape}",
+    confirmDiscard: true,
+    prompt: "See x",
+  },
 ])(
-  "has focus back in the composer the moment $close closes a new citation's comment",
-  async ({ close, prompt }) => {
+  "has focus back in the composer the moment $label closes a new citation's comment",
+  async ({ typed, close, confirmDiscard, prompt }) => {
     const editorRef = createRef<ComposerPromptEditorHandle>();
     await using screen = await render(<Composer question={false} editorRef={editorRef} />);
 
@@ -132,9 +148,12 @@ it.each([
     );
     const comment = page.getByLabelText("Comment on selected text");
     await expect.element(comment).toHaveFocus();
-    await userEvent.keyboard("note");
+    if (typed) await userEvent.keyboard(typed);
     const focus = focusWhenRemoved(comment.element());
     await userEvent.keyboard(close);
+    if (confirmDiscard) {
+      await page.getByRole("button", { name: "Discard" }).click();
+    }
     expect(await focus).toBe(screen.getByTestId("composer-editor").element());
     await userEvent.keyboard("x");
 
