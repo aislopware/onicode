@@ -7815,3 +7815,4 @@ affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-groupi
 38ee3a8f4b	take	omitted removed apps/mobile-nitro/src/features/newChat/NewChatProjectScreen.tsx; imported foldLatinDiacritics from @onicode/shared/path
 723d7cfbb7	take	resolved appendFeature conflict in DesktopEarlyElectronStartup.ts; kept upstream multi-feature list construction
 bd209b237b	take	clean port
+1162658778	take	ported cleanly with @onicode/contracts
