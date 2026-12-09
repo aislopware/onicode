@@ -225,6 +225,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   runScopedThreadWait: Schema.optionalKey(Schema.Boolean),
   /** Accepts `oni_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `oni_instructions_peer`, so a linked environment can propose instruction changes here. */
+  linkInstructionsWrite: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `oni_plugin_peer`, so a linked environment can install, update or uninstall plugins here. */
+  linkPluginManage: Schema.optionalKey(Schema.Boolean),
   /** Answers the thread handoff RPCs, so a client offers "Continue on another machine". */
   threadHandoff: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes only a peer link at a set level can spend. */

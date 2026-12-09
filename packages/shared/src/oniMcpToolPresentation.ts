@@ -487,6 +487,10 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Propose", "Proposing", "Proposed", "an instructions change"],
     "instructions-propose",
   ),
+  oni_instructions_peer: tool(
+    ["Update", "Updating", "Updated", "instructions from another environment"],
+    "instructions-propose",
+  ),
   oni_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   oni_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   oni_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
@@ -500,6 +504,10 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   oni_plugin_uninstall: tool(
     ["Uninstall", "Uninstalling", "Uninstalled", "a plugin"],
     "plugin-uninstall",
+  ),
+  oni_plugin_peer: tool(
+    ["Manage", "Managing", "Managed", "a plugin from another environment"],
+    "plugin-update",
   ),
   oni_mcp_repository_server_trust: tool(
     ["Trust", "Trusting", "Trusted", "a project MCP server"],

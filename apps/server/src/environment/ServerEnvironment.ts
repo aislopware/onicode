@@ -324,6 +324,8 @@ export const make = Effect.gen(function* () {
       linkPushActivity: true,
       linkPairingForLink: true,
       threadImport: true,
+      linkInstructionsWrite: true,
+      linkPluginManage: true,
       threadHandoff: true,
       runScopedThreadWait: true,
       peerLinkPairingCodes: true,

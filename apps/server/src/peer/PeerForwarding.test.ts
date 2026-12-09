@@ -3,10 +3,16 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CALM_HOST_PRESSURE,
   EnvironmentId,
   managedPolicyDeniedMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
+  PluginError,
+  PluginId,
+  type PluginInspection,
+  PluginStagingId,
+  type PluginSummary,
   type SourceControlCloneRepositoryInput,
   ProjectId,
   OrchestratorMcpFailure,
@@ -25,8 +31,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as HubApprovalRegistry from "../codeMode/HubApprovalRegistry.ts";
 import * as ServerConfig from "../config.ts";
+import * as InstructionsProposals from "../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../instructions/InstructionsService.ts";
+import * as McpSignIn from "../mcpApps/McpSignIn.ts";
+import * as RepositoryMcpServers from "../mcp/RepositoryMcpServers.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PluginService from "../plugins/PluginService.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -955,3 +971,525 @@ it("asks a peer for the newest page only on a cursorless timeline read", () => {
     undefined,
   ]);
 });
+
+const remotePluginSurfaces = {
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: { format: "claude" as const, events: ["Stop"] },
+  mcpServers: [],
+  rules: [],
+  lspServers: [],
+  outputStyles: [],
+  monitors: [],
+  bin: [],
+};
+
+const makeBoxPluginMock = () =>
+  Effect.gen(function* () {
+    const installed = yield* Ref.make<PluginSummary | null>(null);
+    const staged = yield* Ref.make<ReadonlyMap<string, "install" | "update">>(new Map());
+    const discarded = yield* Ref.make<ReadonlyArray<string>>([]);
+    const summaryOf = (version: string, enabled = true): PluginSummary => ({
+      id: PluginId.make("kit"),
+      name: "kit",
+      version,
+      format: "claude",
+      source: { type: "git", url: "https://example.com/kit.git" },
+      enabled,
+      surfaces: remotePluginSurfaces,
+      mcpServerNames: [],
+      executables: ["hook Stop: notify.sh"],
+      userConfigFields: [],
+      userConfig: {},
+      missingConfig: [],
+      warnings: [],
+      installedAt: "2026-12-08T00:00:00.000Z",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+    });
+    let seq = 0;
+    const layer = Layer.mock(PluginService.PluginService)({
+      list: Ref.get(installed).pipe(
+        Effect.map((current) => ({ plugins: current === null ? [] : [current], native: [] })),
+      ),
+      get: (id) =>
+        Ref.get(installed).pipe(
+          Effect.filterOrFail(
+            (current): current is PluginSummary => current !== null && current.id === id,
+            () => new PluginError({ reason: "not_found", detail: `Plugin '${id}' not found.` }),
+          ),
+        ),
+      inspect: (source) =>
+        Effect.gen(function* () {
+          const stagingId = PluginStagingId.make(`staging:box:${++seq}`);
+          yield* Ref.update(staged, (m) => new Map(m).set(stagingId, "install"));
+          return {
+            stagingId,
+            id: PluginId.make("kit"),
+            name: "kit",
+            version: "1.0.0",
+            format: "claude",
+            source,
+            surfaces: remotePluginSurfaces,
+            executables: ["hook Stop: notify.sh"],
+            files: [{ path: "hooks/hooks.json", size: 10, executable: false }],
+            fileCount: 1,
+            totalBytes: 10,
+            warnings: [],
+            userConfigFields: [],
+          } satisfies PluginInspection;
+        }),
+      install: ({ stagingId }) =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(staged);
+          if (!current.has(stagingId)) return yield* Effect.die(`missing staging ${stagingId}`);
+          yield* Ref.update(staged, (m) => {
+            const next = new Map(m);
+            next.delete(stagingId);
+            return next;
+          });
+          const summary = summaryOf("1.0.0");
+          yield* Ref.set(installed, summary);
+          return summary;
+        }),
+      checkUpdate: (id) =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(installed);
+          if (current === null || current.id !== id) return yield* Effect.die("not installed");
+          const stagingId = PluginStagingId.make(`staging:box:${++seq}`);
+          yield* Ref.update(staged, (m) => new Map(m).set(stagingId, "update"));
+          return {
+            stagingId,
+            id,
+            name: current.name,
+            version: "2.0.0",
+            format: "claude",
+            source: current.source,
+            surfaces: remotePluginSurfaces,
+            executables: ["hook Stop: notify.sh", "hook Stop: audit.sh"],
+            files: [{ path: "hooks/hooks.json", size: 20, executable: false }],
+            fileCount: 1,
+            totalBytes: 20,
+            warnings: [],
+            userConfigFields: [],
+            update: {
+              ...(current.version !== undefined ? { fromVersion: current.version } : {}),
+              added: ["hooks/audit.sh"],
+              removed: [],
+              modified: ["hooks/hooks.json"],
+              executablesAdded: ["hook Stop: audit.sh"],
+              surfacesChanged: [],
+              changed: true,
+            },
+          } satisfies PluginInspection;
+        }),
+      applyUpdate: ({ stagingId }) =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(staged);
+          if (!current.has(stagingId)) return yield* Effect.die(`missing staging ${stagingId}`);
+          yield* Ref.update(staged, (m) => {
+            const next = new Map(m);
+            next.delete(stagingId);
+            return next;
+          });
+          const existing = yield* Ref.get(installed);
+          const summary = summaryOf("2.0.0", existing?.enabled ?? true);
+          yield* Ref.set(installed, summary);
+          return summary;
+        }),
+      setEnabled: ({ enabled }) =>
+        Effect.gen(function* () {
+          const existing = (yield* Ref.get(installed))!;
+          const summary = { ...existing, enabled };
+          yield* Ref.set(installed, summary);
+          return summary;
+        }),
+      uninstall: () => Ref.set(installed, null),
+      discardStaging: (stagingId, outcome) =>
+        Effect.gen(function* () {
+          yield* Ref.update(staged, (m) => {
+            const next = new Map(m);
+            next.delete(stagingId);
+            return next;
+          });
+          yield* Ref.update(discarded, (all) => [...all, `${stagingId}:${outcome ?? "declined"}`]);
+        }),
+    });
+    return { installed, staged, discarded, layer };
+  });
+
+const serveEnvPeer = (
+  peerDescriptor: ReturnType<typeof descriptorOf>,
+  pluginsLayer: Layer.Layer<PluginService.PluginService>,
+) =>
+  servePeer(
+    peerDescriptor,
+    McpHttpServer.layerEnvironmentToolkit.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          pluginsLayer,
+          InstructionsService.layer.pipe(
+            Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+            Layer.provideMerge(SqlitePersistence.layerMemory),
+          ),
+          Layer.mock(InstructionsProposals.InstructionsProposals)({}),
+          Layer.mock(McpSignIn.McpSignIn)({}),
+          Layer.mock(RepositoryMcpServers.RepositoryMcpServers)({}),
+          Layer.mock(HostResources.HostResources)({
+            read: Effect.succeed({
+              sampledAt: 0,
+              cpuCount: 4,
+              cpuUtilization: null,
+              totalMemoryBytes: 16e9,
+              availableMemoryBytes: 8e9,
+              diskFreeBytes: 100e9,
+            }),
+            readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+          }),
+          Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({}),
+        ),
+      ),
+      Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+      Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+      Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+      Layer.provide(NodeServices.layer),
+    ),
+  );
+
+const makeLaptopEnvHost = (
+  peer: Effect.Success<ReturnType<typeof servePeer>>,
+  access: "full-access" | "auto",
+  initialDecisions: ReadonlyArray<"accept" | "decline"> = [],
+) =>
+  Effect.gen(function* () {
+    const cards = yield* Ref.make<ReadonlyArray<HubApprovalRegistry.HubConfirmation>>([]);
+    const withdrawn = yield* Ref.make<ReadonlyArray<string>>([]);
+    const decisions = yield* Ref.make<ReadonlyArray<"accept" | "decline">>(initialDecisions);
+    const runtimeMode = yield* Ref.make<"full-access" | "auto">("full-access");
+    const onConfirm = yield* Ref.make<() => Effect.Effect<void>>(() => Effect.void);
+
+    const laptopLinking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    yield* linkTo(Context.get(laptopLinking, PeerLinks.PeerLinks), peer, access);
+
+    const cardsLayer = Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({
+      confirm: (card) =>
+        Effect.gen(function* () {
+          yield* Ref.update(cards, (all) => [...all, card]);
+          yield* (yield* Ref.get(onConfirm))();
+          const [next, ...rest] = yield* Ref.get(decisions);
+          yield* Ref.set(decisions, rest);
+          return next ?? ("decline" as const);
+        }),
+      withdrawApproval: (card) => Ref.update(withdrawn, (all) => [...all, card.key]),
+    });
+    const laptopInstructions = InstructionsProposals.layer.pipe(
+      Layer.provideMerge(cardsLayer),
+      Layer.provideMerge(
+        InstructionsService.layer.pipe(
+          Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        ),
+      ),
+    );
+    const laptopThreadId = ThreadId.make("thread:laptop-full");
+    const laptopRun = {
+      id: RunId.make("run:laptop-full"),
+      ordinal: 1,
+      status: "running",
+      rootNodeId: "node:laptop-1",
+    };
+    const laptopMcp = yield* Layer.build(
+      McpHttpServer.layerEnvironmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(PeerForwarding.layer),
+        Layer.provide(Layer.succeedContext(laptopLinking)),
+        Layer.provide(laptopInstructions),
+        Layer.provide(cardsLayer),
+        Layer.provide(Layer.mock(PluginService.PluginService)({})),
+        Layer.provide(Layer.mock(McpSignIn.McpSignIn)({})),
+        Layer.provide(Layer.mock(RepositoryMcpServers.RepositoryMcpServers)({})),
+        Layer.provide(Layer.mock(HostResources.HostResources)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Ref.get(runtimeMode).pipe(
+                Effect.map((mode) =>
+                  liveThreadShell(id, { runtimeMode: mode, activeRunId: laptopRun.id }),
+                ),
+              ),
+            getLiveThreadRecords: () => Effect.succeed({ runs: [laptopRun] } as never),
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    const call = (name: string, args: Record<string, unknown>) =>
+      Context.get(laptopMcp, McpServer.McpServer)
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: laptop.environmentId,
+            requestNamespace: `provider:${laptopThreadId}`,
+            thread: {
+              threadId: laptopThreadId,
+              providerSessionId: `provider:${laptopThreadId}`,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+            capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+            issuedAt: 1,
+            linkedEnvironments: true,
+          }),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+    const callError = (name: string, args: Record<string, unknown>) =>
+      call(name, args).pipe(
+        Effect.map((res) =>
+          JSON.parse(res.content.map((c) => (c.type === "text" ? c.text : "")).join("")),
+        ),
+      );
+    return { call, callError, cards, withdrawn, runtimeMode, onConfirm };
+  });
+
+it.effect(
+  "proposes instructions and installs, updates, and uninstalls plugins across a full-access peer link",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const boxPlugins = yield* makeBoxPluginMock();
+        const boxServer = yield* serveEnvPeer(box, boxPlugins.layer);
+        const host = yield* makeLaptopEnvHost(boxServer, "full-access", [
+          "decline",
+          "accept",
+          "decline",
+          "accept",
+          "accept",
+          "decline",
+          "accept",
+          "accept",
+        ]);
+
+        // 1. Instructions propose: decline leaves Box unchanged; accept saves on Box.
+        const instrDeclined = yield* host.call("oni_instructions_propose", {
+          environmentId: box.environmentId,
+          scope: "environment",
+          text: "Use bun on Box.",
+          reason: "Sync laptop rules.",
+        });
+        expect(instrDeclined.structuredContent).toEqual({
+          status: "declined",
+          bytes: 0,
+          oversized: false,
+        });
+        const instrApproved = yield* host.call("oni_instructions_propose", {
+          environmentId: box.environmentId,
+          scope: "environment",
+          text: "Use bun on Box.",
+          reason: "Sync laptop rules.",
+        });
+        expect(instrApproved.structuredContent).toEqual({
+          status: "approved",
+          bytes: 15,
+          oversized: false,
+        });
+        const instrRead = yield* host.call("oni_instructions_read", {
+          environmentId: box.environmentId,
+        });
+        expect(instrRead.structuredContent).toMatchObject({
+          environment: { text: "Use bun on Box." },
+        });
+
+        // 2. Plugin install: decline discards staging; accept installs on Box.
+        const pluginDeclined = yield* host.call("oni_plugin_install", {
+          environmentId: box.environmentId,
+          source: { url: "https://example.com/kit.git" },
+        });
+        expect(pluginDeclined.structuredContent).toEqual({ status: "declined" });
+        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
+        expect(yield* Ref.get(boxPlugins.discarded)).toEqual(["staging:box:1:declined"]);
+
+        const pluginInstalled = yield* host.call("oni_plugin_install", {
+          environmentId: box.environmentId,
+          source: { url: "https://example.com/kit.git" },
+        });
+        expect(pluginInstalled.structuredContent).toMatchObject({
+          status: "installed",
+          plugin: { id: "kit", version: "1.0.0" },
+        });
+
+        // 3. Plugin update (update: true + enabled: false): applies upgrade then settings on Box.
+        const pluginUpdated = yield* host.call("oni_plugin_update", {
+          environmentId: box.environmentId,
+          id: "kit",
+          update: true,
+          enabled: false,
+        });
+        expect(pluginUpdated.structuredContent).toMatchObject({
+          status: "updated",
+          plugin: { id: "kit", version: "2.0.0", enabled: false },
+        });
+
+        // 4. Plugin uninstall: decline keeps it; accept removes it on Box.
+        const uninstallDeclined = yield* host.call("oni_plugin_uninstall", {
+          environmentId: box.environmentId,
+          id: "kit",
+        });
+        expect(uninstallDeclined.structuredContent).toEqual({ status: "declined" });
+        expect(yield* Ref.get(boxPlugins.installed)).not.toBeNull();
+
+        const uninstallAccepted = yield* host.call("oni_plugin_uninstall", {
+          environmentId: box.environmentId,
+          id: "kit",
+        });
+        expect(uninstallAccepted.structuredContent).toEqual({ status: "uninstalled" });
+        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
+
+        // 5. Downgrading thread mode during approval wait refuses commit, withdraws card, and still cleans up staging on Box.
+        yield* Ref.set(host.onConfirm, () => Ref.set(host.runtimeMode, "auto"));
+        expect(
+          yield* host.callError("oni_plugin_install", {
+            environmentId: box.environmentId,
+            source: { url: "https://example.com/kit.git" },
+          }),
+        ).toMatchObject({ code: "capability_denied" });
+        expect(yield* Ref.get(boxPlugins.installed)).toBeNull();
+        expect(yield* Ref.get(boxPlugins.staged)).toEqual(new Map());
+        expect(yield* Ref.get(boxPlugins.discarded)).toEqual([
+          "staging:box:1:declined",
+          "staging:box:4:abandoned",
+        ]);
+        expect(yield* Ref.get(host.withdrawn)).toEqual([
+          `plugin:${box.environmentId}:staging:box:4`,
+        ]);
+
+        // Every approval card used Laptop's trusted link label ("Box") and environment-scoped keys.
+        const shown = yield* Ref.get(host.cards);
+        expect(shown).toHaveLength(8);
+        expect(shown[0]?.instructionsProposal?.environmentLabel).toBe("Box");
+        expect(shown[0]?.prompt).toContain("on Box");
+        expect(shown[2]?.key).toBe(`plugin:${box.environmentId}:staging:box:1`);
+        expect(shown[2]?.prompt).toContain("on Box");
+        expect(shown[2]?.prompt).toContain("It runs these on Box:");
+        expect(shown[4]?.prompt).toContain("on Box");
+        expect(shown[5]?.key).toContain(`plugin:${box.environmentId}:uninstall:kit:`);
+        expect(shown[5]?.prompt).toContain("on Box");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "refuses remote instructions/plugins before showing a card when the link is below full-access",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const boxPlugins = yield* makeBoxPluginMock();
+        const autoBox = yield* serveEnvPeer(box, boxPlugins.layer);
+        const host = yield* makeLaptopEnvHost(autoBox, "auto");
+
+        expect(
+          yield* host.callError("oni_instructions_propose", {
+            environmentId: box.environmentId,
+            scope: "environment",
+            text: "Nope",
+          }),
+        ).toMatchObject({ code: "capability_denied" });
+        expect(
+          yield* host.callError("oni_plugin_install", {
+            environmentId: box.environmentId,
+            source: { url: "https://example.com/kit.git" },
+          }),
+        ).toMatchObject({ code: "capability_denied" });
+        expect(
+          yield* host.callError("oni_plugin_update", {
+            environmentId: box.environmentId,
+            id: "kit",
+            update: true,
+          }),
+        ).toMatchObject({ code: "capability_denied" });
+        expect(
+          yield* host.callError("oni_plugin_uninstall", {
+            environmentId: box.environmentId,
+            id: "kit",
+          }),
+        ).toMatchObject({ code: "capability_denied" });
+        expect(yield* Ref.get(host.cards)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "fails with peer_too_old before showing a card on older peers while settings-only plugin updates still work",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const oldBoxPlugins = yield* makeBoxPluginMock();
+        // Pre-install one plugin so settings-only oni_plugin_update can toggle it on an older peer.
+        yield* Ref.set(oldBoxPlugins.installed, {
+          id: PluginId.make("kit"),
+          name: "kit",
+          version: "1.0.0",
+          format: "claude",
+          source: { type: "git", url: "https://example.com/kit.git" },
+          enabled: true,
+          surfaces: remotePluginSurfaces,
+          mcpServerNames: [],
+          executables: [],
+          userConfigFields: [],
+          userConfig: {},
+          missingConfig: [],
+          warnings: [],
+          installedAt: "2026-12-08T00:00:00.000Z",
+          updatedAt: "2026-12-08T00:00:00.000Z",
+        });
+        const oldBoxDescriptor = descriptorOf("environment-old-box", "Old Box", {
+          linkInstructionsWrite: false,
+          linkPluginManage: false,
+        });
+        const oldBox = yield* serveEnvPeer(oldBoxDescriptor, oldBoxPlugins.layer);
+        const host = yield* makeLaptopEnvHost(oldBox, "full-access");
+
+        expect(
+          yield* host.callError("oni_instructions_propose", {
+            environmentId: oldBoxDescriptor.environmentId,
+            scope: "environment",
+            text: "Nope",
+          }),
+        ).toMatchObject({ code: "peer_too_old" });
+        expect(
+          yield* host.callError("oni_plugin_install", {
+            environmentId: oldBoxDescriptor.environmentId,
+            source: { url: "https://example.com/kit.git" },
+          }),
+        ).toMatchObject({ code: "peer_too_old" });
+        expect(
+          yield* host.callError("oni_plugin_update", {
+            environmentId: oldBoxDescriptor.environmentId,
+            id: "kit",
+            update: true,
+          }),
+        ).toMatchObject({ code: "peer_too_old" });
+        expect(
+          yield* host.callError("oni_plugin_uninstall", {
+            environmentId: oldBoxDescriptor.environmentId,
+            id: "kit",
+          }),
+        ).toMatchObject({ code: "peer_too_old" });
+        // Settings-only update still forwards to oni_plugin_update and succeeds on older peers.
+        const toggled = yield* host.call("oni_plugin_update", {
+          environmentId: oldBoxDescriptor.environmentId,
+          id: "kit",
+          enabled: false,
+        });
+        expect(toggled.structuredContent).toMatchObject({
+          status: "updated",
+          plugin: { id: "kit", enabled: false },
+        });
+        expect(yield* Ref.get(host.cards)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

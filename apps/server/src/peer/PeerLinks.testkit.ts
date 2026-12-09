@@ -59,6 +59,8 @@ export const descriptorOf = (
     repositoryIdentity: true,
     mcpModeLimitHeader: true,
     linkFence: true,
+    linkInstructionsWrite: true,
+    linkPluginManage: true,
     ...capabilities,
   },
 });

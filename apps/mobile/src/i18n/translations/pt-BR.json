@@ -4065,6 +4065,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " e ", ["last"]],
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
   "6c9cb181dee397d3": ["Aguardando · ", ["label"]],
   "d6e16bc660376879": ["Executando · ", ["label"]],
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
@@ -6419,6 +6420,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Atualizou instruções de outro ambiente",
+        "declined": "Recusou-se a atualizar instruções de outro ambiente",
+        "failed": "Falha ao atualizar instruções de outro ambiente",
+        "inProgress": "Atualizando instruções de outro ambiente",
+        "other": "Atualizando instruções de outro ambiente",
+        "stopped": "Parou de atualizar instruções de outro ambiente"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gerenciou um plugin de outro ambiente",
+        "declined": "Recusou-se a gerenciar um plugin de outro ambiente",
+        "failed": "Falha ao gerenciar um plugin de outro ambiente",
+        "inProgress": "Gerenciando um plugin de outro ambiente",
+        "other": "Gerenciando um plugin de outro ambiente",
+        "stopped": "Parou de gerenciar um plugin de outro ambiente"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
   "e6f8df86f9a695b1": "Compactação do contexto interrompida",
   "9993eae2878cea04": "Compactando o contexto",
@@ -6732,10 +6761,12 @@
   "c3497a0567a9983e": "Pedir para mover esta thread para outro ambiente",
   "e1186a631f1ef9a1": "Ler suas instruções",
   "91239395e07b265c": "Propor uma mudança nas instruções",
+  "f8c4f52c381a3ffa": "Atualizar instruções de outro ambiente",
   "506f13ee4cc6b619": "Listar plugins",
   "ff4427a7ebaf9fe2": "Instalar um plugin",
   "e0a3beec68d01d19": "Atualizar um plugin",
   "b1ce90f2ffaea340": "Desinstalar um plugin",
+  "5b133c974bc2f33b": "Gerenciar um plugin de outro ambiente",
   "187819f5c76a5d35": "Importar uma thread de outro ambiente",
   "7820c77f1fedafc4": "Executar um script",
   "ab21bda43feb62bf": "Confiar em um servidor MCP do projeto",
@@ -7120,6 +7151,8 @@
   "dc7e5a6180d4c3c2": ["Não foi possível ler '", ["name"], "'."],
   "272eb179bb3070e5": "A biblioteca de fotos não está disponível no momento.",
   "a8f24103897e078c": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
+  "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "9d66c6d090b00f0d": "O acesso à câmera foi negado para este app. Abra os Ajustes para permitir.",
   "669bcd01847bdf30": "Não foi possível abrir a biblioteca de fotos.",
   "ae8491fba28c9fc7": "Anexos de vídeo não estão disponíveis aqui.",
   "7e6a42242727cb0a": ["Tipo de arquivo sem suporte para '", ["name"], "'."],
@@ -7289,7 +7322,6 @@
   "fb9f88eddde792e8": ["Ir para a thread ", ["index"]],
   "53f8c86c48b6c357": "Citação do assistente",
   "6c2de1d96da46394": "Abrir citação",
-  "0bb229440fb631b5": "Nova tarefa",
   "876f4159bfb0513b": "Ocultar teclado",
   "a0fc44bac27fef26": "Pesquisar",
   "350ec8605ea56527": "A transcrição de voz no dispositivo não está disponível para o idioma deste dispositivo.",
@@ -8125,7 +8157,6 @@
   "c084c4ddc415080e": ["Copiar ID do trace ", ["traceId"]],
   "2ca15ba9ec14d00b": "Copiar ID de rastreamento",
   "8250168b4848d840": "É necessário acesso à câmera",
-  "9d66c6d090b00f0d": "O acesso à câmera foi negado para este app. Abra os Ajustes para permitir.",
   "82d9625338708d43": "Abrir Ajustes",
   "01b45ad6a6f25940": "QR code inválido",
   "67fd501fd7aa6a46": "O QR code escaneado não foi reconhecido.",
@@ -11592,6 +11623,7 @@
   "10f5f1cd2604f6b7": "Teste",
   "0b1a5063ffd91314": "Valores, separados por vírgula",
   "3bcdb4aa83c99ebf": "Valor",
+  "0bb229440fb631b5": "Nova tarefa",
   "ef53234e7822c472": "Conecte um ambiente para ver e criar tarefas agendadas.",
   "a4a6198c6841fb28": "Salvando tarefa",
   "2b79cc41a1d0bc6a": "Aguarde a tarefa terminar de salvar antes de sair.",
@@ -11834,6 +11866,8 @@
   "8fad9df87dfc16db": "Pesquisar modelos ou idiomas",
   "840f960ceb691cbb": "Fechar modelos de transcrição",
   "0a70d902051d79b2": "Limpar pesquisa de modelos",
+  "45ec8af7ad5160ba": "Não foi possível carregar os modelos de transcrição",
+  "7ee572efc5170f66": [["environment"], " não retornou a lista de modelos."],
   "e72fc91d7b66d8a9": "Nenhum modelo corresponde",
   "855412abbed9880e": "Nenhum modelo de transcrição",
   "bdd86981622f76e5": "Tente outro nome ou idioma.",
@@ -11903,6 +11937,8 @@
   "6274c9c302ffafc6": "Barra lateral",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "2f50aa20dc2b1bf0": "Grupos de threads",
+  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
   "1c1929d5704758d3": "Ambientes vinculados",
   "c7bf5f50c9f01bd4": "Permite que os agentes de uma máquina trabalhem nas suas outras máquinas, e os delas nela. Ative em cada máquina. Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
@@ -12181,6 +12217,9 @@
   "5e1c8b8b6c8dc95c": "microfone preferido",
   "344f18b7e0c9de55": "ordem dos microfones",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "ler em voz alta",
+  "546215171deda60b": "texto para fala",
+  "2146c98fa97a90de": "provedor de voz",
   "e3e59889b55da4b1": "automações",
   "d1b6ae22b856c2b1": "agendamento",
   "2a2660f4ff5ab85f": "recorrente",
@@ -12385,6 +12424,7 @@
   "e8d429770e168b94": "Parar o script em segundo plano",
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
+  "56ef974c72b05473": "Tirar foto",
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
   "bff221736dc3a885": "Escolher arquivos",
   "cfa7bb72203c70a8": "Adicionar anexo",
@@ -12809,6 +12849,9 @@
   "47e42d183b693f86": "Permitir uma vez",
   "24f078c46b1fd531": "Permitir na sessão",
   "92c2bd8b839ab9ac": "Recusar",
+  "b70c4454e81d7ad2": ["Alterar suas instruções para todos os projetos em ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Alterar suas instruções para este projeto em ", ["environment"]],
+  "3cbd67047b01afc9": ["Alterar suas instruções para ", ["project"], " em ", ["environment"]],
   "f1af5b87387f910b": "Alterar suas instruções para todos os projetos",
   "d5a4d5d896778dd5": "Alterar suas instruções para este projeto",
   "e22cfbd396abe8ce": ["Alterar suas instruções para ", ["project"]],
@@ -13430,6 +13473,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modelo indisponível",
+  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "3affeaee1763fbcb": "Favoritos",
   "9102cb0042528fe0": "Runtime",
   "eb063890f20c2cbb": "Catálogo",
@@ -13443,10 +13488,12 @@
   "c5d0d5f1f2266b17": "Encontrar um modelo",
   "cd31d4062208981f": "Todos os provedores",
   "fd0e3dabf28f6c06": "Configurações da thread",
+  "92482884b20a2264": "Cancelar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
   "3810eda57e4cf9bb": "Mostrar modelos legados",
+  "6981a79a41fb2188": "Salvar",
   "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
@@ -14877,19 +14924,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "56ef974c72b05473": "Tirar foto",
-  "b3e9819921187846": "Não foi possível abrir a câmera.",
-  "de533f3b7a625f7b": "Modelo indisponível",
-  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
-  "92482884b20a2264": "Cancelar configurações da thread",
-  "6981a79a41fb2188": "Salvar",
-  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
-  "2f50aa20dc2b1bf0": "Grupos de threads",
-  "45ec8af7ad5160ba": "Não foi possível carregar os modelos de transcrição",
-  "7ee572efc5170f66": [["environment"], " não retornou a lista de modelos."],
-  "4caa6ffee1092bb4": "ler em voz alta",
-  "546215171deda60b": "texto para fala",
-  "2146c98fa97a90de": "provedor de voz"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

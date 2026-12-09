@@ -3986,6 +3986,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " and ", ["last"]],
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
   "6c9cb181dee397d3": ["Waiting · ", ["label"]],
   "d6e16bc660376879": ["Running · ", ["label"]],
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
@@ -6322,6 +6323,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated instructions from another environment",
+        "declined": "Declined to update instructions from another environment",
+        "failed": "Failed to update instructions from another environment",
+        "inProgress": "Updating instructions from another environment",
+        "other": "Updating instructions from another environment",
+        "stopped": "Stopped updating instructions from another environment"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Managed a plugin from another environment",
+        "declined": "Declined to manage a plugin from another environment",
+        "failed": "Failed to manage a plugin from another environment",
+        "inProgress": "Managing a plugin from another environment",
+        "other": "Managing a plugin from another environment",
+        "stopped": "Stopped managing a plugin from another environment"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Context compaction failed",
   "e6f8df86f9a695b1": "Context compaction stopped",
   "9993eae2878cea04": "Compacting context",
@@ -6635,10 +6664,12 @@
   "c3497a0567a9983e": "Ask to move this thread to another environment",
   "e1186a631f1ef9a1": "Read your instructions",
   "91239395e07b265c": "Propose an instructions change",
+  "f8c4f52c381a3ffa": "Update instructions from another environment",
   "506f13ee4cc6b619": "List plugins",
   "ff4427a7ebaf9fe2": "Install a plugin",
   "e0a3beec68d01d19": "Update a plugin",
   "b1ce90f2ffaea340": "Uninstall a plugin",
+  "5b133c974bc2f33b": "Manage a plugin from another environment",
   "187819f5c76a5d35": "Import a thread from another environment",
   "7820c77f1fedafc4": "Run a script",
   "ab21bda43feb62bf": "Trust a project MCP server",
@@ -7016,6 +7047,8 @@
   "dc7e5a6180d4c3c2": ["Could not read '", ["name"], "'."],
   "272eb179bb3070e5": "The photo library is unavailable right now.",
   "a8f24103897e078c": ["You can attach up to ", ["max"], " attachments per message."],
+  "b3e9819921187846": "Could not open the camera.",
+  "9d66c6d090b00f0d": "Camera access was denied for this app. Open Settings to enable it.",
   "669bcd01847bdf30": "Could not open the photo library.",
   "ae8491fba28c9fc7": "Video attachments are unavailable here.",
   "7e6a42242727cb0a": ["Unsupported file type for '", ["name"], "'."],
@@ -7175,7 +7208,6 @@
   "fb9f88eddde792e8": ["Go to Thread ", ["index"]],
   "53f8c86c48b6c357": "Assistant quote",
   "6c2de1d96da46394": "Open quote",
-  "0bb229440fb631b5": "New task",
   "876f4159bfb0513b": "Dismiss keyboard",
   "a0fc44bac27fef26": "Search",
   "350ec8605ea56527": "On-device voice transcription is not available for this device language.",
@@ -7998,7 +8030,6 @@
   "c084c4ddc415080e": ["Copy trace ID ", ["traceId"]],
   "2ca15ba9ec14d00b": "Copy trace ID",
   "8250168b4848d840": "Camera access needed",
-  "9d66c6d090b00f0d": "Camera access was denied for this app. Open Settings to enable it.",
   "82d9625338708d43": "Open Settings",
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
@@ -11427,6 +11458,7 @@
   "10f5f1cd2604f6b7": "Test",
   "0b1a5063ffd91314": "Values, comma-separated",
   "3bcdb4aa83c99ebf": "Value",
+  "0bb229440fb631b5": "New task",
   "ef53234e7822c472": "Connect an environment to view and create scheduled tasks.",
   "a4a6198c6841fb28": "Saving task",
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
@@ -11669,6 +11701,8 @@
   "8fad9df87dfc16db": "Search models or languages",
   "840f960ceb691cbb": "Close transcription models",
   "0a70d902051d79b2": "Clear model search",
+  "45ec8af7ad5160ba": "Couldn’t load transcription models",
+  "7ee572efc5170f66": [["environment"], " didn’t return its model list."],
   "e72fc91d7b66d8a9": "No models match",
   "855412abbed9880e": "No transcription models",
   "bdd86981622f76e5": "Try another name or language.",
@@ -11738,6 +11772,8 @@
   "6274c9c302ffafc6": "Sidebar",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+  "2f50aa20dc2b1bf0": "Thread groups",
+  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
   "1c1929d5704758d3": "Linked environments",
   "c7bf5f50c9f01bd4": "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
   "eaa192350a5a77de": "Fast worktree checkout",
@@ -12007,6 +12043,9 @@
   "5e1c8b8b6c8dc95c": "preferred microphone",
   "344f18b7e0c9de55": "microphone order",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "read aloud",
+  "546215171deda60b": "text to speech",
+  "2146c98fa97a90de": "speech provider",
   "e3e59889b55da4b1": "automations",
   "d1b6ae22b856c2b1": "schedule",
   "2a2660f4ff5ab85f": "recurring",
@@ -12209,6 +12248,7 @@
   "e8d429770e168b94": "Stop background script",
   "43c5fbd02c6f330a": "Show less",
   "918cd5477d0c0e9b": "Show full message",
+  "56ef974c72b05473": "Take Photo",
   "9291d0f6e8eeb956": "Photo Library",
   "bff221736dc3a885": "Choose Files",
   "cfa7bb72203c70a8": "Add attachment",
@@ -12631,6 +12671,9 @@
   "47e42d183b693f86": "Allow once",
   "24f078c46b1fd531": "Allow session",
   "92c2bd8b839ab9ac": "Decline",
+  "b70c4454e81d7ad2": ["Change your instructions for every project on ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Change your instructions for this project on ", ["environment"]],
+  "3cbd67047b01afc9": ["Change your instructions for ", ["project"], " on ", ["environment"]],
   "f1af5b87387f910b": "Change your instructions for every project",
   "d5a4d5d896778dd5": "Change your instructions for this project",
   "e22cfbd396abe8ce": ["Change your instructions for ", ["project"]],
@@ -13240,6 +13283,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Model unavailable",
+  "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "3affeaee1763fbcb": "Favorites",
   "9102cb0042528fe0": "Runtime",
   "eb063890f20c2cbb": "Catalog",
@@ -13253,10 +13298,12 @@
   "c5d0d5f1f2266b17": "Find a model",
   "cd31d4062208981f": "All providers",
   "fd0e3dabf28f6c06": "Thread settings",
+  "92482884b20a2264": "Cancel thread settings",
   "686ff5c5493e3e5b": "Model filters",
   "056a7d2d40da10d3": "Favorites only",
   "c1899370994a56c8": "Provider",
   "3810eda57e4cf9bb": "Show legacy models",
+  "6981a79a41fb2188": "Save",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Open side chat ", ["title"]],
@@ -14681,19 +14728,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "56ef974c72b05473": "Take Photo",
-  "b3e9819921187846": "Could not open the camera.",
-  "de533f3b7a625f7b": "Model unavailable",
-  "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
-  "92482884b20a2264": "Cancel thread settings",
-  "6981a79a41fb2188": "Save",
-  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
-  "2f50aa20dc2b1bf0": "Thread groups",
-  "45ec8af7ad5160ba": "Couldn’t load transcription models",
-  "7ee572efc5170f66": [["environment"], " didn’t return its model list."],
-  "4caa6ffee1092bb4": "read aloud",
-  "546215171deda60b": "text to speech",
-  "2146c98fa97a90de": "speech provider"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

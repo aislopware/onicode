@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpThreadInterruptInput,
@@ -75,6 +76,8 @@ export class PeerForwarding extends Context.Service<
     readonly links: (
       scope: Scope,
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinksResult, OrchestratorMcpFailure>;
+    /** Stored label for a linked environment here, so UI cards never trust a peer-reported name. */
+    readonly linkLabel: (environmentId: EnvironmentId) => Effect.Effect<string | undefined>;
   }
 >()("onicode/peer/PeerForwarding") {}
 
@@ -113,6 +116,48 @@ const peerTooOld = new OrchestratorMcpFailure({
   message:
     "The linked environment runs an older Onicode that marks a child's result delivered on every read. Update Onicode there to read it without acknowledging.",
 });
+
+const toolNotFound =
+  (toolName: string) => (failure: { readonly code: string; readonly message: string }) =>
+    failure.code === "invalid_request" && failure.message === `Tool '${toolName}' not found`;
+
+const PEER_TOOL_CAPABILITY: Readonly<
+  Record<string, { readonly key: keyof ExecutionEnvironmentCapabilities; readonly message: string }>
+> = {
+  oni_instructions_peer: {
+    key: "linkInstructionsWrite",
+    message:
+      "The linked environment runs an older Onicode that cannot receive instruction proposals from another environment. Update Onicode there and try again.",
+  },
+  oni_plugin_peer: {
+    key: "linkPluginManage",
+    message:
+      "The linked environment runs an older Onicode that cannot install, update, or uninstall plugins from another environment. Update Onicode there and try again.",
+  },
+};
+
+const isDiscardStagingCleanup = (toolName: string, params: unknown) =>
+  toolName === "oni_plugin_peer" &&
+  typeof params === "object" &&
+  params !== null &&
+  "action" in params &&
+  params.action === "discard_staging";
+
+const mapMissingPeerTool = <A>(
+  toolName: string,
+  effect: Effect.Effect<A, OrchestratorMcpFailure>,
+): Effect.Effect<A, OrchestratorMcpFailure> => {
+  const required = PEER_TOOL_CAPABILITY[toolName];
+  return required === undefined
+    ? effect
+    : effect.pipe(
+        Effect.catchIf(toolNotFound(toolName), () =>
+          Effect.fail(
+            new OrchestratorMcpFailure({ code: "peer_too_old", message: required.message }),
+          ),
+        ),
+      );
+};
 
 /**
  * A read's `acknowledge` on a peer without it: `true` is what that peer always does, so the read
@@ -302,12 +347,14 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    const requiredCapability = PEER_TOOL_CAPABILITY[toolName];
     return yield* peers.call({
       environmentId,
       tool: toolName,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(requiredCapability === undefined ? {} : { requiredCapability }),
       success: success as Schema.Decoder<A>,
     });
   });
@@ -366,6 +413,7 @@ const make = Effect.gen(function* () {
     Effect.flatMap((enabled) => (enabled ? Effect.void : Effect.fail(linkedEnvironmentsOff))),
   );
 
+  // Staging discard cleans up an in-flight review even if Linked environments was turned off.
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardOnce = (
       args: unknown,
@@ -396,7 +444,9 @@ const make = Effect.gen(function* () {
               : tool.name === "oni_thread_import"
                 ? importOrRetryWithoutToolOverrides(forwardTool, params)
                 : forwardTool(params);
-    return Effect.andThen(requireEnabled, forwarded);
+    return isDiscardStagingCleanup(tool.name, params)
+      ? mapMissingPeerTool(tool.name, forwarded)
+      : Effect.andThen(requireEnabled, mapMissingPeerTool(tool.name, forwarded));
   };
 
   /**
@@ -426,12 +476,20 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const linkLabel: PeerForwarding["Service"]["linkLabel"] = (environmentId) =>
+    links.get(environmentId).pipe(
+      Effect.map(Option.map((link) => link.label)),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+
   return PeerForwarding.of({
     call,
     readThread,
     interruptThread,
     waitForThread,
     links: listLinks,
+    linkLabel,
   });
 });
 

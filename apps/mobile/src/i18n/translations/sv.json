@@ -4038,6 +4038,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " och ", ["last"]],
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "6c9cb181dee397d3": ["Väntar · ", ["label"]],
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
@@ -6388,6 +6389,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade instruktioner från en annan miljö",
+        "declined": "Avböjde att uppdatera instruktioner från en annan miljö",
+        "failed": "Kunde inte uppdatera instruktioner från en annan miljö",
+        "inProgress": "Uppdaterar instruktioner från en annan miljö",
+        "other": "Uppdaterar instruktioner från en annan miljö",
+        "stopped": "Slutade uppdatera instruktioner från en annan miljö"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Hanterade ett plugin från en annan miljö",
+        "declined": "Avböjde att hantera ett plugin från en annan miljö",
+        "failed": "Kunde inte hantera ett plugin från en annan miljö",
+        "inProgress": "Hanterar ett plugin från en annan miljö",
+        "other": "Hanterar ett plugin från en annan miljö",
+        "stopped": "Slutade hantera ett plugin från en annan miljö"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",
@@ -6701,10 +6730,12 @@
   "c3497a0567a9983e": "Be om att flytta den här tråden till en annan miljö",
   "e1186a631f1ef9a1": "Läs dina instruktioner",
   "91239395e07b265c": "Föreslå en ändring av instruktionerna",
+  "f8c4f52c381a3ffa": "Uppdatera instruktioner från en annan miljö",
   "506f13ee4cc6b619": "Lista plugins",
   "ff4427a7ebaf9fe2": "Installera ett plugin",
   "e0a3beec68d01d19": "Uppdatera ett plugin",
   "b1ce90f2ffaea340": "Avinstallera ett plugin",
+  "5b133c974bc2f33b": "Hantera ett plugin från en annan miljö",
   "187819f5c76a5d35": "Importera en tråd från en annan miljö",
   "7820c77f1fedafc4": "Kör ett skript",
   "ab21bda43feb62bf": "Lita på en MCP-server för projektet",
@@ -7085,6 +7116,8 @@
   "dc7e5a6180d4c3c2": ["Kunde inte läsa '", ["name"], "'."],
   "272eb179bb3070e5": "Bildbiblioteket är inte tillgängligt just nu.",
   "a8f24103897e078c": ["Du kan bifoga upp till ", ["max"], " bilagor per meddelande."],
+  "b3e9819921187846": "Det gick inte att öppna kameran.",
+  "9d66c6d090b00f0d": "Kameraåtkomst nekades för den här appen. Öppna Inställningar för att aktivera den.",
   "669bcd01847bdf30": "Kunde inte öppna bildbiblioteket.",
   "ae8491fba28c9fc7": "Videobilagor är inte tillgängliga här.",
   "7e6a42242727cb0a": ["Filtypen stöds inte för '", ["name"], "'."],
@@ -7254,7 +7287,6 @@
   "fb9f88eddde792e8": ["Gå till tråd ", ["index"]],
   "53f8c86c48b6c357": "Citat från assistenten",
   "6c2de1d96da46394": "Öppna citatet",
-  "0bb229440fb631b5": "Ny uppgift",
   "876f4159bfb0513b": "Stäng tangentbordet",
   "a0fc44bac27fef26": "Sök",
   "350ec8605ea56527": "Rösttranskribering på enheten är inte tillgänglig för enhetens språk.",
@@ -8086,7 +8118,6 @@
   "c084c4ddc415080e": ["Kopiera spårnings-id ", ["traceId"]],
   "2ca15ba9ec14d00b": "Kopiera spårnings-ID",
   "8250168b4848d840": "Kameraåtkomst krävs",
-  "9d66c6d090b00f0d": "Kameraåtkomst nekades för den här appen. Öppna Inställningar för att aktivera den.",
   "82d9625338708d43": "Öppna Inställningar",
   "01b45ad6a6f25940": "Ogiltig QR-kod",
   "67fd501fd7aa6a46": "Den skannade QR-koden kändes inte igen.",
@@ -11501,6 +11532,7 @@
   "10f5f1cd2604f6b7": "Test",
   "0b1a5063ffd91314": "Värden, kommaseparerade",
   "3bcdb4aa83c99ebf": "Värde",
+  "0bb229440fb631b5": "Ny uppgift",
   "ef53234e7822c472": "Anslut en miljö för att visa och skapa schemalagda uppgifter.",
   "a4a6198c6841fb28": "Sparar uppgiften",
   "2b79cc41a1d0bc6a": "Vänta tills uppgiften har sparats innan du lämnar.",
@@ -11746,6 +11778,8 @@
   "8fad9df87dfc16db": "Sök modeller eller språk",
   "840f960ceb691cbb": "Stäng transkriberingsmodeller",
   "0a70d902051d79b2": "Rensa modellsökningen",
+  "45ec8af7ad5160ba": "Det gick inte att läsa in transkriberingsmodeller",
+  "7ee572efc5170f66": [["environment"], " returnerade inte sin modellista."],
   "e72fc91d7b66d8a9": "Inga modeller matchar",
   "855412abbed9880e": "Inga transkriberingsmodeller",
   "bdd86981622f76e5": "Prova ett annat namn eller språk.",
@@ -11815,6 +11849,8 @@
   "6274c9c302ffafc6": "Sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
+  "2f50aa20dc2b1bf0": "Trådgrupper",
+  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
   "1c1929d5704758d3": "Länkade miljöer",
   "c7bf5f50c9f01bd4": "Låt agenter på en dator arbeta på dina andra datorer, och deras på den. Aktivera det på varje dator. När det är av startar inget nytt via en länk; pågående uppgifter slutförs.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
@@ -12085,6 +12121,9 @@
   "5e1c8b8b6c8dc95c": "föredragen mikrofon",
   "344f18b7e0c9de55": "mikrofonordning",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "läs upp",
+  "546215171deda60b": "text till tal",
+  "2146c98fa97a90de": "talleverantör",
   "e3e59889b55da4b1": "automatiseringar",
   "d1b6ae22b856c2b1": "schema",
   "2a2660f4ff5ab85f": "återkommande",
@@ -12289,6 +12328,7 @@
   "e8d429770e168b94": "Stoppa bakgrundsskriptet",
   "43c5fbd02c6f330a": "Visa mindre",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
+  "56ef974c72b05473": "Ta foto",
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
   "cfa7bb72203c70a8": "Lägg till bilaga",
@@ -12713,6 +12753,9 @@
   "47e42d183b693f86": "Tillåt en gång",
   "24f078c46b1fd531": "Tillåt för sessionen",
   "92c2bd8b839ab9ac": "Avböj",
+  "b70c4454e81d7ad2": ["Ändra dina instruktioner för alla projekt på ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Ändra dina instruktioner för det här projektet på ", ["environment"]],
+  "3cbd67047b01afc9": ["Ändra dina instruktioner för ", ["project"], " på ", ["environment"]],
   "f1af5b87387f910b": "Ändra dina instruktioner för alla projekt",
   "d5a4d5d896778dd5": "Ändra dina instruktioner för det här projektet",
   "e22cfbd396abe8ce": ["Ändra dina instruktioner för ", ["project"]],
@@ -13323,6 +13366,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modellen är inte tillgänglig",
+  "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
   "3affeaee1763fbcb": "Favoriter",
   "9102cb0042528fe0": "Körläge",
   "eb063890f20c2cbb": "Katalog",
@@ -13336,10 +13381,12 @@
   "c5d0d5f1f2266b17": "Hitta en modell",
   "cd31d4062208981f": "Alla leverantörer",
   "fd0e3dabf28f6c06": "Trådinställningar",
+  "92482884b20a2264": "Avbryt trådinställningar",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Endast favoriter",
   "c1899370994a56c8": "Leverantör",
   "3810eda57e4cf9bb": "Visa äldre modeller",
+  "6981a79a41fb2188": "Spara",
   "44e006e05711cd76": "Alternativ",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
@@ -14739,19 +14786,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "56ef974c72b05473": "Ta foto",
-  "b3e9819921187846": "Det gick inte att öppna kameran.",
-  "de533f3b7a625f7b": "Modellen är inte tillgänglig",
-  "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
-  "92482884b20a2264": "Avbryt trådinställningar",
-  "6981a79a41fb2188": "Spara",
-  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
-  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
-  "2f50aa20dc2b1bf0": "Trådgrupper",
-  "45ec8af7ad5160ba": "Det gick inte att läsa in transkriberingsmodeller",
-  "7ee572efc5170f66": [["environment"], " returnerade inte sin modellista."],
-  "4caa6ffee1092bb4": "läs upp",
-  "546215171deda60b": "text till tal",
-  "2146c98fa97a90de": "talleverantör"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

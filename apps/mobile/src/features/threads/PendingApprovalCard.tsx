@@ -63,6 +63,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     approvalDecisionBlocked(props.approval.requestId, option.decision, props.canManageProviders);
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
   const { codeMode, instructionsProposal } = props.approval;
+  const proposalEnvironment = instructionsProposal?.environmentLabel?.trim();
   const hasPushHooks = (props.approval.pushHooks ?? props.approval.pushHooksByCwd) !== undefined;
   // A script's pushes asked about apart from its card read as a push hooks question.
   const pushHooks = !codeMode && hasPushHooks;
@@ -81,11 +82,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           : codeMode
             ? m(CODE_MODE_APPROVAL_QUESTION)
             : instructionsProposal
-              ? instructionsProposal.scope === "environment"
-                ? gt`Change your instructions for every project`
-                : instructionsProposal.projectTitle === undefined
-                  ? gt`Change your instructions for this project`
-                  : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }}`
+              ? proposalEnvironment
+                ? instructionsProposal.scope === "environment"
+                  ? gt`Change your instructions for every project on ${{ environment: proposalEnvironment }}`
+                  : instructionsProposal.projectTitle === undefined
+                    ? gt`Change your instructions for this project on ${{ environment: proposalEnvironment }}`
+                    : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }} on ${{ environment: proposalEnvironment }}`
+                : instructionsProposal.scope === "environment"
+                  ? gt`Change your instructions for every project`
+                  : instructionsProposal.projectTitle === undefined
+                    ? gt`Change your instructions for this project`
+                    : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }}`
               : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {pushHooks ? (

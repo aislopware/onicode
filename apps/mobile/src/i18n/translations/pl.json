@@ -4869,6 +4869,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " i ", ["last"]],
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
   "6c9cb181dee397d3": ["Oczekiwanie · ", ["label"]],
   "d6e16bc660376879": ["Działa · ", ["label"]],
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
@@ -7237,6 +7238,34 @@
       }
     ]
   ],
+  "2ad4b0dfc1c87266": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano instrukcje z innego środowiska",
+        "declined": "Odrzucono aktualizację instrukcji z innego środowiska",
+        "failed": "Nie udało się zaktualizować instrukcji z innego środowiska",
+        "inProgress": "Aktualizowanie instrukcji z innego środowiska",
+        "other": "Aktualizowanie instrukcji z innego środowiska",
+        "stopped": "Zatrzymano aktualizowanie instrukcji z innego środowiska"
+      }
+    ]
+  ],
+  "3565d53400fbc8a8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zarządzano wtyczką z innego środowiska",
+        "declined": "Odrzucono zarządzanie wtyczką z innego środowiska",
+        "failed": "Nie udało się zarządzać wtyczką z innego środowiska",
+        "inProgress": "Zarządzanie wtyczką z innego środowiska",
+        "other": "Zarządzanie wtyczką z innego środowiska",
+        "stopped": "Zatrzymano zarządzanie wtyczką z innego środowiska"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
   "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
   "9993eae2878cea04": "Kompaktowanie kontekstu",
@@ -7566,10 +7595,12 @@
   "c3497a0567a9983e": "Poproś o przeniesienie tego wątku do innego środowiska",
   "e1186a631f1ef9a1": "Odczytaj twoje instrukcje",
   "91239395e07b265c": "Zaproponuj zmianę instrukcji",
+  "f8c4f52c381a3ffa": "Zaktualizuj instrukcje z innego środowiska",
   "506f13ee4cc6b619": "Wyświetl wtyczki",
   "ff4427a7ebaf9fe2": "Zainstaluj wtyczkę",
   "e0a3beec68d01d19": "Zaktualizuj wtyczkę",
   "b1ce90f2ffaea340": "Odinstaluj wtyczkę",
+  "5b133c974bc2f33b": "Zarządzaj wtyczką z innego środowiska",
   "187819f5c76a5d35": "Zaimportuj wątek z innego środowiska",
   "7820c77f1fedafc4": "Uruchom skrypt",
   "ab21bda43feb62bf": "Zaufaj serwerowi MCP projektu",
@@ -7968,6 +7999,8 @@
   "dc7e5a6180d4c3c2": ["Nie udało się odczytać '", ["name"], "'."],
   "272eb179bb3070e5": "Biblioteka zdjęć jest obecnie niedostępna.",
   "a8f24103897e078c": ["Możesz załączyć do ", ["max"], " załączników na wiadomość."],
+  "b3e9819921187846": "Nie udało się otworzyć aparatu.",
+  "9d66c6d090b00f0d": "Dostęp do aparatu został odrzucony dla tej aplikacji. Otwórz Ustawienia, aby go włączyć.",
   "669bcd01847bdf30": "Nie udało się otworzyć biblioteki zdjęć.",
   "ae8491fba28c9fc7": "Załączniki wideo są tutaj niedostępne.",
   "7e6a42242727cb0a": ["Nieobsługiwany typ pliku dla '", ["name"], "'."],
@@ -8141,7 +8174,6 @@
   "fb9f88eddde792e8": ["Przejdź do wątku ", ["index"]],
   "53f8c86c48b6c357": "Cytat asystenta",
   "6c2de1d96da46394": "Otwórz cytat",
-  "0bb229440fb631b5": "Nowe zadanie",
   "876f4159bfb0513b": "Zamknij klawiaturę",
   "a0fc44bac27fef26": "Szukaj",
   "350ec8605ea56527": "Transkrypcja głosowa na urządzeniu nie jest dostępna dla języka tego urządzenia.",
@@ -9184,7 +9216,6 @@
   "c084c4ddc415080e": ["Skopiuj identyfikator trace'a ", ["traceId"]],
   "2ca15ba9ec14d00b": "Skopiuj identyfikator trace'a",
   "8250168b4848d840": "Wymagany dostęp do aparatu",
-  "9d66c6d090b00f0d": "Dostęp do aparatu został odrzucony dla tej aplikacji. Otwórz Ustawienia, aby go włączyć.",
   "82d9625338708d43": "Otwórz Ustawienia",
   "01b45ad6a6f25940": "Nieprawidłowy kod QR",
   "67fd501fd7aa6a46": "Zeskanowany kod QR nie został rozpoznany.",
@@ -12804,6 +12835,7 @@
   "10f5f1cd2604f6b7": "Test",
   "0b1a5063ffd91314": "Wartości, oddzielone przecinkami",
   "3bcdb4aa83c99ebf": "Wartość",
+  "0bb229440fb631b5": "Nowe zadanie",
   "ef53234e7822c472": "Połącz środowisko, aby wyświetlać i tworzyć zaplanowane zadania.",
   "a4a6198c6841fb28": "Zapisywanie zadania",
   "2b79cc41a1d0bc6a": "Poczekaj, aż zadanie zakończy zapisywanie, przed wyjściem.",
@@ -13046,6 +13078,8 @@
   "8fad9df87dfc16db": "Szukaj modeli lub języków",
   "840f960ceb691cbb": "Zamknij modele transkrypcji",
   "0a70d902051d79b2": "Wyczyść wyszukiwanie modeli",
+  "45ec8af7ad5160ba": "Nie udało się wczytać modeli transkrypcji",
+  "7ee572efc5170f66": [["environment"], " nie zwróciło listy modeli."],
   "e72fc91d7b66d8a9": "Żaden model nie pasuje",
   "855412abbed9880e": "Brak modeli transkrypcji",
   "bdd86981622f76e5": "Spróbuj innej nazwy lub języka.",
@@ -13115,6 +13149,8 @@
   "6274c9c302ffafc6": "Pasek boczny",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
+  "2f50aa20dc2b1bf0": "Grupy wątków",
+  "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
   "1c1929d5704758d3": "Powiązane środowiska",
   "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "eaa192350a5a77de": "Szybki checkout worktree",
@@ -13403,6 +13439,9 @@
   "5e1c8b8b6c8dc95c": "preferowany mikrofon",
   "344f18b7e0c9de55": "kolejność mikrofonów",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "czytanie na głos",
+  "546215171deda60b": "zamiana tekstu na mowę",
+  "2146c98fa97a90de": "dostawca mowy",
   "e3e59889b55da4b1": "automatyzacje",
   "d1b6ae22b856c2b1": "harmonogram",
   "2a2660f4ff5ab85f": "cykliczne",
@@ -13609,6 +13648,7 @@
   "e8d429770e168b94": "Zatrzymaj skrypt w tle",
   "43c5fbd02c6f330a": "Pokaż mniej",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
+  "56ef974c72b05473": "Zrób zdjęcie",
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
   "bff221736dc3a885": "Wybierz pliki",
   "cfa7bb72203c70a8": "Dodaj załącznik",
@@ -14036,6 +14076,9 @@
   "47e42d183b693f86": "Zezwól raz",
   "24f078c46b1fd531": "Zezwól na czas sesji",
   "92c2bd8b839ab9ac": "Odrzuć",
+  "b70c4454e81d7ad2": ["Zmień swoje instrukcje dla wszystkich projektów na ", ["environment"]],
+  "069ee2ef41ca8cc6": ["Zmień swoje instrukcje dla tego projektu na ", ["environment"]],
+  "3cbd67047b01afc9": ["Zmień swoje instrukcje dla ", ["project"], " na ", ["environment"]],
   "f1af5b87387f910b": "Zmień swoje instrukcje dla wszystkich projektów",
   "d5a4d5d896778dd5": "Zmień swoje instrukcje dla tego projektu",
   "e22cfbd396abe8ce": ["Zmień swoje instrukcje dla ", ["project"]],
@@ -14685,6 +14728,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Model niedostępny",
+  "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
   "3affeaee1763fbcb": "Ulubione",
   "9102cb0042528fe0": "Środowisko uruchomieniowe",
   "eb063890f20c2cbb": "Katalog",
@@ -14698,10 +14743,12 @@
   "c5d0d5f1f2266b17": "Znajdź model",
   "cd31d4062208981f": "Wszyscy dostawcy",
   "fd0e3dabf28f6c06": "Ustawienia wątku",
+  "92482884b20a2264": "Anuluj ustawienia wątku",
   "686ff5c5493e3e5b": "Filtry modeli",
   "056a7d2d40da10d3": "Tylko ulubione",
   "c1899370994a56c8": "Dostawca",
   "3810eda57e4cf9bb": "Pokaż starsze modele",
+  "6981a79a41fb2188": "Zapisz",
   "44e006e05711cd76": "Opcja",
   "7e1628e78b2e4870": "Opcje",
   "33b3a991b631fde5": ["Otwórz czat boczny ", ["title"]],
@@ -16176,19 +16223,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "56ef974c72b05473": "Zrób zdjęcie",
-  "b3e9819921187846": "Nie udało się otworzyć aparatu.",
-  "de533f3b7a625f7b": "Model niedostępny",
-  "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
-  "92482884b20a2264": "Anuluj ustawienia wątku",
-  "6981a79a41fb2188": "Zapisz",
-  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
-  "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
-  "2f50aa20dc2b1bf0": "Grupy wątków",
-  "45ec8af7ad5160ba": "Nie udało się wczytać modeli transkrypcji",
-  "7ee572efc5170f66": [["environment"], " nie zwróciło listy modeli."],
-  "4caa6ffee1092bb4": "czytanie na głos",
-  "546215171deda60b": "zamiana tekstu na mowę",
-  "2146c98fa97a90de": "dostawca mowy"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }
