@@ -26,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import { devBunBinary } from "./bunBinary.ts";
 import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
+import { isCodeModeProcess } from "./codeModeProcesses.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
 import { spillTombstone } from "./CodeModeSpills.ts";
@@ -585,6 +586,31 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       });
       assert.strictEqual(outcome.value, 42);
       assert.include(requests, "/oni-fixture-pkg");
+    }),
+  );
+
+  it.effect("tracks the live Bun pid via isCodeModeProcess only while the script runs", () =>
+    Effect.gen(function* () {
+      let observedPid: number | undefined;
+      let activeDuringRun = false;
+      const outcome = yield* run(
+        "await oni.memory.read({ names: [String(process.pid)] }); return process.pid;",
+        {
+          gate: (message) =>
+            Effect.sync(() => {
+              const pid = Number(
+                (message.args as { readonly names: ReadonlyArray<string> }).names[0],
+              );
+              observedPid = pid;
+              activeDuringRun = isCodeModeProcess(pid);
+              return json({ notes: [], missing: [] });
+            }),
+        },
+      );
+      assert.strictEqual(outcome.value, observedPid);
+      assert.isNumber(observedPid);
+      assert.isTrue(activeDuringRun);
+      assert.isFalse(isCodeModeProcess(observedPid!));
     }),
   );
 });

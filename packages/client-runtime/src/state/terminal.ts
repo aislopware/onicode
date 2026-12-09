@@ -466,9 +466,9 @@ export function createTerminalSession(
       if (result._tag === "Success") continue;
       // A split write the server may have started must be closed, or later input waits behind it.
       if (phase) {
-        void runAtomCommand(registry, atoms.write, {
+        void abortTerminalPlainWrite(registry, atoms.write, {
           environmentId,
-          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+          input: { threadId, terminalId },
         });
       }
       return;

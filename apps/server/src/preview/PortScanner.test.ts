@@ -1101,7 +1101,6 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
-// https://github.com/aislopware/onicode/issues/51779
 effectIt.effect.each(["linux", "darwin"] as const)(
   "does not list loopback ports of stdio MCP servers the agent CLI runs on %s",
   (platform) => {
@@ -1159,6 +1158,72 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
       expect(yield* scanner.scan()).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.each(["linux", "darwin"] as const)(
+  "still lists servers started by code-mode Bun scripts in their own process group on %s",
+  (platform) => {
+    const bunServePort = 43_220;
+    const childServerPort = 43_221;
+    const missing = FileSystem.makeNoop({});
+    const procFiles: Record<string, string> = {
+      // Agent CLI + stdio MCP child stay hidden.
+      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/4300/stat": `4300 (agy) S ${process.pid} 4300 4300 0`,
+      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/4500/stat": "4500 (python3) S 4300 4300 4300 0",
+      // Code-mode Bun script (detached, parent = server) and its child server share group 5100.
+      "/proc/5100/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-code-mode\0`,
+      "/proc/5100/stat": `5100 (bun) S ${process.pid} 5100 5100 0`,
+      "/proc/5101/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-code-mode\0`,
+      "/proc/5101/stat": "5101 (python3) S 5100 5100 5100 0",
+    };
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? `p4500\ncpython3\nn127.0.0.1:52750\n` +
+                        `p5100\ncbun\nn127.0.0.1:${bunServePort}\n` +
+                        `p5101\ncpython3\nn127.0.0.1:${childServerPort}\n`
+                    : input.args.includes("-E")
+                      ? `4500 4300 4300 python3 colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
+                        `5100 ${process.pid} 5100 bun - ${PortScanner.AGENT_THREAD_ENV}=thread-code-mode\n` +
+                        `5101 5100 5100 python3 -m http.server ${PortScanner.AGENT_THREAD_ENV}=thread-code-mode\n`
+                      : `4300 ${process.pid}\n5100 ${process.pid}\n`,
+                ),
+              ),
+          }),
+          Layer.succeed(PortScanner.IsCodeModeProcess, (pid) => pid === 5100),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: bunServePort, pid: 5100, agent: { threadId: "thread-code-mode" } },
+        { port: childServerPort, pid: 5101, agent: { threadId: "thread-code-mode" } },
+      ]);
     }).pipe(Effect.provide(layer));
   },
 );

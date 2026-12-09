@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { isCodeModeProcess } from "../codeMode/codeModeProcesses.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -400,6 +401,12 @@ export const IsServerChild = Context.Reference<(ppid: number) => boolean>(
   { defaultValue: () => ProcessLauncher.isServerChild },
 );
 
+/** Whether a pid is one of this server's code-mode Bun scripts (not an agent CLI). */
+export const IsCodeModeProcess = Context.Reference<(pid: number) => boolean>(
+  "onicode/PortScanner/IsCodeModeProcess",
+  { defaultValue: () => isCodeModeProcess },
+);
+
 /**
  * A listener with an agent thread in its environment. An agent CLI is spawned directly by this
  * server or its Linux process launcher and has that environment too, but its own ports are not
@@ -463,6 +470,7 @@ const parsePsParents = (raw: string): ReadonlyMap<number, number> => {
 const windowsAgentListeners = (
   processes: ReadonlyMap<number, WindowsProcessEnvironment.WindowsProcessEnvironment>,
   isServerChild: (ppid: number) => boolean,
+  isCodeMode: (pid: number) => boolean,
 ): ReadonlyMap<number, AgentListener | null> =>
   new Map(
     [...processes].map(([pid, { parentPid, value, commandLine }]) => [
@@ -470,7 +478,7 @@ const windowsAgentListeners = (
       value && !DEVTOOLS_PORT_ARGUMENT.test(commandLine)
         ? {
             threadId: ThreadId.make(value),
-            isAgentCli: isServerChild(parentPid),
+            isAgentCli: !isCodeMode(pid) && isServerChild(parentPid),
           }
         : null,
     ]),
@@ -600,6 +608,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const isServerChild = yield* IsServerChild;
+  const isCodeMode = yield* IsCodeModeProcess;
   const stateRef = yield* Ref.make<ScannerState>({
     listeners: new Map(),
     terminalProcesses: new Map(),
@@ -653,13 +662,16 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           Effect.orElseSucceed(() => null),
         );
       const stat = yield* readStat(pid);
-      const leader = stat === null || stat.group === pid ? stat : yield* readStat(stat.group);
+      const leader =
+        stat === null || stat.group === pid || isCodeMode(stat.group)
+          ? null
+          : yield* readStat(stat.group);
       return [
         pid,
         {
           threadId,
           isAgentCli:
-            (stat !== null && isServerChild(stat.parent)) ||
+            (stat !== null && !isCodeMode(pid) && isServerChild(stat.parent)) ||
             (leader !== null && isServerChild(leader.parent)),
         },
       ] as const;
@@ -679,7 +691,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const leaders = [
         ...new Set(
           [...rows.values()].flatMap(({ group, threadId }) =>
-            threadId === null || rows.has(group) ? [] : [group],
+            threadId === null || rows.has(group) || isCodeMode(group) ? [] : [group],
           ),
         ),
       ];
@@ -691,7 +703,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               Effect.orElseSucceed(() => new Map<number, number>()),
             );
       const leaderParent = (group: number) =>
-        rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
+        isCodeMode(group) ? null : (rows.get(group)?.parent ?? leaderParents.get(group) ?? null);
       return new Map<number, AgentListener | null>(
         [...rows].map(([pid, { parent, group, threadId }]) => {
           const groupLeaderParent = leaderParent(group);
@@ -702,7 +714,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               : {
                   threadId,
                   isAgentCli:
-                    isServerChild(parent) ||
+                    (!isCodeMode(pid) && isServerChild(parent)) ||
                     (groupLeaderParent !== null && isServerChild(groupLeaderParent)),
                 },
           ];
@@ -716,7 +728,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       AGENT_THREAD_ENV,
     ).pipe(
       Effect.map((processes) =>
-        processes === null ? null : windowsAgentListeners(processes, isServerChild),
+        processes === null ? null : windowsAgentListeners(processes, isServerChild, isCodeMode),
       ),
       Effect.orElseSucceed(() => null),
       Effect.map((listeners) => {

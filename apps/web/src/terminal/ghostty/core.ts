@@ -55,8 +55,6 @@ const MOUSE_ENCODER_OPT = { size: 3, anyButtonPressed: 4, trackLastCell: 5 } as 
 
 const FORMATTER_OPT = { unwrap: 2, trim: 3, selection: 4 } as const;
 
-const GHOSTTY_STYLE_COLOR_RGB = 2;
-
 const RENDER_DATA = {
   cols: 1,
   rows: 2,
@@ -1363,8 +1361,8 @@ export class GhosttyTerminalCore {
         !sameColor(foreground, background) &&
         !(sameColor(foreground, defaultForeground) && sameColor(background, defaultBackground)) &&
         !(
-          styleView.getUint8(fgTagOffset) === GHOSTTY_STYLE_COLOR_RGB &&
-          styleView.getUint8(bgTagOffset) === GHOSTTY_STYLE_COLOR_RGB
+          styleView.getUint8(fgTagOffset) === STYLE_COLOR_TAG.rgb &&
+          styleView.getUint8(bgTagOffset) === STYLE_COLOR_TAG.rgb
         ) &&
         !isContrastExemptText(text)
       ) {

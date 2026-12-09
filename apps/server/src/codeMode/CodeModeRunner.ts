@@ -32,6 +32,7 @@ import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { type ExecContext, ScriptCallAbort } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
+import { registerCodeModePid, unregisterCodeModePid } from "./codeModeProcesses.ts";
 import { MCP_TOOLS_ENV, makeCodeModePreload } from "./codeModePreload.ts";
 import { spillQuota } from "./CodeModeSpills.ts";
 import { mapScriptStack, scriptEntry, scriptPosition } from "./scriptEntry.ts";
@@ -562,18 +563,30 @@ const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
             windowsHide: true,
           },
         );
+        const pid = child.pid;
+        if (pid !== undefined) registerCodeModePid(pid);
+        const clearPid = () => {
+          if (pid !== undefined) unregisterCodeModePid(pid);
+        };
         child.stdout?.on("data", (chunk: Buffer) => input.log.append("out", chunk));
         child.stderr?.on("data", (chunk: Buffer) => input.log.append("err", chunk));
         child.on("message", (raw: unknown) => {
           const message = childMessage(raw);
           if (message !== undefined) Queue.offerUnsafe(events, { _tag: "message", message });
         });
-        child.on("error", (error) => Queue.offerUnsafe(events, { _tag: "error", error }));
+        child.on("error", (error) => {
+          clearPid();
+          Queue.offerUnsafe(events, { _tag: "error", error });
+        });
         child.on("exit", (code, signal) => {
+          clearPid();
           Deferred.doneUnsafe(exited, Exit.succeed({ code, signal }));
           Queue.offerUnsafe(events, { _tag: "exit" });
         });
-        child.on("close", () => Deferred.doneUnsafe(closed, Exit.void));
+        child.on("close", () => {
+          clearPid();
+          Deferred.doneUnsafe(closed, Exit.void);
+        });
         child.on("disconnect", () => Deferred.doneUnsafe(disconnected, Exit.void));
         child.stdin?.on("error", () => undefined);
         child.stdin?.end(input.entry);
@@ -612,6 +625,7 @@ const stopChild = Effect.fnUntraced(function* (child: Child, log: LogSink) {
   // Windows tree cannot be found once its root has exited.
   if (platform !== "win32") yield* killTree(child.pid, false);
   yield* Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE));
+  unregisterCodeModePid(child.pid);
   log.flush();
 });
 
