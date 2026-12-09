@@ -370,9 +370,11 @@ describe("sidebar render isolation", () => {
       }
       return [...labelByThread.values()].filter((label) => label !== null);
     };
+    const beforeHold = rowRenders();
     await userEvent.keyboard(`{${modifier}>}`);
     await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
     expect(jumpLabels(), "holding Mod showed no jump hints").toHaveLength(2);
+    expect(rowRenders() - beforeHold, "rows without a jump hint re-rendered").toBe(2);
     await userEvent.keyboard(`{/${modifier}}`);
     expect(jumpLabels()).toEqual([]);
   });

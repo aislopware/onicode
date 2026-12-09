@@ -7858,3 +7858,4 @@ fed291f528	take	clean port
 7d7095319c	take	clean port with @onicode/shared/keybindings import
 a420643d40	take	rebranded all T3 Code/T3 to Onicode (incl. 3 eval cases), used x-onicode-credential-account, preserved @onicode/source-control-github tags, resolved GitHubSourceControlProvider.ts failure() conflict, avoided account shadowing in GitHubCredentials.ts lookup(), and updated Onicode GH_CONFIG_DIR & GitHubPullRequestApi accessHint tests
 27a4a4c80b	take	clean port
+f69601c98b	take	kept Onicode's threadShowsConnection / threadShell.ts base-object reuse + IDLE_SIDEBAR_SORTING_STRATEGY + memo(SortableThreadRow): avoids allocating { ...shell, remoteWorking: false } per idle thread and avoids rebuilding sorting strategy on route/item changes outside a drag; took only the Sidebar.browser.test.tsx rowRenders jump-hint assertion and threadShell.test.ts quietThreadShellsAtom identity check
