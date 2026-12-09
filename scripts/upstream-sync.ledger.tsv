@@ -7963,3 +7963,4 @@ bb3d32f7cd	take	clean port
 d21f9b5936	take	ported 21 Kotlin files across 6 oni-* modules (omitted removed T3DpopKeys.kt; adapted SocksListener.kt & OniTunnelWebView.kt); vp run lint:mobile clean
 ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runners
 3044b8ba5b	take	clean 1:1 port of schemaJson.{ts,test.ts}
+685b2416d7	take	adopted SharedTooltipTrigger disabled={false} over Base UI Tooltip workarounds in RightPanelTabs, ModelListRow, PullRequestCompactFilterMenu, PullRequestListFilters; preserved shortcut/description in shared-tooltip.tsx
