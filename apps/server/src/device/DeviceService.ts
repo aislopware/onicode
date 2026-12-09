@@ -391,6 +391,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   type HostCleanupState = {
     failedBootShutdownSeq: number;
     readonly failedBootShutdownAt: Map<string, number>;
+    readonly confirmedBootShutdownAt: Map<string, number>;
     readonly adoptingDevices: Map<
       string,
       { count: number; readonly drained: Deferred.Deferred<void> }
@@ -404,6 +405,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       entry = {
         failedBootShutdownSeq: 0,
         failedBootShutdownAt: new Map(),
+        confirmedBootShutdownAt: new Map(),
         adoptingDevices: new Map(),
         cleaningUpSerials: new Map(),
       };
@@ -441,39 +443,55 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     (serial, performShutdown) => {
       const cleanup = cleanupStateFor(host);
       return Effect.gen(function* () {
-        for (;;) {
-          // Mask interruption across claim installation and worker launch so no claim is left
-          // without a finalizer if the initiating open is cancelled mid-handoff.
-          const step = yield* Effect.uninterruptible(
-            lifecycleLock.withPermit(
-              Effect.gen(function* () {
-                const { state } = yield* SynchronizedRef.get(stateRef);
-                if (
-                  hosts.get(host.id) !== host ||
-                  state.sessions.some(
-                    (session) => session.hostId === host.id && session.deviceId === serial,
-                  ) ||
-                  cleanup.cleaningUpSerials.has(serial)
-                ) {
-                  return { _tag: "skip" as const };
-                }
-                const adopting = cleanup.adoptingDevices.get(serial);
-                if (adopting !== undefined) {
-                  return { _tag: "waitAdopter" as const, drained: adopting.drained };
-                }
-                const done = yield* Deferred.make<void>();
-                const outcome = yield* Deferred.make<void, Effect.Error<typeof performShutdown>>();
-                cleanup.cleaningUpSerials.set(serial, done);
-                // Detach from the initiating open so interrupting the caller does not release the
-                // claim while an accepted hub shutdown is still stopping the emulator.
-                yield* performShutdown.pipe(
-                  Effect.onExit((exit) =>
-                    lifecycleLock
-                      .withPermit(
-                        Effect.gen(function* () {
-                          cleanup.cleaningUpSerials.delete(serial);
-                          cleanup.failedBootShutdownAt.set(serial, ++cleanup.failedBootShutdownSeq);
-                          if (Exit.isSuccess(exit) && hosts.get(host.id) === host) {
+        const outcome = yield* Deferred.make<void, Effect.Error<typeof performShutdown>>();
+        // Fork the entire ownership-check + shutdown workflow into reconcileScope so caller
+        // interruption neither strands a claim nor drops cleanup while an adopter is draining.
+        const worker = Effect.uninterruptible(
+          Effect.gen(function* () {
+            for (;;) {
+              const step = yield* lifecycleLock.withPermit(
+                Effect.gen(function* () {
+                  const { state } = yield* SynchronizedRef.get(stateRef);
+                  if (
+                    hosts.get(host.id) !== host ||
+                    state.sessions.some(
+                      (session) => session.hostId === host.id && session.deviceId === serial,
+                    ) ||
+                    cleanup.cleaningUpSerials.has(serial)
+                  ) {
+                    return { _tag: "skip" as const };
+                  }
+                  const adopting = cleanup.adoptingDevices.get(serial);
+                  if (adopting !== undefined) {
+                    return { _tag: "waitAdopter" as const, drained: adopting.drained };
+                  }
+                  const done = yield* Deferred.make<void>();
+                  cleanup.cleaningUpSerials.set(serial, done);
+                  return { _tag: "run" as const, done };
+                }),
+              );
+              if (step._tag === "waitAdopter") {
+                yield* Effect.interruptible(Deferred.await(step.drained));
+                continue;
+              }
+              if (step._tag === "skip") {
+                yield* Effect.logInfo(
+                  "Skipping failed-boot emulator shutdown because another open adopted the serial",
+                  { hostId: host.id, serial },
+                );
+                return;
+              }
+              return yield* Effect.interruptible(performShutdown).pipe(
+                Effect.onExit((exit) =>
+                  lifecycleLock
+                    .withPermit(
+                      Effect.gen(function* () {
+                        cleanup.cleaningUpSerials.delete(serial);
+                        const seq = ++cleanup.failedBootShutdownSeq;
+                        cleanup.failedBootShutdownAt.set(serial, seq);
+                        if (Exit.isSuccess(exit)) {
+                          cleanup.confirmedBootShutdownAt.set(serial, seq);
+                          if (hosts.get(host.id) === host) {
                             yield* publish((current) => ({
                               ...current,
                               devices: current.devices.map((candidate) =>
@@ -483,32 +501,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                               ),
                             }));
                           }
-                        }),
-                      )
-                      .pipe(
-                        Effect.ensuring(Deferred.succeed(done, undefined)),
-                        Effect.ensuring(Deferred.done(outcome, exit)),
-                      ),
-                  ),
-                  Effect.ignore,
-                  Effect.forkIn(reconcileScope),
-                );
-                return { _tag: "started" as const, outcome };
-              }),
-            ),
-          );
-          if (step._tag === "waitAdopter") {
-            yield* Deferred.await(step.drained);
-            continue;
-          }
-          if (step._tag === "skip") {
-            return yield* Effect.logInfo(
-              "Skipping failed-boot emulator shutdown because another open adopted the serial",
-              { hostId: host.id, serial },
-            );
-          }
-          return yield* Deferred.await(step.outcome);
-        }
+                        }
+                      }),
+                    )
+                    .pipe(Effect.ensuring(Deferred.succeed(step.done, undefined))),
+                ),
+              );
+            }
+          }),
+        ).pipe(
+          Effect.onExit((exit) => Deferred.done(outcome, exit)),
+          Effect.ignore,
+        );
+        yield* Effect.uninterruptible(Effect.forkIn(worker, reconcileScope));
+        return yield* Deferred.await(outcome);
       });
     };
   const readDeviceSettings = settings.getSettings.pipe(
@@ -871,7 +877,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 !(
                   cleanup !== undefined &&
                   device.booted &&
-                  (cleanup.failedBootShutdownAt.get(device.id) ?? 0) > cleanupStartSeq
+                  (cleanup.confirmedBootShutdownAt.get(device.id) ?? 0) > cleanupStartSeq
                 ),
             ),
           ],

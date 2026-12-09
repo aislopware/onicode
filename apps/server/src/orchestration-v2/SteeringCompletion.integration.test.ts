@@ -563,10 +563,10 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     predicate: (request: ProviderContinuationRequests.ProviderContinuationRequest) => boolean,
   ) =>
     Effect.gen(function* () {
-      const existing = offeredContinuations.find(predicate);
-      if (existing !== undefined) return existing;
       const deferred =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const existing = offeredContinuations.find(predicate);
+      if (existing !== undefined) return existing;
       offerWaiters.push({ predicate, deferred });
       return yield* Deferred.await(deferred);
     });
@@ -4464,47 +4464,16 @@ it.effect(
 // regression: #51994 startup recovery must reopen accepted unread delegated steers on terminal runs
 it.effect("reopens accepted unread delegated steers on terminal runs during startup recovery", () =>
   Effect.gen(function* () {
-    const { events, started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
+    const { started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
       yield* nextTurnSelectionHarness("startup-reopen-delegated-steers", false, true);
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = yield* startFirstTurn;
       const first = started[0]!;
-      // Complete first turn first so no run.updated reaction fires after we seed crash state.
       const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-      const settled = yield* orchestrator.streamDomainEvents.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === first.runId &&
-            event.payload.status === "interrupted",
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
-      yield* Queue.offer(events, {
-        type: "provider_turn.updated",
-        driver,
-        providerTurn: { ...turn, status: "interrupted", completedAt: yield* DateTime.now },
-      });
-      yield* Queue.offer(events, {
-        type: "turn.terminal",
-        driver,
-        providerThreadId: turn.providerThreadId,
-        providerTurnId: turn.id,
-        runOrdinal: first.runOrdinal,
-        status: "interrupted",
-        failure: null,
-        threadDisposition: "broken",
-      });
-      yield* Fiber.join(settled);
-      yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
-      yield* worker.drain();
 
-      // Seed crash state: two already-accepted delegated steers (one cancelled, one pending)
-      // on the terminal run before reopenUnreadDelegatedSteers had a chance to run.
+      // Seed crash state directly into ProjectionStore (including terminal run status) without
+      // publishing a provider terminal event so the live subscriber cannot satisfy recovery.
       const now = yield* DateTime.now;
       const proj = yield* orchestrator.getThreadProjection(threadId);
       const parentRun = proj.runs.find((run) => run.id === first.runId)!;
@@ -4512,8 +4481,6 @@ it.effect("reopens accepted unread delegated steers on terminal runs during star
       const wake2Id = MessageId.make("message:crash-wake-pending");
       const task1Id = NodeId.make("task:crash-wake-cancelled");
       const task2Id = NodeId.make("task:crash-wake-pending");
-      // Seed directly into ProjectionStore without publishing to EventSink so the live
-      // run.updated subscriber cannot satisfy the startup recovery assertions.
       const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
         {
           id: EventId.make("event:crash-cohort"),
@@ -4523,6 +4490,8 @@ it.effect("reopens accepted unread delegated steers on terminal runs during star
           occurredAt: now,
           payload: {
             ...parentRun,
+            status: "interrupted",
+            completedAt: now,
             delegatedCompletion: {
               disposition: "open",
               nextGeneration: 3,
@@ -5171,42 +5140,13 @@ it.effect(
   "retires a Stop-dropped cancelled cohort.delivery during startup recovery without offering a wake",
   () =>
     Effect.gen(function* () {
-      const { events, started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
+      const { started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
         yield* nextTurnSelectionHarness("startup-retires-stopped-delivery", false, true);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = yield* startFirstTurn;
         const first = started[0]!;
         const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-        const settled = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "run.updated" &&
-              event.payload.id === first.runId &&
-              event.payload.status === "interrupted",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-        yield* Queue.offer(events, {
-          type: "provider_turn.updated",
-          driver,
-          providerTurn: { ...turn, status: "interrupted", completedAt: yield* DateTime.now },
-        });
-        yield* Queue.offer(events, {
-          type: "turn.terminal",
-          driver,
-          providerThreadId: turn.providerThreadId,
-          providerTurnId: turn.id,
-          runOrdinal: first.runOrdinal,
-          status: "interrupted",
-          failure: null,
-          threadDisposition: "reusable",
-        });
-        yield* Fiber.join(settled);
-        yield* worker.drain();
 
         const now = yield* DateTime.now;
         const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
@@ -5214,7 +5154,8 @@ it.effect(
         )!;
         const wakeId = MessageId.make("message:crash-stopped-delivery");
         const taskId = NodeId.make("task:crash-stopped-delivery");
-        // Seed directly into ProjectionStore so the live run.updated subscriber cannot retire it.
+        // Seed terminal run status and crash records directly into ProjectionStore so the live
+        // subscriber cannot retire the delivery before startup recovery runs.
         const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
           {
             id: EventId.make("event:crash-stopped:cohort"),
@@ -5224,6 +5165,8 @@ it.effect(
             occurredAt: now,
             payload: {
               ...parentRun,
+              status: "interrupted",
+              completedAt: now,
               delegatedCompletion: {
                 disposition: "open",
                 nextGeneration: 2,
