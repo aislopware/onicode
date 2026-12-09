@@ -406,7 +406,11 @@ export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpSer
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
 // The pattern allows single underscores between parts only.
-const trimServerNameEnd = (text: string) => text.replace(/[-_]+$/, "");
+const trimServerNameEnd = (text: string) => {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === "-" || text[end - 1] === "_")) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+};
 
 const mcpServerNameBase = (name: string) =>
   trimServerNameEnd(
