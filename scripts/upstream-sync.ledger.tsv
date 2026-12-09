@@ -7803,3 +7803,4 @@ f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershe
 5d330f05a6	take	clean port
 194c0fba61	take	rebranded oni-thread-popout:, onicode/no-unreasoned-state-sync, desktopBridge detection, Clerk/Guest-free LabsSettingsPanel/__root, kept userPresentAtom on main window + ARIA portal traversal + remoteKeyboard guard, merged 8 web i18n keys across 11 locales
 a6ecafb93b	take	clean port
+95baa49923	take	ported cleanly with @onicode/shared/threadSearch
