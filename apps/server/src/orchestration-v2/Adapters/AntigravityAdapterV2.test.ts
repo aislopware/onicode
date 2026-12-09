@@ -6263,7 +6263,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* fileSystem.makeDirectory(logsDir, { recursive: true });
 
           let aAttempts = 0;
+          const aAttempt1Rejected = yield* Deferred.make<void>();
+          const aAttempt2Rejected = yield* Deferred.make<void>();
           const aRetry2Started = yield* Deferred.make<void>();
+          const aRetry3Started = yield* Deferred.make<void>();
           const bAccepted = yield* Deferred.make<void>();
           const finishTurn = yield* Deferred.make<void>();
           const opened = yield* openSessionWithRunningCommand(
@@ -6284,6 +6287,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                   if (text.includes("Steer A")) {
                     aAttempts += 1;
                     if (aAttempts === 1) {
+                      yield* Deferred.succeed(aAttempt1Rejected, undefined);
                       return yield* new EffectAcpErrors.AcpRequestError({
                         method: "session/prompt",
                         code: -32603,
@@ -6295,6 +6299,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                       // A dispatches retry #2, B sneaks in and is accepted, then A gets -32603 again.
                       yield* Deferred.succeed(aRetry2Started, undefined);
                       yield* Deferred.await(bAccepted);
+                      yield* Deferred.succeed(aAttempt2Rejected, undefined);
                       return yield* new EffectAcpErrors.AcpRequestError({
                         method: "session/prompt",
                         code: -32603,
@@ -6303,6 +6308,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                       });
                     }
                     // Attempt #3 succeeds AFTER B (2nd USER_INPUT).
+                    yield* Deferred.succeed(aRetry3Started, undefined);
                     yield* fileSystem
                       .writeFileString(
                         transcriptPath,
@@ -6360,6 +6366,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             providerTurnId,
             message: makeSteerMessage(steerA, "Steer A"),
           });
+          yield* Deferred.await(aAttempt1Rejected);
           yield* until(
             (event) =>
               event.type === "steer.updated" &&
@@ -6379,10 +6386,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             .pipe(Effect.forkScoped({ startImmediately: true }));
 
           yield* TestClock.adjust("250 millis");
+          if (!(yield* Deferred.isDone(aRetry2Started))) {
+            yield* TestClock.adjust("250 millis");
+          }
           yield* Deferred.await(aRetry2Started);
           yield* Fiber.join(steerBFiber);
+          yield* Deferred.await(bAccepted);
+          yield* Deferred.await(aAttempt2Rejected);
           // A receives -32603 #2, compacts its ordinal out so B shifts to ordinal 1, then retries #3.
           yield* TestClock.adjust("250 millis");
+          if (!(yield* Deferred.isDone(aRetry3Started))) {
+            yield* TestClock.adjust("250 millis");
+          }
+          yield* Deferred.await(aRetry3Started);
           const rest = yield* until((event) => event.type === "turn.terminal");
 
           assert.equal(aAttempts, 3);
