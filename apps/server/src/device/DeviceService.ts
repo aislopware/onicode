@@ -322,6 +322,18 @@ export class DeviceService extends Context.Service<
   }
 >()("onicode/device/DeviceService") {}
 
+// Opening one pool model or AVD twice gives two devices; then the opened-as id names neither.
+const sessionsOpenedBy = (sessions: ReadonlyArray<DeviceSession>, deviceId: DeviceId) => {
+  const exact = sessions.filter((session) => session.deviceId === deviceId);
+  if (exact.length > 0) return exact;
+  const aliased = sessions.filter((session) => session.openedAs === deviceId);
+  return aliased.filter((session) =>
+    aliased.every(
+      (other) => other.hostId !== session.hostId || other.deviceId === session.deviceId,
+    ),
+  );
+};
+
 interface ServiceState {
   readonly state: DeviceServiceState;
 }
@@ -1096,6 +1108,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         threadId: input.threadId,
         hostId: host.id,
         deviceId: device.id,
+        ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
         platform: device.platform,
         openedAt,
       };
@@ -1107,20 +1120,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostLabel: host.label,
               reason: "Device support was turned off while the device was opening.",
             });
-          yield* publish((current) => ({
-            ...current,
-            sessions: [
-              ...current.sessions.filter(
-                (existing) =>
-                  !(
-                    existing.threadId === session.threadId &&
-                    existing.hostId === session.hostId &&
-                    existing.deviceId === session.deviceId
-                  ),
-              ),
-              session,
-            ],
-          }));
+          yield* publish((current) => {
+            const replaced = current.sessions.find(
+              (existing) =>
+                existing.threadId === session.threadId &&
+                existing.hostId === session.hostId &&
+                existing.deviceId === session.deviceId,
+            );
+            // Reopening by the booted id keeps the id the device was first opened as.
+            const openedAs = session.openedAs ?? replaced?.openedAs;
+            return {
+              ...current,
+              sessions: [
+                ...current.sessions.filter((existing) => existing !== replaced),
+                openedAs === undefined ? session : { ...session, openedAs },
+              ],
+            };
+          });
         }),
       );
       return session;
@@ -1156,12 +1172,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const closing = yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
           const { state } = yield* SynchronizedRef.get(stateRef);
-          const closing = state.sessions.filter(
+          const inScope = state.sessions.filter(
             (session) =>
               session.threadId === input.threadId &&
-              (input.hostId === undefined || session.hostId === input.hostId) &&
-              (input.deviceId === undefined || session.deviceId === input.deviceId),
+              (input.hostId === undefined || session.hostId === input.hostId),
           );
+          const closing =
+            input.deviceId === undefined ? inScope : sessionsOpenedBy(inScope, input.deviceId);
           const ending = input.shutdown
             ? state.sessions.filter((session) =>
                 closing.some(
@@ -1417,9 +1434,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   )(function* (input) {
     const { state } = yield* SynchronizedRef.get(stateRef);
     const sessions = state.sessions.filter((session) => session.threadId === input.threadId);
-    const byId = sessions.filter((session) => session.deviceId === input.deviceId);
-    // An AVD opens by its name and boots under a serial (`emulator-5554`); the name still finds it.
-    const byAvdName = sessions.filter((session) =>
+    const scoped =
+      input.hostId === undefined
+        ? sessions
+        : sessions.filter((session) => session.hostId === input.hostId);
+    const matched = sessionsOpenedBy(scoped, input.deviceId);
+    if (matched.length > 0 || scoped.some((session) => session.openedAs === input.deviceId)) {
+      return yield* locate(state, input, matched);
+    }
+    // An AVD opened by serial still answers to its AVD name.
+    const byAvdName = scoped.filter((session) =>
       state.devices.some(
         (device) =>
           device.hostId === session.hostId &&
@@ -1429,7 +1453,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           device.name === input.deviceId,
       ),
     );
-    return yield* locate(state, input, byId.length > 0 ? byId : byAvdName);
+    if (byAvdName.length > 0 || input.hostId === undefined) {
+      return yield* locate(state, input, byAvdName);
+    }
+    return yield* locate(state, input, sessionsOpenedBy(sessions, input.deviceId));
   });
 
   /** The daemon that reaches a device, before any CLI config is written for it. */

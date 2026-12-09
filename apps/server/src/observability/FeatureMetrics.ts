@@ -275,6 +275,7 @@ export const memoryActions = counter(
       "purge",
       "confirm",
       "promote",
+      "tidy",
       "import",
     ],
     outcome: ["ok", "hit", "empty", "failed"],
@@ -380,6 +381,22 @@ export const deviceFarmIdentityChecks = counter(
   },
 );
 
+export const antigravitySteerNow = counter(
+  "antigravity.steer_now",
+  "Outcomes of Send now actions on waiting Antigravity steers.",
+  {
+    outcome: [
+      "stopped_run_code",
+      "cancelled_steps",
+      "interrupted_planner",
+      "deferred_waiting",
+      "deferred_background",
+      "already_delivered",
+      "unavailable",
+    ],
+  },
+);
+
 const IMAGE_FORMATS = ["png", "jpeg", "webp", "gif", "bmp", "unknown"] as const;
 type ImageFormatLabel = (typeof IMAGE_FORMATS)[number];
 
@@ -448,6 +465,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   deviceFarmLeases,
   deviceFarmLeaseAcquireMs,
   deviceFarmIdentityChecks,
+  antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,
 ];

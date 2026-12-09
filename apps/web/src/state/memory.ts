@@ -1,4 +1,8 @@
-import { createMemoryEnvironmentAtoms, offersMemory } from "@onicode/client-runtime/state/memory";
+import {
+  createMemoryEnvironmentAtoms,
+  offersMemory,
+  offersMemoryTidy,
+} from "@onicode/client-runtime/state/memory";
 import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -17,4 +21,12 @@ export const memoryOfferedAtom = Atom.family((environmentId: EnvironmentId) =>
     const config = get(environmentPresentations.serverConfigsAtom).get(environmentId);
     return config === undefined || offersMemory(config);
   }).pipe(Atom.withLabel(`memory:offered:${environmentId}`)),
+);
+
+/** True when the server advertises `memory.tidy` for on-demand consolidation runs. */
+export const memoryTidyOfferedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const config = get(environmentPresentations.serverConfigsAtom).get(environmentId);
+    return config !== undefined && offersMemoryTidy(config);
+  }).pipe(Atom.withLabel(`memory:tidy-offered:${environmentId}`)),
 );

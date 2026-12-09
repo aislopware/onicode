@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@onicode/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ProviderThreadId,
+  type ThreadId,
+} from "@onicode/contracts";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -16,6 +22,7 @@ import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { LabeledConnectionField } from "../connection/ConnectionFormField";
@@ -46,6 +53,23 @@ export function McpSignInSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const dismissedServers = useAtomValue(
+    serverEnvironment.settingsValueAtom(props.environmentId),
+  )?.dismissedMcpSignIns;
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "stop MCP sign-in notices",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const dismiss =
+    canDismiss && dismissedServers !== undefined && !dismissedServers.includes(props.target.server)
+      ? () =>
+          updateSettings({
+            environmentId: props.environmentId,
+            input: { patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] } },
+          })
+      : undefined;
   return (
     <McpSignInFlowSheet
       server={props.target.server}
@@ -56,6 +80,7 @@ export function McpSignInSheet(props: {
           input: { ...props.target, callbackUrl },
         })
       }
+      dismiss={dismiss}
       onClose={props.onClose}
     />
   );
@@ -100,6 +125,7 @@ function McpSignInFlowSheet(props: {
     AtomCommandResult<{ readonly authorizationUrl: string | null }, unknown>
   >;
   readonly complete: (callbackUrl: string) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly dismiss?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -222,6 +248,25 @@ function McpSignInFlowSheet(props: {
             loading={busy}
             disabled={busy || callbackUrl.trim().length === 0}
             onPress={() => void finish()}
+            fullWidth
+          />
+        ) : null}
+        {props.dismiss !== undefined ? (
+          <Button
+            label={gt`Don't ask again`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              const dismiss = props.dismiss;
+              if (dismiss === undefined) return;
+              setBusy(true);
+              setError(null);
+              const result = await dismiss();
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
             fullWidth
           />
         ) : null}

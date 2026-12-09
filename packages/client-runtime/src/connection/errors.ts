@@ -1,3 +1,4 @@
+import type { EnvironmentAuthInvalidError } from "@onicode/contracts";
 import { msg } from "gt-i18n";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
@@ -41,23 +42,61 @@ export function environmentMismatchError(): ConnectionBlockedError {
   });
 }
 
+function mapEnvironmentAuthInvalidError(
+  error: EnvironmentAuthInvalidError,
+): ConnectionBlockedError {
+  if (error.reason === "tailnet_identity_refused") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(
+        msg(
+          "That machine does not sign in this device from the tailnet. Pair it with a code from that machine instead.",
+        ),
+      ),
+      traceId: error.traceId,
+      hop: "server",
+    });
+  }
+  if (error.reason === "missing_credential") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment did not receive credentials for this request.")),
+      traceId: error.traceId,
+      hop: "server",
+      failureCause: "missing_credential",
+    });
+  }
+  if (error.credentialFailureReason === "session_expired") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session has expired.")),
+      traceId: error.traceId,
+      hop: "server",
+      failureCause: "session_expired",
+    });
+  }
+  if (error.credentialFailureReason === "session_revoked") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(msg("The environment session was revoked.")),
+      traceId: error.traceId,
+      hop: "server",
+      failureCause: "session_revoked",
+    });
+  }
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(msg("The environment credential is invalid.")),
+    traceId: error.traceId,
+    hop: "server",
+  });
+}
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
 ): ConnectionAttemptError {
   switch (error._tag) {
     case "EnvironmentAuthInvalidError":
-      return new ConnectionBlockedError({
-        reason: "authentication",
-        ...translatableDetail(
-          error.reason === "tailnet_identity_refused"
-            ? msg(
-                "That machine does not sign in this device from the tailnet. Pair it with a code from that machine instead.",
-              )
-            : msg("The environment credential is invalid."),
-        ),
-        traceId: error.traceId,
-        hop: "server",
-      });
+      return mapEnvironmentAuthInvalidError(error);
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({

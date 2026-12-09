@@ -84,7 +84,6 @@ import {
   antigravitySessionMode,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
-  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
@@ -714,21 +713,17 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      // Always pass the runtime's log file when given so local language-server HTTP calls
+      // (profile MCP readiness and steer-now step control) can discover its loopback port.
       const logFile =
         options?.profileMcpLogFile === undefined
           ? undefined
-          : yield* readAntigravityProfileMcpNames(targetProfileDirectory).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.flatMap((names) =>
-                names.length === 0
-                  ? Effect.undefined
-                  : fileSystem
-                      .makeDirectory(path.dirname(options.profileMcpLogFile!), { recursive: true })
-                      .pipe(Effect.as(options.profileMcpLogFile)),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+          : yield* fileSystem
+              .makeDirectory(path.dirname(options.profileMcpLogFile), { recursive: true })
+              .pipe(
+                Effect.as(options.profileMcpLogFile),
+                Effect.orElseSucceed(() => undefined),
+              );
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({

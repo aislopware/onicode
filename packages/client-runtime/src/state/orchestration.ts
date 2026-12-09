@@ -117,7 +117,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
             id,
             { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
           ]),
-        );
+        ) as Readonly<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>>;
       }),
     }),
     threadTranscript: createEnvironmentCommand(runtime, {

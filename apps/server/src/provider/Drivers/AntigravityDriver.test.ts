@@ -60,7 +60,10 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@onicode/provider-core/server/failure";
 import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapterV2.testkit.ts";
-import { resolveProviderCompatibility } from "../providerCompatibility.ts";
+import {
+  resolveProviderCompatibility,
+  type ProviderCompatibilityPolicy,
+} from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
@@ -156,6 +159,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
+    /** Overrides the bundled compatibility policy for this harness. */
+    readonly compatibilityPolicies?: ReadonlyArray<ProviderCompatibilityPolicy>;
   } = {},
 ) {
   const { usageStdout } = options;
@@ -313,7 +318,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     compatibility: (version) =>
       Effect.succeed(
         resolveProviderCompatibility(
-          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+          options.compatibilityPolicies ?? ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
           ProviderDriverKind.make("antigravity"),
           version,
         ),
@@ -729,13 +734,21 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          expect(h.launches.filter((launch) => launch.agent).at(-1)?.args).toEqual([
+          const launchArgs = h.launches.filter((launch) => launch.agent).at(-1)?.args;
+          expect(launchArgs?.slice(0, 6)).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
           ]);
+          expect(launchArgs).toHaveLength(7);
+          expect(launchArgs?.[6]).toMatch(
+            new RegExp(
+              `^${h.profileDirectory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[/\\\\]antigravity-acp[/\\\\]log[/\\\\]acp-server-oni-[0-9a-f-]+\\.log$`,
+            ),
+          );
           expect(
             (yield* h.readRequests)
               .slice(requestsBefore)
@@ -825,18 +838,35 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  // 1.5.0 offers Claude and GPT only to allowlisted editors, so the manifest rates it broken;
-  // Onicode loads only as a profile plugin, which agy reads from 1.5.25.
-  for (const [agentVersion, expected] of [
-    ["1.4.5", "does not work with this Onicode release"],
-    ["1.5.0", "does not work with this Onicode release"],
-    ["1.5.24", "cannot load Onicode's tools"],
-  ] as const) {
+  // Onicode loads only as a profile plugin, which agy reads from 1.5.25; the bundled manifest rates
+  // <1.5.25 broken, and the driver's own floor still refuses 1.5.24 if a manifest relaxes it.
+  for (const [agentVersion, expected, target, compatibilityPolicies] of [
+    ["1.4.5", "does not work with this Onicode release", ">=1.5.25 <2", undefined],
+    ["1.5.0", "does not work with this Onicode release", ">=1.5.25 <2", undefined],
+    ["1.5.24", "does not work with this Onicode release", ">=1.5.25 <2", undefined],
+    [
+      "1.5.24",
+      "cannot load Onicode's tools",
+      "1.5.25 or newer",
+      [
+        {
+          driver: "antigravity",
+          onicodeRange: ">=0.12.0",
+          recommendedRange: ">=1.5.22 <2",
+          ranges: [{ range: ">=1.5.1 <2", status: "supported" }],
+        },
+      ],
+    ],
+  ] as ReadonlyArray<
+    readonly [string, string, string, ReadonlyArray<ProviderCompatibilityPolicy> | undefined]
+  >) {
     it.effect.skipIf(windowsHost)(
-      `refuses to open a session on a PATH executable at ${agentVersion}`,
+      `refuses to open a session on a PATH executable at ${agentVersion}${compatibilityPolicies ? " under a relaxed manifest" : ""}`,
       () =>
         Effect.gen(function* () {
-          const h = yield* makeHarness();
+          const h = yield* makeHarness(
+            compatibilityPolicies ? { compatibilityPolicies } : undefined,
+          );
           const old = yield* h.makeExecutable("runtime old", { agentVersion });
           h.controls.selected = { ...old, source: "path", version: null };
           const threadId = ThreadId.make("thread-antigravity-old-runtime");
@@ -862,7 +892,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
             }),
           ).pipe(Effect.flip);
-          const target = agentVersion === "1.5.24" ? "1.5.25 or newer" : ">=1.5.22 <2";
           const message = `Antigravity ${agentVersion} ${expected}. Update the Antigravity executable at ${old.executablePath} to ${target}, then retry.`;
           expect(knownProviderFailureMessage(error)).toBe(message);
           expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);

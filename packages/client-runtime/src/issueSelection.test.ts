@@ -73,6 +73,20 @@ describe("issue picker picks", () => {
       "p1",
     ]);
   });
+
+  it("finds loaded assignees by names typed without their accents", () => {
+    const view = issueAssigneeSearchView({
+      loaded: {
+        assignees: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
+        truncated: false,
+      },
+      searchable: false,
+      query: "jose mul",
+      debouncedQuery: "jose mul",
+      search: { data: null, isPending: false, error: null },
+    });
+    expect(view.candidates.map((candidate) => candidate.id)).toEqual(["u1"]);
+  });
 });
 
 describe("issue assignee search", () => {

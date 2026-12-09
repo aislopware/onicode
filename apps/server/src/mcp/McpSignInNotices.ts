@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
@@ -15,8 +16,9 @@ export class McpSignInNotices extends Context.Service<
   {
     /**
      * Shows the thread a Sign in notice for a server Onicode holds no usable grant for. The agent's
-     * own client never sees the upstream, so only Onicode can ask; once per run. `requested` marks
-     * the sign-in that finishes a server an agent just added for the user.
+     * own client never sees the upstream, so only Onicode can ask; once per run, and never for a
+     * server whose notice the user turned off. `requested` marks the sign-in that finishes a
+     * server an agent just added for the user, which always shows.
      */
     readonly announce: (
       threadId: ThreadId,
@@ -31,8 +33,10 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const noticeLocks = yield* KeyedLock.make<string>();
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const announce = Effect.fn("McpSignInNotices.announce")(
     function* (threadId: ThreadId, server: string, requested?: boolean) {
+      if (!requested && (yield* ServerSettings.mcpSignInNoticeDismissed(settings, server))) return;
       const records = yield* projections.getThreadRecords(threadId, ["runs"]);
       const run = records.runs.findLast(
         (candidate) =>

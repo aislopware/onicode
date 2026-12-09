@@ -1065,3 +1065,55 @@ it.effect("requires provider management to sign an MCP server in or out through 
     expect(handled).toEqual(["reconnect", "revoke-thread-allow", "authenticate", "callback"]);
   }).pipe(Effect.scoped),
 );
+
+it.effect("requires provider management to run memory.tidy", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.memoryTidy] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const handled: ProjectId[] = [];
+    const handlers = group.toLayerHandler(WS_METHODS.memoryTidy, ({ projectId }) =>
+      Effect.sync(() => {
+        handled.push(projectId);
+        return {
+          scope: "repo:github.com/acme/app" as never,
+          threadId: ThreadId.make("tidy-thread"),
+        };
+      }),
+    );
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    expect(
+      yield* operator[WS_METHODS.memoryTidy]({ projectId: ProjectId.make("p-1") }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+
+    const managerOnly = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthProvidersManageScope]))),
+    );
+    expect(
+      yield* managerOnly[WS_METHODS.memoryTidy]({ projectId: ProjectId.make("p-1") }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+
+    const allowed = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthProvidersManageScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    yield* allowed[WS_METHODS.memoryTidy]({ projectId: ProjectId.make("p-1") });
+    expect(handled).toEqual([ProjectId.make("p-1")]);
+  }).pipe(Effect.scoped),
+);

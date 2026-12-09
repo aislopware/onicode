@@ -135,6 +135,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "bar",
   ),
   widget(
+    "Antigravity Send now",
+    FeatureMetrics.antigravitySteerNow,
+    ["outcome"],
+    "categorical_bar",
+  ),
+  widget(
     "Rejected corrupted images",
     FeatureMetrics.mediaImageRejections,
     ["stage", "format"],

@@ -16,6 +16,9 @@ import { sourceControlEnvironment } from "./sourceControl";
 export type ProjectCloneState = ProjectCloneSnapshot | "pending" | null;
 
 const EMPTY_CLONES: ReadonlyArray<ProjectCloneSnapshot> = [];
+const EMPTY_CLONE_LIST_ATOM = Atom.make<ReadonlyArray<ProjectCloneSnapshot>>(EMPTY_CLONES).pipe(
+  Atom.withLabel("mobile-project-clone-list:empty"),
+);
 const EMPTY_CLONE_ATOM = Atom.make<ProjectCloneState>(null).pipe(
   Atom.withLabel("mobile-project-clone:empty"),
 );
@@ -52,28 +55,53 @@ export function useProjectClone(ref: ScopedProjectRef | null): ProjectCloneState
   return useAtomValue(ref === null ? EMPTY_CLONE_ATOM : projectCloneAtom(scopedProjectKey(ref)));
 }
 
-export function waitForHandoffClone(environmentId: EnvironmentId, projectId: ProjectId) {
-  const atom = sourceControlEnvironment.projectClones({ environmentId, input: {} });
+/** Keeps an environment's clone stream warm while a destination screen is open so retry starts are visible. */
+export function useMountEnvironmentProjectClones(environmentId: EnvironmentId | null): void {
+  useAtomValue(
+    environmentId === null ? EMPTY_CLONE_LIST_ATOM : environmentProjectCloneListAtom(environmentId),
+  );
+}
+
+/** Start times of the clones the environment lists now, so a reused project's earlier attempt is not taken for a new one. */
+export function listedCloneStarts(environmentId: EnvironmentId): ReadonlySet<string> {
+  const result = appAtomRegistry.get(
+    sourceControlEnvironment.projectClones({ environmentId, input: {} }),
+  );
+  return new Set(AsyncResult.getOrElse(result, () => []).map((clone) => clone.startedAt));
+}
+
+/** Resolves with the project's new clone once it settles, or null if removed after being seen or after five minutes. */
+export function waitForHandoffClone(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  earlierStarts: ReadonlySet<string> = new Set(),
+) {
+  const atom = projectCloneAtom(scopedProjectKey({ environmentId, projectId }));
+  const isNewClone = (state: ProjectCloneState): state is ProjectCloneSnapshot =>
+    state !== null && state !== "pending" && !earlierStarts.has(state.startedAt);
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     let unsubscribe: (() => void) | undefined;
     let settled = false;
-    const read = () => appAtomRegistry.get(atom);
-    // The start reply follows server registration, but the cached stream value can predate it.
-    const cached = read();
-    appAtomRegistry.refresh(atom);
-    const check = (result: ReturnType<typeof read>) => {
-      if (settled || result === cached || result.waiting || result._tag === "Initial") return;
-      const clone =
-        result._tag === "Success"
-          ? result.value.find((candidate) => candidate.projectId === projectId)
-          : undefined;
-      if (clone?.phase === "running") return;
+    let seen = false;
+    const finish = (value: ProjectCloneSnapshot | null) => {
+      if (settled) return;
       settled = true;
+      clearTimeout(timer);
       unsubscribe?.();
-      resolve(clone ?? null);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), 300_000);
+    const check = (state: ProjectCloneState) => {
+      if (settled) return;
+      if (isNewClone(state)) {
+        seen = true;
+        if (state.phase !== "running") finish(state);
+        return;
+      }
+      if (seen && state === null) finish(null);
     };
     unsubscribe = appAtomRegistry.subscribe(atom, check);
     if (settled) unsubscribe();
-    else check(read());
+    else check(appAtomRegistry.get(atom));
   });
 }

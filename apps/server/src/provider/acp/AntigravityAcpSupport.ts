@@ -31,6 +31,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
+  ACP_RAW_INPUT_PATH_KEYS,
   acpCanonicalPathForContainment,
   acpPathIsWithinRoot,
   acpPermissionDisposition,
@@ -49,7 +50,10 @@ import {
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  ANTIGRAVITY_READ_PATH_KEYS,
+  normalizeAntigravitySessionUpdate,
+} from "./AntigravityProtocol.ts";
 import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -266,18 +270,26 @@ export interface AntigravityReadScope {
   readonly stateDir: string;
 }
 
+const ANTIGRAVITY_ALL_READ_PATH_KEYS = [
+  ...ANTIGRAVITY_READ_PATH_KEYS,
+  ...ACP_RAW_INPUT_PATH_KEYS,
+] as const;
+
 /**
- * Every path a read request names: its locations and agy's `rawInput.Path`, canonical, a relative
- * one from `cwd`. Undefined for one that can't be resolved.
+ * Every path a read request names: its locations and agy/ACP `rawInput` path keys, canonical, a
+ * relative one from `cwd`. Undefined for one that can't be resolved.
  */
 export function antigravityReadPaths(
   request: EffectAcpSchema.RequestPermissionRequest,
   cwd?: string | null,
 ) {
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const rawPaths =
+    rawInput === undefined ? [] : ANTIGRAVITY_ALL_READ_PATH_KEYS.map((key) => rawInput[key]);
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
-    unknownRecord(request.toolCall.rawInput)?.Path,
-  ].filter((path): path is string => typeof path === "string" && path.length > 0);
+    ...rawPaths,
+  ].filter((path): path is string => typeof path === "string" && path.trim().length > 0);
   return named.map((path) => acpCanonicalPathForContainment(path, cwd ?? undefined));
 }
 
@@ -314,7 +326,9 @@ export function antigravityPermissionDisposition(
 ): AcpPermissionDisposition {
   // In Auto agy reads without asking, so the client file system's roots are the real boundary.
   const read =
-    readScope !== undefined && request.toolCall.kind === "read"
+    readScope !== undefined &&
+    request.subject?.type !== "command" &&
+    request.toolCall.kind === "read"
       ? antigravityReadDisposition(request, readScope)
       : undefined;
   if (read !== undefined) return read;
@@ -747,38 +761,38 @@ const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFi
     .map(([name]) => name);
 });
 
-export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
-  function* (profileDirectory: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const configDirectory = path.join(profileDirectory, "config");
-    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDirectory = path.join(profileDirectory, "config");
+  const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
-    const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    if (plugins.length === 0) return names;
-    const preferences = yield* fs
-      .readFileString(path.join(configDirectory, "config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
-    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
-    for (const plugin of plugins.toSorted()) {
-      if (pluginPreferences?.[plugin]?.enabled === false) continue;
-      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
-      // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
-      const pluginNames = yield* readEnabledMcpNames(
-        path.join(pluginsDirectory, plugin, "mcp_config.json"),
-      );
-      names.push(
-        ...pluginNames
-          .map((name) => `${plugin}_${name}`)
-          .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
-      );
-    }
-    return names;
-  },
-);
+  const pluginsDirectory = path.join(configDirectory, "plugins");
+  const plugins = yield* fs
+    .readDirectory(pluginsDirectory)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  if (plugins.length === 0) return names;
+  const preferences = yield* fs
+    .readFileString(path.join(configDirectory, "config.json"))
+    .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+  const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+  for (const plugin of plugins.toSorted()) {
+    if (pluginPreferences?.[plugin]?.enabled === false) continue;
+    // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+    // Onicode's own plugin server is waited on per-generation by McpBridgeReadiness.
+    const pluginNames = yield* readEnabledMcpNames(
+      path.join(pluginsDirectory, plugin, "mcp_config.json"),
+    );
+    names.push(
+      ...pluginNames
+        .map((name) => `${plugin}_${name}`)
+        .filter((name) => name !== ONICODE_PLUGIN_SERVER_NAME),
+    );
+  }
+  return names;
+});
 
 const AntigravityMcpStates = Schema.Struct({
   states: Schema.optionalKey(
@@ -797,6 +811,14 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+const ANTIGRAVITY_HTTP_PORT_LINE =
+  /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m;
+
+export function parseAntigravityLocalHttpPort(logText: string): number | undefined {
+  const port = Number(ANTIGRAVITY_HTTP_PORT_LINE.exec(logText)?.[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
+}
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
@@ -807,12 +829,8 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
     if (Option.isNone(log)) return;
-    const port = Number(
-      /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
-        log.value,
-      )?.[1],
-    );
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+    const port = parseAntigravityLocalHttpPort(log.value);
+    if (port === undefined) return;
 
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
