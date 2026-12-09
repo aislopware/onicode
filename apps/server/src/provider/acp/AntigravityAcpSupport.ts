@@ -320,6 +320,53 @@ export function antigravityReadDisposition(
     : undefined;
 }
 
+/**
+ * First-level thread directories under `code-mode-{spills,media,mcp-docs}` targeted by a denied
+ * read request. Returns `undefined` if any path targets a root dir itself, is unresolvable, or
+ * reaches outside `readRoots` when `readsAnywhere` is false.
+ */
+export function antigravityDeniedCodeModeThreadDirs(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  scope: AntigravityReadScope,
+  readsAnywhere: boolean,
+  path: Path.Path,
+): ReadonlyArray<string> | undefined {
+  const paths = antigravityReadPaths(request, scope.cwd);
+  if (paths.length === 0) return undefined;
+  const canonical = (items: ReadonlyArray<string>) =>
+    items.map((item) => acpCanonicalPathForContainment(item)).filter((item) => item !== undefined);
+  const roots = codeModeRoots(scope.stateDir);
+  const own = codeModeThreadDirs(scope.stateDir, scope.threadId);
+  const anyThreads = canonical([roots.spills, roots.media, roots.mcpDocs]);
+  const ownThread = canonical([own.spills, own.media, own.mcpDocs]);
+  const readRoots = canonical(scope.readRoots);
+  const candidateDirs = new Set<string>();
+  for (const target of paths) {
+    if (target === undefined) return undefined;
+    const matchedRoot = anyThreads.find((root) => acpPathIsWithinRoot(target, root));
+    if (matchedRoot !== undefined && !ownThread.some((dir) => acpPathIsWithinRoot(target, dir))) {
+      const relative = path.relative(matchedRoot, target);
+      if (
+        relative === "" ||
+        relative === "." ||
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+      ) {
+        return undefined;
+      }
+      const [segment] = relative.split(path.sep);
+      if (!segment || segment === "." || segment === "..") return undefined;
+      candidateDirs.add(path.join(matchedRoot, segment));
+      continue;
+    }
+    if (!readsAnywhere && !readRoots.some((root) => acpPathIsWithinRoot(target, root))) {
+      return undefined;
+    }
+  }
+  return candidateDirs.size > 0 ? [...candidateDirs] : undefined;
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,

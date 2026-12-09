@@ -316,6 +316,8 @@ interface ThreadState {
   readonly offered: Set<string>;
   /** The first server set is no change: the turn context's standing entry names the folder. */
   primed: boolean;
+  /** True until `index.d.ts` and `tools.json` reflect the current `servers` map on disk. */
+  indexDirty: boolean;
 }
 
 export class UpstreamMcpTypings extends Context.Service<
@@ -378,6 +380,7 @@ const make = Effect.gen(function* () {
       changes: new Set(),
       offered: new Set(),
       primed: false,
+      indexDirty: true,
     };
     threads.set(threadId, fresh);
     return fresh;
@@ -415,6 +418,7 @@ const make = Effect.gen(function* () {
         : [],
     );
     yield* writeFile(threadId, MCP_TOOLS_FILE, encodeToolNames(Object.fromEntries(names)));
+    state.indexDirty = false;
   });
 
   /**
@@ -479,6 +483,7 @@ const make = Effect.gen(function* () {
           for (const [server, entry] of state.servers) {
             const keep = wanted.has(server);
             if (keep && (!fresh.has(server) || entry.kind === "loading")) continue;
+            state.indexDirty = true;
             // A server whose config moved keeps no type of the old one, even if its listing fails.
             if (keep) state.servers.set(server, { kind: "loading" });
             else state.servers.delete(server);
@@ -491,11 +496,12 @@ const make = Effect.gen(function* () {
           }
           for (const server of servers) {
             if (state.servers.has(server)) continue;
+            state.indexDirty = true;
             state.servers.set(server, { kind: "loading" });
             if (state.primed) state.changes.add(server);
           }
+          if (state.indexDirty) yield* writeIndex(threadId, state);
           state.primed = true;
-          yield* writeIndex(threadId, state);
         }),
       )
       .pipe(logFailure("setServers", threadId));

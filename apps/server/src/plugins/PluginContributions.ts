@@ -13,7 +13,7 @@ export class PluginSkillTarget extends Context.Service<
     readonly registerPluginSkills: (
       plugin: { readonly id: string; readonly name: string },
       skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
-    ) => Effect.Effect<void, { readonly message: string }>;
+    ) => Effect.Effect<void, { readonly message: string; readonly reason?: string }>;
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
   }
   // @effect-diagnostics-next-line deterministicKeys:off - the skill store's own key.

@@ -839,3 +839,37 @@ it.effect("only a change to MCP servers re-reads code mode's servers", () =>
     assert.strictEqual(yield* Queue.size(reread), 0);
   }).pipe(Effect.scoped),
 );
+
+it.effect("negative-caches 401 needs-auth per fingerprint until serverChanged or refresh", () =>
+  Effect.gen(function* () {
+    const { pool, hits, state } = yield* setup({
+      http: { "auth-cache.localhost": [McpProtocol.v2025_11_25] },
+    });
+    state.status = () => 401;
+    const server = http("auth-cache", "auth-cache.localhost");
+    const t1 = ThreadId.make("thread-auth-cache-1");
+    const t2 = ThreadId.make("thread-auth-cache-2");
+    yield* pool.prime(t1, [server], "/work");
+    yield* pool.tools(t1, "auth-cache").pipe(Effect.flip);
+    const afterFirst = hits.length;
+    assert.isAbove(afterFirst, 0);
+
+    // Second thread on the same server reuses the cached 401 without hitting HTTP again.
+    yield* pool.prime(t2, [server], "/work");
+    const second = yield* pool.tools(t2, "auth-cache").pipe(Effect.flip);
+    assert.equal(second.reason._tag, "HttpError");
+    assert.strictEqual(hits.length, afterFirst);
+    assert.equal((yield* pool.statusForThread(t2))[0]?.status, "needs-auth");
+
+    // After sign-in (`serverChanged`), the negative cache clears and listing succeeds.
+    state.status = () => undefined;
+    yield* pool.serverChanged("auth-cache");
+    const tools = yield* pool.tools(t2, "auth-cache");
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ["echo", "wait"],
+    );
+    yield* pool.forgetThread(t1);
+    yield* pool.forgetThread(t2);
+  }).pipe(Effect.scoped),
+);

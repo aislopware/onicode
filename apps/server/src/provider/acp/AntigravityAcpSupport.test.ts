@@ -18,6 +18,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import {
   antigravityAcpRuntimeProcessOwnership,
+  antigravityDeniedCodeModeThreadDirs,
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
   antigravityServesOnicode,
@@ -261,6 +262,36 @@ describe("Antigravity Auto", () => {
             scope,
           ),
         ).toBe("deny");
+        // Candidate thread dir extraction lets AntigravityAdapterV2 distinguish typoed dirs from
+        // real other-thread dirs while still refusing root reads and outside-workspace paths.
+        const realStateDir = yield* fileSystem.realPath(stateDir);
+        expect(
+          antigravityDeniedCodeModeThreadDirs(
+            read([path.join(stateDir, "code-mode-spills", "typo-seg", "0001-abcd1234.txt")]),
+            scope,
+            false,
+            path,
+          ),
+        ).toEqual([path.join(realStateDir, "code-mode-spills", "typo-seg")]);
+        expect(
+          antigravityDeniedCodeModeThreadDirs(
+            read([path.join(stateDir, "code-mode-spills")]),
+            scope,
+            false,
+            path,
+          ),
+        ).toBeUndefined();
+        expect(
+          antigravityDeniedCodeModeThreadDirs(
+            read([
+              path.join(stateDir, "code-mode-spills", "typo-seg", "a.txt"),
+              path.join(stateDir, "outside.txt"),
+            ]),
+            scope,
+            false,
+            path,
+          ),
+        ).toBeUndefined();
         expect(
           antigravityPermissionDisposition(
             policy,

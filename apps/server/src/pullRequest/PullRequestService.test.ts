@@ -414,11 +414,12 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
     assert.isTrue(yield* service.servesProject("p1" as ProjectId));
     assert.isFalse(yield* service.servesProject("p2" as ProjectId));
     // ...and those tools build PR URLs through the same refined forge.
-    const target = yield* resolveTarget(
-      { repository: "team/project", number: 42 },
-      yield* service.addressedProject("p1" as ProjectId),
-    );
+    const addressed = yield* service.addressedProject("p1" as ProjectId);
+    const target = yield* resolveTarget({ repository: "team/project", number: 42 }, addressed);
     assert.strictEqual(target.url, "https://code.example.test/team/project/pull/42");
+    // Passing only `number` defaults to the thread's own project repository.
+    const defaultRepoTarget = yield* resolveTarget({ number: 42 }, addressed);
+    assert.strictEqual(defaultRepoTarget.url, "https://code.example.test/team/project/pull/42");
   }),
 );
 

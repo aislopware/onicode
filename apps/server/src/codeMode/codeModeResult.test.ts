@@ -221,7 +221,7 @@ describe("buildRunCodeResult", () => {
       const log = Array.from({ length: 4_000 }, (_, n) => `line ${n}`).join("\n");
       const agy = yield* build(returned(undefined, log), "antigravity", { memory });
       const text = agy.envelope.text ?? "";
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8 * 1024);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8_000);
       assert.isTrue(text.endsWith("\nline 3999\nMemory saved: ci (global)"));
     }).pipe(Effect.provide(layer)),
   );
@@ -405,9 +405,9 @@ describe("buildRunCodeResult", () => {
       assert.isAtMost(text.length - note![0].length, 24_000);
       assert.strictEqual(yield* fs.readFileString(note![3]!), `${HEADER}\n${log}`);
 
-      // Antigravity reads at most 8 KiB.
+      // Antigravity reads at most 8_000 bytes (matching AntigravityProtocol's TOOL_TEXT_LIMIT).
       const agy = yield* build(returned(undefined, log), "antigravity");
-      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 8 * 1024);
+      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 8_000);
       assert.isTrue(agy.cut);
     }).pipe(Effect.provide(layer)),
   );
@@ -438,7 +438,7 @@ describe("buildRunCodeResult", () => {
       });
       const whole = `${HEADER}\n${log}${JSON.stringify(value, null, 2)}`;
       for (const [provider, maxBytes] of [
-        ["antigravity", 8 * 1024],
+        ["antigravity", 8_000],
         ["claude", 32 * 1024],
       ] as const) {
         const built = yield* build(ranCut(value), provider);
@@ -461,7 +461,7 @@ describe("buildRunCodeResult", () => {
       const agy = yield* build(ranCut(long), "antigravity");
       const text = agy.envelope.text ?? "";
       assert.lengthOf(text.match(/ cut; full output: /g) ?? [], 1);
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8 * 1024);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8_000);
       const full = /cut; full output: (.+)\n/.exec(text)![1]!;
       assert.notStrictEqual(full, path);
       assert.include(yield* fs.readFileString(full), JSON.stringify(long, null, 2));

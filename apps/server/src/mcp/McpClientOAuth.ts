@@ -378,6 +378,16 @@ const make = Effect.gen(function* () {
       .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
   const urlOf = (server: ResolvedMcpServer) =>
     server.transport.type === "http" ? server.transport.url : undefined;
+  // Avoid `auth` in errorTag so Sentry's scrubber never replaces it with `[Filtered]`.
+  const isMcpClientOAuthError = Schema.is(McpClientOAuthError);
+  const signInErrorTag = (error: unknown): string => {
+    if (isMcpClientOAuthError(error)) {
+      if (error.untrusted) return "McpSignInUntrusted";
+      if (error.rejected) return "McpSignInRejected";
+      return "McpSignInFailed";
+    }
+    return FeatureMetrics.errorTagOf(error);
+  };
   const signInStage =
     (stage: "started" | "completed") =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -386,7 +396,7 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           FeatureMetrics.count(FeatureMetrics.mcpSignIns, {
             stage: "failed",
-            errorTag: FeatureMetrics.errorTagOf(error),
+            errorTag: signInErrorTag(error),
           }),
         ),
       );

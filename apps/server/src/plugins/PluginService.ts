@@ -753,10 +753,16 @@ const make = Effect.gen(function* () {
       .pipe(
         // The plugin stays installed; its skills reach providers without native plugins later.
         Effect.catch((error) =>
-          Effect.logError("PluginSkillTarget: plugin skills not registered", {
-            plugin: record.id,
-            error,
-          }),
+          error.reason === undefined || error.reason === "io"
+            ? Effect.logError("PluginSkillTarget: plugin skills not registered", {
+                plugin: record.id,
+                error,
+              })
+            : Effect.logWarning("PluginSkillTarget: plugin skills skipped", {
+                plugin: record.id,
+                reason: error.reason,
+                message: error.message,
+              }),
         ),
       );
   });

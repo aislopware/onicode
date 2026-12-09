@@ -299,7 +299,16 @@ export const makeRuns = Effect.gen(function* () {
     "browser.page.goForward": navigation("forward"),
     "browser.page.close": (ctx, args) => {
       const input = args as PageInput<"close">;
-      return onPage(ctx, input.root, (driver, tab) => driver.closeTab(tab).pipe(Effect.as(null)));
+      // Closing the last tab shuts down the browser, so browser_closed / tab_not_found is success.
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.closeTab(tab).pipe(
+          Effect.catchIf(
+            (error) => error.reason === "browser_closed" || error.reason === "tab_not_found",
+            () => Effect.void,
+          ),
+          Effect.as(null),
+        ),
+      );
     },
     "browser.page.setDialogPolicy": (ctx, args) => {
       const input = args as PageInput<"setDialogPolicy">;

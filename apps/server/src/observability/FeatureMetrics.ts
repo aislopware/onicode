@@ -686,20 +686,27 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));
 
 const allowed = (domain: Domain, value: unknown): boolean => {
-  if (domain === "boolean") return typeof value === "boolean";
+  if (domain === "boolean") {
+    return typeof value === "boolean" || value === "true" || value === "false";
+  }
   if (typeof value !== "string") return false;
   return domain instanceof RegExp ? domain.test(value) : domain.includes(value);
 };
 
-/** The attributes the metric allows, values checked against their domains; the rest dropped. */
+/**
+ * The attributes the metric allows, values checked against their domains; the rest dropped.
+ * Booleans normalize to `"true"` / `"false"` because Sentry tracemetrics drops boolean attributes.
+ */
 const allowedAttributes = (
   metric: FeatureMetric<Readonly<Record<string, Domain>>>,
   attributes: Readonly<Record<string, unknown>>,
-): Record<string, string | boolean> => {
-  const kept: Record<string, string | boolean> = {};
+): Record<string, string> => {
+  const kept: Record<string, string> = {};
   for (const [key, value] of Object.entries(attributes)) {
     const domain = Object.hasOwn(metric.attributes, key) ? metric.attributes[key] : undefined;
-    if (domain !== undefined && allowed(domain, value)) kept[key] = value as string | boolean;
+    if (domain !== undefined && allowed(domain, value)) {
+      kept[key] = domain === "boolean" ? String(value) : (value as string);
+    }
   }
   return kept;
 };
@@ -708,14 +715,14 @@ export interface SentryMetricsApi {
   readonly count: (
     name: string,
     value: number,
-    options: { readonly attributes: Record<string, string | boolean> },
+    options: { readonly attributes: Record<string, string> },
   ) => void;
   readonly distribution: (
     name: string,
     value: number,
     options: {
       readonly unit: FeatureMetricUnit;
-      readonly attributes: Record<string, string | boolean>;
+      readonly attributes: Record<string, string>;
     },
   ) => void;
   /** Runs `record` inside the Sentry span bridged from that Effect span, if any. */
@@ -784,15 +791,7 @@ const recordMetric = Effect.fnUntraced(function* (
   const kept = allowedAttributes(metric, attributes);
   const effectMetric = effectMetrics.get(metric.name);
   if (effectMetric !== undefined) {
-    yield* Metric.update(
-      Metric.withAttributes(
-        effectMetric,
-        Object.fromEntries(
-          Object.entries(kept).map(([key, attribute]) => [key, String(attribute)]),
-        ),
-      ),
-      value,
-    );
+    yield* Metric.update(Metric.withAttributes(effectMetric, kept), value);
   }
   const sink = yield* FeatureMetricSink;
   if (sink === undefined) return;

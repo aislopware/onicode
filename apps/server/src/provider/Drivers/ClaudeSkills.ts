@@ -1,6 +1,8 @@
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
 import type { ClaudeSettings, ServerProviderSkill } from "@onicode/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
@@ -361,7 +363,8 @@ function pluginNameKey(name: string): string {
 
 const decodePluginManifest = Schema.decodeEffect(PluginManifest);
 
-const readPluginManifest = Effect.fn("readPluginManifest")(function* (pluginPath: string) {
+// Per-plugin inner loop helpers: traced under discoverClaudeSkillTargets to avoid span floods.
+const readPluginManifest = Effect.fnUntraced(function* (pluginPath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* fileSystem
@@ -373,7 +376,7 @@ const readPluginManifest = Effect.fn("readPluginManifest")(function* (pluginPath
 });
 
 /** Declared skill folders that exist inside the install, through symlinks too, as the native loader requires. */
-const containedSkillDirectories = Effect.fn("containedSkillDirectories")(function* (
+const containedSkillDirectories = Effect.fnUntraced(function* (
   installPath: string,
   declared: ReadonlyArray<string>,
 ) {
@@ -401,7 +404,7 @@ const containedSkillDirectories = Effect.fn("containedSkillDirectories")(functio
   return directories;
 });
 
-const pluginSkillRoots = Effect.fn("pluginSkillRoots")(function* (
+const pluginSkillRoots = Effect.fnUntraced(function* (
   installPath: string,
   scope: ClaudeSkillScope,
   prefix: string,
@@ -442,9 +445,7 @@ const pluginSkillRoots = Effect.fn("pluginSkillRoots")(function* (
 });
 
 /** A plugin folder itself, or else the manifest-bearing plugins directly inside it. */
-const expandInlinePluginDirectory = Effect.fn("expandInlinePluginDirectory")(function* (
-  directory: string,
-) {
+const expandInlinePluginDirectory = Effect.fnUntraced(function* (directory: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const exists = (candidate: string) =>
@@ -713,8 +714,33 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     cwd === undefined
       ? undefined
       : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+  const memoByKey = <A>(fn: (key: string) => Effect.Effect<A>) => {
+    const inflight = new Map<string, Deferred.Deferred<A>>();
+    return (key: string): Effect.Effect<A> =>
+      Effect.suspend(() => {
+        const existing = inflight.get(key);
+        if (existing !== undefined) return Deferred.await(existing);
+        const deferred = Deferred.makeUnsafe<A>();
+        inflight.set(key, deferred);
+        return fn(key).pipe(
+          Effect.onExit((exit) =>
+            Effect.suspend(() => {
+              if (!Exit.isSuccess(exit) && inflight.get(key) === deferred) {
+                inflight.delete(key);
+              }
+              return Deferred.done(deferred, exit);
+            }),
+          ),
+        );
+      });
+  };
   // Install records repeat project paths, often hundreds of times per discovery.
-  const projectRepositoryRoots = new Map<string, string | undefined>();
+  const projectRepositoryRoot = memoByKey((projectPath) =>
+    findPluginRepositoryRoot(projectPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    ),
+  );
   const repositoryRoot =
     workspace === undefined ? undefined : yield* findPluginRepositoryRoot(workspace);
   const knownMarketplaces = yield* fileSystem
@@ -723,10 +749,8 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
       Effect.flatMap(Schema.decodeUnknownEffect(KnownMarketplaces)),
       Effect.orElseSucceed((): Record<string, unknown> => ({})),
     );
-  const marketplaceEntries = new Map<string, ReadonlyArray<unknown>>();
-  // Claude applies an entry's skills list only when the entry's source is the marketplace root.
-  const readRootEntrySkills = Effect.fnUntraced(function* (marketplace: string, plugin: string) {
-    if (!marketplaceEntries.has(marketplace)) {
+  const marketplaceEntries = memoByKey((marketplace) =>
+    Effect.gen(function* () {
       const location = Option.getOrUndefined(
         decodeKnownMarketplace(knownMarketplaces[marketplace]),
       )?.installLocation;
@@ -739,9 +763,12 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
                 Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
                 Effect.orElseSucceed(() => undefined),
               );
-      marketplaceEntries.set(marketplace, manifest?.plugins ?? []);
-    }
-    const entry = (marketplaceEntries.get(marketplace) ?? [])
+      return manifest?.plugins ?? [];
+    }),
+  );
+  // Claude applies an entry's skills list only when the entry's source is the marketplace root.
+  const readRootEntrySkills = Effect.fnUntraced(function* (marketplace: string, plugin: string) {
+    const entry = (yield* marketplaceEntries(marketplace))
       .flatMap((candidate) => Option.toArray(decodeMarketplaceEntry(candidate)))
       .find((candidate) => candidate.name === plugin);
     if (
@@ -754,43 +781,48 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     return typeof entry.skills === "string" ? [entry.skills] : entry.skills;
   });
 
-  for (const [key, entries] of Object.entries(installed.plugins).sort()) {
-    if (enabledPlugins.get(key) !== true) continue;
-    const applicable = yield* Effect.filter(
-      entries.flatMap((entry) => Option.toArray(decodeInstalledPlugin(entry))),
-      (record) =>
-        Effect.gen(function* () {
-          if (record.scope === "user" || record.scope === "managed") return true;
-          if (record.projectPath === undefined || workspace === undefined) return false;
-          const projectPath = path.resolve(record.projectPath);
-          if (projectPath === workspace) return true;
-          if (repositoryRoot === undefined) return false;
-          if (!projectRepositoryRoots.has(projectPath)) {
-            projectRepositoryRoots.set(projectPath, yield* findPluginRepositoryRoot(projectPath));
-          }
-          return projectRepositoryRoots.get(projectPath) === repositoryRoot;
-        }),
-    );
-    // The native loader keeps registry order, preferring the first install that exists.
-    const existing = yield* Effect.findFirst(applicable, (record) =>
-      fileSystem
-        .exists(path.resolve(cwd ?? ".", record.installPath))
-        .pipe(Effect.orElseSucceed(() => false)),
-    );
-    const install = Option.getOrElse(existing, () => applicable[0]);
-    if (!install) continue;
-    const scope = install.scope === "user" || install.scope === "managed" ? "user" : "project";
-    const installPath = path.resolve(cwd ?? ".", install.installPath);
-    const manifest = yield* readPluginManifest(installPath);
-    const prefix = manifest?.name ?? key.split("@")[0];
-    if (!prefix || inlinePluginNames.has(pluginNameKey(prefix))) continue;
-    const separator = key.lastIndexOf("@");
-    const entrySkills =
-      separator > 0
-        ? yield* readRootEntrySkills(key.slice(separator + 1), key.slice(0, separator))
-        : undefined;
-    roots.push(...(yield* pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills)));
-  }
+  const rootLists = yield* Effect.forEach(
+    Object.entries(installed.plugins).sort(),
+    ([key, entries]) =>
+      Effect.gen(function* () {
+        if (enabledPlugins.get(key) !== true) return [] as ReadonlyArray<ClaudeSkillRoot>;
+        const applicable = yield* Effect.filter(
+          entries.flatMap((entry) => Option.toArray(decodeInstalledPlugin(entry))),
+          (record) =>
+            Effect.gen(function* () {
+              if (record.scope === "user" || record.scope === "managed") return true;
+              if (record.projectPath === undefined || workspace === undefined) return false;
+              const projectPath = path.resolve(record.projectPath);
+              if (projectPath === workspace) return true;
+              if (repositoryRoot === undefined) return false;
+              return (yield* projectRepositoryRoot(projectPath)) === repositoryRoot;
+            }),
+        );
+        // The native loader keeps registry order, preferring the first install that exists.
+        const existing = yield* Effect.findFirst(applicable, (record) =>
+          fileSystem
+            .exists(path.resolve(cwd ?? ".", record.installPath))
+            .pipe(Effect.orElseSucceed(() => false)),
+        );
+        const install = Option.getOrElse(existing, () => applicable[0]);
+        if (!install) return [] as ReadonlyArray<ClaudeSkillRoot>;
+        const scope = install.scope === "user" || install.scope === "managed" ? "user" : "project";
+        const installPath = path.resolve(cwd ?? ".", install.installPath);
+        const manifest = yield* readPluginManifest(installPath);
+        const prefix = manifest?.name ?? key.split("@")[0];
+        if (!prefix || inlinePluginNames.has(pluginNameKey(prefix))) {
+          return [] as ReadonlyArray<ClaudeSkillRoot>;
+        }
+        const separator = key.lastIndexOf("@");
+        const entrySkills =
+          separator > 0
+            ? yield* readRootEntrySkills(key.slice(separator + 1), key.slice(0, separator))
+            : undefined;
+        return yield* pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills);
+      }),
+    { concurrency: 8 },
+  );
+  for (const list of rootLists) roots.push(...list);
   return roots;
 });
 
@@ -1087,36 +1119,53 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     )),
   ];
 
+  const scannedRoots = yield* Effect.forEach(
+    roots,
+    (root) =>
+      Effect.gen(function* () {
+        const archive = root.archive;
+        const singleSkill =
+          root.prefix !== undefined &&
+          (archive
+            ? archivedSkillFile(archive, "SKILL.md") !== undefined
+            : yield* fileSystem
+                .exists(path.join(root.directory, "SKILL.md"))
+                .pipe(Effect.orElseSucceed(() => false)));
+        const rootName = path.basename(root.directory);
+        const entries = singleSkill
+          ? [archive ? rootName.replace(/\.zip$/i, "") : rootName]
+          : archive
+            ? archivedSkillFolders(archive)
+            : yield* fileSystem
+                .readDirectory(root.directory)
+                .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+        const files = yield* Effect.forEach(
+          [...entries].sort(),
+          (entry) =>
+            Effect.gen(function* () {
+              const skillPath = singleSkill
+                ? path.join(root.directory, "SKILL.md")
+                : path.join(root.directory, entry, "SKILL.md");
+              const contents = archive
+                ? archivedSkillFile(archive, ...(singleSkill ? [] : [entry]), "SKILL.md")
+                : yield* fileSystem
+                    .readFileString(skillPath)
+                    .pipe(Effect.orElseSucceed(() => undefined));
+              return contents === undefined ? undefined : { entry, skillPath, contents };
+            }),
+          { concurrency: 8 },
+        );
+        return { root, archive, singleSkill, files };
+      }),
+    { concurrency: 8 },
+  );
+
   const skillsByName = new Map<string, ClaudeDiscoveredSkill>();
-  for (const root of roots) {
-    const archive = root.archive;
-    const singleSkill =
-      root.prefix !== undefined &&
-      (archive
-        ? archivedSkillFile(archive, "SKILL.md") !== undefined
-        : yield* fileSystem
-            .exists(path.join(root.directory, "SKILL.md"))
-            .pipe(Effect.orElseSucceed(() => false)));
-    const rootName = path.basename(root.directory);
-    const entries = singleSkill
-      ? [archive ? rootName.replace(/\.zip$/i, "") : rootName]
-      : archive
-        ? archivedSkillFolders(archive)
-        : yield* fileSystem
-            .readDirectory(root.directory)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-
-    for (const entry of [...entries].sort()) {
-      const skillPath = singleSkill
-        ? path.join(root.directory, "SKILL.md")
-        : path.join(root.directory, entry, "SKILL.md");
-      const contents = archive
-        ? archivedSkillFile(archive, ...(singleSkill ? [] : [entry]), "SKILL.md")
-        : yield* fileSystem.readFileString(skillPath).pipe(Effect.orElseSucceed(() => undefined));
-      if (contents === undefined) {
-        continue;
-      }
-
+  for (const { root, archive, singleSkill, files } of scannedRoots) {
+    for (const item of files) {
+      if (item === undefined) continue;
+      const { entry, skillPath, contents } = item;
       const frontmatter = parseSkillFrontmatter(contents);
       if (frontmatter.kind === "malformed") {
         continue;

@@ -100,6 +100,18 @@ const parameterMessage = (error: unknown) =>
     ? error.reason.message
     : undefined;
 
+const INVALID_ARGUMENT_TAGS: ReadonlySet<string> = new Set([
+  "PullRequestUrlInvalidError",
+  "PullRequestTargetIncompleteError",
+  "PullRequestHostRequiredError",
+  "PullRequestUrlUnavailableError",
+  "PullRequestRepositoryInvalidError",
+  "PullRequestHostInvalidError",
+  "PullRequestThreadRequiredError",
+  "PullRequestCursorInvalidError",
+  "PullRequestNothingToDoError",
+]);
+
 /** A built-in tool's failure, typed or from the error channel, as the script sees it. */
 const mapBuiltInFailure = Effect.fnUntraced(function* (
   tool: string,
@@ -117,6 +129,9 @@ const mapBuiltInFailure = Effect.fnUntraced(function* (
     return oniError("conflict", error.message, { tool, reason: "retry_in_flight" });
   }
   if (isTagged(error) && !AiError.isAiError(error)) {
+    if (INVALID_ARGUMENT_TAGS.has(error._tag)) {
+      return oniError("invalid_arguments", error.message, { tool });
+    }
     if (typeof error.reason === "string") {
       return reasonedFailure(tool, error, yield* Clock.currentTimeMillis);
     }

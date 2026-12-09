@@ -680,6 +680,7 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 const ITEM_KEYS_SHOWN = 12;
+const NESTED_RESULT_KEYS_SHOWN = 6;
 
 /**
  * A result as its top-level keys, `?` on optional ones, and a list's items by their first keys,
@@ -688,7 +689,8 @@ const ITEM_KEYS_SHOWN = 12;
 export const compactResult = (schema: JsonObject): string => {
   const resolve = resolver(schema);
   // Shared by every flattening, as the walker's is: a DAG of unions can't grow it exponentially.
-  let budget = NODE_BUDGET;
+  let branchBudget = NODE_BUDGET;
+  let shapeBudget = NODE_BUDGET;
   const keyList = (node: JsonObject & { readonly properties: JsonObject }, shown: number) => {
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const fields = Object.keys(node.properties).map(
@@ -696,34 +698,70 @@ export const compactResult = (schema: JsonObject): string => {
     );
     return fields.length <= shown ? fields : [...fields.slice(0, shown), "…"];
   };
-  const branches = (value: Json, seen: ReadonlySet<string> = new Set()): ReadonlyArray<Json> => {
+  const branches = (
+    value: Json,
+    seen: ReadonlySet<string> = new Set(),
+    visited: Set<Json> = new Set(),
+  ): ReadonlyArray<{ readonly node: JsonObject; readonly refs: ReadonlyArray<string> }> => {
     const { node, refs } = resolve(value);
-    budget -= 1;
-    if (!isObject(node) || budget < 0 || refs.some((ref) => seen.has(ref))) return [];
+    branchBudget -= 1;
+    if (!isObject(node) || branchBudget < 0 || refs.some((ref) => seen.has(ref))) return [];
+    if (visited.has(node)) return [];
+    visited.add(node);
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
-    if (!Array.isArray(variants)) return [node];
-    const inner = new Set([...seen, ...refs]);
+    if (!Array.isArray(variants)) return [{ node, refs }];
+    const inner = refs.length === 0 ? seen : new Set([...seen, ...refs]);
     return variants
-      .flatMap((variant) => branches(variant, inner))
-      .filter((variant) => !(isObject(variant) && variant.type === "null"));
+      .filter((variant) => !nonFinite(variant) && !(isObject(variant) && variant.type === "null"))
+      .flatMap((variant) =>
+        branches(variant, inner, visited).map((branch) => ({
+          node: branch.node,
+          refs: refs.length === 0 ? branch.refs : [...refs, ...branch.refs],
+        })),
+      );
   };
-  const field = (key: string, value: Json, required: boolean) => {
+  const field = (key: string, value: Json, required: boolean, seen: ReadonlySet<string>) => {
     const name = `${propertyKey(key)}${required ? "" : "?"}`;
-    const array = branches(value).find((branch) => isObject(branch) && branch.type === "array");
-    const items = isObject(array) ? branches(array.items)[0] : undefined;
-    return listsKeys(items) ? `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]` : name;
+    const resolved = branches(value, seen);
+    const array = resolved.find((branch) => branch.node.type === "array");
+    const items = array !== undefined ? branches(array.node.items, seen)[0]?.node : undefined;
+    if (listsKeys(items)) return `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]`;
+    if (resolved.length === 1) {
+      const only = resolved[0]!.node;
+      if (listsKeys(only)) {
+        return `${name}: {${keyList(only, NESTED_RESULT_KEYS_SHOWN).join(", ")}}`;
+      }
+      if (only.type === "number" || only.type === "integer") {
+        return `${name}: number`;
+      }
+    }
+    return name;
   };
-  const shape = walker(schema)<[]>((node, next) => {
+  const shape = (value: Json, seen: ReadonlySet<string>): string => {
+    const { node, refs } = resolve(value);
+    shapeBudget -= 1;
+    if (!isObject(node) || shapeBudget < 0) return "unknown";
+    if (refs.some((ref) => seen.has(ref))) return listsKeys(node) ? "{…}" : "unknown";
+    const inner = refs.length === 0 ? seen : new Set([...seen, ...refs]);
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
     if (Array.isArray(variants)) {
-      const shown = [...new Set(branches(node).map((branch) => next(branch)))];
+      const shown = [
+        ...new Set(
+          branches(node, inner).map((branch) =>
+            shape(
+              branch.node,
+              branch.refs.length === 0 ? inner : new Set([...inner, ...branch.refs]),
+            ),
+          ),
+        ),
+      ];
       return shown.length === 0 ? "unknown" : shown.join(" | ");
     }
-    if (node.type === "array") return `${next(node.items)}[]`;
+    if (node.type === "array") return `${shape(node.items, inner)}[]`;
     if (!listsKeys(node)) return typeName(node) ?? "unknown";
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const keys = Object.keys(node.properties);
-    return `{${keys.map((key) => field(key, node.properties[key], required.has(key))).join(", ")}}`;
-  });
-  return shape(schema);
+    return `{${keys.map((key) => field(key, node.properties[key], required.has(key), inner)).join(", ")}}`;
+  };
+  return shape(schema, new Set());
 };
