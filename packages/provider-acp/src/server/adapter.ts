@@ -12137,7 +12137,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           failure?: OrchestrationV2ProviderFailure,
           options?: AcpFinalizeOptions,
         ): Effect.fn.Return<void> {
-          const threadDisposition = options?.threadDisposition ?? "reusable";
+          const threadDisposition =
+            options?.threadDisposition ??
+            (failure?.code === "CORRUPTED_MEDIA" ? "broken" : "reusable");
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {

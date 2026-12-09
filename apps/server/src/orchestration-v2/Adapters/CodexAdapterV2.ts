@@ -4747,7 +4747,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
               ),
             );
-            const validated = validateImageBytes(bytes);
+            const validated = validateImageBytes(bytes, { declaredMimeType: attachment.mimeType });
             if (!validated.ok) {
               if (validated.mimeType !== null) {
                 yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {

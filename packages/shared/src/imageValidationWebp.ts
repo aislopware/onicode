@@ -4,6 +4,8 @@
  */
 
 const MAX_WEBP_WORK_UNITS = 64_000_000;
+const MAX_VP8L_PREFIX_GROUPS = 4096;
+const VP8L_GROUP_WORK_COST = 8192;
 
 export type WebpChunkResult =
   | { readonly ok: true; readonly width: number; readonly height: number }
@@ -480,6 +482,7 @@ class Vp8lBitReader {
 
 interface Vp8lHuffmanTable {
   readonly singleSymbol: number;
+  readonly secondSymbol: number;
   // 8-bit fast LUT: entry = (symbol << 4) | len, or -1 if len > 8 or invalid.
   readonly lut: Int32Array;
   // Canonical slow path for lengths 9..15: parallel tables of reversed-code lookup.
@@ -506,6 +509,7 @@ const EMPTY_U16 = new Uint16Array(0);
 function buildSingleSymbolTable(symbol: number): Vp8lHuffmanTable {
   return {
     singleSymbol: symbol,
+    secondSymbol: -1,
     lut: EMPTY_I32,
     maxLen: 0,
     minCode: EMPTY_I32,
@@ -586,11 +590,15 @@ function buildVp8lHuffmanTable(
       }
     }
   }
-  return { singleSymbol: -1, lut, maxLen, minCode, maxCode, valOffset, symbols };
+  return { singleSymbol: -1, secondSymbol: -1, lut, maxLen, minCode, maxCode, valOffset, symbols };
 }
 
 function decodeVp8lSymbol(reader: Vp8lBitReader, table: Vp8lHuffmanTable): number {
-  if (table.singleSymbol >= 0) return table.singleSymbol;
+  if (table.singleSymbol >= 0) {
+    if (table.secondSymbol < 0) return table.singleSymbol;
+    const bit = reader.readBits(1);
+    return bit < 0 ? -1 : bit === 0 ? table.singleSymbol : table.secondSymbol;
+  }
   const peek = reader.peek15();
   const fast = table.lut[peek & 0xff]!;
   if (fast >= 0) {
@@ -620,16 +628,10 @@ function readVp8lPrefixCode(reader: Vp8lBitReader, alphabetSize: number): Vp8lHu
     if (numSymbols === 1) return buildSingleSymbolTable(sym0);
     const sym1 = reader.readBits(8);
     if (sym1 < 0 || sym1 >= alphabetSize || sym0 === sym1) return null;
-    const lut = new Int32Array(256);
-    const e0 = (sym0 << 4) | 1;
-    const e1 = (sym1 << 4) | 1;
-    for (let i = 0; i < 256; i += 2) {
-      lut[i] = e0;
-      lut[i + 1] = e1;
-    }
     return {
-      singleSymbol: -1,
-      lut,
+      singleSymbol: sym0,
+      secondSymbol: sym1,
+      lut: EMPTY_I32,
       maxLen: 1,
       minCode: EMPTY_I32,
       maxCode: EMPTY_I32,
@@ -768,10 +770,13 @@ function decodeVp8lImageStream(
   }
 
   const alphabetSizes = [256 + 24 + colorCacheSize, 256, 256, 256, 40] as const;
-  if (numGroups > 65536 || budget.work + numGroups * 512 > MAX_WEBP_WORK_UNITS) {
+  if (
+    numGroups > MAX_VP8L_PREFIX_GROUPS ||
+    budget.work + numGroups * VP8L_GROUP_WORK_COST > MAX_WEBP_WORK_UNITS
+  ) {
     return { ok: false, detail: "WebP VP8L prefix group count exceeds decode safety limit" };
   }
-  budget.work += numGroups * 512;
+  budget.work += numGroups * VP8L_GROUP_WORK_COST;
   const groups: Array<ReadonlyArray<Vp8lHuffmanTable>> = [];
   for (let g = 0; g < numGroups; g += 1) {
     const group: Array<Vp8lHuffmanTable> = [];

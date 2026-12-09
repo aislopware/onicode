@@ -4036,24 +4036,15 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     content.push({ type: "text", text: dispatch.leadingText });
   }
 
-  // Reserve all text and actual image bytes before considering any document,
-  // including images that follow it in attachment order.
+  // Reserve all text (including any corrupted-image warnings) and actual image bytes before
+  // considering any document, including images that follow it in attachment order.
   const images = new Map<number, ClaudeUserContentBlock>();
-  const textBytes = Buffer.byteLength(
-    encodeClaudeJson(
-      dispatch
-        ? [
-            ...(dispatch.leadingText === undefined
-              ? []
-              : [{ type: "text", text: dispatch.leadingText }]),
-            { type: "text", text: dispatch.commandText },
-          ]
-        : [{ type: "text", text: textWithAttachmentPaths }],
-    ),
-  );
-  input.pdfReservation.budget.pending.bytes += textBytes;
-  input.pdfReservation.bytes += textBytes;
   const corruptedImageNotes: Array<string> = [];
+  const validatedImages: Array<{
+    readonly index: number;
+    readonly bytes: Uint8Array;
+    readonly mediaType: SupportedClaudeImageMimeType;
+  }> = [];
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type !== "image") continue;
     const attachmentPath = resolveAttachmentPath({
@@ -4077,7 +4068,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
           }),
       ),
     );
-    const validated = validateImageBytes(bytes);
+    const validated = validateImageBytes(bytes, { declaredMimeType: attachment.mimeType });
     // Corrupted or unsupported formats (such as HEIC) stay as the path in the message text.
     if (!validated.ok || !isSupportedClaudeImageMimeType(validated.mimeType)) {
       if (!validated.ok && (validated.mimeType !== null || bytes.length === 0)) {
@@ -4097,8 +4088,33 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       }
       continue;
     }
-    const mediaType = validated.mimeType;
-    const retainedBytes = claudeImageBlockBytes(bytes.length);
+    validatedImages.push({ index, bytes, mediaType: validated.mimeType });
+  }
+  const finalText =
+    corruptedImageNotes.length === 0
+      ? textWithAttachmentPaths
+      : textWithAttachmentPaths.length > 0
+        ? `${textWithAttachmentPaths}\n\n${corruptedImageNotes.join("\n")}`
+        : corruptedImageNotes.join("\n");
+  const textBytes = Buffer.byteLength(
+    encodeClaudeJson(
+      dispatch
+        ? [
+            ...(dispatch.leadingText === undefined
+              ? []
+              : [{ type: "text", text: dispatch.leadingText }]),
+            ...(corruptedImageNotes.length === 0
+              ? []
+              : [{ type: "text", text: corruptedImageNotes.join("\n") }]),
+            { type: "text", text: dispatch.commandText },
+          ]
+        : [{ type: "text", text: finalText }],
+    ),
+  );
+  input.pdfReservation.budget.pending.bytes += textBytes;
+  input.pdfReservation.bytes += textBytes;
+  for (const entry of validatedImages) {
+    const retainedBytes = claudeImageBlockBytes(entry.bytes.length);
     if (retainedBytes > input.pdfReservation.budget.remainingBytes) continue;
     input.pdfReservation.budget.pending.bytes += retainedBytes;
     input.pdfReservation.bytes += retainedBytes;
@@ -4106,11 +4122,11 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       type: "image",
       source: {
         type: "base64",
-        media_type: mediaType,
-        data: Buffer.from(bytes).toString("base64"),
+        media_type: entry.mediaType,
+        data: Buffer.from(entry.bytes).toString("base64"),
       },
     };
-    images.set(index, block);
+    images.set(entry.index, block);
   }
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type === "file") {
@@ -4169,13 +4185,6 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     const image = images.get(index);
     if (image !== undefined) content.push(image);
   }
-
-  const finalText =
-    corruptedImageNotes.length === 0
-      ? textWithAttachmentPaths
-      : textWithAttachmentPaths.length > 0
-        ? `${textWithAttachmentPaths}\n\n${corruptedImageNotes.join("\n")}`
-        : corruptedImageNotes.join("\n");
 
   // Images must precede the command block for skill expansion.
   if (dispatch) {

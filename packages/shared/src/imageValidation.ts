@@ -232,9 +232,15 @@ function validateIndexedRowPaletteBounds(
     }
     return true;
   }
-  for (let x = 0; x < width; x += 1) {
-    const shift = 7 - (x & 7);
-    if (((row[x >>> 3]! >>> shift) & 0x01) >= plteEntries) return false;
+  // Only reached for bitDepth === 1 when plteEntries === 1 (all real pixel bits must be 0).
+  const fullBytes = width >>> 3;
+  for (let i = 0; i < fullBytes; i += 1) {
+    if (row[i]! !== 0) return false;
+  }
+  const remBits = width & 7;
+  if (remBits > 0) {
+    const mask = (0xff << (8 - remBits)) & 0xff;
+    if ((row[fullBytes]! & mask) !== 0) return false;
   }
   return true;
 }
@@ -246,15 +252,20 @@ function validatePngImageStream(
   height: number,
   bitsPerPixel: number,
   interlace: number,
-  remainingBudget: { bytes: number },
+  remainingBudget: { bytes: number; pixels: number },
   label: string,
   plteEntries?: number,
 ): string | null {
+  const framePixels = BigInt(width) * BigInt(height);
+  if (framePixels > BigInt(remainingBudget.pixels)) {
+    return `${label} decoded dimensions exceed safety limit`;
+  }
   const layout = pngExpectedLayout(width, height, bitsPerPixel, interlace);
   if (layout.totalBytes > BigInt(remainingBudget.bytes)) {
     return `${label} decoded dimensions exceed safety limit`;
   }
   const expectedBytes = Number(layout.totalBytes);
+  remainingBudget.pixels -= Number(framePixels);
   remainingBudget.bytes -= expectedBytes;
   const compressed = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalBytes);
   let inflated: Buffer;
@@ -355,13 +366,10 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
       return fail("image/png", `truncated PNG ${type} chunk (expected ${chunkLength} bytes)`);
     }
     const isCritical = (bytes[offset + 4]! & 0x20) === 0;
-    const isApngChunk = type === "acTL" || type === "fcTL" || type === "fdAT";
-    if (isCritical || isApngChunk) {
-      const expectedCrc = view.getUint32(dataEnd);
-      const actualCrc = crc32(bytes, offset + 4, dataEnd);
-      if (expectedCrc !== actualCrc) {
-        return fail("image/png", `corrupted PNG ${type} chunk (CRC mismatch)`);
-      }
+    const expectedCrc = view.getUint32(dataEnd);
+    const actualCrc = crc32(bytes, offset + 4, dataEnd);
+    if (expectedCrc !== actualCrc) {
+      return fail("image/png", `corrupted PNG ${type} chunk (CRC mismatch)`);
     }
     if (!sawIhdr) {
       if (type !== "IHDR") return fail("image/png", "missing PNG IHDR chunk");
@@ -489,7 +497,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
     }
   }
 
-  const budget = { bytes: MAX_PNG_DECODED_BYTES };
+  const budget = { bytes: MAX_PNG_DECODED_BYTES, pixels: MAX_IMAGE_CANVAS_PIXELS };
   const indexedPaletteEntries = colorType === 3 ? plteEntries : undefined;
   const idatError = validatePngImageStream(
     idatChunks,
@@ -1068,6 +1076,10 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         if (pos + 1 + tableSize > payloadEnd) {
           return fail("image/jpeg", "truncated JPEG quantization table");
         }
+        for (let i = pos + 1; i < pos + 1 + tableSize; i += precision === 0 ? 1 : 2) {
+          const value = precision === 0 ? bytes[i]! : view.getUint16(i);
+          if (value === 0) return fail("image/jpeg", "invalid JPEG quantization table value");
+        }
         qTables.add(id);
         pos += 1 + tableSize;
       }
@@ -1224,8 +1236,8 @@ function validateJpeg(bytes: Uint8Array): ImageValidationResult {
         }
         const resolved = scanComponents.map((sc) => ({
           component: sc.component,
-          dcTable: dcTables.get(sc.td) ?? STD_JPEG_DC_TABLES[sc.td & 1],
-          acTable: acTables.get(sc.ta) ?? STD_JPEG_AC_TABLES[sc.ta & 1],
+          dcTable: dcTables.get(sc.td) ?? STD_JPEG_DC_TABLES[sc.td],
+          acTable: acTables.get(sc.ta) ?? STD_JPEG_AC_TABLES[sc.ta],
         }));
         if (resolved.some((sc) => sc.dcTable === undefined || sc.acTable === undefined)) {
           return fail("image/jpeg", "missing JPEG Huffman table");

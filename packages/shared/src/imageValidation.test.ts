@@ -147,12 +147,19 @@ describe("validateImageBytes", () => {
       expect(truncRes.detail).toMatch(/truncated PNG/i);
     }
 
-    // Head+tail splice that retains both IHDR and IEND while dropping middle IDAT bytes.
+    // Head+tail splice inside IDAT with rebuilt framing & CRC so zlib inflate rejects the corrupt stream.
+    const idatLength = fullPng.readUInt32BE(33);
+    const idatPayload = fullPng.subarray(41, 41 + idatLength);
     const spliced = Buffer.concat([
-      fullPng.subarray(0, 120),
-      fullPng.subarray(fullPng.length - 80),
+      fullPng.subarray(0, 33),
+      pngChunk("IDAT", Buffer.concat([idatPayload.subarray(0, 120), idatPayload.subarray(-80)])),
+      fullPng.subarray(fullPng.length - 12),
     ]);
-    expect(validateImageBytes(spliced).ok).toBe(false);
+    expect(validateImageBytes(spliced)).toEqual({
+      ok: false,
+      mimeType: "image/png",
+      detail: expect.stringMatching(/zlib|scanlines/i),
+    });
 
     // Single bit flip inside IDAT payload fails CRC.
     const flipped = Buffer.from(fullPng);
@@ -725,6 +732,43 @@ describe("validateImageBytes", () => {
       ok: false,
       mimeType: "image/jpeg",
       detail: expect.stringMatching(/AC scan before DC scan/i),
+    });
+
+    // Corrupted ancillary tRNS chunk CRC must fail.
+    const basePng = makePng({ width: 1, height: 1, colorType: 2, bitDepth: 8 });
+    const badTrns = pngChunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
+    badTrns[badTrns.length - 1] = badTrns[badTrns.length - 1]! ^ 0x01;
+    expect(
+      validateImageBytes(Buffer.concat([basePng.subarray(0, 33), badTrns, basePng.subarray(33)])),
+    ).toEqual({
+      ok: false,
+      mimeType: "image/png",
+      detail: expect.stringMatching(/tRNS.*CRC/i),
+    });
+
+    // JPEG DQT containing a zero quantizer entry must fail.
+    const zeroDqtJpg = Buffer.from(VALID_JPEG_1X1);
+    const dqtIdx = zeroDqtJpg.indexOf(Buffer.from([0xff, 0xdb]));
+    zeroDqtJpg[dqtIdx + 5] = 0;
+    expect(validateImageBytes(zeroDqtJpg)).toEqual({
+      ok: false,
+      mimeType: "image/jpeg",
+      detail: expect.stringMatching(/quantization table/i),
+    });
+
+    // JPEG SOS referencing undefined Huffman table selector 2 must not alias Annex K table 0.
+    const badSelectorJpg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      Buffer.from([0xff, 0xdb, 0x00, 0x43, 0x00]),
+      Buffer.alloc(64, 16),
+      Buffer.from([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
+      Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x20, 0x00, 0x3f, 0x00]),
+      Buffer.from([0x00, 0xff, 0xd9]),
+    ]);
+    expect(validateImageBytes(badSelectorJpg)).toEqual({
+      ok: false,
+      mimeType: "image/jpeg",
+      detail: expect.stringMatching(/Huffman table/i),
     });
   });
 });
