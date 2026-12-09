@@ -264,6 +264,7 @@ export const CLIENT_SETTINGS_SYNC = {
   diffLayout: "shared",
   chatWidth: "shared",
   htmlPreviewWidth: "shared",
+  usageLimitsShowUsed: "shared",
   effortDisplay: "shared",
   loadBalancingEnabled: "shared",
   loadBalancingWeights: "shared",
