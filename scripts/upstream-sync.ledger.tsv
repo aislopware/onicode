@@ -7821,3 +7821,4 @@ bd209b237b	take	clean port
 29e707e07d	skip	apps/mobile-nitro/ only; classic RN apps/mobile/src/features/connection/ConnectionDiagnosisDetails.tsx:40 already passes clientVersion: Constants.expoConfig?.version
 1b130c22d2	take	clean port
 fb92eae9aa	take	rebranded T3.workflow to Onicode.workflow in WorkflowRuntime.test.ts
+dc31290b8d	take	resolved import conflict in AssistantCitationCommentEditor.tsx (kept isImeKeyDown alongside assistantCitationCommentChanged); +2 web i18n keys across all 11 locales
