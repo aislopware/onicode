@@ -7800,3 +7800,4 @@ f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershe
 48498f15a5	take	ported cleanly with @onicode/client-runtime/state/shell and onicode/no-unreasoned-state-sync
 0dc4875d38	take	clean port
 28cd326822	take	clean port
+5d330f05a6	take	clean port
