@@ -325,4 +325,31 @@ describe("SidebarUpdatePill restart prompt", () => {
     expect(installUpdate).toHaveBeenCalledOnce();
     localStorage.removeItem("onicode:update-everything-result:v1");
   });
+
+  it("suppresses away-install and required countdown while the same version is still applying", async () => {
+    localStorage.removeItem(PROMPT_SNOOZE_KEY);
+    const installUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      failed: false,
+      state: mocks.update,
+    }));
+    using _bridge = stubGlobal("desktopBridge", { installUpdate, onUpdateState: () => () => {} });
+    setup(downloadedUpdate({ pendingInstallVersion: "0.0.51" }));
+    await using _screen = await render(
+      <ToastProvider>
+        <SidebarUpdatePill />
+      </ToastProvider>,
+    );
+    using _timers = fakeTimers();
+
+    await publish(downloadedUpdate({ userAway: true, pendingInstallVersion: "0.0.51" }));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(installUpdate).not.toHaveBeenCalled();
+
+    await publish(downloadedUpdate({ required: true, pendingInstallVersion: "0.0.51" }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(installUpdate).not.toHaveBeenCalled();
+    localStorage.removeItem("onicode:update-everything-result:v1");
+  });
 });

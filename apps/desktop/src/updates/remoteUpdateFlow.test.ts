@@ -63,6 +63,33 @@ describe("nextRemoteDesktopUpdateStep", () => {
     );
   });
 
+  it("does not reinstall a version still within its apply grace window", () => {
+    const pending = makeState({
+      status: "downloaded",
+      availableVersion: "1.2.4",
+      downloadedVersion: "1.2.4",
+      pendingInstallVersion: "1.2.4",
+    });
+    assert.deepEqual(nextRemoteDesktopUpdateStep(pending, NO_ATTEMPTS, null), {
+      action: "check",
+    });
+    const step = nextRemoteDesktopUpdateStep(pending, { checks: 1, downloads: 0 }, null);
+    assert.equal(step.action, "done");
+    assert.include(step.action === "done" ? step.reason : "", "1.2.4 is still applying");
+    assert.deepEqual(
+      nextRemoteDesktopUpdateStep(
+        makeState({
+          status: "available",
+          availableVersion: "1.2.5",
+          pendingInstallVersion: "1.2.4",
+        }),
+        NO_ATTEMPTS,
+        null,
+      ),
+      { action: "download" },
+    );
+  });
+
   it("installs only from the downloaded status the updater will accept", () => {
     assert.deepEqual(
       nextRemoteDesktopUpdateStep(

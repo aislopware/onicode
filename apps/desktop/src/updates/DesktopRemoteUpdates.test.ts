@@ -540,6 +540,32 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect(
+    "refuses a remote retry while the same release is still in its apply grace window",
+    () => {
+      const harness = makeHarness({
+        installRecord: JSON.stringify({
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          startedAt: 0,
+        }),
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      });
+      return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+        Effect.gen(function* () {
+          const checked = yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
+          assert.equal(checked.state.pendingInstallVersion, "1.2.4");
+          assert.isUndefined(checked.state.notAppliedVersion);
+          yield* Queue.offer(requests, request("req-retry-pending-release"));
+          yield* TestClock.adjust(Duration.seconds(1));
+          const retry = yield* takeTerminalReport;
+          assert.deepEqual([retry.outcome, harness.downloadCount()], ["failed", 0]);
+          assert.include(retry.reason ?? "", "1.2.4 is still applying");
+        }),
+      );
+    },
+  );
+
   it.effect("reports up-to-date without installing when there is no update", () => {
     const harness = makeHarness();
 

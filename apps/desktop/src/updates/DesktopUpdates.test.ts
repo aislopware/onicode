@@ -961,13 +961,67 @@ describe("DesktopUpdates", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         assert.isUndefined((yield* updates.getState).notAppliedVersion);
+        assert.equal((yield* updates.getState).pendingInstallVersion, "1.2.4");
         assert.isDefined(harness.previousInstallRecord());
 
+        harness.emit("update-available", { version: "1.2.4" });
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        const duringGrace = yield* updates.getState;
+        assert.isUndefined(duringGrace.notAppliedVersion);
+        assert.equal(duringGrace.pendingInstallVersion, "1.2.4");
+
         yield* TestClock.adjust("5 minutes");
-        assert.equal((yield* updates.getState).notAppliedVersion, "1.2.4");
+        const afterGrace = yield* updates.getState;
+        assert.equal(afterGrace.notAppliedVersion, "1.2.4");
+        assert.isUndefined(afterGrace.pendingInstallVersion);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "clears pendingInstallVersion when a manual retry fails during the grace window",
+    () => {
+      const harness = makeHarness({
+        installRecord: JSON.stringify({
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          startedAt: 1_000,
+        }),
+        quitAndInstall: Effect.fail(
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: "latest",
+            isSilent: true,
+            isForceRunAfter: true,
+            cause: new Error("installer refused"),
+          }),
+        ),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(31_000);
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.equal((yield* updates.getState).pendingInstallVersion, "1.2.4");
+
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+          const result = yield* updates.install;
+          assert.isTrue(result.accepted);
+          assert.isTrue(result.failed);
+          assert.isUndefined(result.state.pendingInstallVersion);
+          assert.isUndefined(result.state.notAppliedVersion);
+          assert.isUndefined(harness.previousInstallRecord());
+
+          yield* TestClock.adjust("5 minutes");
+          const afterGrace = yield* updates.getState;
+          assert.isUndefined(afterGrace.pendingInstallVersion);
+          assert.isUndefined(afterGrace.notAppliedVersion);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   // regression: #19291 an install that did apply was still flagged as not applied
   it.effect("does not flag an install that applied", () => {

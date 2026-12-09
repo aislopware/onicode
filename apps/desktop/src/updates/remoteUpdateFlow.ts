@@ -36,6 +36,13 @@ export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
   );
 }
 
+export function offersPendingInstallVersion(state: DesktopUpdateState): boolean {
+  return (
+    state.pendingInstallVersion !== undefined &&
+    (state.downloadedVersion ?? state.availableVersion) === state.pendingInstallVersion
+  );
+}
+
 export function nextRemoteDesktopUpdateStep(
   state: DesktopUpdateState,
   attempts: RemoteDesktopUpdateAttempts,
@@ -58,6 +65,16 @@ export function nextRemoteDesktopUpdateStep(
       action: "done",
       outcome: "failed",
       reason: `Update ${state.notAppliedVersion} did not apply on this machine. Retry it from the desktop app there.`,
+    };
+  }
+  if (offersPendingInstallVersion(state)) {
+    if (attempts.checks === 0) {
+      return { action: "check" };
+    }
+    return {
+      action: "done",
+      outcome: "failed",
+      reason: `Update ${state.pendingInstallVersion} is still applying on this machine. Wait a few minutes or retry it from the desktop app there.`,
     };
   }
   // Match install admission, including retained downloads after unrelated background or earlier install errors.

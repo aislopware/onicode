@@ -250,7 +250,9 @@ export function getDesktopUpdateAwayInstallVersion(
   if (!state || state.userAway !== true || state.required === true || localThreadsBusy) return null;
   const version = state.downloadedVersion;
   if (state.status !== "downloaded" || version === null || state.errorContext !== null) return null;
-  return state.notAppliedVersion === version ? null : version;
+  return state.notAppliedVersion === version || state.pendingInstallVersion === version
+    ? null
+    : version;
 }
 
 export interface DesktopUpdatePromptSnooze {
@@ -267,8 +269,8 @@ export function getDesktopUpdatePromptVersion(
   if (!state || state.required === true) return null;
   const version = state.downloadedVersion;
   if (state.status !== "downloaded" || version === null || state.errorContext !== null) return null;
-  // A restart already failed to apply this version; asking for another would repeat it.
-  if (state.notAppliedVersion === version) return null;
+  // A restart already failed to apply this version, or its installer is still finishing.
+  if (state.notAppliedVersion === version || state.pendingInstallVersion === version) return null;
   if (snooze !== null && snooze.version === version && now < snooze.until) return null;
   return version;
 }
