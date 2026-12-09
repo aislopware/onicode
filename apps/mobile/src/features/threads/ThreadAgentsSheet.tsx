@@ -11,6 +11,7 @@ import {
 } from "@onicode/client-runtime/state/thread-subagents";
 import {
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   type EnvironmentId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -291,6 +292,9 @@ function AgentRow(props: {
       ? {
           threadId: row.parentThreadId,
           childThreadId: row.childThreadId,
+          origin: isProviderNativeSubagentThread(row.childShell)
+            ? ("provider_native" as const)
+            : ("app_owned" as const),
           model: row.childShell.modelSelection.model,
           modelSelection: row.childShell.modelSelection,
           providerInstanceId: row.childShell.providerInstanceId,
