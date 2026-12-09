@@ -1,0 +1,8 @@
+version: 2
+
+projectIgnorePaths:
+  - ".repos/**"
+
+githubApp:
+  enabled: true
+  dependencyOverviewEnabled: true

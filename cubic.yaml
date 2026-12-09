@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://cubic.dev/schema/cubic-repository-config.schema.json
+
+version: 1
+
+reviews:
+  enabled: true
+  sensitivity: medium
+  incremental_commits: false
+  check_drafts: false
+  architecture_diagrams: false
+  resolve_threads_when_addressed: true
+  auto_approve_behavior: disabled
+  auto_approve: disabled
+  custom_instructions: |
+    Follow AGENTS.md, SECURITY.md, and docs/internals/*.md for changed areas.
+    Prioritize real correctness bugs, race conditions, security/trust boundary regressions,
+    Effect service and orchestration boundary violations, wire-compatibility regressions with
+    older mobile clients, and missing desktop/mobile surface parity.
+    Skip formatting, import sorting, and lint nitpicks already enforced by oxlint and typecheck.
+  ignore:
+    files:
+      - .repos/**
+      - pnpm-lock.yaml
+      - third-party-licenses/**
+      - "**/*.generated.*"
+      - apps/web/src/i18n/translations/**
+      - apps/mobile/src/i18n/translations/**
+    pr_labels:
+      - skip-review
+    max_changed_lines: 5000
+
+pr_descriptions:
+  generate: false
