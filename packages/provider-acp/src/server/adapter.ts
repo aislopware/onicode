@@ -5136,7 +5136,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const steer of context.pendingPromptSteers) {
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (!inFlight || deliveredCount < steer.expectedUserInputOrdinal) continue;
+            if (
+              !inFlight ||
+              steer.expectedUserInputOrdinal <= 0 ||
+              deliveredCount < steer.expectedUserInputOrdinal
+            ) {
+              continue;
+            }
             if (!steer.deliveryConfirmed) {
               steer.deliveryConfirmed = true;
               steer.deliveryConfirmedAt = nowMs;
@@ -5259,6 +5265,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (context.completedPreSteerReply === null && !context.preSteerBoundaryPassed) return;
           const ready: Array<PendingPromptSteer> = [];
           for (const steer of context.pendingPromptSteers) {
+            if (steer.deleteAttemptedUncertain) continue;
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
             if (inFlight) ready.push(steer);
@@ -12832,11 +12839,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const createSteerPromptRunner = (params: {
           readonly context: ActiveAcpTurn;
+          readonly generation: number;
           readonly sequence: number;
           readonly released: Deferred.Deferred<void>;
           readonly dispatched: Deferred.Deferred<void, never>;
           readonly trackedSteers: ReadonlyArray<PendingPromptSteer>;
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
+          readonly untrackedOrdinal?: { value: number };
         }) => {
           const isStillOwned = () =>
             params.trackedSteers.length === 0 ||
@@ -12854,6 +12863,66 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }
           };
+          const compactRejectedOrdinal = runRuntimeCallbackAtGeneration(
+            params.generation,
+            Effect.sync(() => {
+              if (
+                params.context.finalized ||
+                params.sequence <= params.context.steerNowCancelledUpToSequence ||
+                !isStillOwned()
+              ) {
+                return;
+              }
+              if (params.trackedSteers.length === 0) {
+                const current = params.untrackedOrdinal?.value ?? 0;
+                if (current > 0) {
+                  params.untrackedOrdinal!.value = 0;
+                  compactRemovedSteerOrdinals(params.context, [current]);
+                }
+                return;
+              }
+              const owned = params.trackedSteers.filter(
+                (steer) =>
+                  steer.resendGeneration === params.resendGenerations.get(steer) &&
+                  steer.expectedUserInputOrdinal > 0,
+              );
+              if (owned.length === 0) return;
+              const ordinals = owned.map((steer) => steer.expectedUserInputOrdinal);
+              const ownedSet = new Set(owned);
+              for (const steer of owned) {
+                steer.expectedUserInputOrdinal = 0;
+              }
+              compactRemovedSteerOrdinals(params.context, ordinals, ownedSet);
+            }),
+          ).pipe(Effect.asVoid);
+          const ensureRetryOrdinal = runRuntimeCallbackAtGeneration(
+            params.generation,
+            Effect.sync(() => {
+              if (
+                params.context.finalized ||
+                params.sequence <= params.context.steerNowCancelledUpToSequence ||
+                !isStillOwned()
+              ) {
+                return;
+              }
+              if (params.trackedSteers.length === 0) {
+                if (params.untrackedOrdinal !== undefined && params.untrackedOrdinal.value === 0) {
+                  params.untrackedOrdinal.value = ++params.context.sentSteerUserInputCount;
+                }
+                return;
+              }
+              const needsOrdinal = params.trackedSteers.filter(
+                (steer) =>
+                  steer.resendGeneration === params.resendGenerations.get(steer) &&
+                  steer.expectedUserInputOrdinal === 0,
+              );
+              if (needsOrdinal.length === 0) return;
+              const nextOrdinal = ++params.context.sentSteerUserInputCount;
+              for (const steer of needsOrdinal) {
+                steer.expectedUserInputOrdinal = nextOrdinal;
+              }
+            }),
+          ).pipe(Effect.asVoid);
           const clearRetryGate = Effect.suspend(() => {
             const gate = params.context.pendingSteerRetryGates.get(params.sequence);
             if (gate === undefined) return Effect.void;
@@ -12888,6 +12957,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
           ) {
             yield* waitForEarlierRetries;
+            yield* ensureRetryOrdinal;
             if (params.trackedSteers.length === 0) {
               const attempt = yield* Deferred.make<void, never>();
               const forward = yield* Deferred.await(attempt).pipe(
@@ -12975,6 +13045,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 () =>
                   Effect.gen(function* () {
                     clearLastAttempt();
+                    // Compact out this rejected attempt's ordinal so any steer accepted ahead of
+                    // our retry shifts down to match agy's real inbox order.
+                    yield* compactRejectedOrdinal;
                     if (!params.context.pendingSteerRetryGates.has(params.sequence)) {
                       params.context.pendingSteerRetryGates.set(
                         params.sequence,
@@ -14135,13 +14208,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? []
                         : [[trackedSteer, trackedSteer.resendGeneration]],
                     );
+                    const untrackedOrdinal = { value: expectedUserInputOrdinal };
                     const runner = createSteerPromptRunner({
                       context,
+                      generation,
                       sequence: mySequence,
                       released: releasedForSteer,
                       dispatched,
                       trackedSteers,
                       resendGenerations,
+                      untrackedOrdinal,
                     });
                     const abandonSteer = Effect.gen(function* () {
                       if (
@@ -14155,9 +14231,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         const idx = context.pendingPromptSteers.indexOf(trackedSteer);
                         if (idx !== -1) {
                           context.pendingPromptSteers.splice(idx, 1);
-                          compactRemovedSteerOrdinals(context, [
-                            trackedSteer.expectedUserInputOrdinal,
-                          ]);
+                          if (trackedSteer.expectedUserInputOrdinal > 0) {
+                            const removed = trackedSteer.expectedUserInputOrdinal;
+                            trackedSteer.expectedUserInputOrdinal = 0;
+                            compactRemovedSteerOrdinals(context, [removed]);
+                          }
                         }
                         if (yield* Deferred.isDone(trackedSteer.dispatched)) {
                           if (trackedSteer.released) {
@@ -14167,7 +14245,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* emitPendingSteer(context, trackedSteer);
                         }
                       } else if (yield* Deferred.isDone(dispatched)) {
-                        compactRemovedSteerOrdinals(context, [expectedUserInputOrdinal]);
+                        if (untrackedOrdinal.value > 0) {
+                          const removed = untrackedOrdinal.value;
+                          untrackedOrdinal.value = 0;
+                          compactRemovedSteerOrdinals(context, [removed]);
+                        }
                         yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
                       }
                     });
@@ -14899,6 +14981,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   const resendSequence = current.promptSequence + 1;
                                   const runner = createSteerPromptRunner({
                                     context: current,
+                                    generation,
                                     sequence: resendSequence,
                                     released: releasedForSteer,
                                     dispatched: resendDispatched,
@@ -14921,7 +15004,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       const idx = current.pendingPromptSteers.indexOf(steer);
                                       if (idx !== -1) {
                                         current.pendingPromptSteers.splice(idx, 1);
-                                        removedOrdinals.push(steer.expectedUserInputOrdinal);
+                                        if (steer.expectedUserInputOrdinal > 0) {
+                                          removedOrdinals.push(steer.expectedUserInputOrdinal);
+                                          steer.expectedUserInputOrdinal = 0;
+                                        }
                                       }
                                       if (yield* Deferred.isDone(steer.dispatched)) {
                                         if (steer.released) {
@@ -15050,6 +15136,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       for (const steer of current.pendingPromptSteers) {
                                         if (steer.released || steer.deliveryConfirmed) continue;
                                         if (
+                                          steer.expectedUserInputOrdinal > 0 &&
                                           steer.attemptDispatched !== null &&
                                           (yield* Deferred.isDone(steer.attemptDispatched))
                                         ) {
