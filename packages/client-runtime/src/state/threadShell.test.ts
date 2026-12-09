@@ -159,15 +159,25 @@ describe("v2 thread shell lists", () => {
     });
     const idleRef = { environmentId, threadId: v2ThreadShell.id };
     const dispose = registry.mount(
-      Atom.make((get) => [get(threads.threadShellAtom(idleRef)), get(threads.threadShellsAtom)]),
+      Atom.make((get) => [
+        get(threads.threadShellAtom(idleRef)),
+        get(threads.threadShellsAtom),
+        get(threads.quietThreadShellsAtom),
+      ]),
     );
     const idle = registry.get(threads.threadShellAtom(idleRef));
+    expect(idle?.connectionPhase).toBeUndefined();
+    const quietIdle = () =>
+      registry.get(threads.quietThreadShellsAtom).find((thread) => thread.id === v2ThreadShell.id);
+    const quietIdleBefore = quietIdle();
+    expect(quietIdleBefore).toBe(idle);
     for (const phase of ["reconnecting", "connected"] as const) {
       registry.set(connectionPhaseAtom(environmentId), phase);
       expect(registry.get(threads.threadShellAtom(idleRef))).toBe(idle);
       const [listedIdle, listedWorking] = registry.get(threads.threadShellsAtom);
       expect(listedIdle).toBe(idle);
       expect(listedWorking?.connectionPhase).toBe(phase);
+      expect(quietIdle()).toBe(quietIdleBefore);
     }
     dispose();
     registry.dispose();
