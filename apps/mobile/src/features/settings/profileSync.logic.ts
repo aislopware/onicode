@@ -8,11 +8,7 @@ import {
   type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
 } from "@onicode/contracts";
-import {
-  isLocalLoopbackHost,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
-} from "@onicode/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import { msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -29,18 +25,28 @@ export interface BitwardenUnlockTransportInput {
   readonly url?: string | null;
   readonly httpBaseUrl?: string | null;
   readonly wsBaseUrl?: string | null;
+  readonly routeKind?:
+    | "tailscale"
+    | "tailnet"
+    | "lan"
+    | "vpn"
+    | "public"
+    | "loopback"
+    | "ssh"
+    | null;
   readonly isTailscaleNetwork?: boolean;
   readonly isSshTunnel?: boolean;
 }
 
 /**
- * Mirrors server `assertSecureBitwardenUnlockTransport`: allows HTTPS/WSS, loopback,
- * Tailscale (.ts.net, fd7a:115c:a1e0::/48, 100.64.0.0/10), or SSH tunnels; blocks plaintext LAN/public HTTP/WS.
+ * Mirrors server `assertSecureBitwardenUnlockTransport`: allows HTTPS/WSS, loopback, verified
+ * Tailscale routes (.ts.net, fd7a:115c:a1e0::/48, or tailscale routeKind), or SSH tunnels; blocks
+ * plaintext LAN, public, and unverified 100.64.0.0/10 CGNAT HTTP/WS endpoints.
  */
 export function checkBitwardenUnlockTransport(
   input: BitwardenUnlockTransportInput,
 ): BitwardenUnlockTransportResult {
-  if (input.isSshTunnel === true) {
+  if (input.isSshTunnel === true || input.routeKind === "ssh") {
     return { allowed: true, transport: "ssh" };
   }
   const candidate = input.url ?? input.wsBaseUrl ?? input.httpBaseUrl;
@@ -64,8 +70,9 @@ export function checkBitwardenUnlockTransport(
   }
   if (
     input.isTailscaleNetwork === true ||
-    isTailnetHost(parsed.hostname) ||
-    isSharedAddressSpaceHost(parsed.hostname)
+    input.routeKind === "tailscale" ||
+    input.routeKind === "tailnet" ||
+    isTailnetHost(parsed.hostname)
   ) {
     return { allowed: true, transport: "tailscale" };
   }

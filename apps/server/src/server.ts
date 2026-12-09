@@ -78,6 +78,7 @@ import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
+import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
 import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import * as PluginRepository from "./persistence/Plugins.ts";
@@ -457,10 +458,7 @@ const layerPlatformServices = DocumentText.layer.pipe(
 
 const layerPersistence = RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
 
-const layerWorkflowTriggerControl = Layer.effect(
-  WorkflowTriggerControl.WorkflowTriggerControl,
-  WorkflowTriggerControl.makeInMemoryWorkflowTriggerControl(),
-);
+const layerWorkflowTriggerControl = WorkflowTriggerControl.layer;
 
 class ReconcileGateSlot extends Context.Service<
   ReconcileGateSlot,
@@ -503,6 +501,18 @@ const layerProfileSync = ProfileSyncService.layer.pipe(
   Layer.provide(ProfileLedger.layer),
 );
 
+const themeSyncDigest = (item: EnvironmentTheme.ExportedSyncableTheme): string =>
+  sha256Hex(
+    new TextEncoder().encode(
+      canonicalizeJson({
+        theme: item.theme,
+        css: item.css ?? null,
+        bgExt: item.background?.extension ?? null,
+        bgSha256: item.background !== undefined ? sha256Hex(item.background.bytes) : null,
+      }),
+    ),
+  );
+
 const layerProfileSyncWatchers = Layer.effectDiscard(
   Effect.gen(function* () {
     const profileSync = yield* ProfileSyncService.ProfileSyncService;
@@ -511,15 +521,34 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
 
     const knownSkillSlugs = new Set<string>();
     const knownSkillHashes = new Map<string, string>();
+    const initialSkills = yield* skillStore
+      .exportSyncableSkills()
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to seed skill sync watcher state", { error }).pipe(
+            Effect.as([] as ReadonlyArray<SkillStore.ExportedSyncableSkill>),
+          ),
+        ),
+      );
+    for (const s of initialSkills) {
+      knownSkillSlugs.add(s.slug);
+      knownSkillHashes.set(s.slug, s.contentHash);
+    }
+
     const skillChanges = yield* skillStore.subscribeSyncChanges;
     yield* skillChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
+          if (yield* profileSync.isApplyingProjection) return;
           const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
-          if (syncStatus === null || syncStatus.profileId === null) return;
+          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
             Effect.asSome,
-            Effect.orElseSucceed(() => Option.none()),
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to export syncable skills", { error }).pipe(
+                Effect.as(Option.none<ReadonlyArray<SkillStore.ExportedSyncableSkill>>()),
+              ),
+            ),
           );
           if (Option.isNone(exported)) {
             yield* profileSync
@@ -530,7 +559,13 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
                 skills: [],
                 deletedSlugs: [],
               })
-              .pipe(Effect.ignore);
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to report unreadable skill store to profile sync", {
+                    error,
+                  }),
+                ),
+              );
             return;
           }
           const current = exported.value;
@@ -558,15 +593,9 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
                 blobs,
               };
             });
-          const previousCount = knownSkillSlugs.size;
-          knownSkillSlugs.clear();
-          knownSkillHashes.clear();
-          for (const s of current) {
-            knownSkillSlugs.add(s.slug);
-            knownSkillHashes.set(s.slug, s.contentHash);
-          }
           if (changedSkills.length === 0 && deletedSlugs.length === 0) return;
-          yield* profileSync
+          const previousCount = knownSkillSlugs.size;
+          const publishResult = yield* profileSync
             .publishLocalSkillChange({
               source: "watcher_scan",
               storeReadable: true,
@@ -574,52 +603,126 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               skills: changedSkills,
               deletedSlugs,
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish local skill changes to profile sync", {
+                  error,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          if (publishResult !== null && publishResult.breaker.action === "allow") {
+            knownSkillSlugs.clear();
+            knownSkillHashes.clear();
+            for (const s of current) {
+              knownSkillSlugs.add(s.slug);
+              knownSkillHashes.set(s.slug, s.contentHash);
+            }
+          }
         }),
       ),
       Effect.forkScoped,
     );
 
     const knownThemeIds = new Set<string>();
+    const knownThemeDigests = new Map<string, string>();
+    const knownThemeHasCss = new Set<string>();
+    const knownThemeHasBg = new Set<string>();
+    const initialThemes = yield* environmentTheme.exportSyncableThemes();
+    for (const item of initialThemes) {
+      knownThemeIds.add(item.themeId);
+      knownThemeDigests.set(item.themeId, themeSyncDigest(item));
+      if (item.css !== undefined && item.css.length > 0) knownThemeHasCss.add(item.themeId);
+      if (item.background !== undefined) knownThemeHasBg.add(item.themeId);
+    }
+
     yield* environmentTheme.streamChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
+          if (yield* profileSync.isApplyingProjection) return;
           const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
-          if (syncStatus === null || syncStatus.profileId === null) return;
-          const exported = yield* environmentTheme
-            .exportSyncableThemes()
-            .pipe(
-              Effect.orElseSucceed(
-                () => [] as ReadonlyArray<EnvironmentTheme.ExportedSyncableTheme>,
-              ),
-            );
+          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
+          const exported = yield* environmentTheme.exportSyncableThemes();
           const currentIds = new Set(exported.map((t) => t.themeId));
           for (const item of exported) {
-            yield* profileSync
+            const digest = themeSyncDigest(item);
+            if (knownThemeDigests.get(item.themeId) === digest) continue;
+            const hasCss = item.css !== undefined && item.css.length > 0;
+            const hasBg = item.background !== undefined;
+            const cssInput = hasCss
+              ? item.css
+              : knownThemeHasCss.has(item.themeId)
+                ? null
+                : undefined;
+            const bgInput = hasBg
+              ? item.background
+              : knownThemeHasBg.has(item.themeId)
+                ? null
+                : undefined;
+            const ok = yield* profileSync
               .publishLocalThemeChange({
                 themeId: item.themeId,
                 theme: item.theme,
-                ...(item.css !== undefined ? { css: item.css } : {}),
-                ...(item.background !== undefined ? { background: item.background } : {}),
+                ...(cssInput !== undefined ? { css: cssInput } : {}),
+                ...(bgInput !== undefined ? { background: bgInput } : {}),
               })
-              .pipe(Effect.ignore);
+              .pipe(
+                Effect.as(true),
+                Effect.catch((error) =>
+                  Effect.logWarning("Failed to publish local theme change to profile sync", {
+                    themeId: item.themeId,
+                    error,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+            if (ok) {
+              knownThemeIds.add(item.themeId);
+              knownThemeDigests.set(item.themeId, digest);
+              if (hasCss) knownThemeHasCss.add(item.themeId);
+              else knownThemeHasCss.delete(item.themeId);
+              if (hasBg) knownThemeHasBg.add(item.themeId);
+              else knownThemeHasBg.delete(item.themeId);
+            }
           }
           for (const previousId of Array.from(knownThemeIds)) {
             if (!currentIds.has(previousId)) {
-              yield* profileSync
+              const ok = yield* profileSync
                 .publishLocalThemeChange({
                   themeId: previousId,
                   theme: null,
                   css: null,
                   background: null,
                 })
-                .pipe(Effect.ignore);
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logWarning("Failed to publish local theme tombstone to profile sync", {
+                      themeId: previousId,
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                );
+              if (ok) {
+                knownThemeIds.delete(previousId);
+                knownThemeDigests.delete(previousId);
+                knownThemeHasCss.delete(previousId);
+                knownThemeHasBg.delete(previousId);
+              }
             }
           }
-          knownThemeIds.clear();
-          for (const id of currentIds) knownThemeIds.add(id);
         }),
       ),
+      Effect.forkScoped,
+    );
+
+    // Run boot reconcile immediately to release the scheduled-task gate, then reconcile peers periodically.
+    yield* profileSync.reconcileNow({ force: false }).pipe(
+      Effect.catch((error) =>
+        error.reason === "policy_denied" || error.reason === "not_in_profile"
+          ? Effect.void
+          : Effect.logWarning("Background profile sync reconcile failed", { error }),
+      ),
+      Effect.repeat(Schedule.spaced(Duration.minutes(2))),
+      Effect.asVoid,
       Effect.forkScoped,
     );
   }),

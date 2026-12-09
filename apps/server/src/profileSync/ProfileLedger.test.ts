@@ -14,22 +14,32 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
-import { computeContentHash, generateMemberKeys, sha256Hex, signEntry } from "./ProfileCrypto.ts";
+import {
+  computeContentHash,
+  generateMemberKeys,
+  sha256Hex,
+  signEntry,
+  signWithdraw,
+} from "./ProfileCrypto.ts";
 import {
   DEFAULT_BLOB_GC_GRACE_MS,
   KNOWN_MAX_SCHEMA_VER,
   type SignedLedgerEntry,
+  type SignedWithdrawal,
   compareEntries,
   openProfileLedger,
 } from "./ProfileLedger.ts";
 import {
+  MAX_PROFILE_MEMBERS,
   MEMBER_NAMESPACE,
   PROFILE_MIN_PROTOCOL_KEY,
   PROFILE_NAMESPACE,
   buildReplicaSuccessionPayload,
   encodeMemberAdmitValue,
+  encodeMemberRemovedValue,
   encodeMemberReplicaValue,
   memberAdmitKey,
+  memberRemovedKey,
   memberReplicaKey,
 } from "./ProfileMembership.ts";
 
@@ -732,6 +742,573 @@ describe("ProfileLedger", () => {
         assert.equal(yield* ledgerA.countTombstones(), 0);
         assert.isNotNull(yield* ledgerA.getEntry("settings", "k1"));
         assert.isNull(yield* ledgerA.getEntry("settings", "deleted-key"));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Blocker #5 & convergence: binds withdrawals and origin_seq_seen to origin_member_id, converges author/peer fallbacks, and recomputes min_protocol",
+    () =>
+      Effect.gen(function* () {
+        const ledgerA = yield* openProfileLedger(":memory:");
+        const ledgerB = yield* openProfileLedger(":memory:");
+        const alice = generateMemberKeys();
+        const bob = generateMemberKeys();
+        const mallory = generateMemberKeys();
+
+        for (const [ledger, memberId, replicaId] of [
+          [ledgerA, mid("alice"), rid("rep-a")] as const,
+          [ledgerB, mid("bob"), rid("rep-b")] as const,
+        ]) {
+          yield* ledger.initializeProfile({
+            profileId: pid("prof-b5-sec"),
+            founderMemberId: mid("alice"),
+            memberId,
+            replicaId,
+            wallNowMs: T0,
+          });
+        }
+
+        const admits = yield* ledgerA.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("alice"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("alice"),
+                environmentId: eid("env-a"),
+                signPubKeyB64: alice.signPubB64,
+                encPubKeyB64: alice.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("bob"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("bob"),
+                environmentId: eid("env-b"),
+                signPubKeyB64: bob.signPubB64,
+                encPubKeyB64: bob.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("mallory"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("mallory"),
+                environmentId: eid("env-m"),
+                signPubKeyB64: mallory.signPubB64,
+                encPubKeyB64: mallory.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+          ],
+          wallNowMs: T0,
+          signPrivDer: alice.signPrivDer,
+        });
+        yield* ledgerB.mergeBatch(admits, { wallNowMs: T0 });
+
+        // Bob writes an entry at seq=1 on rep-b.
+        const bobEntry = yield* ledgerB.authorEntry({
+          ns: "settings",
+          key: "bobOwned",
+          value: ENCODER.encode('"safe"'),
+          wallNowMs: T0 + 100,
+          signPrivDer: bob.signPrivDer,
+        });
+        yield* ledgerA.mergeEntry(bobEntry, { wallNowMs: T0 + 100 });
+
+        // Mallory forges an entry claiming Bob's replicaId rep-b at seq=99999: must NOT inflate Bob's high-water mark.
+        const forgedSeq = makeSignedCustomEntry({
+          profileId: pid("prof-b5-sec"),
+          ns: "settings",
+          key: "malloryKey",
+          purgeGen: 0,
+          hlcWall: T0 + 200,
+          hlcCnt: 0,
+          originMemberId: mid("mallory"),
+          originReplicaId: rid("rep-b"),
+          originSeq: 99_999,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"noise"'),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        yield* ledgerA.mergeEntry(forgedSeq, { wallNowMs: T0 + 200 });
+        yield* ledgerB.mergeEntry(forgedSeq, { wallNowMs: T0 + 200 });
+        assert.equal(yield* ledgerA.getMaxObservedOriginSeq(rid("rep-b"), mid("bob")), 1);
+        assert.equal(yield* ledgerB.getMaxObservedOriginSeq(rid("rep-b"), mid("bob")), 1);
+
+        // Mallory signs a withdrawal under her own originMemberId claiming Bob's replicaId rep-b:
+        // scoped strictly to (mallory, rep-b), so Bob's (bob, rep-b) entry stays intact and Bob is never DoS'd.
+        const malloryScopedWithdrawInput = {
+          profileId: pid("prof-b5-sec"),
+          originMemberId: mid("mallory"),
+          originReplicaId: rid("rep-b"),
+          seqFrom: 1,
+          seqTo: 10,
+          replacementEntryIds: [],
+        };
+        const { withdrawId, sig } = signWithdraw(malloryScopedWithdrawInput, mallory.signPrivDer);
+        const malloryScopedWithdrawal: SignedWithdrawal = {
+          withdrawId,
+          profileId: pid("prof-b5-sec"),
+          originMemberId: mid("mallory"),
+          originReplicaId: rid("rep-b"),
+          seqFrom: 1,
+          seqTo: 10,
+          replacements: [],
+          sig,
+        };
+        const malloryWRes = yield* ledgerA.applyWithdrawWithReplacements(malloryScopedWithdrawal, {
+          wallNowMs: T0 + 300,
+        });
+        assert.deepEqual(malloryWRes.withdrawnKeys, []);
+        assert.isNotNull(yield* ledgerA.getEntry("settings", "bobOwned"));
+
+        // Mallory trying to forge a withdrawal claiming originMemberId: bob with Mallory's key fails signature verification.
+        const forgedBobWithdrawInput = {
+          profileId: pid("prof-b5-sec"),
+          originMemberId: mid("bob"),
+          originReplicaId: rid("rep-b"),
+          seqFrom: 1,
+          seqTo: 10,
+          replacementEntryIds: [],
+        };
+        const forgedBobSig = signWithdraw(forgedBobWithdrawInput, mallory.signPrivDer);
+        const forgedBobRes = yield* Effect.result(
+          ledgerA.applyWithdrawWithReplacements(
+            {
+              withdrawId: forgedBobSig.withdrawId,
+              profileId: pid("prof-b5-sec"),
+              originMemberId: mid("bob"),
+              originReplicaId: rid("rep-b"),
+              seqFrom: 1,
+              seqTo: 10,
+              replacements: [],
+              sig: forgedBobSig.sig,
+            },
+            { wallNowMs: T0 + 310 },
+          ),
+        );
+        assert.equal(forgedBobRes._tag, "Failure");
+        if (
+          forgedBobRes._tag === "Failure" &&
+          forgedBobRes.failure._tag === "InvalidEnvelopeError"
+        ) {
+          assert.equal(forgedBobRes.failure.reason, "invalid_signature");
+        }
+        assert.isNotNull(yield* ledgerA.getEntry("settings", "bobOwned"));
+
+        // Author vs peer withdrawal convergence with future_fallback_entries AND min_protocol recompute:
+        const SKEW = 60 * 60 * 1000;
+        const bobAheadKey = yield* ledgerB.authorEntry({
+          ns: "settings",
+          key: "contested",
+          value: ENCODER.encode('"bob-ahead-stale"'),
+          wallNowMs: T0 + SKEW + 1000,
+          signPrivDer: bob.signPrivDer,
+        });
+        const bobAheadProto = yield* ledgerB.authorEntry({
+          ns: PROFILE_NAMESPACE,
+          key: PROFILE_MIN_PROTOCOL_KEY,
+          value: ENCODER.encode('{"minProtocol":5}'),
+          wallNowMs: T0 + SKEW + 1100,
+          signPrivDer: bob.signPrivDer,
+        });
+        yield* ledgerA.mergeBatch([bobAheadKey, bobAheadProto], { wallNowMs: T0 + 5000 });
+        assert.isTrue(yield* ledgerA.isBelowMinProtocol());
+
+        // Alice writes a healthy edit at T0 + 10_000 (stored in fallback under Bob's future entry on both A and B).
+        const aliceHealthy = yield* ledgerA.authorEntry({
+          ns: "settings",
+          key: "contested",
+          value: ENCODER.encode('"alice-healthy-newer"'),
+          wallNowMs: T0 + 10_000,
+          signPrivDer: alice.signPrivDer,
+          bypassMinProtocolCheck: true,
+        });
+        yield* ledgerB.mergeEntry(aliceHealthy, { wallNowMs: T0 + 10_000 });
+
+        // Bob repairs clock and withdraws only bobAheadKey (leaving bobAheadProto, then withdraws bobAheadProto).
+        const withdrawal = yield* ledgerB.authorWithdrawWithReplacements({
+          seqFrom: bobAheadKey.originSeq,
+          seqTo: bobAheadKey.originSeq,
+          wallNowMs: T0 + 12_000,
+          measuredSkewMs: SKEW,
+          signPrivDer: bob.signPrivDer,
+        });
+        yield* ledgerA.applyWithdrawWithReplacements(withdrawal, { wallNowMs: T0 + 12_000 });
+
+        // Both author B and peer A must restore Alice's healthy fallback and arrive at identical digests!
+        assert.equal(
+          DECODER.decode((yield* ledgerB.getEntry("settings", "contested"))!.value!),
+          '"alice-healthy-newer"',
+        );
+        assert.equal(
+          DECODER.decode((yield* ledgerA.getEntry("settings", "contested"))!.value!),
+          '"alice-healthy-newer"',
+        );
+        assert.deepEqual(
+          yield* ledgerA.computeNamespaceDigests(),
+          yield* ledgerB.computeNamespaceDigests(),
+        );
+
+        // Purging Bob (author of min_protocol=5) must recompute min_protocol back down to 1!
+        yield* ledgerA.purgeRemovedOriginEntries(mid("bob"));
+        assert.isFalse(yield* ledgerA.isBelowMinProtocol());
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Blockers #7, #10, #14, #20 & Forward-Compat Floor: active-admitter pinning, no-op authoring, re-author tie-break, fallback purge, suspended origin guard, and partial-valid mergeBatch",
+    () =>
+      Effect.gen(function* () {
+        const ledgerA = yield* openProfileLedger(":memory:");
+        const ledgerP = yield* openProfileLedger(":memory:");
+        const alice = generateMemberKeys();
+        const zoe = generateMemberKeys();
+        const target = generateMemberKeys();
+        const fake = generateMemberKeys();
+
+        for (const [ledger, memberId, replicaId] of [
+          [ledgerA, mid("alice"), rid("rep-alice")] as const,
+          [ledgerP, mid("peer"), rid("rep-peer")] as const,
+        ]) {
+          yield* ledger.initializeProfile({
+            profileId: pid("prof-sec-suite"),
+            founderMemberId: mid("alice"),
+            memberId,
+            replicaId,
+            wallNowMs: T0,
+          });
+        }
+        const peer = generateMemberKeys();
+
+        const initAdmits = yield* ledgerA.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("alice"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("alice"),
+                environmentId: eid("env-alice"),
+                signPubKeyB64: alice.signPubB64,
+                encPubKeyB64: alice.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("peer"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("peer"),
+                environmentId: eid("env-peer"),
+                signPubKeyB64: peer.signPubB64,
+                encPubKeyB64: peer.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("zoe"), mid("alice")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("zoe"),
+                environmentId: eid("env-zoe"),
+                signPubKeyB64: zoe.signPubB64,
+                encPubKeyB64: zoe.encPubB64,
+                admittedBy: mid("alice"),
+                admittedAt: ISO_T0,
+              }),
+            },
+          ],
+          wallNowMs: T0,
+          signPrivDer: alice.signPrivDer,
+        });
+        yield* ledgerP.mergeBatch(initAdmits, { wallNowMs: T0 });
+
+        // Blocker #10: content-equality no-op authoring skips minting a new HLC/originSeq.
+        const firstSave = yield* ledgerA.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"nord"'),
+          wallNowMs: T0 + 100,
+          signPrivDer: alice.signPrivDer,
+        });
+        const profileAfterFirst = (yield* ledgerA.getProfile())!;
+        const secondSave = yield* ledgerA.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"nord"'),
+          wallNowMs: T0 + 5000,
+          signPrivDer: alice.signPrivDer,
+        });
+        const profileAfterSecond = (yield* ledgerA.getProfile())!;
+        assert.equal(secondSave.entryId, firstSave.entryId);
+        assert.equal(secondSave.hlcWall, firstSave.hlcWall);
+        assert.equal(profileAfterSecond.nextOriginSeq, profileAfterFirst.nextOriginSeq);
+        assert.equal(profileAfterSecond.nextFeedSeq, profileAfterFirst.nextFeedSeq);
+
+        // forceNewHlc overrides no-op short-circuit when explicitly requested.
+        const forcedSave = yield* ledgerA.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"nord"'),
+          forceNewHlc: true,
+          wallNowMs: T0 + 5100,
+          signPrivDer: alice.signPrivDer,
+        });
+        assert.notEqual(forcedSave.entryId, firstSave.entryId);
+        assert.equal(forcedSave.hlcWall, T0 + 5100);
+
+        // Blocker #14: zoe ("zoe" > "alice") writes an entry, alice removes zoe and re-authors preserving HLC.
+        const zoeEntry = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: "settings",
+          key: "zoeSetting",
+          purgeGen: 0,
+          hlcWall: T0 + 6000,
+          hlcCnt: 0,
+          originMemberId: mid("zoe"),
+          originReplicaId: rid("rep-zoe"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"important"'),
+          blobHashes: [],
+          signPrivDer: zoe.signPrivDer,
+        });
+        yield* ledgerA.mergeEntry(zoeEntry, { wallNowMs: T0 + 6000 });
+        yield* ledgerP.mergeEntry(zoeEntry, { wallNowMs: T0 + 6000 });
+
+        // Blocker #7 setup: zoe publishes a poisoned admit for "target" with fake keys before being removed.
+        const fakeAdmitTarget = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("target"), mid("zoe")),
+          purgeGen: 0,
+          hlcWall: T0 + 6100,
+          hlcCnt: 0,
+          originMemberId: mid("zoe"),
+          originReplicaId: rid("rep-zoe"),
+          originSeq: 2,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberAdmitValue({
+            memberId: mid("target"),
+            environmentId: eid("env-fake"),
+            signPubKeyB64: fake.signPubB64,
+            encPubKeyB64: fake.encPubB64,
+            admittedBy: mid("zoe"),
+            admittedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: zoe.signPrivDer,
+        });
+        yield* ledgerA.mergeEntry(fakeAdmitTarget, { wallNowMs: T0 + 6100 });
+
+        const removeZoe = yield* ledgerA.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(mid("zoe"), mid("alice")),
+          value: encodeMemberRemovedValue({
+            removedBy: mid("alice"),
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 6200,
+          signPrivDer: alice.signPrivDer,
+        });
+        const reauthored = yield* ledgerA.reauthorEntriesOf({
+          targetMemberId: mid("zoe"),
+          signPrivDer: alice.signPrivDer,
+        });
+        assert.equal(reauthored.length, 1);
+
+        // On peer P: merge removeZoe, then merge alice's re-authored entry BEFORE purging zoe!
+        // Because zoe is removed, alice's re-authored entry MUST beat zoe's row even though "alice" < "zoe"!
+        yield* ledgerP.mergeEntry(removeZoe, { wallNowMs: T0 + 6300 });
+        const reauthorMerge = yield* ledgerP.mergeEntry(reauthored[0]!, { wallNowMs: T0 + 6300 });
+        assert.equal(reauthorMerge.outcome, "applied");
+        yield* ledgerP.purgeRemovedOriginEntries(mid("zoe"));
+        const survivedOnP = yield* ledgerP.getEntry("settings", "zoeSetting");
+        assert.isNotNull(survivedOnP);
+        assert.equal(survivedOnP!.originMemberId, mid("alice"));
+
+        // Suspended/unendorsed guard: unkept "target" (admitted only by removed zoe) cannot blank live entries.
+        const unkeptTombstone = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: "settings",
+          key: "defaultTheme",
+          purgeGen: 0,
+          hlcWall: T0 + 9000,
+          hlcCnt: 0,
+          originMemberId: mid("target"),
+          originReplicaId: rid("rep-fake"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 1,
+          value: null,
+          blobHashes: [],
+          signPrivDer: fake.signPrivDer,
+        });
+        const unkeptMerge = yield* ledgerA.mergeEntry(unkeptTombstone, { wallNowMs: T0 + 9000 });
+        assert.equal(unkeptMerge.outcome, "ignored_removed_origin");
+
+        // Blocker #7: active alice admits "target" with REAL keys; removed zoe's fake admit must NOT block or poison it!
+        yield* ledgerA.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("target"), mid("alice")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("target"),
+            environmentId: eid("env-target"),
+            signPubKeyB64: target.signPubB64,
+            encPubKeyB64: target.encPubB64,
+            admittedBy: mid("alice"),
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 9100,
+          signPrivDer: alice.signPrivDer,
+        });
+        const spoofedTargetEntry = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: "settings",
+          key: "spoofed",
+          purgeGen: 0,
+          hlcWall: T0 + 9200,
+          hlcCnt: 0,
+          originMemberId: mid("target"),
+          originReplicaId: rid("rep-fake"),
+          originSeq: 2,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"evil"'),
+          blobHashes: [],
+          signPrivDer: fake.signPrivDer,
+        });
+        const spoofRes = yield* Effect.result(
+          ledgerA.mergeEntry(spoofedTargetEntry, { wallNowMs: T0 + 9200 }),
+        );
+        assert.equal(spoofRes._tag, "Failure");
+        const realTargetEntry = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: "settings",
+          key: "fromRealTarget",
+          purgeGen: 0,
+          hlcWall: T0 + 9200,
+          hlcCnt: 0,
+          originMemberId: mid("target"),
+          originReplicaId: rid("rep-target"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"legit"'),
+          blobHashes: [],
+          signPrivDer: target.signPrivDer,
+        });
+        const realRes = yield* ledgerA.mergeEntry(realTargetEntry, { wallNowMs: T0 + 9200 });
+        assert.equal(realRes.outcome, "applied");
+
+        // Forward-Compat Floor: unknown ns with purgeGen > 0, newer member/* schema_ver=2, and partial-valid mergeBatch!
+        const unknownPurgeEntry = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: "future-v3-ns",
+          key: "opaque-item",
+          purgeGen: 3,
+          hlcWall: T0 + 9300,
+          hlcCnt: 0,
+          originMemberId: mid("target"),
+          originReplicaId: rid("rep-target"),
+          originSeq: 2,
+          schemaVer: 2,
+          deleted: 0,
+          value: ENCODER.encode('{"future":3}'),
+          blobHashes: [],
+          signPrivDer: target.signPrivDer,
+        });
+        const futureMemberEntry = makeSignedCustomEntry({
+          profileId: pid("prof-sec-suite"),
+          ns: MEMBER_NAMESPACE,
+          key: "target/future_v2_cap",
+          purgeGen: 0,
+          hlcWall: T0 + 9301,
+          hlcCnt: 0,
+          originMemberId: mid("target"),
+          originReplicaId: rid("rep-target"),
+          originSeq: 3,
+          schemaVer: KNOWN_MAX_SCHEMA_VER.member + 1,
+          deleted: 0,
+          value: ENCODER.encode('{"cap":"v2"}'),
+          blobHashes: [],
+          signPrivDer: target.signPrivDer,
+        });
+        const batchOutcomes = yield* ledgerA.mergeBatch(
+          [spoofedTargetEntry, unknownPurgeEntry, futureMemberEntry],
+          { wallNowMs: T0 + 9400 },
+        );
+        assert.equal(batchOutcomes[0]?.outcome, "invalid");
+        assert.equal(batchOutcomes[1]?.outcome, "applied");
+        assert.equal(batchOutcomes[2]?.outcome, "applied");
+        assert.isNotNull(yield* ledgerA.getEntry("future-v3-ns", "opaque-item"));
+        assert.isNotNull(yield* ledgerA.getEntry(MEMBER_NAMESPACE, "target/future_v2_cap"));
+
+        // Blocker #20: roster cap rejects admits once MAX_PROFILE_MEMBERS is reached.
+        const capLedger = yield* openProfileLedger(":memory:");
+        const founderKeys = generateMemberKeys();
+        yield* capLedger.initializeProfile({
+          profileId: pid("prof-cap"),
+          founderMemberId: mid("m0"),
+          memberId: mid("m0"),
+          replicaId: rid("rep-m0"),
+          wallNowMs: T0,
+        });
+        for (let i = 0; i < MAX_PROFILE_MEMBERS; i += 1) {
+          const mk = i === 0 ? founderKeys : generateMemberKeys();
+          yield* capLedger.authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberAdmitKey(mid(`m${i}`), mid("m0")),
+            value: encodeMemberAdmitValue({
+              memberId: mid(`m${i}`),
+              environmentId: eid(`env-m${i}`),
+              signPubKeyB64: mk.signPubB64,
+              encPubKeyB64: mk.encPubB64,
+              admittedBy: mid("m0"),
+              admittedAt: ISO_T0,
+            }),
+            wallNowMs: T0 + i,
+            signPrivDer: founderKeys.signPrivDer,
+          });
+        }
+        const overflowKeys = generateMemberKeys();
+        const overflowRes = yield* Effect.result(
+          capLedger.authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberAdmitKey(mid("m-overflow"), mid("m0")),
+            value: encodeMemberAdmitValue({
+              memberId: mid("m-overflow"),
+              environmentId: eid("env-overflow"),
+              signPubKeyB64: overflowKeys.signPubB64,
+              encPubKeyB64: overflowKeys.encPubB64,
+              admittedBy: mid("m0"),
+              admittedAt: ISO_T0,
+            }),
+            wallNowMs: T0 + 1000,
+            signPrivDer: founderKeys.signPrivDer,
+          }),
+        );
+        assert.equal(overflowRes._tag, "Failure");
+        if (overflowRes._tag === "Failure") {
+          assert.equal(overflowRes.failure._tag, "InvalidEnvelopeError");
+          if (overflowRes.failure._tag === "InvalidEnvelopeError") {
+            assert.equal(overflowRes.failure.reason, "roster_limit_exceeded");
+          }
+        }
       }).pipe(Effect.scoped),
   );
 });

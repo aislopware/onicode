@@ -169,6 +169,8 @@ export interface SigmaTranscriptInput {
   readonly ephPubR: Uint8Array;
   readonly memberI: string;
   readonly memberR: string;
+  readonly responderWallMs?: number;
+  readonly initiatorWallMs?: number;
 }
 
 export interface RelayWrapEntry {
@@ -331,6 +333,18 @@ export function base64ToBytes(encoded: string): Uint8Array {
   return bytes;
 }
 
+export function tryBase64ToBytes(encoded: string): Uint8Array | null {
+  if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+    return null;
+  }
+  try {
+    const bytes = Uint8Array.from(Buffer.from(encoded, "base64"));
+    return bytesToBase64(bytes) === encoded ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 export function formatHlc(hlcWall: number, hlcCnt: number): string {
   if (!Number.isSafeInteger(hlcWall) || hlcWall < 0) {
     throw new RangeError(`Invalid hlcWall: ${hlcWall}`);
@@ -388,8 +402,8 @@ export function parseRaw32PublicKey(key: Uint8Array | string): Uint8Array | null
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed) || trimmed.length % 4 !== 0) {
     return null;
   }
-  const decoded = base64ToBytes(trimmed);
-  return decoded.byteLength === 32 ? decoded : null;
+  const decoded = tryBase64ToBytes(trimmed);
+  return decoded !== null && decoded.byteLength === 32 ? decoded : null;
 }
 
 function createEd25519PublicKeyObject(key: Uint8Array | string): NodeCrypto.KeyObject | null {
@@ -613,6 +627,13 @@ export function verifyWithdraw(
   }
 }
 
+function encodeOptionalWallMs(wallMs: number | undefined): Uint8Array {
+  if (wallMs === undefined) {
+    return Uint8Array.from([0]);
+  }
+  return concatBytes(Uint8Array.from([1]), u64be(wallMs));
+}
+
 function sigmaTranscriptBytes(input: SigmaTranscriptInput): Uint8Array {
   return concatBytes(
     lp(PROFILE_SYNC_SIGNATURE_DOMAINS.sigmaHandshake),
@@ -622,6 +643,8 @@ function sigmaTranscriptBytes(input: SigmaTranscriptInput): Uint8Array {
     lp(input.ephPubR),
     lp(input.memberI),
     lp(input.memberR),
+    encodeOptionalWallMs(input.responderWallMs),
+    encodeOptionalWallMs(input.initiatorWallMs),
   );
 }
 
@@ -800,6 +823,8 @@ export function deriveSigmaSessionKeys(input: {
   readonly ephPubR: Uint8Array;
   readonly memberI: string;
   readonly memberR: string;
+  readonly responderWallMs?: number;
+  readonly initiatorWallMs?: number;
 }): Result.Result<SigmaSessionKeys, ProfileSigmaFrameError> {
   try {
     const peerKey = createX25519PublicKeyObject(input.peerEphPubRaw);
@@ -824,6 +849,8 @@ export function deriveSigmaSessionKeys(input: {
         lp(input.ephPubR),
         lp(input.memberI),
         lp(input.memberR),
+        encodeOptionalWallMs(input.responderWallMs),
+        encodeOptionalWallMs(input.initiatorWallMs),
       ),
     );
     const keyI2R = new Uint8Array(
@@ -1405,7 +1432,7 @@ const deriveBackupKey = Effect.fn("ProfileSync.deriveBackupKey")(
   (passphrase: string, salt: Uint8Array, kdf: ProfileBackupKdfParams) =>
     Effect.callback<Uint8Array, ProfileBackupDecryptError>((resume) => {
       NodeCrypto.scrypt(
-        passphrase,
+        passphrase.normalize("NFKC"),
         salt,
         32,
         {

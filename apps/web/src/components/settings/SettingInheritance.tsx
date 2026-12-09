@@ -30,6 +30,7 @@ import {
   offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
+  repoBindingsListAtom,
 } from "../../state/profileSync";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -65,6 +66,7 @@ export interface SettingInheritanceSyncContext {
   readonly machineOverridden?: boolean;
   readonly sharedRepoActive?: boolean;
   readonly sharedRepoLabel?: string;
+  readonly checkoutOverridden?: boolean;
   readonly managedLocked?: boolean;
   readonly managedOrganization?: string;
 }
@@ -286,16 +288,18 @@ export function settingInheritanceLayers(
       set: true,
     });
   }
+  const checkoutOverridden = syncContext?.checkoutOverridden === true;
+  const sharedRepoSet = sharedRepoActive && source === "project" && !checkoutOverridden;
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
+    const checkoutSet = source === "project" && (!sharedRepoActive || checkoutOverridden);
     layers.push({
       key: "project",
       label: sharedRepoActive ? resolve(msg("This checkout")) : resolve(msg("Project")),
-      value:
-        source === "project"
-          ? formatValue(key, target.settings[key], resolve)
-          : resolve(msg("Inherits")),
-      effective: !managedLocked && source === "project",
-      set: source === "project",
+      value: checkoutSet
+        ? formatValue(key, target.settings[key], resolve)
+        : resolve(msg("Inherits")),
+      effective: !managedLocked && checkoutSet,
+      set: checkoutSet,
     });
   }
   if (sharedRepoActive) {
@@ -304,12 +308,13 @@ export function settingInheritanceLayers(
       label: syncContext?.sharedRepoLabel
         ? resolve(msg`Shared repo (${{ repo: syncContext.sharedRepoLabel }})`)
         : resolve(msg("Shared repo")),
-      value:
-        source === "environment" && !machineOverridden && environmentSet
-          ? formatValue(key, environmentValue, resolve)
+      value: sharedRepoSet
+        ? formatValue(key, target.settings[key], resolve)
+        : checkoutOverridden && source === "project"
+          ? resolve(msg("Overridden locally"))
           : resolve(msg("Inherits")),
-      effective: false,
-      set: false,
+      effective: !managedLocked && sharedRepoSet,
+      set: sharedRepoSet,
     });
   }
   const machineSet = profileActive ? machineOverridden : environmentSet;
@@ -516,9 +521,19 @@ export function SettingInheritance({
   const syncEnvIds = environments
     .filter((environment) => offersProfileSync(environment.serverConfig))
     .map((environment) => environment.environmentId);
+  const projectSyncEnvIds = targets.some((target) => target.projectId !== null)
+    ? syncEnvIds.filter((environmentId) =>
+        targets.some(
+          (target) => target.environmentId === environmentId && target.projectId !== null,
+        ),
+      )
+    : [];
   const profileIdMap = useAtomValue(profileSyncEnvironment.environmentProfileIdMapAtom(syncEnvIds));
   const machineOverridesLists = useAtomValue(
     profileSyncMachineOverridesListAtom(environmentIdsKey(syncEnvIds)),
+  );
+  const repoBindingsLists = useAtomValue(
+    repoBindingsListAtom(environmentIdsKey(projectSyncEnvIds)),
   );
   const key = keys[0];
   if (!key || targets.length === 0) return null;
@@ -547,9 +562,9 @@ export function SettingInheritance({
       .join(" · ");
     const syncIndex = syncEnvIds.indexOf(target.environmentId);
     const profileId =
-      (profileIdMap instanceof Map ? profileIdMap.get(target.environmentId) : undefined) ??
-      environment.serverConfig.profileId ??
-      null;
+      profileIdMap instanceof Map && profileIdMap.has(target.environmentId)
+        ? (profileIdMap.get(target.environmentId) ?? null)
+        : (environment.serverConfig.profileId ?? null);
     const profileActive = profileId !== null;
     const overrideResult = syncIndex >= 0 ? machineOverridesLists[syncIndex] : undefined;
     const overridesFromQuery =
@@ -563,6 +578,30 @@ export function SettingInheritance({
         : (overridesFromQuery?.some(
             (record) => record.ns === "settings" && record.key === String(key),
           ) ?? false);
+    const repoSyncIndex = projectSyncEnvIds.indexOf(target.environmentId);
+    const repoBindingsResult = repoSyncIndex >= 0 ? repoBindingsLists[repoSyncIndex] : undefined;
+    const repoBindings =
+      repoBindingsResult !== undefined
+        ? AsyncResult.getOrElse(repoBindingsResult, () => null)?.bindings
+        : undefined;
+    const boundRecord =
+      target.projectId !== null
+        ? repoBindings?.find(
+            (record) =>
+              record.projectId === target.projectId &&
+              record.repoScopeKey !== null &&
+              record.boundVia !== "unlinked",
+          )
+        : undefined;
+    const boundRepoKey = boundRecord?.repoScopeKey ?? null;
+    const checkoutOverridden =
+      boundRepoKey !== null &&
+      (overridesFromQuery?.some(
+        (record) =>
+          record.ns === "repo-settings" &&
+          (record.key === `${boundRepoKey}/${String(key)}` || record.key === String(key)),
+      ) ??
+        false);
     const managedPolicy = environment.serverConfig.managedPolicy;
     const managedLocked = isManagedSettingPath(managedPolicy, String(key));
     const syncContext: SettingInheritanceSyncContext | undefined =
@@ -570,7 +609,9 @@ export function SettingInheritance({
         ? {
             profileActive,
             machineOverridden,
-            sharedRepoActive: profileActive && target.projectId !== null,
+            sharedRepoActive: profileActive && boundRepoKey !== null,
+            ...(boundRepoKey !== null ? { sharedRepoLabel: boundRepoKey } : {}),
+            checkoutOverridden,
             managedLocked,
             ...(managedPolicy?.organization
               ? { managedOrganization: managedPolicy.organization }

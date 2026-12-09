@@ -10,6 +10,7 @@ import type {
   McpServerProjectOverride,
   McpServerVariable,
   ProjectSettingsOverrides,
+  ResolvedMcpServer,
   SecretReference,
   ServerSettings,
 } from "@onicode/contracts";
@@ -343,25 +344,107 @@ export function withoutRemovedMcpSecretProviderReferences(
   });
 }
 
+const ownerKeyOf = (owner: McpServerOwner): string =>
+  owner.kind === "environment" ? "env" : `project:${owner.id}`;
+
+const entryForSite = (
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  owner: McpServerOwner,
+  server: string,
+): ServerEntry | undefined => {
+  const map =
+    owner.kind === "environment"
+      ? settings.mcpServers
+      : Object.entries(settings.projectSettingsOverrides).find(([id]) => id === owner.id)?.[1]
+          ?.mcpServers;
+  return map !== undefined && Object.hasOwn(map, server) ? map[server] : undefined;
+};
+
+const stdioFingerprintOf = (entry: ServerEntry | undefined): string | undefined =>
+  entry?.transport?.type === "stdio"
+    ? JSON.stringify([entry.transport.command, entry.transport.args])
+    : undefined;
+
+const hasNonEmptyAddress = (addresses: ReadonlyArray<string | undefined>): boolean =>
+  addresses.some((address) => address !== undefined && address.trim().length > 0);
+
 /**
  * Keeps the receiver's local secrets when a synced MCP server arrives with empty
- * `{ value: "", sensitive: true }` slots and unchanged destination addresses (`sentTo`).
+ * `{ value: "", sensitive: true }` slots and unchanged destination addresses (`sentTo`),
+ * including explicit `storedAs` or unambiguous single-target server renames.
  */
 export function preserveLocalMcpSecretsOnSync(
   current: ServerSettings,
   synced: ServerSettings,
 ): ServerSettings {
-  const localSecrets = new Map<string, VariableSite>();
+  interface LocalSecretCandidate {
+    readonly site: VariableSite;
+    readonly ownerKey: string;
+    readonly stdioFingerprint: string | undefined;
+  }
+
+  const localSecrets = new Map<string, LocalSecretCandidate>();
   for (const site of variableSites(current)) {
     if (
       site.variable.sensitive &&
       site.variable.secret === undefined &&
       holdsValue(site.variable)
     ) {
-      localSecrets.set(siteSecretName(site), site);
+      const entry = entryForSite(current, site.owner, site.server);
+      localSecrets.set(siteSecretName(site), {
+        site,
+        ownerKey: ownerKeyOf(site.owner),
+        stdioFingerprint: stdioFingerprintOf(entry),
+      });
     }
   }
   if (localSecrets.size === 0) return synced;
+
+  const removedCandidates: Array<LocalSecretCandidate> = [];
+  for (const candidate of localSecrets.values()) {
+    if (entryForSite(synced, candidate.site.owner, candidate.site.server) === undefined) {
+      removedCandidates.push(candidate);
+    }
+  }
+
+  const candidateMatchesSite = (
+    candidate: LocalSecretCandidate,
+    site: VariableSite,
+    siteStdioFingerprint: string | undefined,
+  ): boolean => {
+    if (candidate.ownerKey !== ownerKeyOf(site.owner)) return false;
+    if (candidate.site.variableKind !== site.variableKind) return false;
+    if (candidate.site.variable.name !== site.variable.name) return false;
+    if (site.variableKind === "env") {
+      return (
+        siteStdioFingerprint !== undefined && candidate.stdioFingerprint === siteStdioFingerprint
+      );
+    }
+    return hasNonEmptyAddress(site.sentTo) && sameAddresses(candidate.site.sentTo, site.sentTo);
+  };
+
+  // Count newly added synced slots matching each removed candidate so 1-to-many renames stay ambiguous.
+  const addedMatchCounts = new Map<LocalSecretCandidate, number>();
+  if (removedCandidates.length > 0) {
+    for (const site of variableSites(synced)) {
+      if (
+        !site.variable.sensitive ||
+        site.variable.secret !== undefined ||
+        site.variable.value.length > 0 ||
+        site.variable.valueRedacted === true
+      ) {
+        continue;
+      }
+      if (entryForSite(current, site.owner, site.server) !== undefined) continue;
+      const fp = stdioFingerprintOf(entryForSite(synced, site.owner, site.server));
+      for (const candidate of removedCandidates) {
+        if (candidateMatchesSite(candidate, site, fp)) {
+          addedMatchCounts.set(candidate, (addedMatchCounts.get(candidate) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
   return mapVariables(synced, (site) => {
     if (
       !site.variable.sensitive ||
@@ -371,11 +454,33 @@ export function preserveLocalMcpSecretsOnSync(
     ) {
       return site.variable;
     }
-    const previousSite = localSecrets.get(siteSecretName(site));
-    if (previousSite === undefined || !sameAddresses(previousSite.sentTo, site.sentTo)) {
+    const direct = localSecrets.get(previousSiteNameFor(site));
+    if (direct !== undefined) {
+      if (!sameAddresses(direct.site.sentTo, site.sentTo)) {
+        return site.variable;
+      }
+      return { ...site.variable, value: "", sensitive: true, valueRedacted: true };
+    }
+    if (
+      removedCandidates.length === 0 ||
+      entryForSite(current, site.owner, site.server) !== undefined
+    ) {
       return site.variable;
     }
-    return { ...site.variable, value: "", sensitive: true, valueRedacted: true };
+    const fp = stdioFingerprintOf(entryForSite(synced, site.owner, site.server));
+    const matches = removedCandidates.filter((candidate) =>
+      candidateMatchesSite(candidate, site, fp),
+    );
+    if (matches.length !== 1) return site.variable;
+    const match = matches[0]!;
+    if ((addedMatchCounts.get(match) ?? 0) !== 1) return site.variable;
+    return {
+      ...site.variable,
+      value: "",
+      sensitive: true,
+      valueRedacted: true,
+      storedAs: { server: match.site.server, variable: match.site.variable.name },
+    };
   });
 }
 
@@ -551,11 +656,7 @@ export function materializeMcpServerSecrets(
   });
 }
 
-/**
- * Resolves every MCP `SecretReference` (stdio `env`, http `headers`, and OAuth `clientSecret`)
- * through `resolver` in one batch. Unreadable or empty answers keep `value: ""` and `secret`.
- */
-export const resolveMcpServerSecrets = Effect.fn("McpServerSecrets.resolve")(function* (
+const resolveSettingsMcpSecrets = Effect.fn("McpServerSecrets.resolveSettings")(function* (
   resolver: SecretResolver.SecretResolver["Service"],
   settings: ServerSettings,
 ) {
@@ -581,3 +682,102 @@ export const resolveMcpServerSecrets = Effect.fn("McpServerSecrets.resolve")(fun
     return value === undefined ? site.variable : { ...site.variable, value };
   });
 });
+
+const resolveServersMcpSecrets = Effect.fn("McpServerSecrets.resolveServers")(function* (
+  resolver: SecretResolver.SecretResolver["Service"],
+  servers: ReadonlyArray<ResolvedMcpServer>,
+) {
+  const pending: Array<{
+    readonly key: string;
+    readonly reference: SecretReference;
+  }> = [];
+  servers.forEach((server, serverIndex) => {
+    if (server.transport.type === "stdio") {
+      server.transport.env.forEach((variable, varIndex) => {
+        if (variable.secret !== undefined) {
+          pending.push({ key: `${serverIndex}:env:${varIndex}`, reference: variable.secret });
+        }
+      });
+    } else {
+      server.transport.headers.forEach((variable, varIndex) => {
+        if (variable.secret !== undefined) {
+          pending.push({ key: `${serverIndex}:header:${varIndex}`, reference: variable.secret });
+        }
+      });
+      if (server.transport.oauth?.clientSecret?.secret !== undefined) {
+        pending.push({
+          key: `${serverIndex}:oauth`,
+          reference: server.transport.oauth.clientSecret.secret,
+        });
+      }
+    }
+  });
+  if (pending.length === 0) return servers;
+  const values = yield* resolver.read(pending.map(({ reference }) => reference));
+  const resolvedByKey = new Map<string, string>();
+  pending.forEach(({ key }, index) => {
+    const value = values[index];
+    if (value !== undefined && value.trim() !== "") {
+      resolvedByKey.set(key, value);
+    }
+  });
+  if (resolvedByKey.size === 0) return servers;
+  return servers.map((server, serverIndex): ResolvedMcpServer => {
+    if (server.transport.type === "stdio") {
+      let changed = false;
+      const env = server.transport.env.map((variable, varIndex) => {
+        const value = resolvedByKey.get(`${serverIndex}:env:${varIndex}`);
+        if (value === undefined) return variable;
+        changed = true;
+        return { ...variable, value };
+      });
+      return changed ? { ...server, transport: { ...server.transport, env } } : server;
+    }
+    let changed = false;
+    const headers = server.transport.headers.map((variable, varIndex) => {
+      const value = resolvedByKey.get(`${serverIndex}:header:${varIndex}`);
+      if (value === undefined) return variable;
+      changed = true;
+      return { ...variable, value };
+    });
+    const oauthValue = resolvedByKey.get(`${serverIndex}:oauth`);
+    const oauth =
+      oauthValue !== undefined && server.transport.oauth?.clientSecret !== undefined
+        ? ((changed = true),
+          {
+            ...server.transport.oauth,
+            clientSecret: { ...server.transport.oauth.clientSecret, value: oauthValue },
+          })
+        : server.transport.oauth;
+    if (!changed) return server;
+    return {
+      ...server,
+      transport: {
+        ...server.transport,
+        headers,
+        ...(oauth === undefined ? {} : { oauth }),
+      },
+    };
+  });
+});
+
+/**
+ * Resolves every MCP `SecretReference` (stdio `env`, http `headers`, and OAuth `clientSecret`)
+ * through `resolver` in one batch. Unreadable or empty answers keep `value: ""` and `secret`.
+ */
+export function resolveMcpServerSecrets(
+  resolver: SecretResolver.SecretResolver["Service"],
+  settings: ServerSettings,
+): Effect.Effect<ServerSettings>;
+export function resolveMcpServerSecrets(
+  resolver: SecretResolver.SecretResolver["Service"],
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): Effect.Effect<ReadonlyArray<ResolvedMcpServer>>;
+export function resolveMcpServerSecrets(
+  resolver: SecretResolver.SecretResolver["Service"],
+  target: ServerSettings | ReadonlyArray<ResolvedMcpServer>,
+): Effect.Effect<ServerSettings | ReadonlyArray<ResolvedMcpServer>> {
+  return Array.isArray(target)
+    ? resolveServersMcpSecrets(resolver, target)
+    : resolveSettingsMcpSecrets(resolver, target as ServerSettings);
+}

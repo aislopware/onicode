@@ -132,6 +132,8 @@ const ManifestEntry = Schema.Struct({
   contentHash: Schema.String,
   /** True when installed via Sync Profile approval. */
   syncOwned: Schema.optionalKey(Schema.Boolean),
+  /** POSIX-executable relative paths preserved across non-POSIX filesystems (Windows NTFS). */
+  execPaths: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type ManifestEntry = typeof ManifestEntry.Type;
 const Manifest = Schema.Struct({
@@ -336,7 +338,10 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-  const readTree = (directory: string) => withFs(readSkillTree(directory));
+  const readTree = (
+    directory: string,
+    options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+  ) => withFs(readSkillTree(directory, options));
   const writeTree = (directory: string, files: ReadonlyArray<SkillTreeFile>) =>
     withFs(writeSkillTree(directory, files));
   const notifySync = PubSub.publish(syncChanges, undefined).pipe(Effect.asVoid);
@@ -1043,13 +1048,21 @@ const make = Effect.gen(function* () {
         }
         for (const slug of folderSet) {
           const directory = path.join(paths.root, slug);
-          const tree = yield* readTree(directory).pipe(Effect.option);
+          const existing = next.get(slug);
+          const tree = yield* readTree(
+            directory,
+            existing?.execPaths !== undefined && existing.execPaths.length > 0
+              ? { preservedExecPaths: new Set(existing.execPaths) }
+              : undefined,
+          ).pipe(Effect.option);
           if (Option.isNone(tree)) continue;
           const skillFile = tree.value.find((file) => isSkillEntry(file.path));
           if (skillFile === undefined) continue;
           const hash = skillTreeHash(tree.value);
-          const existing = next.get(slug);
           if (existing !== undefined && existing.contentHash === hash) continue;
+          const execPaths = tree.value
+            .filter((file) => file.executable === true)
+            .map((file) => file.path);
           const front = parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
           const now = yield* nowIso;
           if (existing === undefined) {
@@ -1061,14 +1074,16 @@ const make = Effect.gen(function* () {
               installedAt: now,
               updatedAt: now,
               contentHash: hash,
+              ...(execPaths.length > 0 ? { execPaths } : {}),
             });
           } else {
-            const { description: _prev, ...rest } = existing;
+            const { description: _prev, execPaths: _prevExec, ...rest } = existing;
             next.set(slug, {
               ...rest,
               ...(front.description === undefined ? {} : { description: front.description }),
               updatedAt: now,
               contentHash: hash,
+              ...(execPaths.length > 0 ? { execPaths } : {}),
             });
           }
           dirty = true;
@@ -1160,6 +1175,17 @@ const make = Effect.gen(function* () {
         const existing = entries.get(input.slug);
         const liveDir = path.join(paths.root, input.slug);
         const hadLive = yield* fs.exists(liveDir).pipe(Effect.orElseSucceed(() => false));
+        // Never overwrite a pre-existing local or native skill that was not installed by sync.
+        if (
+          (existing !== undefined && existing.syncOwned !== true) ||
+          (existing === undefined && hadLive)
+        ) {
+          yield* dropStaging(staged);
+          return yield* new SkillsError({
+            reason: "slug-taken",
+            message: `Refusing to overwrite locally installed skill "${input.slug}".`,
+          });
+        }
         const retired = path.join(paths.profileStaging, `${input.slug}.old.${yield* randomUuidV4}`);
 
         if (hadLive) {
@@ -1178,6 +1204,7 @@ const make = Effect.gen(function* () {
           Effect.onError(() => rollbackLive),
         );
 
+        const execPaths = input.manifest.filter((item) => item.exec).map((item) => item.path);
         const now = yield* nowIso;
         const nextEntry: ManifestEntry = {
           name: input.slug,
@@ -1188,6 +1215,7 @@ const make = Effect.gen(function* () {
           updatedAt: now,
           contentHash: expectedHash,
           syncOwned: input.syncOwned ?? true,
+          ...(execPaths.length > 0 ? { execPaths } : {}),
         };
         entries.set(input.slug, nextEntry);
         yield* writeManifest(entries).pipe(
@@ -1241,7 +1269,12 @@ const make = Effect.gen(function* () {
     const out: Array<ExportedSyncableSkill> = [];
     for (const [slug, entry] of [...entries.entries()].toSorted(([a], [b]) => a.localeCompare(b))) {
       if (entry.source._tag === "native" || entry.source._tag === "plugin") continue;
-      const files = yield* readTree(path.join(paths.root, slug));
+      const files = yield* readTree(
+        path.join(paths.root, slug),
+        entry.execPaths !== undefined && entry.execPaths.length > 0
+          ? { preservedExecPaths: new Set(entry.execPaths) }
+          : undefined,
+      );
       const skillManifest = buildSkillManifest(files);
       out.push({
         slug,

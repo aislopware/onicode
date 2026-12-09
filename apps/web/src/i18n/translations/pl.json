@@ -15549,6 +15549,16 @@
   "0d8575616776bfe0": ["Wymaga uwagi na ", ["machine"]],
   "a49ecbc88f576902": "Zatwierdzenie nie powiodło się",
   "c92065f33747a216": ["Nie udało się zatwierdzić na ", ["machines"], "."],
+  "88c743d69aa49a84": [
+    "Zatwierdzono ",
+    ["item"],
+    ", ale nie udało się włączyć automatycznego akceptowania"
+  ],
+  "309d1de2759e0bd7": [
+    "Przyszłe aktualizacje nadal będą wymagać zatwierdzenia na ",
+    ["machine"],
+    "."
+  ],
   "153a3bb44d9159b0": ["Zatwierdzono ", ["item"]],
   "5ed4f2e368bfdc7f": ["Nie udało się odrzucić ", ["item"]],
   "391cc5883531ef3c": [
@@ -15567,8 +15577,10 @@
   "b97da25b3e52663e": "Nie udało się zaktualizować powiązania repozytorium",
   "ea0e4ba9fe677696": ["Aktywacja za ", ["remaining"]],
   "970fc456c50aa21e": ["Cofnięto automatyczną akceptację dla ", ["skill"]],
+  "452fd89bfdeb4c12": ["Nie udało się cofnąć automatycznego akceptowania dla ", ["skill"]],
   "34583d6e6e45ae54": ["Wycofano zmiany w ", ["skill"]],
   "271e5fa1963eb710": ["Nie udało się wycofać zmian w ", ["skill"]],
+  "518e3cf42d8d9325": ["Automatycznie zaakceptowane aktualizacje umiejętności na ", ["machine"]],
   "0157f2ca0b063755": "Umiejętność",
   "4eb369bdc08b8895": "Wtyczka",
   "4bbcf45a5431af18": "Serwer MCP",
@@ -15624,9 +15636,9 @@
   "0ada1db07f111bc0": "Pozostaw odizolowane",
   "e321d312eb7386a8": "Zastosuj",
   "c9030e703a03c895": "Otwórz Zsynchronizowane komputery",
-  "19bf865dcef54128": "Ostatnie automatycznie zaakceptowane aktualizacje umiejętności",
+  "e4d5ad9aedca350e": "Automatycznie zaakceptowane aktualizacje umiejętności",
   "b3576ada75d19ec0": "Cofnij autoakceptację",
-  "9dfe7a8bf516ff98": "Wycofaj",
+  "7193ce455921f6a8": "Cofnij",
   "02b90d6452c5c476": "Zmieniono zdalne repozytorium",
   "c8ab84777e489c39": [
     "Ten folder podaje się za ",
@@ -21839,6 +21851,7 @@
   "bc5b6345bd95438a": "Brak CLI",
   "921e608e5fef7ef6": "Błąd",
   "ba54cb17e3ff312a": ["Odśwież stan ", ["label"]],
+  "f1e4a92d9e436e77": "Logowanie za pomocą klucza API Bitwarden jest wyłączone w nieszyfrowanych połączeniach spoza pętli zwrotnej (ws://).",
   "40f517ef5fe04349": "Odblokowywanie hasłem głównym jest wyłączone przy nieszyfrowanych połączeniach spoza localhost (ws://).",
   "6d44634e5e468243": ["Uwierzytelniono ", ["label"], " na ", ["machine"]],
   "2bb05936e1f8feac": ["Odblokowano ", ["label"], " na ", ["machine"]],
@@ -21860,22 +21873,22 @@
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
   "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
+  "528e51fd629b340f": "Zaloguj się (klucz API)",
   "a62519ce18490905": "Sprawdzanie stanu…",
   "6000065dab7815ee": "Sprawdź stan",
-  "528e51fd629b340f": "Zaloguj się (klucz API)",
   "29454fd7ccb6b16b": "Zablokuj",
-  "e92af5428a42f8ea": [
-    "Odblokowywanie ",
+  "001b1dd0a82b18d7": [
+    "Logowanie do lub odblokowywanie ",
     {
       "i": 1,
       "v": "v"
     },
-    " hasłem głównym jest wyłączone przy nieszyfrowanych połączeniach spoza localhost (ws://). Połącz się z ",
+    " jest wyłączone w nieszyfrowanych połączeniach spoza pętli zwrotnej (ws://). Połącz się z ",
     {
       "i": 2,
       "v": "v"
     },
-    " przez HTTPS, Tailscale lub tunel SSH, aby odblokować."
+    " przez HTTPS, Tailscale lub tunel SSH, aby kontynuować."
   ],
   "100ae635775a379a": [
     "Zaloguj się do ",
@@ -21892,6 +21905,7 @@
     },
     " przy użyciu osobistego klucza API. Poświadczenia są przekazywane bezpośrednio do serwera i nigdy nie są synchronizowane."
   ],
+  "a66dcd5fb334e570": "Logowanie za pomocą klucza API Bitwarden wymaga localhost, HTTPS, Tailscale lub tunelu SSH.",
   "59239403bc410f31": "E-mail konta (opcjonalnie)",
   "9a55a35bbf505ab4": [
     "Odblokuj ",
@@ -21908,6 +21922,7 @@
     },
     ". Twoje hasło nie jest nigdzie zapisywane."
   ],
+  "52279fbbe27187e4": "Odblokowanie za pomocą hasła głównego Bitwarden wymaga localhost, HTTPS, Tailscale lub tunelu SSH.",
   "a1d5240b86fa28ba": "Hasło główne",
   "3a1f900f9fb2ab93": "Odblokuj sejf",
   "086f5a6d6476d383": [
@@ -21987,8 +22002,8 @@
   "636bd8a40cf879c5": "Dziedziczy",
   "db1b891ba8e9a38d": ["Współdzielone repozytorium (", ["repo"], ")"],
   "acaa1211a1a7788e": "Współdzielone repozytorium",
-  "c43a49756f9f1333": "Współdzielony profil",
   "d889b11010134a16": "Nadpisano lokalnie",
+  "c43a49756f9f1333": "Współdzielony profil",
   "3c99f6570374198e": "Domyślne",
   "678eb1d78f94aa45": "Nie udało się nadpisać na tym komputerze",
   "108f48fc55587241": "Nie udało się przywrócić ustawienia profilu",

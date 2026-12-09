@@ -165,6 +165,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncTrustSkillOrigin]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncRollbackSkill]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncDiscardFutureEntry]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncHistory]: AuthSettingsWriteScope,
   // Secret provider vault unlock/authentication/search can read credentials for providers.
   [WS_METHODS.secretProvidersStatus]: AuthProvidersManageScope,
   [WS_METHODS.secretProvidersAuthenticate]: AuthProvidersManageScope,
@@ -252,6 +253,7 @@ const PROFILE_SYNC_ADMIN_METHODS: ReadonlySet<string> = new Set([
 const isProfileSyncApproveTarget = Schema.is(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
 );
+const isProfileSyncHistoryKind = Schema.is(Schema.Struct({ kind: Schema.String }));
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -260,10 +262,18 @@ export function clientRpcRequiredScopes(
   if (PROFILE_SYNC_ADMIN_METHODS.has(method)) {
     return PROFILE_SYNC_ADMIN_SCOPES;
   }
-  if (method === WS_METHODS.profileSyncApprove) {
+  if (method === WS_METHODS.profileSyncApprove || method === WS_METHODS.profileSyncRejectApproval) {
     return isProfileSyncApproveTarget(input)
       ? requiredScopesForProfileSyncApproval(input.ns, input.key)
       : [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (method === WS_METHODS.profileSyncTrustSkillOrigin) {
+    return [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (method === WS_METHODS.profileSyncHistory) {
+    return isProfileSyncHistoryKind(input) && input.kind === "instructions"
+      ? [AuthProvidersManageScope]
+      : [AuthSettingsWriteScope];
   }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);

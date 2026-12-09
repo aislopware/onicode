@@ -51,6 +51,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { sortProfileSyncMembers } from "./profileSync.logic";
+import { AutoAcceptedSkillUpdatesSection } from "./SettingsSyncAttentionRouteScreen";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 const PROFILE_ADMIN_SCOPES = [
@@ -885,7 +886,9 @@ function EnvironmentSyncSection(props: {
                     ) : (
                       <T>Never synced directly</T>
                     )}
-                    {member.platform !== undefined ? ` · ${member.platform}` : ""}
+                    {member.platform !== undefined
+                      ? ` · ${member.platform.os}/${member.platform.arch}`
+                      : ""}
                   </Text>
                 </View>
               </View>
@@ -978,6 +981,13 @@ function EnvironmentSyncSection(props: {
           />
         </View>
       </SettingsSection>
+
+      <AutoAcceptedSkillUpdatesSection
+        environmentId={environmentId}
+        machineLabel={environment.label}
+        title={sectionTitle(gt`Auto-accepted skill updates`)}
+        joined={joined}
+      />
 
       {machineOverrides.length > 0 ? (
         <SettingsSection

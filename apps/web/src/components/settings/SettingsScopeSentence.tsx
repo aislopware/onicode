@@ -18,7 +18,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { profileSyncEnvironment } from "../../state/profileSync";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -401,12 +401,21 @@ function EnvironmentScopeMenu({
   const gt = useGT();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const resolved = resolveSettingsScope(value, groups, environments, messages);
+  const syncConnectedEnvs = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+  );
   const profileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(
-      environments.map((environment) => environment.environmentId),
+      syncConnectedEnvs.map((environment) => environment.environmentId),
     ),
   );
-  const hasActiveProfile = [...profileIds.values()].some((id) => id !== null);
+  const hasActiveProfile = syncConnectedEnvs.some((environment) => {
+    const profileId = profileIds.has(environment.environmentId)
+      ? (profileIds.get(environment.environmentId) ?? null)
+      : (environment.serverConfig?.profileId ?? null);
+    return profileId !== null;
+  });
   const allEnvironmentsLabel = hasActiveProfile ? gt`Shared profile` : gt`All environments`;
   const environmentValue = environmentAxisValue(
     value,

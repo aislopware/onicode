@@ -30,6 +30,7 @@ import {
 } from "../../state/profileSync";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -159,19 +160,40 @@ export function NeedsAttentionPanel({
     environmentId === null
       ? allBuckets
       : allBuckets.filter((bucket) => bucket.environmentId === environmentId);
+  const joinedHistoryEnvs =
+    bucketsOverride !== undefined
+      ? []
+      : (liveSummary.joinedEnvironments ?? []).filter(
+          (env) => environmentId === null || env.environmentId === environmentId,
+        );
+  const bucketedEnvIds = new Set(visibleBuckets.map((bucket) => bucket.environmentId));
+  const extraHistoryEnvs = joinedHistoryEnvs.filter(
+    (env) => !bucketedEnvIds.has(env.environmentId),
+  );
 
   if (visibleBuckets.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-border bg-card px-6 py-10 text-center">
-        <ShieldCheckIcon aria-hidden className="size-6 text-muted-foreground" />
-        <p className="text-sm font-medium text-foreground">
-          <T>Everything is up to date</T>
-        </p>
-        <p className="max-w-sm text-xs text-muted-foreground">
-          <T>
-            No synced items are waiting for approval or local action on your connected machines.
-          </T>
-        </p>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-border bg-card px-6 py-10 text-center">
+          <ShieldCheckIcon aria-hidden className="size-6 text-muted-foreground" />
+          <p className="text-sm font-medium text-foreground">
+            <T>Everything is up to date</T>
+          </p>
+          <p className="max-w-sm text-xs text-muted-foreground">
+            <T>
+              No synced items are waiting for approval or local action on your connected machines.
+            </T>
+          </p>
+        </div>
+        {joinedHistoryEnvs.map((env) => (
+          <AutoAcceptedSkillHistory
+            key={env.environmentId}
+            environmentId={env.environmentId}
+            {...(joinedHistoryEnvs.length > 1 ? { machineLabel: env.label } : {})}
+            {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
+            {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
+          />
+        ))}
       </div>
     );
   }
@@ -243,7 +265,57 @@ export function NeedsAttentionPanel({
           </section>
         );
       })}
+      {extraHistoryEnvs.map((env) => (
+        <AutoAcceptedSkillHistory
+          key={env.environmentId}
+          environmentId={env.environmentId}
+          machineLabel={env.label}
+          {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
+          {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
+        />
+      ))}
     </div>
+  );
+}
+
+function PeerApprovalCheckbox({
+  primaryEnvironmentId,
+  peer,
+  approval,
+  checked,
+  busy,
+  bypassPermission,
+  onToggle,
+}: {
+  readonly primaryEnvironmentId: EnvironmentId;
+  readonly peer: PeerApprovalCandidate;
+  readonly approval: Pick<ProfileSyncPendingApproval, "ns" | "key">;
+  readonly checked: boolean;
+  readonly busy: boolean;
+  readonly bypassPermission: boolean;
+  readonly onToggle: (peerEnvId: EnvironmentId, checked: boolean) => void;
+}) {
+  const canApprovePeer = useAtomValue(
+    profileSyncEnvironment.approve.permissionAtom(peer.environmentId, {
+      ns: approval.ns,
+      key: approval.key,
+    }),
+  );
+  const allowed = bypassPermission || canApprovePeer;
+  const checkboxId = `approve-peer-${primaryEnvironmentId}-${approval.key}-${peer.environmentId}`;
+  return (
+    <label
+      htmlFor={checkboxId}
+      className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+    >
+      <Checkbox
+        id={checkboxId}
+        checked={allowed && checked}
+        disabled={busy || !allowed}
+        onCheckedChange={(next) => onToggle(peer.environmentId, next === true)}
+      />
+      <span>{peer.label}</span>
+    </label>
   );
 }
 
@@ -265,9 +337,12 @@ function PendingApprovalCard({
   readonly onTrustSkillOriginOverride?: NeedsAttentionPanelProps["onTrustSkillOriginOverride"];
 }) {
   const gt = useGT();
-  const canApprove = useAtomValue(profileSyncEnvironment.approve.permissionAtom(environmentId));
+  const approvalScopeInput = { ns: approval.ns, key: approval.key };
+  const canApprove = useAtomValue(
+    profileSyncEnvironment.approve.permissionAtom(environmentId, approvalScopeInput),
+  );
   const canReject = useAtomValue(
-    profileSyncEnvironment.rejectApproval.permissionAtom(environmentId),
+    profileSyncEnvironment.rejectApproval.permissionAtom(environmentId, approvalScopeInput),
   );
   const canTrustSkill = useAtomValue(
     profileSyncEnvironment.trustSkillOrigin.permissionAtom(environmentId),
@@ -337,16 +412,18 @@ function PendingApprovalCard({
       }
     }
 
+    let trustFailed = false;
     if (showAutoAcceptOption && autoAcceptUpdates && failedLabels.length === 0) {
       if (onTrustSkillOriginOverride) {
-        await onTrustSkillOriginOverride({
+        const trustOk = await onTrustSkillOriginOverride({
           environmentId,
           skillSlug: approval.key,
           originMemberId: approval.originMemberId,
           enabled: true,
         });
+        trustFailed = !trustOk;
       } else {
-        await trustSkillCommand({
+        const trustResult = await trustSkillCommand({
           environmentId,
           input: {
             skillSlug: approval.key,
@@ -354,6 +431,7 @@ function PendingApprovalCard({
             enabled: true,
           },
         });
+        trustFailed = trustResult._tag !== "Success";
       }
     }
 
@@ -363,6 +441,12 @@ function PendingApprovalCard({
         type: "error",
         title: gt`Approval failed`,
         description: gt`Could not approve on ${{ machines: failedLabels.join(", ") }}.`,
+      });
+    } else if (trustFailed) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Approved ${{ item: approval.key }}, but auto-accept could not be enabled`,
+        description: gt`Future updates will still ask for approval on ${{ machine: machineLabel }}.`,
       });
     } else {
       toastManager.add({
@@ -502,25 +586,18 @@ function PendingApprovalCard({
             <T>Also enable on:</T>
           </span>
           <div className="flex flex-wrap gap-3">
-            {peerCandidates.map((peer) => {
-              const checked = selectedPeers.has(peer.environmentId);
-              const checkboxId = `approve-peer-${environmentId}-${approval.key}-${peer.environmentId}`;
-              return (
-                <label
-                  key={peer.environmentId}
-                  htmlFor={checkboxId}
-                  className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
-                >
-                  <Checkbox
-                    id={checkboxId}
-                    checked={checked}
-                    disabled={busy !== null}
-                    onCheckedChange={(next) => togglePeer(peer.environmentId, next === true)}
-                  />
-                  <span>{peer.label}</span>
-                </label>
-              );
-            })}
+            {peerCandidates.map((peer) => (
+              <PeerApprovalCheckbox
+                key={peer.environmentId}
+                primaryEnvironmentId={environmentId}
+                peer={peer}
+                approval={approval}
+                checked={selectedPeers.has(peer.environmentId)}
+                busy={busy !== null}
+                bypassPermission={onApproveOverride !== undefined}
+                onToggle={togglePeer}
+              />
+            ))}
           </div>
         </div>
       ) : null}
@@ -823,22 +900,34 @@ function AttentionNoticeCard({
   );
 }
 
+const SKILL_ROLLBACK_HISTORY_INPUT = {
+  kind: "settings",
+  ns: "skill-rollback",
+} as const;
+
 function AutoAcceptedSkillHistory({
   environmentId,
+  machineLabel,
   onTrustSkillOriginOverride,
   onRollbackSkillOverride,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly machineLabel?: string;
   readonly onTrustSkillOriginOverride?: NeedsAttentionPanelProps["onTrustSkillOriginOverride"];
   readonly onRollbackSkillOverride?: NeedsAttentionPanelProps["onRollbackSkillOverride"];
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const canReadHistory = useAtomValue(
+    profileSyncEnvironment.history.permissionAtom(environmentId, SKILL_ROLLBACK_HISTORY_INPUT),
+  );
   const historyQuery = useEnvironmentQuery(
-    profileSyncEnvironment.history({
-      environmentId,
-      input: { kind: "settings", ns: "skill" },
-    }),
+    canReadHistory
+      ? profileSyncEnvironment.history({
+          environmentId,
+          input: SKILL_ROLLBACK_HISTORY_INPUT,
+        })
+      : null,
     messages,
   );
   const canTrustSkill = useAtomValue(
@@ -855,7 +944,9 @@ function AutoAcceptedSkillHistory({
   });
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const records = (historyQuery.data?.settings ?? []).filter((record) => record.ns === "skill");
+  const records = (historyQuery.data?.settings ?? []).filter(
+    (record) => record.ns === "skill-rollback",
+  );
   if (records.length === 0) return null;
 
   const handleRevoke = async (skillSlug: string, originMemberId: ProfileMemberId, id: string) => {
@@ -882,6 +973,11 @@ function AutoAcceptedSkillHistory({
         title: gt`Revoked auto-accept for ${{ skill: skillSlug }}`,
       });
       historyQuery.refresh();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not revoke auto-accept for ${{ skill: skillSlug }}`,
+      });
     }
   };
 
@@ -915,7 +1011,11 @@ function AutoAcceptedSkillHistory({
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
       <h4 className="text-xs font-medium text-muted-foreground">
-        <T>Recent auto-accepted skill updates</T>
+        {machineLabel ? (
+          gt`Auto-accepted skill updates on ${{ machine: machineLabel }}`
+        ) : (
+          <T>Auto-accepted skill updates</T>
+        )}
       </h4>
       <ul className="divide-y divide-border">
         {records.slice(0, 5).map((record) => (
@@ -924,7 +1024,14 @@ function AutoAcceptedSkillHistory({
             className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
           >
             <div className="min-w-0 flex-1">
-              <p className="font-mono text-xs font-medium text-foreground truncate">{record.key}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-mono text-xs font-medium text-foreground truncate">
+                  {record.key}
+                </p>
+                <span className="text-2xs text-muted-foreground tabular-nums">
+                  {formatRelativeTimeLabel(record.replacedAt, undefined, messages)}
+                </span>
+              </div>
               {record.diffSummary ? (
                 <p className="text-xs text-muted-foreground">{record.diffSummary}</p>
               ) : null}
@@ -945,7 +1052,7 @@ function AutoAcceptedSkillHistory({
                 onClick={() => void handleRollback(record.key, record.id)}
               >
                 <RotateCcwIcon className="size-3" />
-                <T>Rollback</T>
+                <T>Roll back</T>
               </Button>
             </div>
           </li>

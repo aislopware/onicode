@@ -9,7 +9,12 @@ import type {
 import * as Effect from "effect/Effect";
 
 import { exportProfileBackup, importProfileBackup } from "./ProfileBackup.ts";
-import { PROFILE_BACKUP_MAGIC, generateMemberKeys, sha256Hex } from "./ProfileCrypto.ts";
+import {
+  PROFILE_BACKUP_MAGIC,
+  encryptProfileBackup,
+  generateMemberKeys,
+  sha256Hex,
+} from "./ProfileCrypto.ts";
 import { openProfileLedger } from "./ProfileLedger.ts";
 import {
   MEMBER_NAMESPACE,
@@ -263,5 +268,149 @@ describe("ProfileBackup", () => {
       // Target ledger remains completely uninitialized after failed imports.
       assert.isNull(yield* targetLedger.getProfile());
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fails export when a referenced blob is missing, normalizes passphrases via NFKC, and rolls back failed imports atomically",
+    () =>
+      Effect.gen(function* () {
+        // 1. Export must fail explicitly if an entry references a missing blob (never silently drop).
+        const missingBlobLedger = yield* openProfileLedger(":memory:");
+        const srcKeys = generateMemberKeys();
+        yield* missingBlobLedger.initializeProfile({
+          profileId: pid("prof-missing-blob"),
+          founderMemberId: mid("member-a"),
+          memberId: mid("member-a"),
+          replicaId: rid("rep-a1"),
+          wallNowMs: T0,
+        });
+        yield* missingBlobLedger.authorEntry({
+          ns: "skill",
+          key: "missing-blob-skill",
+          value: ENCODER.encode('{"slug":"missing-blob-skill"}'),
+          blobHashes: [sha256Hex("never-stored-blob")],
+          wallNowMs: T0 + 1,
+          signPrivDer: srcKeys.signPrivDer,
+        });
+        const exportMissingRes = yield* Effect.result(
+          exportProfileBackup(missingBlobLedger, "valid-pass", { nowMs: T0 + 2 }),
+        );
+        assert.equal(exportMissingRes._tag, "Failure");
+        if (exportMissingRes._tag === "Failure") {
+          assert.equal(exportMissingRes.failure.reason, "integrity_error");
+        }
+
+        // 2. NFKC passphrase normalization: NFC export decrypts cleanly with NFD passphrase.
+        const nfkcSrc = yield* openProfileLedger(":memory:");
+        yield* nfkcSrc.initializeProfile({
+          profileId: pid("prof-nfkc"),
+          founderMemberId: mid("member-a"),
+          memberId: mid("member-a"),
+          replicaId: rid("rep-a1"),
+          wallNowMs: T0,
+        });
+        yield* nfkcSrc.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"dracula"'),
+          wallNowMs: T0 + 1,
+          signPrivDer: srcKeys.signPrivDer,
+        });
+        const exportedNfkc = yield* exportProfileBackup(nfkcSrc, "caf\u00e9-passphrase", {
+          nowMs: T0 + 10,
+        });
+
+        const nfkcTarget = yield* openProfileLedger(":memory:");
+        const dstKeys = generateMemberKeys();
+        const importedNfkc = yield* importProfileBackup(
+          nfkcTarget,
+          dstKeys,
+          eid("env-dst"),
+          "DST",
+          { os: "darwin", arch: "arm64" },
+          exportedNfkc.bytes,
+          "cafe\u0301-passphrase",
+          { nowMs: T0 + 20 },
+        );
+        assert.equal(importedNfkc.importedEntryCount, 1);
+        assert.equal(
+          DECODER.decode((yield* nfkcTarget.getEntry("settings", "defaultTheme"))!.value!),
+          '"dracula"',
+        );
+
+        // 3. Atomic import rollback: failure during re-authoring leaves prior profile, entries, and approvals untouched.
+        yield* nfkcTarget.putApproval({
+          ns: "skill",
+          key: "keep-me",
+          execHash: sha256Hex("keep-exec"),
+          snapshot: ENCODER.encode('{"slug":"keep-me"}'),
+          approvedAt: ISO_T0,
+        });
+        const priorProfileId = (yield* nfkcTarget.getProfile())!.profileId;
+        const badKeys = {
+          ...dstKeys,
+          signPrivDer: new Uint8Array([1, 2, 3]),
+        };
+        const failedAtomic = yield* Effect.result(
+          importProfileBackup(
+            nfkcTarget,
+            badKeys,
+            eid("env-dst"),
+            "DST",
+            { os: "darwin", arch: "arm64" },
+            exportedNfkc.bytes,
+            "cafe\u0301-passphrase",
+            { nowMs: T0 + 30 },
+          ),
+        );
+        assert.equal(failedAtomic._tag, "Failure");
+        if (failedAtomic._tag === "Failure") {
+          assert.equal(failedAtomic.failure.reason, "ledger_failed");
+        }
+        assert.equal((yield* nfkcTarget.getProfile())!.profileId, priorProfileId);
+        assert.equal(
+          DECODER.decode((yield* nfkcTarget.getEntry("settings", "defaultTheme"))!.value!),
+          '"dracula"',
+        );
+        assert.equal((yield* nfkcTarget.listApprovals()).length, 1);
+
+        // 4. Malformed base64 inside encrypted backup archive fails with typed invalid_format (no RangeError defect).
+        const badArchive = yield* encryptProfileBackup({
+          plaintext: ENCODER.encode(
+            JSON.stringify({
+              formatVersion: 1,
+              exportedAtMs: T0,
+              entries: [
+                {
+                  ns: "settings",
+                  key: "bad",
+                  schemaVer: 1,
+                  valueB64: "not!!valid@@base64",
+                  blobHashes: [],
+                },
+              ],
+              blobs: [],
+            }),
+          ),
+          passphrase: "test-pass",
+          createdAtMs: T0,
+        });
+        const badB64Import = yield* Effect.result(
+          importProfileBackup(
+            nfkcTarget,
+            dstKeys,
+            eid("env-dst"),
+            "DST",
+            { os: "darwin", arch: "arm64" },
+            badArchive,
+            "test-pass",
+            { nowMs: T0 + 40 },
+          ),
+        );
+        assert.equal(badB64Import._tag, "Failure");
+        if (badB64Import._tag === "Failure") {
+          assert.equal(badB64Import.failure.reason, "invalid_format");
+        }
+      }).pipe(Effect.scoped),
   );
 });

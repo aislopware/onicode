@@ -12094,7 +12094,7 @@
   "519576f0b5cd7caf": "Aucun fournisseur de secrets n’est encore configuré sur cette machine. Ajoutez-en un dans les Paramètres sur ordinateur.",
   "e2dafd62cb100cc1": "Cette session nécessite l’autorisation de gestion des fournisseurs pour inspecter ou déverrouiller ce coffre.",
   "e5d510cc428dc291": "Connexion non sécurisée bloquée",
-  "fe6ee37727d6e34e": "Le déverrouillage à distance de Bitwarden nécessite HTTPS ou Tailscale. Les connexions LAN en clair sont bloquées.",
+  "45c8cf14cc206573": "La connexion ou le déverrouillage à distance de Bitwarden nécessite HTTPS, Tailscale ou un tunnel SSH. Les connexions LAN non chiffrées et CGNAT non vérifiées sont bloquées.",
   "d3b6c6048fd5fe98": "Connectez-vous sans interface avec votre clé API Bitwarden (client_id et client_secret issus des paramètres de sécurité de votre compte Bitwarden).",
   "ad3fe30b154b130f": "Conversations",
   "e6535d88f90039cc": "Hériter",
@@ -12184,6 +12184,7 @@
   ],
   "6259b6bf43690cf3": "Impossible d’écarter l’entrée future.",
   "b5dfbcaffe0d655a": "Impossible de résoudre le conflit.",
+  "0815cbb2d8a56b76": "Mises à jour de skills acceptées automatiquement",
   "28a6f12ccddf0941": "Approbations en attente",
   "2f00cc4d4a0a7695": "Les éléments exécutables synchronisés restent désactivés sur cette machine jusqu’à ce que vous les examiniez et les approuviez.",
   "6dc6e15aee107fc5": ["Depuis ", ["origin"]],
@@ -12208,6 +12209,19 @@
   "47fe8ccb0390a6ed": "Retenu pour horloge en avance",
   "dba1b8a455e26bb9": "Les entrées horodatées avec plus de 5 minutes d’avance sur l’horloge de cette machine attendent que leur date arrive, sauf si elles sont écartées.",
   "7a67ba2b824320de": "Autres avis de synchronisation",
+  "56a820af6908a6dc": "Impossible de révoquer l'acceptation automatique.",
+  "60a0c6b435c4e0a2": [
+    "Restaure la version approuvée précédente de ce skill sur ",
+    ["machine"],
+    " et met en pause les mises à jour automatiques."
+  ],
+  "2c2613721b3f9d01": "Impossible de restaurer la skill.",
+  "67abffb3107aefe2": [
+    "Les skills mis à jour automatiquement sur ",
+    ["machine"],
+    " peuvent être révoqués ou restaurés à leur version approuvée précédente."
+  ],
+  "4a23617c29ecbe77": "Révoquer l'acceptation automatique",
   "af3b4e84f72a4aa4": "Pas encore rejoint un profil de synchronisation.",
   "4aa0de9665ef4c3d": "Tout est à jour.",
   "457b4471cec8cdf5": [
@@ -12498,7 +12512,6 @@
     ["machine"],
     "."
   ],
-  "2c2613721b3f9d01": "Impossible de restaurer la skill.",
   "53c865bb26124a44": ["Approuver sur ", ["count"], " machines"],
   "5d18e8a86f226a1a": ["Approuver sur ", ["machine"]],
   "b5a6cb0d57f8b508": "Chargement des détails d’approbation…",

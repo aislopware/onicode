@@ -433,14 +433,16 @@ describe("ProfileRelay", () => {
         }
         yield* ledgerC.mergeEntry(admitC, { wallNowMs: T0 + 30 });
 
-        const snapFilesBeforeC = yield* store.list(`snap/${nodeA!.memberId}/`);
+        // +C joins: wrap extension rev 0 -> 1 writes a snapshot so C catches up without rotating SK_M or re-uploading blobs.
+        const blobsBeforeC = yield* store.list(`blobs/${nodeA!.memberId}/`);
         const pushC = yield* relayA.pushToRelay({ nowMs: T0 + 35 });
         assert.equal(pushC.keyGen, 1);
         assert.equal(pushC.keyRev, 1);
         assert.equal(pushC.extendedWrap, true);
         assert.equal(pushC.rotatedKey, false);
-        assert.equal(pushC.wroteSnapshot, false);
-        expect(yield* store.list(`snap/${nodeA!.memberId}/`)).toEqual(snapFilesBeforeC);
+        assert.equal(pushC.wroteSnapshot, true);
+        assert.equal(pushC.uploadedBlobs, 0);
+        expect(yield* store.list(`blobs/${nodeA!.memberId}/`)).toEqual(blobsBeforeC);
 
         // C pulls A using extended wrap keys/member-a/1.1.json and reads Head 1 without re-encryption!
         const relayC = createProfileRelaySync({ store, ledger: ledgerC, keys: keysC });
@@ -455,7 +457,7 @@ describe("ProfileRelay", () => {
         // -X removal: rotates SK_M to gen=2 excluding X and writes snap WITHOUT re-uploading liveBlobBytes!
         yield* nodeA!.ledger.authorEntry({
           ns: MEMBER_NAMESPACE,
-          key: memberRemovedKey(nodeX!.memberId),
+          key: memberRemovedKey(nodeX!.memberId, nodeA!.memberId),
           value: encodeMemberRemovedValue({
             removedBy: nodeA!.memberId,
             keepAdmitted: [],
@@ -731,6 +733,7 @@ describe("ProfileRelay", () => {
   it.each([
     "169.254.169.254",
     "169.254.0.1",
+    "100.100.100.200",
     "127.0.0.1",
     "127.255.255.254",
     "0.0.0.0",
@@ -744,8 +747,11 @@ describe("ProfileRelay", () => {
     "ff02::1",
     "::ffff:169.254.169.254",
     "::ffff:a9fe:a9fe",
+    "::ffff:100.100.100.200",
     "::ffff:127.0.0.1",
     "64:ff9b::169.254.169.254",
+    "64:ff9b:1::1",
+    "2002:7f00:0001::1",
   ])("blocks SSRF target IP %s", (ip) => {
     expect(isBlockedRelayIp(ip)).toBe(true);
     expect(isPrivateLanOrTailscaleIp(ip)).toBe(false);
@@ -906,6 +912,307 @@ describe("ProfileRelay", () => {
           DECODER.decode((yield* nodeB!.ledger.getBlob(bgHash))!),
           "png-binary-standin-for-s3-test",
         );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "halts contiguous head ingestion at a sequence gap, emits relay_gap after grace, and catches up via gap fill or later snapshot",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* makeTempFolder();
+        const store = createFolderRelayStore(dir);
+        const [nodeA, nodeB] = yield* createRelayFleet(pid("prof-gap"), ["member-a", "member-b"]);
+        const relayA = createProfileRelaySync({ store, ledger: nodeA!.ledger, keys: nodeA!.keys });
+        const relayB = createProfileRelaySync({ store, ledger: nodeB!.ledger, keys: nodeB!.keys });
+
+        // Head 1 (snapshot).
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "k1",
+          value: ENCODER.encode('"v1"'),
+          wallNowMs: T0 + 10,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 15 });
+        yield* relayB.pullFromRelay({ nowMs: T0 + 20 });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 1);
+
+        // Head 2 and Head 3 (deltas).
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "k2",
+          value: ENCODER.encode('"v2"'),
+          wallNowMs: T0 + 30,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 35 });
+
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "k3",
+          value: ENCODER.encode('"v3"'),
+          wallNowMs: T0 + 40,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 45 });
+
+        // Withhold head 2: B must NOT advance last_seen_head_seq past 1 and must record relay_gap after grace.
+        const head2Path = formatRelayHeadPath(nodeA!.memberId, 2);
+        const savedHead2 = (yield* store.get(head2Path))!;
+        yield* store.delete(head2Path);
+
+        const gapPull = yield* relayB.pullFromRelay({
+          nowMs: T0 + 45 + 25 * 60 * 60 * 1000,
+        });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 1);
+        assert.isNull(yield* nodeB!.ledger.getEntry("settings", "k3"));
+        assert.equal(gapPull.withholdingWarnings.length, 1);
+        assert.equal(gapPull.withholdingWarnings[0]?.missingMemberId, nodeA!.memberId);
+        assert.isAtLeast((yield* nodeB!.ledger.listAttention("relay_gap")).length, 1);
+
+        // Restore head 2: B ingests 2 and 3 contiguously.
+        yield* store.put(head2Path, savedHead2);
+        yield* relayB.pullFromRelay({ nowMs: T0 + 50 + 25 * 60 * 60 * 1000 });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 3);
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "k2"))!.value!),
+          '"v2"',
+        );
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "k3"))!.value!),
+          '"v3"',
+        );
+
+        // Head 4 (delta) missing, Head 5 (snapshot) present: B catches up cleanly via snapshot!
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "k4",
+          value: ENCODER.encode('"v4"'),
+          wallNowMs: T0 + 60,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 65 });
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "k5",
+          value: ENCODER.encode('"v5"'),
+          wallNowMs: T0 + 70,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 75, forceSnapshot: true });
+        yield* store.delete(formatRelayHeadPath(nodeA!.memberId, 4));
+
+        const snapPull = yield* relayB.pullFromRelay({
+          nowMs: T0 + 80 + 25 * 60 * 60 * 1000,
+        });
+        assert.equal(snapPull.withholdingWarnings.length, 0);
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 5);
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "k4"))!.value!),
+          '"v4"',
+        );
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "k5"))!.value!),
+          '"v5"',
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not advance last_seen_head_seq past undecryptable head before wrap arrives and recovers from junk files + missing own wrap",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* makeTempFolder();
+        const store = createFolderRelayStore(dir);
+        const [nodeA, nodeB] = yield* createRelayFleet(pid("prof-recover"), [
+          "member-a",
+          "member-b",
+        ]);
+        const relayA = createProfileRelaySync({ store, ledger: nodeA!.ledger, keys: nodeA!.keys });
+        const relayB = createProfileRelaySync({ store, ledger: nodeB!.ledger, keys: nodeB!.keys });
+
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "step1",
+          value: ENCODER.encode('"one"'),
+          wallNowMs: T0 + 10,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 15 });
+        yield* relayB.pullFromRelay({ nowMs: T0 + 20 });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 1);
+
+        // Rotate key gen=2 and remove keys/member-a/2.0.json temporarily so B cannot decrypt head 2 yet.
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "step2",
+          value: ENCODER.encode('"two"'),
+          wallNowMs: T0 + 30,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 35, forceRotateKey: true });
+
+        const wrap2Path = `keys/${nodeA!.memberId}/2.0.json`;
+        const savedWrap2 = (yield* store.get(wrap2Path))!;
+        yield* store.delete(wrap2Path);
+
+        yield* relayB.pullFromRelay({ nowMs: T0 + 40 });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 1);
+        assert.isNull(yield* nodeB!.ledger.getEntry("settings", "step2"));
+
+        // Wrap arrives -> B decrypts head 2 on next pull.
+        yield* store.put(wrap2Path, savedWrap2);
+        yield* relayB.pullFromRelay({ nowMs: T0 + 45 });
+        assert.equal((yield* nodeB!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq, 2);
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "step2"))!.value!),
+          '"two"',
+        );
+
+        // Blocker #18: junk files + missing own wrap must recover highest headSeq and rotate keyGen+1 instead of colliding at seq 1.
+        yield* store.put(`heads/${nodeA!.memberId}/junk.txt`, ENCODER.encode("not-a-head"));
+        yield* store.put(`keys/${nodeA!.memberId}/garbage.bin`, ENCODER.encode("bad-key-file"));
+        yield* store.delete(wrap2Path);
+
+        const freshRelayA = createProfileRelaySync({
+          store,
+          ledger: nodeA!.ledger,
+          keys: nodeA!.keys,
+        });
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "step3",
+          value: ENCODER.encode('"three"'),
+          wallNowMs: T0 + 50,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        const recoveredPush = yield* freshRelayA.pushToRelay({ nowMs: T0 + 55 });
+        assert.equal(recoveredPush.pushed, true);
+        assert.equal(recoveredPush.headSeq, 3);
+        assert.equal(recoveredPush.keyGen, 3);
+        assert.equal(recoveredPush.rotatedKey, true);
+        assert.equal(recoveredPush.wroteSnapshot, true);
+
+        yield* relayB.pullFromRelay({ nowMs: T0 + 60 });
+        assert.equal(
+          DECODER.decode((yield* nodeB!.ledger.getEntry("settings", "step3"))!.value!),
+          '"three"',
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "guards against malformed peer base64, folder symlinks, unbounded S3 pagination, and remote overwrite of self-owned blob index",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* makeTempFolder();
+        const outsideDir = yield* makeTempFolder();
+        const store = createFolderRelayStore(dir);
+
+        // Folder relay refuses symlinks on get/put and excludes them from list.
+        const outsideFile = NodePath.join(outsideDir, "secret.txt");
+        NodeFS.writeFileSync(outsideFile, "host-secret");
+        NodeFS.mkdirSync(NodePath.join(dir, "heads", "evil"), { recursive: true });
+        NodeFS.symlinkSync(outsideFile, NodePath.join(dir, "heads", "evil", "link.json"));
+
+        const listed = yield* store.list("heads/");
+        assert.equal(listed.includes("heads/evil/link.json"), false);
+        const symGet = yield* Effect.result(store.get("heads/evil/link.json"));
+        assert.equal(symGet._tag, "Failure");
+        if (symGet._tag === "Failure") {
+          assert.equal(symGet.failure.reason, "invalid_key");
+        }
+        const symPut = yield* Effect.result(
+          store.put("heads/evil/link.json", ENCODER.encode("overwrite")),
+        );
+        assert.equal(symPut._tag, "Failure");
+        if (symPut._tag === "Failure") {
+          assert.equal(symPut.failure.reason, "invalid_key");
+        }
+
+        // Malformed base64 signature in peer head is skipped safely (no RangeError defect) and self-owned blob index is protected.
+        const [nodeA, nodeB] = yield* createRelayFleet(pid("prof-hardening"), [
+          "member-a",
+          "member-b",
+        ]);
+        const relayA = createProfileRelaySync({ store, ledger: nodeA!.ledger, keys: nodeA!.keys });
+        const relayB = createProfileRelaySync({ store, ledger: nodeB!.ledger, keys: nodeB!.keys });
+
+        const sharedBlob = ENCODER.encode("shared-blob-content");
+        const { hash: sharedHash } = yield* nodeA!.ledger.putBlob(sharedBlob, T0 + 10);
+        yield* nodeA!.ledger.authorEntry({
+          ns: "skill",
+          key: "shared-a",
+          value: ENCODER.encode('{"slug":"shared-a"}'),
+          blobHashes: [sharedHash],
+          wallNowMs: T0 + 10,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        yield* relayA.pushToRelay({ nowMs: T0 + 15 });
+        const ownIdxBefore = (yield* nodeA!.ledger.getRelayBlobIndex(sharedHash))!;
+        assert.equal(ownIdxBefore.uploaderMemberId, nodeA!.memberId);
+
+        // B independently uploads the same blob content under B's own objId and pushes.
+        yield* nodeB!.ledger.putBlob(sharedBlob, T0 + 20);
+        yield* nodeB!.ledger.authorEntry({
+          ns: "skill",
+          key: "shared-b",
+          value: ENCODER.encode('{"slug":"shared-b"}'),
+          blobHashes: [sharedHash],
+          wallNowMs: T0 + 20,
+          signPrivDer: nodeB!.keys.signPrivDer,
+        });
+        yield* relayB.pushToRelay({ nowMs: T0 + 25 });
+
+        // Drop a corrupted head with invalid base64 sigB64 for B at seq 2.
+        yield* store.put(
+          formatRelayHeadPath(nodeB!.memberId, 2),
+          ENCODER.encode(
+            JSON.stringify({
+              profileId: "prof-hardening",
+              memberId: nodeB!.memberId,
+              headSeq: 2,
+              prevHeadHash: "0".repeat(64),
+              originSeqHi: 1,
+              keyGen: 1,
+              keyRev: 0,
+              createdAtMs: T0 + 30,
+              objects: [],
+              peerHeads: [],
+              headHash: "0".repeat(64),
+              sigB64: "not!!valid@@base64",
+            }),
+          ),
+        );
+
+        // A pulls B: corrupted head 2 is skipped without defect, and A's self-owned blob index row is preserved!
+        yield* relayA.pullFromRelay({ nowMs: T0 + 35 });
+        const ownIdxAfter = (yield* nodeA!.ledger.getRelayBlobIndex(sharedHash))!;
+        assert.equal(ownIdxAfter.uploaderMemberId, nodeA!.memberId);
+        assert.equal(ownIdxAfter.objId, ownIdxBefore.objId);
+
+        // S3 ListObjectsV2 pagination cap rejects unbounded paging.
+        const mockS3 = yield* startMockS3Server();
+        for (let i = 0; i < 6; i += 1) {
+          mockS3.objects.set(`cap/obj-${i}`, ENCODER.encode("x"));
+        }
+        const cappedS3Store = createS3RelayStore({
+          endpoint: mockS3.endpoint,
+          bucket: "oni-relay-bucket",
+          region: "auto",
+          prefix: "cap",
+          forcePathStyle: true,
+          accessKeyId: "test-access-key",
+          secretAccessKey: "test-secret-key",
+          allowLoopbackForTest: true,
+          maxListPages: 2,
+          nowMs: () => T0,
+        });
+        const listCapRes = yield* Effect.result(cappedS3Store.list(""));
+        assert.equal(listCapRes._tag, "Failure");
+        if (listCapRes._tag === "Failure") {
+          assert.equal(listCapRes.failure.reason, "invalid_document");
+        }
       }).pipe(Effect.scoped),
   );
 });

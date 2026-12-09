@@ -14325,6 +14325,15 @@
   "0d8575616776bfe0": ["Erfordert Aufmerksamkeit auf ", ["machine"]],
   "a49ecbc88f576902": "Genehmigung fehlgeschlagen",
   "c92065f33747a216": ["Konnte auf ", ["machines"], " nicht genehmigt werden."],
+  "88c743d69aa49a84": [
+    ["item"],
+    " wurde genehmigt, aber die automatische Annahme konnte nicht aktiviert werden"
+  ],
+  "309d1de2759e0bd7": [
+    "Zukünftige Updates erfordern auf ",
+    ["machine"],
+    " weiterhin eine Genehmigung."
+  ],
   "153a3bb44d9159b0": [["item"], " genehmigt"],
   "5ed4f2e368bfdc7f": [["item"], " konnte nicht abgelehnt werden"],
   "391cc5883531ef3c": [
@@ -14344,8 +14353,10 @@
   "b97da25b3e52663e": "Repository-Zuordnung konnte nicht aktualisiert werden",
   "ea0e4ba9fe677696": ["Wird aktiv in ", ["remaining"]],
   "970fc456c50aa21e": ["Automatisches Akzeptieren für ", ["skill"], " widerrufen"],
+  "452fd89bfdeb4c12": ["Automatische Annahme für ", ["skill"], " konnte nicht widerrufen werden"],
   "34583d6e6e45ae54": [["skill"], " zurückgesetzt"],
   "271e5fa1963eb710": [["skill"], " konnte nicht zurückgesetzt werden"],
+  "518e3cf42d8d9325": ["Automatisch angenommene Skill-Updates auf ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP-Server",
@@ -14401,9 +14412,9 @@
   "0ada1db07f111bc0": "Isoliert lassen",
   "e321d312eb7386a8": "Anwenden",
   "c9030e703a03c895": "Synchronisierte Rechner öffnen",
-  "19bf865dcef54128": "Kürzlich automatisch akzeptierte Skill-Updates",
+  "e4d5ad9aedca350e": "Automatisch angenommene Skill-Updates",
   "b3576ada75d19ec0": "Auto-Akzeptieren widerrufen",
-  "9dfe7a8bf516ff98": "Zurücksetzen",
+  "7193ce455921f6a8": "Zurücksetzen",
   "02b90d6452c5c476": "Git-Remote des Repositorys geändert",
   "c8ab84777e489c39": [
     "Dieser Ordner gibt sich als ",
@@ -20223,6 +20234,7 @@
   "bc5b6345bd95438a": "CLI fehlt",
   "921e608e5fef7ef6": "Fehler",
   "ba54cb17e3ff312a": ["Status von ", ["label"], " aktualisieren"],
+  "f1e4a92d9e436e77": "Die Anmeldung mit einem Bitwarden-API-Schlüssel ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert.",
   "40f517ef5fe04349": "Das Entsperren mit einem Master-Passwort ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert.",
   "6d44634e5e468243": [["label"], " auf ", ["machine"], " authentifiziert"],
   "2bb05936e1f8feac": [["label"], " auf ", ["machine"], " entsperrt"],
@@ -20244,22 +20256,22 @@
   ],
   "13d4f258e93f1dc1": "Verbinde eine Umgebung, um die Geheimnisanbieter zu verwalten, aus denen ihre Anbietervariablen lesen.",
   "88466f5a03be2419": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
+  "528e51fd629b340f": "Anmelden (API-Schlüssel)",
   "a62519ce18490905": "Status wird geprüft…",
   "6000065dab7815ee": "Status prüfen",
-  "528e51fd629b340f": "Anmelden (API-Schlüssel)",
   "29454fd7ccb6b16b": "Sperren",
-  "e92af5428a42f8ea": [
-    "Das Entsperren von ",
+  "001b1dd0a82b18d7": [
+    "Das Anmelden bei oder Entsperren von ",
     {
       "i": 1,
       "v": "v"
     },
-    " mit einem Master-Passwort ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert. Verbinde dich über HTTPS, Tailscale oder einen SSH-Tunnel mit ",
+    " ist über unverschlüsselte Nicht-Loopback-Verbindungen (ws://) deaktiviert. Verbinden Sie sich über HTTPS, Tailscale oder einen SSH-Tunnel mit ",
     {
       "i": 2,
       "v": "v"
     },
-    ", um zu entsperren."
+    ", um fortzufahren."
   ],
   "100ae635775a379a": [
     "Bei ",
@@ -20277,6 +20289,7 @@
     },
     " mit deinem persönlichen API-Schlüssel. Zugangsdaten werden direkt an den Server gesendet und niemals synchronisiert."
   ],
+  "a66dcd5fb334e570": "Die Anmeldung mit einem Bitwarden-API-Schlüssel erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
   "59239403bc410f31": "Konto-E-Mail (optional)",
   "9a55a35bbf505ab4": [
     {
@@ -20294,6 +20307,7 @@
     },
     " zu entsperren. Dein Passwort wird niemals dauerhaft gespeichert."
   ],
+  "52279fbbe27187e4": "Das Entsperren mit einem Bitwarden-Master-Passwort erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
   "a1d5240b86fa28ba": "Master-Passwort",
   "3a1f900f9fb2ab93": "Tresor entsperren",
   "086f5a6d6476d383": [
@@ -20368,8 +20382,8 @@
   "636bd8a40cf879c5": "Übernimmt",
   "db1b891ba8e9a38d": ["Geteiltes Repo (", ["repo"], ")"],
   "acaa1211a1a7788e": "Geteiltes Repo",
-  "c43a49756f9f1333": "Geteiltes Profil",
   "d889b11010134a16": "Lokal überschrieben",
+  "c43a49756f9f1333": "Geteiltes Profil",
   "3c99f6570374198e": "Standard",
   "678eb1d78f94aa45": "Konnte auf diesem Rechner nicht überschrieben werden",
   "108f48fc55587241": "Konnte nicht auf das geteilte Profil zurückgesetzt werden",

@@ -177,7 +177,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.profileSyncMembers]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncPendingApprovals]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncAttention]: AuthOrchestrationReadScope,
-  [WS_METHODS.profileSyncHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncListMachineOverrides]: AuthOrchestrationReadScope,
   [WS_METHODS.repoBindingsList]: AuthOrchestrationReadScope,
   [WS_METHODS.memoryList]: AuthOrchestrationReadScope,
@@ -353,6 +352,12 @@ const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
 const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
+const decodeProfileSyncRejectApprovalInput = Schema.decodeUnknownSync(
+  Schema.Struct({ ns: Schema.String, key: Schema.String }),
+);
+const decodeProfileSyncHistoryInput = Schema.decodeUnknownSync(
+  Schema.Struct({ kind: Schema.String }),
+);
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;
@@ -424,6 +429,14 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.profileSyncApprove) {
     const approval = decodeProfileSyncApproveInput(payload);
     return requiredScopesForProfileSyncApproval(approval.ns, approval.key);
+  }
+  if (method === WS_METHODS.profileSyncRejectApproval) {
+    const target = decodeProfileSyncRejectApprovalInput(payload);
+    return requiredScopesForProfileSyncApproval(target.ns, target.key);
+  }
+  if (method === WS_METHODS.profileSyncHistory) {
+    const history = decodeProfileSyncHistoryInput(payload);
+    return history.kind === "instructions" ? [AuthProvidersManageScope] : [AuthSettingsWriteScope];
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];

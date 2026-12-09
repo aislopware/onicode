@@ -50,6 +50,7 @@ import {
   signRelayWrap,
   signSigmaTranscript,
   signWithdraw,
+  tryBase64ToBytes,
   u16be,
   u32be,
   u64be,
@@ -104,6 +105,10 @@ describe("ProfileCrypto", () => {
     expect(parseRaw32PublicKey(keys.signPubHex)).toEqual(keys.signPubRaw);
     expect(parseRaw32PublicKey(keys.signPubB64)).toEqual(keys.signPubRaw);
     expect(parseRaw32PublicKey("not-a-valid-key")).toBeNull();
+    // Non-canonical base64 padding bits must return null without throwing RangeError.
+    expect(parseRaw32PublicKey(`${"A".repeat(42)}B=`)).toBeNull();
+    expect(tryBase64ToBytes("AB==")).toBeNull();
+    expect(tryBase64ToBytes("!!!")).toBeNull();
   });
 
   it("signs and verifies all 5 domain-separated signature preimages and rejects cross-domain reuse", () => {
@@ -182,6 +187,7 @@ describe("ProfileCrypto", () => {
       ephPubR: ephR.pubRaw,
       memberI: "member-alice",
       memberR: "member-bob",
+      responderWallMs: FIXED_TIME_MS,
     };
     const sigmaSig = signSigmaTranscript(sigmaResp, bob.signPrivDer);
     expect(verifySigmaTranscript(sigmaResp, sigmaSig, bob.signPubHex)).toBe(true);
@@ -190,6 +196,20 @@ describe("ProfileCrypto", () => {
     ).toBe(false);
     expect(
       verifySigmaTranscript({ ...sigmaResp, profileId: "prof-other" }, sigmaSig, bob.signPubHex),
+    ).toBe(false);
+    expect(
+      verifySigmaTranscript(
+        { ...sigmaResp, responderWallMs: FIXED_TIME_MS + 1 },
+        sigmaSig,
+        bob.signPubHex,
+      ),
+    ).toBe(false);
+    expect(
+      verifySigmaTranscript(
+        { ...sigmaResp, initiatorWallMs: FIXED_TIME_MS },
+        sigmaSig,
+        bob.signPubHex,
+      ),
     ).toBe(false);
 
     const rosterHash = computeRosterHash([
@@ -573,6 +593,19 @@ describe("ProfileCrypto", () => {
         if (shortFail._tag === "Failure") {
           assert.equal(shortFail.failure.reason, "invalid_format");
         }
+
+        // NFKC normalization ensures NFC and NFD Unicode passphrases derive the same scrypt key.
+        const nfcEncrypted = yield* encryptProfileBackup({
+          plaintext: payload,
+          passphrase: "caf\u00e9-passphrase",
+          createdAtMs: FIXED_TIME_MS,
+          kdf: { N: 1024, r: 8, p: 1 },
+        });
+        const nfdDecrypted = yield* decryptProfileBackup({
+          data: nfcEncrypted,
+          passphrase: "cafe\u0301-passphrase",
+        });
+        assert.deepEqual(Array.from(nfdDecrypted.plaintext), Array.from(payload));
       }),
   );
 });

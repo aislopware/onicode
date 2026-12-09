@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
@@ -16,6 +17,7 @@ const DesktopSyncPolicyResultSchema = Schema.Struct({
   allowRelay: Schema.Boolean,
   allowSkillAutoAccept: Schema.Boolean,
   organization: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
 });
 
 export const getClientSyncShadow = DesktopIpc.makeIpcMethod({
@@ -42,7 +44,16 @@ export const getSyncPolicy = DesktopIpc.makeIpcMethod({
   result: DesktopSyncPolicyResultSchema,
   handler: Effect.fn("desktop.ipc.profileSync.getSyncPolicy")(function* () {
     const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
-    const found = yield* managedPolicy.read.pipe(Effect.orElseSucceed(() => undefined));
+    const policyExit = yield* Effect.exit(managedPolicy.read);
+    if (Exit.isFailure(policyExit)) {
+      return {
+        enabled: false,
+        allowRelay: false,
+        allowSkillAutoAccept: false,
+        reason: "Managed policy file is unreadable.",
+      };
+    }
+    const found = policyExit.value;
     const limits = found?.document.limits;
     const remoteDisabled = limits?.clients !== undefined && !limits.clients.includes("remote");
     const enabled = !remoteDisabled && limits?.sync?.enabled !== false;

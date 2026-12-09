@@ -104,7 +104,7 @@ export type ProfileNamespace = typeof ProfileNamespace.Type;
 export type ProfileSyncRuleKind = "shared" | "local" | "approval" | "split";
 
 export const SERVER_SETTINGS_SYNC = {
-  // Class A — Shared (49 fields)
+  // Class A: auto-synced shared fields
   favorites: "shared",
   providerModelPreferences: "shared",
   responseStreamingMode: "shared",
@@ -256,7 +256,7 @@ export const PROJECT_SCOPED_SYNC_RULES = {
 } as const satisfies { readonly [K in ProjectScopedServerSettingKey]: ProfileSyncRuleKind };
 
 export const CLIENT_SETTINGS_SYNC = {
-  // Portable desktop client preferences (53 fields)
+  // Portable desktop client preferences (synced)
   diffColorScheme: "shared",
   diffFilesCollapsed: "shared",
   diffIgnoreWhitespace: "shared",
@@ -273,7 +273,6 @@ export const CLIENT_SETTINGS_SYNC = {
   browserRecordingShowKeyPresses: "shared",
   browserRecordingShowMousePresses: "shared",
   browserLinkTarget: "shared",
-  browserSearchEngine: "shared",
   browserAutoShowFloatingPreview: "shared",
   confirmQuit: "shared",
   confirmThreadArchive: "shared",
@@ -321,6 +320,7 @@ export const CLIENT_SETTINGS_SYNC = {
   inAppNotificationsEnabled: "local",
   panelAnimationDurationMs: "local",
   browserDefaultZoomFactor: "local",
+  browserSearchEngine: "local",
   browserCustomSearchUrl: "local",
   remoteDesktopHostEnabled: "local",
   browserProfiles: "local",
@@ -435,6 +435,7 @@ export const ProfileSyncMemberSummary = Schema.Struct({
   isSelf: Schema.Boolean,
   admittedBy: Schema.Array(ProfileMemberId),
   connected: Schema.Boolean,
+  transport: Schema.optionalKey(Schema.Literals(["direct", "ssh", "pipe", "relay", "offline"])),
   lastSyncedAt: Schema.NullOr(IsoDateTime),
 });
 export type ProfileSyncMemberSummary = typeof ProfileSyncMemberSummary.Type;
@@ -527,6 +528,12 @@ export const ProfileSyncStatus = Schema.Struct({
       enabled: Schema.Boolean,
       lastSyncedAt: Schema.NullOr(IsoDateTime),
       warning: Schema.optionalKey(Schema.String),
+      localPath: Schema.optionalKey(Schema.String),
+      endpoint: Schema.optionalKey(Schema.String),
+      bucket: Schema.optionalKey(Schema.String),
+      region: Schema.optionalKey(Schema.String),
+      prefix: Schema.optionalKey(Schema.String),
+      forcePathStyle: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   lastReconciledAt: Schema.NullOr(IsoDateTime),

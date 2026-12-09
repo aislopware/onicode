@@ -2,6 +2,7 @@
 // Only code mode's connections read them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@onicode/contracts";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -18,6 +19,7 @@ import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { resolveMcpServerSecrets } from "../mcpServerSecrets.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import {
   parseCredentialDestination,
@@ -203,6 +205,10 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
+const hasConfiguredSecret = (server: ResolvedMcpServer) => {
+  const clientSecret = configuredOAuth(server)?.clientSecret;
+  return Boolean(clientSecret?.value || clientSecret?.secret !== undefined);
+};
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -211,7 +217,7 @@ const configuredSecret = (server: ResolvedMcpServer) =>
 const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
   const pinned = configuredOAuth(server)?.issuer;
   if (pinned !== undefined) return sameIdentifier(pinned, issuer);
-  if (configuredSecret(server) === undefined || server.transport.type !== "http") return true;
+  if (!hasConfiguredSecret(server) || server.transport.type !== "http") return true;
   return new URL(issuer).origin === new URL(server.transport.url).origin;
 };
 
@@ -225,7 +231,7 @@ const tokenEndpointTrusted = (server: ResolvedMcpServer, issuer: string, endpoin
   const pinned = configuredOAuth(server)?.tokenEndpoint;
   // Exactly the pinned address: secrets go where the request goes, slash and all.
   if (pinned !== undefined) return URL.canParse(pinned) && new URL(pinned).href === endpoint;
-  if (configuredSecret(server) === undefined) return true;
+  if (!hasConfiguredSecret(server)) return true;
   return new URL(endpoint).origin === new URL(issuer).origin;
 };
 
@@ -340,6 +346,19 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
+  const secretResolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+  const resolveServerClientSecret = Effect.fnUntraced(function* (server: ResolvedMcpServer) {
+    if (
+      Option.isNone(secretResolverOpt) ||
+      server.transport.type !== "http" ||
+      server.transport.oauth?.clientSecret?.secret === undefined ||
+      server.transport.oauth.clientSecret.value.length > 0
+    ) {
+      return server;
+    }
+    const [resolved] = yield* resolveMcpServerSecrets(secretResolverOpt.value, [server]);
+    return resolved ?? server;
+  });
   const pending = new Map<string, PendingSignIn>();
   const discovered = new Map<string, { readonly at: number; readonly value: Discovered }>();
   // Per server, so one slow sign-in server never holds another server's requests.
@@ -606,7 +625,8 @@ const make = Effect.gen(function* () {
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
 
-  const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
+  const start = Effect.fn("McpClientOAuth.start")(function* (rawServer: ResolvedMcpServer) {
+    const server = yield* resolveServerClientSecret(rawServer);
     const key = yield* keyOf(server);
     const signOutsAtStart = signOuts.get(key) ?? 0;
     const url = urlOf(server);
@@ -684,9 +704,10 @@ const make = Effect.gen(function* () {
   }, signInStage("started"));
 
   const complete = Effect.fn("McpClientOAuth.complete")(function* (
-    server: ResolvedMcpServer,
+    rawServer: ResolvedMcpServer,
     callbackUrl: string,
   ) {
+    const server = yield* resolveServerClientSecret(rawServer);
     const key = yield* keyOf(server);
     const attempt = pending.get(key);
     const now = yield* Clock.currentTimeMillis;
@@ -832,15 +853,16 @@ const make = Effect.gen(function* () {
               yield* forget(server);
               return undefined;
             }
+            const resolvedServer = yield* resolveServerClientSecret(server);
             const refreshed = yield* tokenRequest(
-              server,
+              resolvedServer,
               token.tokenEndpoint,
               {
                 grant_type: "refresh_token",
                 refresh_token: token.refreshToken,
                 resource: token.resource,
               },
-              { id: token.clientId, secret: clientSecretOf(server, token) },
+              { id: token.clientId, secret: clientSecretOf(resolvedServer, token) },
               token.basicAuth === true,
             ).pipe(Effect.result);
             if (refreshed._tag === "Failure") {

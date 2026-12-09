@@ -930,6 +930,12 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      if (use === "profile-pipe") {
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "The /profile-sync/pipe route requires a profile-pipe WebSocket ticket.",
+        });
+      }
+
       return yield* authenticateRequest(request);
     });
 

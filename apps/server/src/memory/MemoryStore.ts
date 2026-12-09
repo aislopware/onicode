@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { parse as parseYaml } from "yaml";
@@ -181,6 +182,21 @@ export interface WriteResult {
   readonly created: boolean;
 }
 
+export type MemoryStoreMutationEvent =
+  | {
+      readonly kind: "write";
+      readonly scope: MemoryScopeId;
+      readonly scopeLabel?: string;
+      readonly name: string;
+      readonly note: SyncedMemoryNote;
+    }
+  | {
+      readonly kind: "delete";
+      readonly scope: MemoryScopeId;
+      readonly name: string;
+      readonly purge: boolean;
+    };
+
 interface CachedNote {
   readonly stamp: string;
   readonly note: MemoryNote;
@@ -273,6 +289,9 @@ export class MemoryStore extends Context.Service<
     readonly updateConfig: (
       update: (config: MemoryConfig) => MemoryConfig,
     ) => Effect.Effect<MemoryConfig, MemoryStoreError>;
+    readonly registerMutationListener?: (
+      listener: ((event: MemoryStoreMutationEvent) => Effect.Effect<void>) | null,
+    ) => Effect.Effect<void>;
   }
 >()("onicode/memory/MemoryStore") {}
 
@@ -299,6 +318,15 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   >();
   const syncedTombstones = new Map<MemoryScopeId, Set<string>>();
   const labels = new Map<MemoryScopeId, string>();
+  const mutationListenerRef = yield* Ref.make<
+    ((event: MemoryStoreMutationEvent) => Effect.Effect<void>) | null
+  >(null);
+  const notifyMutation = (event: MemoryStoreMutationEvent) =>
+    Ref.get(mutationListenerRef).pipe(
+      Effect.flatMap((listener) =>
+        listener === null ? Effect.void : listener(event).pipe(Effect.ignore),
+      ),
+    );
   // `local:` scopes already moved, or with nothing to move; a change there clears the mark.
   const rekeyed = new Set<MemoryScopeId>();
   const locks = new Map<string, Semaphore.Semaphore>();
@@ -557,6 +585,14 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
         const before = yield* loadNotes(scope);
         const written = yield* writeNote(scope, note, op);
         yield* commit(scope, withWritten(before, [written.note]));
+        const scopeLabel = labels.get(scope);
+        yield* notifyMutation({
+          kind: "write",
+          scope,
+          ...(scopeLabel !== undefined ? { scopeLabel } : {}),
+          name: written.note.name,
+          note: { ...written.note },
+        });
         return written.result;
       }),
     );
@@ -578,7 +614,19 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
           if (outcome._tag === "Success") written.push(outcome.success.note);
           else failed.push({ name: note.name, error: outcome.failure });
         }
-        if (written.length > 0) yield* commit(scope, withWritten(before, written));
+        if (written.length > 0) {
+          yield* commit(scope, withWritten(before, written));
+          const scopeLabel = labels.get(scope);
+          for (const note of written) {
+            yield* notifyMutation({
+              kind: "write",
+              scope,
+              ...(scopeLabel !== undefined ? { scopeLabel } : {}),
+              name: note.name,
+              note: { ...note },
+            });
+          }
+        }
         return failed as ReadonlyArray<{
           readonly name: string;
           readonly error: MemoryStoreError;
@@ -601,6 +649,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
           scope,
           before.filter((entry) => entry.name !== name),
         );
+        yield* notifyMutation({ kind: "delete", scope, name, purge: false });
         return revisionId;
       }),
     );
@@ -620,6 +669,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
           scope,
           before.filter((entry) => entry.name !== name),
         );
+        yield* notifyMutation({ kind: "delete", scope, name, purge: true });
       }),
     );
   });
@@ -958,6 +1008,9 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     exportSyncableNotes,
     config: readConfig,
     updateConfig,
+    registerMutationListener: Effect.fn("MemoryStore.registerMutationListener")((listener) =>
+      Ref.set(mutationListenerRef, listener),
+    ),
   });
 });
 

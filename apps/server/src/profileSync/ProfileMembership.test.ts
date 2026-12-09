@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { generateMemberKeys, type MemberKeyPair } from "./ProfileCrypto.ts";
 import {
+  MAX_PROFILE_MEMBERS,
   MEMBER_NAMESPACE,
   type RosterMemberEntry,
   buildReplicaSuccessionPayload,
@@ -83,7 +84,7 @@ function makeRemovalEntry(
   });
   return {
     ns: MEMBER_NAMESPACE,
-    key: memberRemovedKey(mid(target)),
+    key: memberRemovedKey(mid(target), mid(by)),
     purgeGen: 0,
     hlcWall: T0 + 1000 + seq,
     hlcCnt: 0,
@@ -134,6 +135,11 @@ describe("ProfileMembership", () => {
     });
     expect(parseMemberKey(memberSelfKey(mid("A")))).toEqual({ kind: "self", memberId: "A" });
     expect(parseMemberKey(memberReplicaKey(mid("A")))).toEqual({ kind: "replica", memberId: "A" });
+    expect(parseMemberKey(memberRemovedKey(mid("A"), mid("F")))).toEqual({
+      kind: "removed",
+      memberId: "A",
+      remover: "F",
+    });
     expect(parseMemberKey(memberRemovedKey(mid("A")))).toEqual({ kind: "removed", memberId: "A" });
     expect(parseMemberKey("invalid/shape/extra/seg")).toBeNull();
     expect(parseMemberKey("A/unknown")).toBeNull();
@@ -178,12 +184,26 @@ describe("ProfileMembership", () => {
     expect(validateMemberEntry(validSelf).ok).toBe(true);
     expect(validateMemberEntry({ ...validSelf, originMemberId: mid("F") }).ok).toBe(false);
 
-    // Removed record must match originMemberId === removedBy.
-    const badRemoval = {
-      ...makeRemovalEntry("A", "F", [], 1),
+    // Removed record must match originMemberId === remover === removedBy and is write-once.
+    const validRemoval = makeRemovalEntry("A", "F", [], 1);
+    expect(validateMemberEntry(validRemoval).ok).toBe(true);
+    const badRemovalOrigin = {
+      ...validRemoval,
       originMemberId: mid("B"),
     };
-    expect(validateMemberEntry(badRemoval).ok).toBe(false);
+    expect(validateMemberEntry(badRemovalOrigin).ok).toBe(false);
+    const badRemovalPayload = {
+      ...validRemoval,
+      value: encodeMemberRemovedValue({
+        removedBy: mid("B"),
+        keepAdmitted: [],
+        removedAt: ISO_T0,
+      }),
+    };
+    expect(validateMemberEntry(badRemovalPayload).ok).toBe(false);
+    const conflictingRemoval = makeRemovalEntry("A", "F", ["B"], 2);
+    expect(validateMemberEntry(conflictingRemoval, null, validRemoval).ok).toBe(false);
+    expect(validateMemberEntry(validRemoval, null, validRemoval).ok).toBe(true);
   });
 
   it("Case 1: handles 2-node founder retirement (both peer removal and voluntary self-leave)", () => {
@@ -435,5 +455,103 @@ describe("ProfileMembership", () => {
     });
     expect(healthy.needsSuccession).toBe(false);
     expect(healthy.doubleSuccessions).toHaveLength(0);
+  });
+
+  it("Blocker #4: keeps grow-only per-remover removal edges so removed X cannot undo F's removal of Y", () => {
+    const keys = makeKeyDirectory(["F", "X", "Y"]);
+    const entries = [
+      makeAdmitEntry("F", "F", keys, 1),
+      makeAdmitEntry("X", "F", keys, 2),
+      makeAdmitEntry("Y", "F", keys, 3),
+      makeRemovalEntry("X", "F", [], 4),
+      makeRemovalEntry("Y", "F", [], 5),
+      // X writes a higher-HLC removal of Y under its own key slot; F's removal of Y remains intact.
+      makeRemovalEntry("Y", "X", [], 99),
+    ];
+
+    const roster = resolveRoster(entries, mid("F"));
+    expect(toSorted(roster.activeMembers)).toEqual(["F"]);
+    expect(toSorted(roster.removedMembers)).toEqual(["X", "Y"]);
+    expect(roster.acceptedRemovals.map((r) => `${r.by}->${r.target}`).sort()).toEqual([
+      "F->X",
+      "F->Y",
+    ]);
+    expect(roster.defeatedRemovals.map((r) => `${r.by}->${r.target}`)).toEqual(["X->Y"]);
+  });
+
+  it("Blocker #6: prevents Sybil S endorsed by R1 and R2 from surviving or removing T when F removes R1 and R2", () => {
+    const keys = makeKeyDirectory(["F", "R1", "R2", "S", "T", "U"]);
+    const entries = [
+      makeAdmitEntry("F", "F", keys, 1),
+      makeAdmitEntry("R1", "F", keys, 2),
+      makeAdmitEntry("R2", "F", keys, 3),
+      makeAdmitEntry("S", "R1", keys, 4),
+      makeAdmitEntry("S", "R2", keys, 5),
+      makeAdmitEntry("T", "S", keys, 6),
+      makeAdmitEntry("U", "F", keys, 7),
+      // S tries to stay alive by removing T (and targeting active U) while F removes both R1 and R2.
+      makeRemovalEntry("T", "S", [], 8),
+      makeRemovalEntry("U", "S", [], 9),
+      makeRemovalEntry("R1", "F", [], 10),
+      makeRemovalEntry("R2", "F", [], 11),
+    ];
+
+    for (const ordered of [entries, [...entries].reverse()]) {
+      const roster = resolveRoster(ordered, mid("F"));
+      expect(toSorted(roster.activeMembers)).toEqual(["F", "U"]);
+      expect(toSorted(roster.removedMembers)).toEqual(["R1", "R2"]);
+      expect(toSorted(roster.unkeptChildren)).toEqual(["S", "T"]);
+      expect(roster.disputedRemovals).toHaveLength(0);
+      expect(roster.defeatedRemovals.map((r) => `${r.by}->${r.target}`).sort()).toEqual([
+        "S->T",
+        "S->U",
+      ]);
+    }
+  });
+
+  it("Blocker #7: ignores removed admitter's conflicting keys once an active admitter endorses M", () => {
+    const keys = makeKeyDirectory(["F", "X", "M", "FAKE"]);
+    const entries = [
+      makeAdmitEntry("F", "F", keys, 1),
+      makeAdmitEntry("X", "F", keys, 2),
+      // Removed X published an earlier fake admit for M before F admitted M with real keys.
+      makeAdmitEntry("M", "X", keys, 3, {
+        signPubKeyB64: keys.get("FAKE")!.signPubB64,
+        encPubKeyB64: keys.get("FAKE")!.encPubB64,
+      }),
+      makeRemovalEntry("X", "F", [], 4),
+      makeAdmitEntry("M", "F", keys, 5),
+    ];
+
+    const roster = resolveRoster(entries, mid("F"));
+    expect(toSorted(roster.activeMembers)).toEqual(["F", "M"]);
+    expect(roster.identities.get(mid("M"))?.signPubKeyB64).toBe(keys.get("M")!.signPubB64);
+    expect(roster.identities.get(mid("M"))?.admittedBy).toEqual(["F"]);
+    expect(roster.conflictingAdmitEdges).toHaveLength(1);
+    expect(roster.conflictingAdmitEdges[0]?.admitter).toBe("X");
+  });
+
+  it("Blocker #20: enforces MAX_PROFILE_MEMBERS cap and resolves adversarial 64-node graphs quickly", () => {
+    const names = ["F", ...Array.from({ length: 70 }, (_, i) => `M${String(i).padStart(2, "0")}`)];
+    const keys = makeKeyDirectory(names);
+    const entries: Array<RosterMemberEntry> = [makeAdmitEntry("F", "F", keys, 1)];
+    for (let i = 1; i < names.length; i += 1) {
+      entries.push(makeAdmitEntry(names[i]!, "F", keys, i + 1));
+    }
+    // Add adversarial mutual removals across admitted members.
+    for (let i = 1; i <= 30; i += 2) {
+      entries.push(makeRemovalEntry(names[i + 1]!, names[i]!, [], 200 + i));
+      entries.push(makeRemovalEntry(names[i]!, names[i + 1]!, [], 200 + i + 1));
+    }
+
+    const roster = resolveRoster(entries, mid("F"));
+
+    expect(roster.everAdmitted.size).toBe(MAX_PROFILE_MEMBERS);
+    expect(roster.activeMembers.has(mid("F"))).toBe(true);
+    expect(roster.disputedRemovals.length).toBeGreaterThan(0);
+    // Repeated evaluation on reversed entry order produces the identical roster.
+    const reversedRoster = resolveRoster([...entries].reverse(), mid("F"));
+    expect([...reversedRoster.activeMembers].sort()).toEqual([...roster.activeMembers].sort());
+    expect(reversedRoster.everAdmitted.size).toBe(MAX_PROFILE_MEMBERS);
   });
 });

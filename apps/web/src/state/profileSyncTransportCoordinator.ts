@@ -111,14 +111,19 @@ export function startProfileSyncTransportCoordinator(): () => void {
 
   const checkPolicy = async (): Promise<boolean> => {
     if (policyChecked) return syncAllowed;
-    policyChecked = true;
     const getPolicy = window.desktopBridge?.getSyncPolicy;
-    if (!getPolicy) return true;
+    if (!getPolicy) {
+      policyChecked = true;
+      syncAllowed = true;
+      return true;
+    }
     try {
       const result = await getPolicy();
+      policyChecked = true;
       syncAllowed = result.enabled;
     } catch {
-      syncAllowed = true;
+      syncAllowed = false;
+      return false;
     }
     return syncAllowed;
   };
@@ -127,108 +132,146 @@ export function startProfileSyncTransportCoordinator(): () => void {
 
   const syncOnce = async () => {
     if (disposed || running) return;
-    if (!(await checkPolicy())) return;
     running = true;
+    try {
+      if (!(await checkPolicy()) || disposed) return;
 
-    const nodes = appAtomRegistry.get(syncTransportNodesAtom);
-    const localNode = nodes.find((node) => node.isPrimaryLocal) ?? null;
-    const now = Date.now();
+      const nodes = appAtomRegistry.get(syncTransportNodesAtom);
+      const localNode = nodes.find((node) => node.isPrimaryLocal) ?? null;
+      const now = Date.now();
 
-    // 1. Topology 2: offer SSH loopback tunnel route to local server (RAM-only on server).
-    if (
-      localNode !== null &&
-      readEnvironmentScope(localNode.environmentId, AuthSettingsWriteScope)
-    ) {
-      for (const remote of nodes) {
-        if (remote.environmentId === localNode.environmentId) continue;
-        if (remote.profileId !== localNode.profileId) continue;
-        if (!remote.isSshTunnel || remote.loopbackHttpUrl === null) continue;
-        const routeKey = `${localNode.environmentId}:${remote.memberId}:${remote.loopbackHttpUrl}`;
-        const lastAt = lastOfferedAt.get(routeKey) ?? 0;
-        if (now - lastAt < OFFER_ROUTE_REFRESH_MS) continue;
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          profileSyncEnvironment.offerRoute,
-          {
-            environmentId: localNode.environmentId,
-            input: {
-              memberId: remote.memberId,
-              url: remote.loopbackHttpUrl,
-              ttlMs: OFFER_ROUTE_TTL_MS,
+      // Prune stale offered routes so SSH tunnel restarts on a new port re-offer immediately.
+      const activeRouteKeys = new Set<string>();
+      if (localNode !== null) {
+        for (const remote of nodes) {
+          if (remote.environmentId === localNode.environmentId) continue;
+          if (remote.profileId !== localNode.profileId) continue;
+          if (!remote.isSshTunnel || remote.loopbackHttpUrl === null) continue;
+          activeRouteKeys.add(
+            `${localNode.environmentId}:${remote.memberId}:${remote.loopbackHttpUrl}`,
+          );
+        }
+      }
+      for (const routeKey of lastOfferedAt.keys()) {
+        if (!activeRouteKeys.has(routeKey)) {
+          lastOfferedAt.delete(routeKey);
+        }
+      }
+
+      // 1. Topology 2: offer SSH loopback tunnel route to local server (RAM-only on server).
+      if (
+        localNode !== null &&
+        readEnvironmentScope(localNode.environmentId, AuthSettingsWriteScope)
+      ) {
+        for (const remote of nodes) {
+          if (disposed) return;
+          if (remote.environmentId === localNode.environmentId) continue;
+          if (remote.profileId !== localNode.profileId) continue;
+          if (!remote.isSshTunnel || remote.loopbackHttpUrl === null) continue;
+          const routeKey = `${localNode.environmentId}:${remote.memberId}:${remote.loopbackHttpUrl}`;
+          const lastAt = lastOfferedAt.get(routeKey) ?? 0;
+          if (now - lastAt < OFFER_ROUTE_REFRESH_MS) continue;
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            profileSyncEnvironment.offerRoute,
+            {
+              environmentId: localNode.environmentId,
+              input: {
+                memberId: remote.memberId,
+                url: remote.loopbackHttpUrl,
+                ttlMs: OFFER_ROUTE_TTL_MS,
+              },
             },
-          },
-          { reportFailure: false },
-        );
-        if (AsyncResult.isSuccess(result)) {
-          lastOfferedAt.set(routeKey, Date.now());
-        }
-      }
-    }
-
-    // 2. Topology 3: Remote-only / NAT Blind SIGMA-I Pipe via Desktop main process.
-    const pipeBridge = window.desktopBridge?.profilePipe;
-    if (pipeBridge !== undefined) {
-      const desiredPairs = new Set<string>();
-      const localDisabled = isLocalEnvironmentDisabled();
-      for (let i = 0; i < nodes.length; i += 1) {
-        for (let j = i + 1; j < nodes.length; j += 1) {
-          const left = nodes[i]!;
-          const right = nodes[j]!;
-          if (left.profileId !== right.profileId) continue;
-          if (!left.offersPipe || !right.offersPipe) continue;
-          if (
-            !readEnvironmentScope(left.environmentId, AuthAccessWriteScope) ||
-            !readEnvironmentScope(right.environmentId, AuthAccessWriteScope)
-          ) {
-            continue;
+            { reportFailure: false },
+          );
+          if (AsyncResult.isSuccess(result)) {
+            lastOfferedAt.set(routeKey, Date.now());
           }
-          const needsPipe =
-            localDisabled ||
-            (left.disconnectedPeerMemberIds.has(right.memberId) &&
-              right.disconnectedPeerMemberIds.has(left.memberId));
-          if (!needsPipe) continue;
-
-          // Deterministic initiator convention: smaller memberId is endpointA.
-          const [first, second] = left.memberId < right.memberId ? [left, right] : [right, left];
-          const pairKey = pairKeyOf(first.environmentId, second.environmentId);
-          desiredPairs.add(pairKey);
-
-          if (activePipesByPair.has(pairKey)) continue;
-
-          const [wsUrlA, wsUrlB] = await Promise.all([
-            mintProfilePipeWebSocketUrl(first.environmentId, second.memberId),
-            mintProfilePipeWebSocketUrl(second.environmentId, first.memberId),
-          ]);
-          if (disposed || wsUrlA === null || wsUrlB === null) continue;
-
-          try {
-            const status = await pipeBridge.connect({
-              profileId: first.profileId,
-              endpointA: {
-                environmentId: first.environmentId,
-                memberId: first.memberId,
-                wsUrl: wsUrlA,
-              },
-              endpointB: {
-                environmentId: second.environmentId,
-                memberId: second.memberId,
-                wsUrl: wsUrlB,
-              },
-            });
-            activePipesByPair.set(pairKey, status.pipeId);
-          } catch {}
         }
       }
 
-      // Disconnect pipes whose environments disconnected or no longer share a profile.
-      for (const [pairKey, pipeId] of activePipesByPair.entries()) {
-        if (desiredPairs.has(pairKey)) continue;
-        activePipesByPair.delete(pairKey);
-        void pipeBridge.disconnect(pipeId).catch(() => undefined);
-      }
-    }
+      // 2. Topology 3: Remote-only / NAT Blind SIGMA-I Pipe via Desktop main process.
+      const pipeBridge = window.desktopBridge?.profilePipe;
+      if (pipeBridge !== undefined && !disposed) {
+        try {
+          const livePipes = await pipeBridge.list();
+          const livePipeIds = new Set(livePipes.map((pipe) => pipe.pipeId));
+          for (const [pairKey, pipeId] of activePipesByPair.entries()) {
+            if (!livePipeIds.has(pipeId)) {
+              activePipesByPair.delete(pairKey);
+            }
+          }
+        } catch {}
+        if (disposed) return;
 
-    running = false;
+        const desiredPairs = new Set<string>();
+        const localDisabled = isLocalEnvironmentDisabled();
+        for (let i = 0; i < nodes.length; i += 1) {
+          for (let j = i + 1; j < nodes.length; j += 1) {
+            if (disposed) return;
+            const left = nodes[i]!;
+            const right = nodes[j]!;
+            if (left.profileId !== right.profileId) continue;
+            if (!left.offersPipe || !right.offersPipe) continue;
+            if (
+              !readEnvironmentScope(left.environmentId, AuthAccessWriteScope) ||
+              !readEnvironmentScope(right.environmentId, AuthAccessWriteScope)
+            ) {
+              continue;
+            }
+            const needsPipe = localDisabled
+              ? left.disconnectedPeerMemberIds.has(right.memberId) ||
+                right.disconnectedPeerMemberIds.has(left.memberId)
+              : left.disconnectedPeerMemberIds.has(right.memberId) &&
+                right.disconnectedPeerMemberIds.has(left.memberId);
+            if (!needsPipe) continue;
+
+            // Deterministic initiator convention: smaller memberId is endpointA.
+            const [first, second] = left.memberId < right.memberId ? [left, right] : [right, left];
+            const pairKey = pairKeyOf(first.environmentId, second.environmentId);
+            desiredPairs.add(pairKey);
+
+            if (activePipesByPair.has(pairKey)) continue;
+
+            const [wsUrlA, wsUrlB] = await Promise.all([
+              mintProfilePipeWebSocketUrl(first.environmentId, second.memberId),
+              mintProfilePipeWebSocketUrl(second.environmentId, first.memberId),
+            ]);
+            if (disposed || wsUrlA === null || wsUrlB === null) continue;
+
+            try {
+              const status = await pipeBridge.connect({
+                profileId: first.profileId,
+                endpointA: {
+                  environmentId: first.environmentId,
+                  memberId: first.memberId,
+                  wsUrl: wsUrlA,
+                },
+                endpointB: {
+                  environmentId: second.environmentId,
+                  memberId: second.memberId,
+                  wsUrl: wsUrlB,
+                },
+              });
+              if (disposed) {
+                void pipeBridge.disconnect(status.pipeId).catch(() => undefined);
+                return;
+              }
+              activePipesByPair.set(pairKey, status.pipeId);
+            } catch {}
+          }
+        }
+
+        // Disconnect pipes whose environments disconnected or no longer share a profile.
+        for (const [pairKey, pipeId] of activePipesByPair.entries()) {
+          if (desiredPairs.has(pairKey)) continue;
+          activePipesByPair.delete(pairKey);
+          void pipeBridge.disconnect(pipeId).catch(() => undefined);
+        }
+      }
+    } finally {
+      running = false;
+    }
   };
 
   const unsubscribe = appAtomRegistry.subscribe(syncTransportNodesAtom, () => {

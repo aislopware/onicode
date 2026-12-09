@@ -12064,7 +12064,7 @@
   "519576f0b5cd7caf": "Ainda não há provedores de segredos configurados nesta máquina. Adicione um nas Configurações do desktop.",
   "e2dafd62cb100cc1": "Esta sessão precisa de permissão de gerenciamento de provedores para inspecionar ou desbloquear este cofre.",
   "e5d510cc428dc291": "Conexão insegura bloqueada",
-  "fe6ee37727d6e34e": "Desbloquear o Bitwarden remotamente exige HTTPS ou Tailscale. Conexões LAN em texto puro são bloqueadas.",
+  "45c8cf14cc206573": "Entrar ou desbloquear o Bitwarden remotamente requer HTTPS, Tailscale ou um túnel SSH. Conexões LAN não criptografadas e CGNAT não verificadas são bloqueadas.",
   "d3b6c6048fd5fe98": "Faça login em modo headless com sua chave de API do Bitwarden (client_id e client_secret nas configurações de segurança da sua conta Bitwarden).",
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Herdar",
@@ -12154,6 +12154,7 @@
   ],
   "6259b6bf43690cf3": "Não foi possível descartar a entrada futura.",
   "b5dfbcaffe0d655a": "Não foi possível resolver a disputa.",
+  "0815cbb2d8a56b76": "Atualizações de skills aceitas automaticamente",
   "28a6f12ccddf0941": "Aprovações pendentes",
   "2f00cc4d4a0a7695": "Itens executáveis sincronizados permanecem desativados nesta máquina até que você os revise e aprove.",
   "6dc6e15aee107fc5": ["De ", ["origin"]],
@@ -12178,6 +12179,19 @@
   "47fe8ccb0390a6ed": "Retido por relógio adiantado",
   "dba1b8a455e26bb9": "Entradas com carimbo de data/hora mais de 5 minutos à frente do relógio desta máquina aguardam até esse horário chegar, a menos que sejam descartadas.",
   "7a67ba2b824320de": "Outros avisos de sincronização",
+  "56a820af6908a6dc": "Não foi possível revogar a aceitação automática.",
+  "60a0c6b435c4e0a2": [
+    "Restaura a versão aprovada anterior deste skill em ",
+    ["machine"],
+    " e pausa as atualizações automáticas."
+  ],
+  "2c2613721b3f9d01": "Não foi possível reverter a skill.",
+  "67abffb3107aefe2": [
+    "Skills atualizados automaticamente em ",
+    ["machine"],
+    " podem ser revogados ou revertidos para a versão aprovada anterior."
+  ],
+  "4a23617c29ecbe77": "Revogar aceitação automática",
   "af3b4e84f72a4aa4": "Ainda não entrou em um perfil de sincronização.",
   "4aa0de9665ef4c3d": "Tudo está atualizado.",
   "457b4471cec8cdf5": [
@@ -12464,7 +12478,6 @@
   "f574e91662aef3a8": "Rejeitar",
   "090978c50589885b": "Não foi possível rejeitar o item sincronizado.",
   "778a3fb375cd6f97": ["Restaura a versão aprovada anterior desta skill em ", ["machine"], "."],
-  "2c2613721b3f9d01": "Não foi possível reverter a skill.",
   "53c865bb26124a44": ["Aprovar em ", ["count"], " máquinas"],
   "5d18e8a86f226a1a": ["Aprovar em ", ["machine"]],
   "b5a6cb0d57f8b508": "Carregando detalhes da aprovação…",

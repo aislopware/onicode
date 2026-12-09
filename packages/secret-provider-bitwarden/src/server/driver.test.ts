@@ -385,6 +385,16 @@ describe("Bitwarden driver", () => {
         assert.strictEqual(refused.reason, "insecure_transport");
         assert.strictEqual(refused.operation, "unlock");
 
+        const refusedAuth = yield* assertSecureBitwardenUnlockTransport({
+          isLoopback: false,
+          isTls: false,
+          isTailscale: false,
+          providerId: "corp-bw",
+          operation: "authenticate",
+        }).pipe(Effect.flip);
+        assert.strictEqual(refusedAuth.reason, "insecure_transport");
+        assert.strictEqual(refusedAuth.operation, "authenticate");
+
         yield* assertSecureBitwardenUnlockTransport({
           isLoopback: true,
           isTls: false,

@@ -12063,7 +12063,7 @@
   "519576f0b5cd7caf": "Todavía no hay proveedores de secretos configurados en esta máquina. Añade uno en los Ajustes de escritorio.",
   "e2dafd62cb100cc1": "Esta sesión necesita permiso de gestión de proveedores para inspeccionar o desbloquear esta bóveda.",
   "e5d510cc428dc291": "Conexión insegura bloqueada",
-  "fe6ee37727d6e34e": "Desbloquear Bitwarden de forma remota requiere HTTPS o Tailscale. Las conexiones LAN en texto plano están bloqueadas.",
+  "45c8cf14cc206573": "Iniciar sesión o desbloquear Bitwarden de forma remota requiere HTTPS, Tailscale o un túnel SSH. Las conexiones LAN sin cifrar y CGNAT no verificadas están bloqueadas.",
   "d3b6c6048fd5fe98": "Inicia sesión en modo headless con tu clave de API de Bitwarden (client_id y client_secret de los ajustes de seguridad de tu cuenta de Bitwarden).",
   "ad3fe30b154b130f": "Hilos",
   "e6535d88f90039cc": "Heredar",
@@ -12153,6 +12153,7 @@
   ],
   "6259b6bf43690cf3": "No se pudo descartar la entrada futura.",
   "b5dfbcaffe0d655a": "No se pudo resolver el conflicto.",
+  "0815cbb2d8a56b76": "Actualizaciones de skills aceptadas automáticamente",
   "28a6f12ccddf0941": "Aprobaciones pendientes",
   "2f00cc4d4a0a7695": "Los elementos ejecutables sincronizados permanecen desactivados en esta máquina hasta que los revises y apruebes.",
   "6dc6e15aee107fc5": ["De ", ["origin"]],
@@ -12177,6 +12178,19 @@
   "47fe8ccb0390a6ed": "Retenido por reloj adelantado",
   "dba1b8a455e26bb9": "Las entradas con una marca de tiempo más de 5 minutos por delante del reloj de esta máquina esperan hasta que llegue su hora, salvo que se descarten.",
   "7a67ba2b824320de": "Otros avisos de sincronización",
+  "56a820af6908a6dc": "No se pudo revocar la aceptación automática.",
+  "60a0c6b435c4e0a2": [
+    "Restaura la versión aprobada anterior de este skill en ",
+    ["machine"],
+    " y pausa las actualizaciones automáticas."
+  ],
+  "2c2613721b3f9d01": "No se pudo revertir la skill.",
+  "67abffb3107aefe2": [
+    "Los skills actualizados automáticamente en ",
+    ["machine"],
+    " se pueden revocar o revertir a su versión aprobada anterior."
+  ],
+  "4a23617c29ecbe77": "Revocar aceptación automática",
   "af3b4e84f72a4aa4": "Todavía no se ha unido a un perfil de sincronización.",
   "4aa0de9665ef4c3d": "Todo está al día.",
   "457b4471cec8cdf5": [
@@ -12464,7 +12478,6 @@
   "f574e91662aef3a8": "Rechazar",
   "090978c50589885b": "No se pudo rechazar el elemento sincronizado.",
   "778a3fb375cd6f97": ["Restaura la versión aprobada anterior de esta skill en ", ["machine"], "."],
-  "2c2613721b3f9d01": "No se pudo revertir la skill.",
   "53c865bb26124a44": ["Aprobar en ", ["count"], " máquinas"],
   "5d18e8a86f226a1a": ["Aprobar en ", ["machine"]],
   "b5a6cb0d57f8b508": "Cargando detalles de aprobación…",

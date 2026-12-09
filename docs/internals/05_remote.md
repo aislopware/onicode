@@ -161,10 +161,14 @@ four topologies ([`ProfileTransport.ts`](../../apps/server/src/profileSync/Profi
    `profileSync.offerRoute`. Offered routes live strictly in RAM and are never persisted into
    roster `origins`, keeping the rule above that loopback is never a machine's address and avoiding
    `ssh -R` reverse tunnels.
-3. **Remote-only desktop blind SIGMA-I pipe (`/profile-sync/pipe`).** When desktop runs with
-   `localEnvironmentEnabled` off, [`DesktopProfilePipe`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts)
-   connects to `/profile-sync/pipe` on two servers in the same profile (requiring `profile-pipe`
-   tickets with `access:write` on both sides) and bridges opaque binary frames without inspecting
+3. **Desktop blind SIGMA-I pipe (`/profile-sync/pipe`).** When desktop runs with
+   `localEnvironmentEnabled` off (for same-profile server pairs not already directly connected) or
+   when two same-profile servers cannot reach each other directly,
+   [`DesktopProfilePipe`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts) enforces
+   managed policy fail-closed (denying sync pipes if a policy file is unreadable or corrupt),
+   connects to `/profile-sync/pipe` on both servers (requiring `profile-pipe` tickets with
+   `access:write` on both sides and cross-checked `peerMemberId` parameters), buffers early SIGMA-I
+   handshake frames until both sockets open, and bridges opaque binary frames without inspecting
    plaintext, holding member keys, or writing to disk. End-to-end SIGMA-I inside the pipe rejects
    cross-profile bridging on the first handshake frame. Never runs on mobile.
 4. **BYO Encrypted Relay (Folder and S3-compatible).** For machines rarely online together, servers

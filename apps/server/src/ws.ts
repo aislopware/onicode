@@ -4,15 +4,12 @@ import {
   OrchestrationDispatchCommandError,
   type ProjectId,
   RepositoryMcpServerError,
+  type SecretProviderId,
 } from "@onicode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
-import {
-  isLocalLoopbackHost,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
-} from "@onicode/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import {
@@ -1360,6 +1357,7 @@ function readWsUnlockTransportContext(
   request: HttpServerRequest.HttpServerRequest,
   url: URL,
   session: EnvironmentAuth.AuthenticatedSession,
+  options?: { readonly tailscaleServeEnabled?: boolean },
 ): BitwardenDriver.BitwardenUnlockTransportContext {
   if (session.subject === "desktop-bootstrap") {
     return { isLoopback: true, isTls: false, isTailscale: false };
@@ -1368,26 +1366,31 @@ function readWsUnlockTransportContext(
     | { readonly socket?: { readonly remoteAddress?: string; readonly encrypted?: boolean } }
     | undefined;
   const peerIp = normalizeSocketIp(source?.socket?.remoteAddress);
-  const directTls =
-    source?.socket?.encrypted === true || url.protocol === "https:" || url.protocol === "wss:";
+  // Only trust actual socket TLS state; never spoofable X-Forwarded-Proto or url.protocol.
+  const directTls = source?.socket?.encrypted === true;
   const peerIsLoopback = peerIp.length > 0 && isLocalLoopbackHost(peerIp);
+  const sessionIsTailnet = session.subject.startsWith(
+    EnvironmentAuth.TAILNET_SESSION_SUBJECT_PREFIX,
+  );
 
   if (peerIsLoopback) {
     const forwarded = normalizeSocketIp(request.headers["x-forwarded-for"]?.split(",").at(-1));
     if (forwarded.length === 0 || isLocalLoopbackHost(forwarded)) {
-      return { isLoopback: true, isTls: directTls, isTailscale: false };
+      return { isLoopback: true, isTls: directTls, isTailscale: sessionIsTailnet };
     }
-    const proxyTls = request.headers["x-forwarded-proto"]?.toLowerCase() === "https";
-    const proxyTailscale =
-      Boolean(request.headers["tailscale-user-login"]) ||
-      isTailnetHost(forwarded) ||
-      isSharedAddressSpaceHost(forwarded);
-    return { isLoopback: false, isTls: directTls || proxyTls, isTailscale: proxyTailscale };
+    const serveTailnet = options?.tailscaleServeEnabled === true && isTailnetHost(url.hostname);
+    return {
+      isLoopback: false,
+      isTls: directTls,
+      isTailscale: sessionIsTailnet || serveTailnet || isTailnetHost(forwarded),
+    };
   }
 
-  const peerTailscale =
-    peerIp.length > 0 && (isTailnetHost(peerIp) || isSharedAddressSpaceHost(peerIp));
-  return { isLoopback: false, isTls: directTls, isTailscale: peerTailscale };
+  return {
+    isLoopback: false,
+    isTls: directTls,
+    isTailscale: sessionIsTailnet || (peerIp.length > 0 && isTailnetHost(peerIp)),
+  };
 }
 
 function shouldUseBoundedThreadSnapshot(input: {
@@ -2310,19 +2313,76 @@ export const layerWsRpc = (
           .publishLocalScheduleReplicas(replicas, removedTaskIds)
           .pipe(Effect.ignore);
       });
-      const publishSyncedKeybindings = Effect.fnUntraced(function* () {
+      const publishSyncedKeybindings = Effect.fnUntraced(function* (
+        previousDeltas?: ReadonlyArray<Keybindings.SyncedKeybindingDelta>,
+      ) {
         if (Option.isNone(profileSyncOpt)) return;
         const platform: Keybindings.KeybindingSyncPlatform =
           hostPlatform === "darwin" ? "mac" : "other";
-        const deltas = yield* keybindings
+        const currentDeltas = yield* keybindings
           .exportUserKeybindingDeltas(hostPlatform)
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Keybindings.SyncedKeybindingDelta>));
+        const entries: Array<Keybindings.SyncedKeybindingDeltaPatch> = [];
+        if (previousDeltas !== undefined) {
+          const prevByKey = new Map(previousDeltas.map((d) => [d.ruleKey, d.rule]));
+          const currByKey = new Map(currentDeltas.map((d) => [d.ruleKey, d.rule]));
+          for (const [ruleKey, rule] of currByKey) {
+            const prev = prevByKey.get(ruleKey);
+            if (
+              prev === undefined ||
+              prev.key !== rule.key ||
+              prev.command !== rule.command ||
+              prev.when !== rule.when
+            ) {
+              entries.push({ ruleKey, rule });
+            }
+          }
+          for (const ruleKey of prevByKey.keys()) {
+            if (!currByKey.has(ruleKey)) {
+              entries.push({ ruleKey, rule: null });
+            }
+          }
+        } else {
+          for (const delta of currentDeltas) {
+            entries.push({ ruleKey: delta.ruleKey, rule: delta.rule });
+          }
+        }
+        if (entries.length === 0) return;
         yield* profileSyncOpt.value
-          .publishLocalKeybindingDeltas({
-            platform,
-            entries: deltas.map((delta) => ({ ruleKey: delta.ruleKey, rule: delta.rule })),
-          })
-          .pipe(Effect.ignore);
+          .publishLocalKeybindingDeltas({ platform, entries })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to publish keybinding deltas to profile sync", { error }),
+            ),
+          );
+      });
+      const toWorkflowControlStateResult = (
+        workflowName: string,
+        state: WorkflowTriggerControl.WorkflowLocalControlState,
+      ) => ({
+        workflowName,
+        triggersEnabled: state.triggersEnabled,
+        draining: state.draining,
+        ...(state.syncOwned !== undefined ? { syncOwned: state.syncOwned } : {}),
+        ...(state.closureDir !== undefined ? { closureDir: state.closureDir } : {}),
+      });
+      const assertSecureBitwardenRpcTransport = Effect.fnUntraced(function* (
+        providerId: SecretProviderId,
+        operation: "unlock" | "authenticate",
+      ) {
+        const settingsResult = yield* Effect.result(serverSettings.getSettings);
+        const configured =
+          settingsResult._tag === "Success"
+            ? settingsResult.success.secretProviders[providerId]
+            : undefined;
+        // Fail closed when settings cannot be read or whenever the provider is Bitwarden.
+        if (settingsResult._tag === "Failure" || configured?.kind === "bitwarden") {
+          yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+            ...unlockTransport,
+            providerId,
+            operation,
+          }).pipe(Effect.mapError(toSecretProviderLifecycleError));
+        }
       });
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
@@ -3369,16 +3429,17 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.workflowsGetControlState]: (input) =>
           Option.isSome(workflowTriggerControlOpt)
-            ? workflowTriggerControlOpt.value.getState(input.workflowName).pipe(
-                Effect.map((state) => ({
-                  workflowName: input.workflowName,
-                  ...state,
-                })),
-              )
-            : Effect.succeed({
-                workflowName: input.workflowName,
-                ...WorkflowTriggerControl.DEFAULT_WORKFLOW_CONTROL_STATE,
-              }),
+            ? workflowTriggerControlOpt.value
+                .getState(input.workflowName)
+                .pipe(
+                  Effect.map((state) => toWorkflowControlStateResult(input.workflowName, state)),
+                )
+            : Effect.succeed(
+                toWorkflowControlStateResult(
+                  input.workflowName,
+                  WorkflowTriggerControl.DEFAULT_WORKFLOW_CONTROL_STATE,
+                ),
+              ),
         [WS_METHODS.workflowsSetTriggersEnabled]: (input) =>
           Option.isSome(workflowTriggerControlOpt)
             ? workflowTriggerControlOpt.value.getState(input.workflowName).pipe(
@@ -3386,7 +3447,7 @@ export const layerWsRpc = (
                   const next = { ...previous, triggersEnabled: input.enabled };
                   return workflowTriggerControlOpt.value
                     .setState(input.workflowName, next)
-                    .pipe(Effect.as({ workflowName: input.workflowName, ...next }));
+                    .pipe(Effect.as(toWorkflowControlStateResult(input.workflowName, next)));
                 }),
               )
             : Effect.fail(
@@ -3441,7 +3502,14 @@ export const layerWsRpc = (
           memory
             .confirm(input)
             .pipe(Effect.tap((confirmed) => publishSyncedMemory(confirmed.scope, confirmed.name))),
-        [WS_METHODS.memoryPromote]: (input) => memory.promote(input),
+        [WS_METHODS.memoryPromote]: (input) =>
+          memory
+            .promote(input)
+            .pipe(
+              Effect.tap((promoted) =>
+                publishSyncedMemory(promoted.scope, promoted.name, { deleted: true }),
+              ),
+            ),
         [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -3925,15 +3993,25 @@ export const layerWsRpc = (
         [WS_METHODS.serverUpsertKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
+            const previousDeltas = yield* keybindings
+              .exportUserKeybindingDeltas(hostPlatform)
+              .pipe(
+                Effect.orElseSucceed(() => [] as ReadonlyArray<Keybindings.SyncedKeybindingDelta>),
+              );
             const updated = yield* keybindings.upsertKeybindingRule(rule);
-            yield* publishSyncedKeybindings();
+            yield* publishSyncedKeybindings(previousDeltas);
             return compactKeybindingsResult(updated, rule);
           }),
         [WS_METHODS.serverRemoveKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
+            const previousDeltas = yield* keybindings
+              .exportUserKeybindingDeltas(hostPlatform)
+              .pipe(
+                Effect.orElseSucceed(() => [] as ReadonlyArray<Keybindings.SyncedKeybindingDelta>),
+              );
             const updated = yield* keybindings.removeKeybindingRule(rule);
-            yield* publishSyncedKeybindings();
+            yield* publishSyncedKeybindings(previousDeltas);
             return compactKeybindingsResult(updated, rule);
           }),
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
@@ -4339,28 +4417,24 @@ export const layerWsRpc = (
                 .status(input.providerId)
                 .pipe(Effect.mapError(toSecretProviderLifecycleError))
             : Effect.fail(unsupportedSecretProviderError(input.providerId, "status")),
-        [WS_METHODS.secretProvidersAuthenticate]: (input) =>
-          secretResolver.authenticate !== undefined
-            ? secretResolver
-                .authenticate(input.providerId, {
-                  ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
-                  ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
-                })
-                .pipe(Effect.mapError(toSecretProviderLifecycleError))
-            : Effect.fail(unsupportedSecretProviderError(input.providerId, "authenticate")),
+        [WS_METHODS.secretProvidersAuthenticate]:
+          /* Request instrumentation already owns the span; keep this helper in that context. */
+          Effect.fnUntraced(function* (input) {
+            yield* assertSecureBitwardenRpcTransport(input.providerId, "authenticate");
+            if (secretResolver.authenticate === undefined) {
+              return yield* unsupportedSecretProviderError(input.providerId, "authenticate");
+            }
+            yield* secretResolver
+              .authenticate(input.providerId, {
+                ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+                ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
+              })
+              .pipe(Effect.mapError(toSecretProviderLifecycleError));
+          }),
         [WS_METHODS.secretProvidersUnlock]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
-            const settings = yield* serverSettings.getSettings.pipe(
-              Effect.orElseSucceed(() => undefined),
-            );
-            const configured = settings?.secretProviders[input.providerId];
-            if (configured?.kind === "bitwarden") {
-              yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-                ...unlockTransport,
-                providerId: input.providerId,
-              }).pipe(Effect.mapError(toSecretProviderLifecycleError));
-            }
+            yield* assertSecureBitwardenRpcTransport(input.providerId, "unlock");
             if (secretResolver.unlock === undefined) {
               return yield* unsupportedSecretProviderError(input.providerId, "unlock");
             }
@@ -5438,6 +5512,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -5506,7 +5581,9 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
-              readWsUnlockTransportContext(request, url.value, session),
+              readWsUnlockTransportContext(request, url.value, session, {
+                tailscaleServeEnabled: serverConfig.tailscaleServeEnabled,
+              }),
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

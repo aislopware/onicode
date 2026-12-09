@@ -31,7 +31,7 @@ import {
   filterSharedServerPatch,
   splitSharedServerPatch,
 } from "@onicode/client-runtime/state/shared-settings";
-import { profileSyncEnvironment } from "~/state/profileSync";
+import { offersProfileSync, profileSyncEnvironment } from "~/state/profileSync";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -596,10 +596,14 @@ function useSharedSettingsSyncTargetIds(
   includePending = false,
 ): ReadonlyArray<EnvironmentId> {
   const { environments } = useEnvironments();
+  const syncConnectedIds = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+    )
+    .map(({ environmentId }) => environmentId);
   const profileIdMap = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(
-      environments.map(({ environmentId }) => environmentId),
-    ),
+    profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
   );
   const source =
     sourceEnvironmentId === null

@@ -174,6 +174,7 @@ export function AutoSettleSettingsRows(props: {
       settings: target.settings,
     })),
     profileIdByEnvironment,
+    { projectSelected },
   );
 
   const disabled = !canWriteSettings || props.pending;

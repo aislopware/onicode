@@ -18,11 +18,11 @@ import * as Schema from "effect/Schema";
 import {
   type MemberKeyPair,
   type ProfileBackupKdfParams,
-  base64ToBytes,
   bytesToBase64,
   decryptProfileBackup,
   encryptProfileBackup,
   sha256Hex,
+  tryBase64ToBytes,
 } from "./ProfileCrypto.ts";
 import type { AuthorBatchItem, ProfileLedger, ProfileStateRow } from "./ProfileLedger.ts";
 import {
@@ -150,7 +150,8 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
   passphrase: string,
   options?: ExportProfileBackupOptions,
 ) {
-  if (passphrase.length === 0) {
+  const normalizedPassphrase = passphrase.normalize("NFKC");
+  if (normalizedPassphrase.length === 0) {
     return yield* new ProfileBackupError({
       reason: "empty_passphrase",
       detail: "Backup passphrase must not be empty.",
@@ -249,7 +250,12 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
           }),
       ),
     );
-    if (blobBytes === null) continue;
+    if (blobBytes === null) {
+      return yield* new ProfileBackupError({
+        reason: "integrity_error",
+        detail: `Referenced blob ${hash} is missing from ledger during backup export.`,
+      });
+    }
     if (sha256Hex(blobBytes) !== hash) {
       return yield* new ProfileBackupError({
         reason: "integrity_error",
@@ -273,7 +279,7 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
   const plaintext = serializeBackupDocument(document);
   const bytes = yield* encryptProfileBackup({
     plaintext,
-    passphrase,
+    passphrase: normalizedPassphrase,
     createdAtMs: exportedAtMs,
     ...(options?.kdf !== undefined ? { kdf: options.kdf } : {}),
   }).pipe(
@@ -305,7 +311,8 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
   passphrase: string,
   options?: ImportProfileBackupOptions,
 ) {
-  if (passphrase.length === 0) {
+  const normalizedPassphrase = passphrase.normalize("NFKC");
+  if (normalizedPassphrase.length === 0) {
     return yield* new ProfileBackupError({
       reason: "empty_passphrase",
       detail: "Backup passphrase must not be empty.",
@@ -314,7 +321,7 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
 
   const decrypted = yield* decryptProfileBackup({
     data: encryptedBytes,
-    passphrase,
+    passphrase: normalizedPassphrase,
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -338,6 +345,39 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
     });
   }
 
+  const decodedBlobs: Array<{ readonly hash: string; readonly bytes: Uint8Array }> = [];
+  const blobHashesPresent = new Set<string>();
+  for (const blob of document.blobs) {
+    if (!HEX_64_PATTERN.test(blob.hash)) {
+      return yield* new ProfileBackupError({
+        reason: "invalid_format",
+        detail: "Backup blob contains an invalid hash.",
+      });
+    }
+    const bytes = tryBase64ToBytes(blob.bytesB64);
+    if (bytes === null) {
+      return yield* new ProfileBackupError({
+        reason: "invalid_format",
+        detail: "Backup blob payload is not valid base64.",
+      });
+    }
+    if (sha256Hex(bytes) !== blob.hash) {
+      return yield* new ProfileBackupError({
+        reason: "integrity_error",
+        detail: "Backup blob bytes do not match declared SHA-256 hash.",
+      });
+    }
+    decodedBlobs.push({ hash: blob.hash, bytes });
+    blobHashesPresent.add(blob.hash);
+  }
+
+  const decodedEntries: Array<{
+    readonly ns: string;
+    readonly key: string;
+    readonly schemaVer: number;
+    readonly value: Uint8Array | null;
+    readonly blobHashes: ReadonlyArray<string>;
+  }> = [];
   for (const entry of document.entries) {
     if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) {
       return yield* new ProfileBackupError({
@@ -358,25 +398,27 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
           detail: "Backup entry contains an invalid blob hash.",
         });
       }
+      if (!blobHashesPresent.has(hash)) {
+        return yield* new ProfileBackupError({
+          reason: "integrity_error",
+          detail: `Backup entry references missing blob ${hash}.`,
+        });
+      }
     }
-  }
-
-  const decodedBlobs: Array<{ readonly hash: string; readonly bytes: Uint8Array }> = [];
-  for (const blob of document.blobs) {
-    if (!HEX_64_PATTERN.test(blob.hash)) {
+    const value = entry.valueB64 !== null ? tryBase64ToBytes(entry.valueB64) : null;
+    if (entry.valueB64 !== null && value === null) {
       return yield* new ProfileBackupError({
         reason: "invalid_format",
-        detail: "Backup blob contains an invalid hash.",
+        detail: "Backup entry value is not valid base64.",
       });
     }
-    const bytes = base64ToBytes(blob.bytesB64);
-    if (sha256Hex(bytes) !== blob.hash) {
-      return yield* new ProfileBackupError({
-        reason: "integrity_error",
-        detail: "Backup blob bytes do not match declared SHA-256 hash.",
-      });
-    }
-    decodedBlobs.push({ hash: blob.hash, bytes });
+    decodedEntries.push({
+      ns: entry.ns,
+      key: entry.key,
+      schemaVer: entry.schemaVer,
+      value,
+      blobHashes: entry.blobHashes,
+    });
   }
 
   const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
@@ -384,62 +426,6 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
   const newProfileId = options?.profileId ?? (randomId("prof") as ProfileId);
   const newMemberId = options?.memberId ?? (randomId("member") as ProfileMemberId);
   const newReplicaId = options?.replicaId ?? (randomId("replica") as ProfileReplicaId);
-
-  // Clear any pre-existing local approvals so every imported Class B item requires explicit approval.
-  const existingApprovals = yield* ledger.listApprovals().pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProfileBackupError({
-          reason: "ledger_failed",
-          detail: "Failed to inspect existing approvals before import.",
-          cause,
-        }),
-    ),
-  );
-  for (const approval of existingApprovals) {
-    yield* ledger.deleteApproval(approval.ns, approval.key).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileBackupError({
-            reason: "ledger_failed",
-            detail: "Failed to clear existing approval before import.",
-            cause,
-          }),
-      ),
-    );
-  }
-
-  const profile = yield* ledger
-    .initializeProfile({
-      profileId: newProfileId,
-      founderMemberId: newMemberId,
-      memberId: newMemberId,
-      replicaId: newReplicaId,
-      wallNowMs: nowMs,
-    })
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileBackupError({
-            reason: "ledger_failed",
-            detail: "Failed to initialize new profile for backup import.",
-            cause,
-          }),
-      ),
-    );
-
-  for (const blob of decodedBlobs) {
-    yield* ledger.putBlob(blob.bytes, nowMs).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileBackupError({
-            reason: "ledger_failed",
-            detail: "Failed to store imported blob in ledger.",
-            cause,
-          }),
-      ),
-    );
-  }
 
   const items: Array<AuthorBatchItem> = [
     {
@@ -477,50 +463,43 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
     },
   ];
 
-  for (const entry of document.entries) {
+  for (const entry of decodedEntries) {
     items.push({
       ns: entry.ns,
       key: entry.key,
-      value: entry.valueB64 !== null ? base64ToBytes(entry.valueB64) : null,
+      value: entry.value,
       deleted: 0,
       schemaVer: entry.schemaVer,
       blobHashes: entry.blobHashes,
     });
   }
 
-  yield* ledger
-    .authorBatch({
-      items,
+  // Execute clear, profile reset, blob load, and re-authoring in one SQLite transaction.
+  const finalProfile = yield* ledger
+    .importBackupAtomic({
+      profileId: newProfileId,
+      founderMemberId: newMemberId,
+      memberId: newMemberId,
+      replicaId: newReplicaId,
       wallNowMs: nowMs,
+      blobs: decodedBlobs,
+      items,
       signPrivDer: keys.signPrivDer,
-      bypassMinProtocolCheck: true,
     })
     .pipe(
       Effect.mapError(
         (cause) =>
           new ProfileBackupError({
             reason: "ledger_failed",
-            detail: "Failed to re-author imported backup entries.",
+            detail: "Failed to atomically import profile backup into ledger.",
             cause,
           }),
       ),
     );
 
-  const finalProfile =
-    (yield* ledger.getProfile().pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileBackupError({
-            reason: "ledger_failed",
-            detail: "Failed to reload profile state after import.",
-            cause,
-          }),
-      ),
-    )) ?? profile;
-
   return {
     profile: finalProfile,
-    importedEntryCount: document.entries.length,
+    importedEntryCount: decodedEntries.length,
     importedBlobCount: decodedBlobs.length,
     ...(document.profileName !== undefined ? { profileName: document.profileName } : {}),
   } satisfies ImportProfileBackupResult;

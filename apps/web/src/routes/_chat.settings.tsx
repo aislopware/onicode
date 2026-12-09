@@ -14,7 +14,7 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
-import { useHasProfileSyncEnvironment } from "../state/profileSync";
+import { useHasJoinedSyncProfile } from "../state/profileSync";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
@@ -166,6 +166,8 @@ function SettingsContentLayout() {
   );
 }
 
+const ALWAYS_SINGLE_ENVIRONMENT_PATHS: ReadonlySet<string> = new Set(["/settings/diagnostics"]);
+
 const MULTI_ENV_SYNC_UNLOCKED_PATHS: ReadonlySet<string> = new Set([
   "/settings/providers",
   "/settings/instructions",
@@ -181,13 +183,14 @@ function SettingsRouteLayout() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
-  const { environments } = useEnvironments();
-  const hasProfileSync = useHasProfileSyncEnvironment();
-  const multiEnvAvailable = environments.length > 1 || hasProfileSync;
+  const hasJoinedSyncProfile = useHasJoinedSyncProfile();
+  const singleEnvironment =
+    ALWAYS_SINGLE_ENVIRONMENT_PATHS.has(pathname) ||
+    (!hasJoinedSyncProfile && MULTI_ENV_SYNC_UNLOCKED_PATHS.has(pathname));
   return (
     <SettingsScopeProvider
       search={rawSearch}
-      singleEnvironment={!multiEnvAvailable && MULTI_ENV_SYNC_UNLOCKED_PATHS.has(pathname)}
+      singleEnvironment={singleEnvironment}
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.

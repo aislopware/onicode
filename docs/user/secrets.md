@@ -44,8 +44,11 @@ To set up Bitwarden:
 3. Unlock the vault with your master password. Your master password is never saved, and the
    unlocked session lives only in server memory until you lock it or the server stops.
 
-Unlocking Bitwarden remotely from desktop or mobile works only over localhost, HTTPS/WSS, or
-Tailscale; plaintext `http://` and `ws://` LAN connections are refused.
+Signing in to Bitwarden with an API key (`authenticate`) and unlocking it with a master password
+(`unlock`) remotely from desktop or mobile both work only over localhost, real TLS
+(`https://`/`wss://`), an SSH tunnel, or a verified Tailscale connection. Plaintext `http://` and
+`ws://` LAN connections, raw CGNAT addresses (`100.64.0.0/10`) without a verified Tailscale route,
+and spoofed proxy headers are refused.
 
 While a Bitwarden vault is unlocked in server memory on a host, full-access agents and other
 processes running as your OS user on that host can trigger reads through the unlocked provider.

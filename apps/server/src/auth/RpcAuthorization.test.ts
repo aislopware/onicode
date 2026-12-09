@@ -1074,7 +1074,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncMembers,
       WS_METHODS.profileSyncPendingApprovals,
       WS_METHODS.profileSyncAttention,
-      WS_METHODS.profileSyncHistory,
       WS_METHODS.profileSyncListMachineOverrides,
       WS_METHODS.repoBindingsList,
       WS_METHODS.workflowsGetControlState,
@@ -1305,6 +1304,98 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         );
         yield* fullAdmin[WS_METHODS.profileSyncCreate]({ profileName: "Personal" });
         expect(created).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "enforces dynamic scopes on profileSync.history, profileSync.rejectApproval, and profileSync.trustSkillOrigin",
+    () =>
+      Effect.gen(function* () {
+        const kept = new Set<string>([
+          WS_METHODS.profileSyncHistory,
+          WS_METHODS.profileSyncRejectApproval,
+          WS_METHODS.profileSyncTrustSkillOrigin,
+        ]);
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              | typeof WS_METHODS.profileSyncHistory
+              | typeof WS_METHODS.profileSyncRejectApproval
+              | typeof WS_METHODS.profileSyncTrustSkillOrigin
+            > => !kept.has(tag),
+          ),
+        );
+        const handlers = Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.profileSyncHistory, (input) =>
+            Effect.succeed({ kind: input.kind, instructions: [], settings: [] }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRejectApproval, (input) =>
+            Effect.succeed({ rejected: true as const, ns: input.ns, key: input.key }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncTrustSkillOrigin, (input) =>
+            Effect.succeed({
+              skillSlug: input.skillSlug,
+              originSignPubHex: "00".repeat(32),
+              enabled: input.enabled,
+            }),
+          ),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        const readerOnly = yield* clientWith(AuthOrchestrationReadScope);
+        expect(
+          yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        const providersOnly = yield* clientWith(AuthProvidersManageScope);
+        yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" });
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+
+        // Rejecting a workflow requires terminal:operate + providers:manage (matching approve).
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncRejectApproval]({
+            ns: "workflow",
+            key: "deploy",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        const workflowApprover = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        );
+        yield* workflowApprover[WS_METHODS.profileSyncRejectApproval]({
+          ns: "workflow",
+          key: "deploy",
+        });
+
+        // trustSkillOrigin requires both providers:manage and settings:write (same as skill approval).
+        expect(
+          yield* providersOnly[WS_METHODS.profileSyncTrustSkillOrigin]({
+            skillSlug: "unslop",
+            originMemberId: "member-1" as never,
+            enabled: true,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        const skillApprover = yield* clientWith(AuthProvidersManageScope, AuthSettingsWriteScope);
+        yield* skillApprover[WS_METHODS.profileSyncTrustSkillOrigin]({
+          skillSlug: "unslop",
+          originMemberId: "member-1" as never,
+          enabled: true,
+        });
       }).pipe(Effect.scoped),
   );
 });

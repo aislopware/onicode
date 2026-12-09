@@ -35,7 +35,6 @@ import {
   profileSyncStatusesAtom,
 } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   buildApprovalFanOutPlan,
@@ -76,6 +75,7 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
         (execHash === undefined || entry.execHash === execHash),
     ) ?? null;
 
+  const approvalTarget = { ns, key };
   const requiredScopes = requiredScopesForProfileSyncApproval(ns, key);
   const capableEnvironments = environments.filter(
     (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
@@ -84,14 +84,15 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const capableKey = environmentIdsKey(capableIds);
   const peerStatuses = useAtomValue(profileSyncStatusesAtom(capableKey));
   const peerApprovals = useAtomValue(profileSyncPendingApprovalsListAtom(capableKey));
-  const peerBasePermissions = useAtomValue(profileSyncApprovePermissionsAtom(capableKey));
-  const scopedPermitted = useEnvironmentsWithScope(capableEnvironments, requiredScopes);
+  const peerApprovePermissions = useAtomValue(
+    profileSyncApprovePermissionsAtom(capableKey, approvalTarget),
+  );
 
-  const canApprovePrimary =
-    useAtomValue(profileSyncEnvironment.approve.permissionAtom(environmentId)) &&
-    scopedPermitted.has(environmentId);
+  const canApprovePrimary = useAtomValue(
+    profileSyncEnvironment.approve.permissionAtom(environmentId, approvalTarget),
+  );
   const canReject = useAtomValue(
-    profileSyncEnvironment.rejectApproval.permissionAtom(environmentId),
+    profileSyncEnvironment.rejectApproval.permissionAtom(environmentId, approvalTarget),
   );
   const canTrustSkill = useAtomValue(
     profileSyncEnvironment.trustSkillOrigin.permissionAtom(environmentId),
@@ -131,7 +132,6 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
           peers: capableEnvironments.map((peer, index) => {
             const statusResult = peerStatuses[index];
             const approvalsResult = peerApprovals[index];
-            const basePermitted = peerBasePermissions[index] === true;
             return {
               environmentId: peer.environmentId,
               label: peer.label,
@@ -140,7 +140,7 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
                   ? statusResult.value.profileId
                   : (peer.serverConfig?.profileId ?? null),
               connected: peer.connection.phase === "connected",
-              canApprove: basePermitted && scopedPermitted.has(peer.environmentId),
+              canApprove: peerApprovePermissions[index] === true,
               pendingApprovals:
                 approvalsResult !== undefined && AsyncResult.isSuccess(approvalsResult)
                   ? approvalsResult.value.approvals

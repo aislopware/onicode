@@ -3,9 +3,13 @@ import type { ProfileMemberId, ProfileSyncMemberSummary } from "@onicode/contrac
 export type MemberTransportKind = "direct" | "ssh" | "pipe" | "relay" | "offline";
 
 export function inferMemberTransport(
-  member: Pick<ProfileSyncMemberSummary, "connected" | "origins">,
+  member: Pick<ProfileSyncMemberSummary, "connected" | "origins" | "transport">,
   relayEnabled: boolean,
 ): MemberTransportKind {
+  if (member.transport !== undefined) {
+    if (member.transport === "offline" && relayEnabled) return "relay";
+    return member.transport;
+  }
   if (!member.connected) {
     return relayEnabled ? "relay" : "offline";
   }

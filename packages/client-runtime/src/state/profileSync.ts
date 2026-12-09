@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 /** Whether an environment supports cross-environment Profile Sync. */
 export const offersProfileSync = (
@@ -49,7 +53,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     tag: WS_METHODS.profileSyncAttention,
     staleTimeMs: 5_000,
   });
-  const history = createEnvironmentRpcQueryAtomFamily(runtime, {
+  const history = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:profile-sync:history",
     tag: WS_METHODS.profileSyncHistory,
     staleTimeMs: 0,
@@ -75,14 +79,16 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     staleTimeMs: 10_000,
   });
 
-  // Derives each connected environment's active profileId so shared-settings fan-out can skip same-profile peers.
+  // Derives each connected environment's active profileId; omit unsettled/failed entries so callers fall back to serverConfig.
   const environmentProfileIdMapFamily = Atom.family((key: string) => {
     const environmentIds = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
     return Atom.make((get): ReadonlyMap<EnvironmentId, ProfileId | null> => {
       const map = new Map<EnvironmentId, ProfileId | null>();
       for (const environmentId of environmentIds) {
         const result = get(status({ environmentId, input: {} }));
-        map.set(environmentId, AsyncResult.isSuccess(result) ? result.value.profileId : null);
+        if (AsyncResult.isSuccess(result)) {
+          map.set(environmentId, result.value.profileId);
+        }
       }
       return map;
     }).pipe(

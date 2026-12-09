@@ -9,6 +9,7 @@ import {
   OnePasswordSecretProviderConfig,
   type OnePasswordAccount,
 } from "@onicode/secret-provider-onepassword/shared/definition";
+import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -236,15 +237,25 @@ export function secretProviderFromDraft(
   });
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-
-/** Master-password unlock refuses plaintext non-loopback HTTP/WS endpoints so passwords never cross LAN unencrypted. */
-export function isPlaintextNonLoopbackHttpUrl(httpBaseUrl: string | null | undefined): boolean {
-  if (!httpBaseUrl || !URL.canParse(httpBaseUrl)) return false;
+/**
+ * Bitwarden sign-in (API key) and unlock (master password) allow HTTPS/WSS, loopback, SSH
+ * tunnels, and verified Tailscale routes (.ts.net, fd7a:115c:a1e0::/48, or tailnet route);
+ * plaintext LAN, *.localhost, and unverified CGNAT endpoints are blocked.
+ */
+export function isInsecureBitwardenTransportUrl(
+  httpBaseUrl: string | null | undefined,
+  options?: {
+    readonly isTailscaleRoute?: boolean;
+    readonly isSshTunnel?: boolean;
+  },
+): boolean {
+  if (options?.isSshTunnel === true) return false;
+  if (!httpBaseUrl || !URL.canParse(httpBaseUrl)) return true;
   const parsed = new URL(httpBaseUrl);
-  if (parsed.protocol !== "http:" && parsed.protocol !== "ws:") return false;
-  const host = parsed.hostname.toLowerCase();
-  if (LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost")) return false;
+  if (parsed.protocol === "https:" || parsed.protocol === "wss:") return false;
+  if (parsed.protocol !== "http:" && parsed.protocol !== "ws:") return true;
+  if (isLocalLoopbackHost(parsed.hostname)) return false;
+  if (options?.isTailscaleRoute === true || isTailnetHost(parsed.hostname)) return false;
   return true;
 }
 

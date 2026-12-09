@@ -41,6 +41,7 @@ import {
   pluginUninstallConsentPrompt,
 } from "../../../plugins/pluginConsent.ts";
 import * as PluginService from "../../../plugins/PluginService.ts";
+import * as ProfileSyncService from "../../../profileSync/ProfileSyncService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
 import * as InstructionsService from "../../../instructions/InstructionsService.ts";
@@ -834,9 +835,24 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
-        return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-        );
+        const updated = yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable));
+        const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+        if (Option.isSome(profileSyncOpt)) {
+          yield* profileSyncOpt.value
+            .publishLocalSettingsChange({
+              userSettings: updated,
+              explicitlyChangedKeys: new Set(Object.keys(patch)),
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "Failed to publish MCP environment preferences update to profile sync",
+                  { error },
+                ),
+              ),
+            );
+        }
+        return preferences(updated);
       });
       return yield* scope.thread === undefined
         ? update
@@ -1081,6 +1097,21 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 caller?.projectId,
               );
         const saved = yield* save({ threadId, name, config });
+        const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+        if (Option.isSome(profileSyncOpt)) {
+          yield* profileSyncOpt.value
+            .publishLocalSettingsChange({
+              userSettings: saved,
+              explicitlyChangedKeys: new Set(["mcpServers"]),
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish MCP server settings change to profile sync", {
+                  error,
+                }),
+              ),
+            );
+        }
         return yield* mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined

@@ -9,8 +9,10 @@ Preferences saved on this device, such as appearance, confirmations and browser 
 the environment selection. On the Browser and Labs pages they are read-only while a project is
 selected, though browser profiles can still be added, renamed and removed. Everything else is
 stored on a server. Choose one environment to edit its settings, or leave **All environments** to
-edit every connected environment at once. Offline environments keep their current values; this is a
-bulk edit, not a synced global default.
+edit every connected standalone environment at once (offline standalone environments keep their
+current values). When connected environments belong to a [Sync Profile](./synced-machines.md), the
+top scope becomes **Shared profile**: editing a synced setting writes once and replicates across
+every machine in the profile, including offline machines when they reconnect.
 
 Choose a project to override settings for it on the selected environments. A layers icon beside
 each server row's title shows where the value comes from: the built-in default, the environment,
@@ -26,8 +28,12 @@ setting you are editing, the layers icon counts them and the chain lists each on
 click a project to jump to it, or **Reset all** to make those projects follow the environment
 again.
 
-Providers and diagnostics are per machine: they show one environment at a time, the primary
-one until you pick another. Every other setting fans out to the selection.
+Diagnostics is always per machine: it shows one environment at a time, the primary one until you
+pick another. For standalone environments without a [Sync Profile](./synced-machines.md),
+Providers, Instructions, Memory, Secrets, Tools, Skills, and Plugins are also per machine. Once an
+environment joins a Sync Profile, those pages unlock the **Shared profile** scope so shared
+configuration syncs across machines while machine-local switches (such as per-machine provider
+enablement and sign-ins) stay local to each host. Every other setting fans out to the selection.
 
 With a project selected, a provider's switch in **Settings → Providers** turns it on or off for
 that project only, in either direction: a provider off on the machine can be used in one project,

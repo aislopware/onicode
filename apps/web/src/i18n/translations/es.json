@@ -14236,6 +14236,16 @@
   "0d8575616776bfe0": ["Requiere atención en ", ["machine"]],
   "a49ecbc88f576902": "Error al aprobar",
   "c92065f33747a216": ["No se pudo aprobar en ", ["machines"], "."],
+  "88c743d69aa49a84": [
+    "Se aprobó ",
+    ["item"],
+    ", pero no se pudo activar la aceptación automática"
+  ],
+  "309d1de2759e0bd7": [
+    "Las futuras actualizaciones seguirán pidiendo aprobación en ",
+    ["machine"],
+    "."
+  ],
   "153a3bb44d9159b0": ["Se aprobó ", ["item"]],
   "5ed4f2e368bfdc7f": ["No se pudo rechazar ", ["item"]],
   "391cc5883531ef3c": [
@@ -14254,8 +14264,10 @@
   "b97da25b3e52663e": "No se pudo actualizar el vínculo del repositorio",
   "ea0e4ba9fe677696": ["Se activa en ", ["remaining"]],
   "970fc456c50aa21e": ["Se revocó la aceptación automática para ", ["skill"]],
+  "452fd89bfdeb4c12": ["No se pudo revocar la aceptación automática de ", ["skill"]],
   "34583d6e6e45ae54": ["Se revirtió ", ["skill"]],
   "271e5fa1963eb710": ["No se pudo revertir ", ["skill"]],
+  "518e3cf42d8d9325": ["Actualizaciones de skills aceptadas automáticamente en ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "Servidor MCP",
@@ -14311,9 +14323,9 @@
   "0ada1db07f111bc0": "Mantener aislado",
   "e321d312eb7386a8": "Aplicar",
   "c9030e703a03c895": "Abrir Máquinas sincronizadas",
-  "19bf865dcef54128": "Actualizaciones de skills aceptadas automáticamente",
+  "e4d5ad9aedca350e": "Actualizaciones de skills aceptadas automáticamente",
   "b3576ada75d19ec0": "Revocar aceptación automática",
-  "9dfe7a8bf516ff98": "Revertir",
+  "7193ce455921f6a8": "Revertir",
   "02b90d6452c5c476": "El remoto del repositorio cambió",
   "c8ab84777e489c39": [
     "Esta carpeta afirma ser ",
@@ -20199,6 +20211,7 @@
   "bc5b6345bd95438a": "Falta la CLI",
   "921e608e5fef7ef6": "Error",
   "ba54cb17e3ff312a": ["Actualizar estado de ", ["label"]],
+  "f1e4a92d9e436e77": "Iniciar sesión con una clave API de Bitwarden está deshabilitado en conexiones sin cifrar fuera de loopback (ws://).",
   "40f517ef5fe04349": "El desbloqueo con contraseña maestra está desactivado en conexiones en texto plano que no son locales (ws://).",
   "6d44634e5e468243": ["Se autenticó ", ["label"], " en ", ["machine"]],
   "2bb05936e1f8feac": ["Se desbloqueó ", ["label"], " en ", ["machine"]],
@@ -20220,22 +20233,22 @@
   ],
   "13d4f258e93f1dc1": "Conecta un entorno para gestionar los proveedores de secretos de los que leen sus variables de proveedor.",
   "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
+  "528e51fd629b340f": "Iniciar sesión (clave de API)",
   "a62519ce18490905": "Comprobando estado…",
   "6000065dab7815ee": "Comprobar estado",
-  "528e51fd629b340f": "Iniciar sesión (clave de API)",
   "29454fd7ccb6b16b": "Bloquear",
-  "e92af5428a42f8ea": [
-    "El desbloqueo de ",
+  "001b1dd0a82b18d7": [
+    "Iniciar sesión o desbloquear ",
     {
       "i": 1,
       "v": "v"
     },
-    " con contraseña maestra está desactivado en conexiones en texto plano que no son locales (ws://). Conéctate a ",
+    " está deshabilitado en conexiones sin cifrar fuera de loopback (ws://). Conéctate a ",
     {
       "i": 2,
       "v": "v"
     },
-    " por HTTPS, Tailscale o un túnel SSH para desbloquear."
+    " mediante HTTPS, Tailscale o un túnel SSH para continuar."
   ],
   "100ae635775a379a": [
     "Iniciar sesión en ",
@@ -20252,6 +20265,7 @@
     },
     " con tu clave de API personal. Las credenciales se envían directamente al servidor y nunca se sincronizan."
   ],
+  "a66dcd5fb334e570": "Iniciar sesión con una clave API de Bitwarden requiere localhost, HTTPS, Tailscale o un túnel SSH.",
   "59239403bc410f31": "Correo de la cuenta (opcional)",
   "9a55a35bbf505ab4": [
     "Desbloquear ",
@@ -20269,6 +20283,7 @@
     },
     ". Tu contraseña nunca se guarda en disco."
   ],
+  "52279fbbe27187e4": "Desbloquear con una contraseña maestra de Bitwarden requiere localhost, HTTPS, Tailscale o un túnel SSH.",
   "a1d5240b86fa28ba": "Contraseña maestra",
   "3a1f900f9fb2ab93": "Desbloquear bóveda",
   "086f5a6d6476d383": [
@@ -20344,8 +20359,8 @@
   "636bd8a40cf879c5": "Hereda",
   "db1b891ba8e9a38d": ["Repo compartido (", ["repo"], ")"],
   "acaa1211a1a7788e": "Repo compartido",
-  "c43a49756f9f1333": "Perfil compartido",
   "d889b11010134a16": "Sobrescrito localmente",
+  "c43a49756f9f1333": "Perfil compartido",
   "3c99f6570374198e": "Predeterminado",
   "678eb1d78f94aa45": "No se pudo sobrescribir en esta máquina",
   "108f48fc55587241": "No se pudo restablecer al perfil compartido",

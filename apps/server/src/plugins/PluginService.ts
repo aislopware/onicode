@@ -1587,9 +1587,17 @@ const make = Effect.gen(function* () {
     } satisfies ExportSyncablePluginResult;
   });
 
+  const isValidSyncedPluginId = Schema.is(PluginId);
+
   const applyApprovedSyncedPlugin = Effect.fn("PluginService.applyApprovedSyncedPlugin")(function* (
     input: ApplyApprovedSyncedPluginInput,
   ) {
+    if (!isValidSyncedPluginId(input.id)) {
+      return yield* new PluginError({
+        reason: "invalid_source",
+        detail: `Invalid synced plugin id: ${String(input.id)}`,
+      });
+    }
     const cap = input.maxBundleBytes ?? PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES;
     if (input.kind === "git") {
       if (input.git === undefined || !GIT_COMMIT_SHA40.test(input.git.commit)) {
@@ -1860,6 +1868,12 @@ const make = Effect.gen(function* () {
   const removeSyncedPlugin = Effect.fn("PluginService.removeSyncedPlugin")(function* (
     id: PluginId,
   ) {
+    if (!isValidSyncedPluginId(id)) {
+      return yield* new PluginError({
+        reason: "invalid_source",
+        detail: `Invalid synced plugin id: ${String(id)}`,
+      });
+    }
     const existing = (yield* SubscriptionRef.get(records)).find((entry) => entry.id === id);
     if (existing === undefined) {
       return { removed: false, reason: "not_found" } satisfies RemoveSyncedPluginResult;

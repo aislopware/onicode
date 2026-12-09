@@ -336,6 +336,7 @@ export function planScopedSettingsPatch(
   options?: {
     readonly deviceOnly?: boolean;
     readonly profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>;
+    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
   },
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -428,8 +429,20 @@ export function planScopedSettingsPatch(
               // Write once per Sync Profile so server-to-server sync propagates instead of legacy client fan-out.
               const targetEnvironments = allSharedKeys
                 ? (() => {
+                    const writableIds = options?.writableEnvironmentIds;
+                    const ordered =
+                      writableIds === undefined
+                        ? connectedEnvironments
+                        : [
+                            ...connectedEnvironments.filter((env) =>
+                              writableIds.has(env.environmentId),
+                            ),
+                            ...connectedEnvironments.filter(
+                              (env) => !writableIds.has(env.environmentId),
+                            ),
+                          ];
                     const chosen: ScopedSettingsEnvironment[] = [];
-                    let remaining = connectedEnvironments;
+                    let remaining = ordered;
                     while (remaining.length > 0) {
                       const leader = remaining[0]!;
                       chosen.push(leader);

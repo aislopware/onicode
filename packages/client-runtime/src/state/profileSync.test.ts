@@ -20,6 +20,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -37,6 +38,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createProfileSyncEnvironmentAtoms } from "./profileSync.ts";
 import { createSecretProvidersEnvironmentAtoms } from "./secretProviders.ts";
+import { environmentProfileIdOf } from "./sharedSettings.ts";
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
@@ -103,56 +105,114 @@ const makeSupervisor = (environmentId: EnvironmentId, client: Readonly<Record<st
     });
   });
 
+class StatusUnavailableError extends Schema.TaggedError<StatusUnavailableError>()(
+  "StatusUnavailableError",
+  {
+    message: Schema.String,
+  },
+) {}
+
 describe("profileSync client-runtime state", () => {
-  it.effect("derives environmentProfileIdMapAtom from each environment's status query", () =>
-    Effect.gen(function* () {
-      const supA = yield* makeSupervisor(ENV_A, {
-        [WS_METHODS.profileSyncStatus]: () => Effect.succeed(statusFor(PROFILE_ALPHA)),
-      });
-      const supB = yield* makeSupervisor(ENV_B, {
-        [WS_METHODS.profileSyncStatus]: () => Effect.succeed(statusFor(null)),
-      });
-      const supervisors = new Map<
-        EnvironmentId,
-        EnvironmentSupervisor.EnvironmentSupervisor["Service"]
-      >([
-        [ENV_A, supA],
-        [ENV_B, supB],
-      ]);
-      const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-        run: (environmentId, effect) =>
-          Effect.provideService(
-            effect,
-            EnvironmentSupervisor.EnvironmentSupervisor,
-            supervisors.get(environmentId)!,
-          ),
-        followStream: (environmentId, stream) =>
-          Stream.provideService(
-            stream,
-            EnvironmentSupervisor.EnvironmentSupervisor,
-            supervisors.get(environmentId)!,
-          ),
-      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-      const runtime = Atom.runtime(
-        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-      );
-      const atoms = createProfileSyncEnvironmentAtoms(runtime);
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
-        Effect.sync(() => reg.dispose()),
-      );
-      const mapAtom = atoms.environmentProfileIdMapAtom([ENV_B, ENV_A, ENV_A]);
-      const unmount = registry.mount(mapAtom);
-      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+  it.effect(
+    "derives environmentProfileIdMapAtom from settled statuses and omits pending/failing environments for serverConfig fallback",
+    () =>
+      Effect.gen(function* () {
+        const envPending = EnvironmentId.make("env-pending");
+        const envFailed = EnvironmentId.make("env-failed");
+        const supA = yield* makeSupervisor(ENV_A, {
+          [WS_METHODS.profileSyncStatus]: () => Effect.succeed(statusFor(PROFILE_ALPHA)),
+        });
+        const supB = yield* makeSupervisor(ENV_B, {
+          [WS_METHODS.profileSyncStatus]: () => Effect.succeed(statusFor(null)),
+        });
+        const supPending = yield* makeSupervisor(envPending, {
+          [WS_METHODS.profileSyncStatus]: () => Effect.never,
+        });
+        const supFailed = yield* makeSupervisor(envFailed, {
+          [WS_METHODS.profileSyncStatus]: () =>
+            Effect.fail(new StatusUnavailableError({ message: "status unavailable" })),
+        });
+        const supervisors = new Map<
+          EnvironmentId,
+          EnvironmentSupervisor.EnvironmentSupervisor["Service"]
+        >([
+          [ENV_A, supA],
+          [ENV_B, supB],
+          [envPending, supPending],
+          [envFailed, supFailed],
+        ]);
+        const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: (environmentId, effect) =>
+            Effect.provideService(
+              effect,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(environmentId)!,
+            ),
+          followStream: (environmentId, stream) =>
+            Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(environmentId)!,
+            ),
+        } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+        );
+        const atoms = createProfileSyncEnvironmentAtoms(runtime);
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
+          Effect.sync(() => reg.dispose()),
+        );
+        const mapAtom = atoms.environmentProfileIdMapAtom([
+          ENV_B,
+          ENV_A,
+          ENV_A,
+          envPending,
+          envFailed,
+        ]);
+        const failedStatusAtom = atoms.status({ environmentId: envFailed, input: {} });
+        const unmount = registry.mount(mapAtom);
+        const unmountFailed = registry.mount(failedStatusAtom);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmount();
+            unmountFailed();
+          }),
+        );
 
-      yield* AtomRegistry.toStream(registry, mapAtom).pipe(
-        Stream.filter((map) => map.get(ENV_A) === PROFILE_ALPHA && map.has(ENV_B)),
-        Stream.runHead,
-      );
+        yield* AtomRegistry.toStream(registry, mapAtom).pipe(
+          Stream.filter((map) => map.get(ENV_A) === PROFILE_ALPHA && map.has(ENV_B)),
+          Stream.runHead,
+        );
+        yield* AtomRegistry.toStream(registry, failedStatusAtom).pipe(
+          Stream.filter((r) => AsyncResult.isFailure(r)),
+          Stream.runHead,
+        );
 
-      const resolved = registry.get(mapAtom);
-      expect(resolved.get(ENV_A)).toBe(PROFILE_ALPHA);
-      expect(resolved.get(ENV_B)).toBeNull();
-    }),
+        const resolved = registry.get(mapAtom);
+        expect(resolved.get(ENV_A)).toBe(PROFILE_ALPHA);
+        expect(resolved.get(ENV_B)).toBeNull();
+        expect(resolved.has(envPending)).toBe(false);
+        expect(resolved.has(envFailed)).toBe(false);
+
+        expect(
+          environmentProfileIdOf(
+            { environmentId: envPending, serverConfig: { profileId: PROFILE_ALPHA } },
+            resolved,
+          ),
+        ).toBe(PROFILE_ALPHA);
+        expect(
+          environmentProfileIdOf(
+            { environmentId: envFailed, serverConfig: { profileId: PROFILE_ALPHA } },
+            resolved,
+          ),
+        ).toBe(PROFILE_ALPHA);
+        expect(
+          environmentProfileIdOf(
+            { environmentId: ENV_B, serverConfig: { profileId: PROFILE_ALPHA } },
+            resolved,
+          ),
+        ).toBeNull();
+      }),
   );
 
   it.effect(
@@ -193,6 +253,20 @@ describe("profileSync client-runtime state", () => {
           AuthProvidersManageScope,
           AuthSettingsWriteScope,
         ]);
+        expect(atoms.rejectApproval.requiredScopes({ ns: "workflow", key: "deploy" })).toEqual([
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        ]);
+        expect(atoms.trustSkillOrigin.requiredScopes()).toEqual([
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        ]);
+        expect(atoms.history.requiredScopes({ kind: "instructions" })).toEqual([
+          AuthProvidersManageScope,
+        ]);
+        expect(atoms.history.requiredScopes({ kind: "settings", ns: "skill-rollback" })).toEqual([
+          AuthSettingsWriteScope,
+        ]);
 
         expect(atoms.create.requiredScopes()).toEqual([
           AuthAccessWriteScope,
@@ -212,6 +286,17 @@ describe("profileSync client-runtime state", () => {
         expect(
           registry.get(atoms.approve.permissionAtom(ENV_A, { ns: "workflow", key: "ci" })),
         ).toBe(false);
+        expect(
+          registry.get(atoms.rejectApproval.permissionAtom(ENV_A, { ns: "workflow", key: "ci" })),
+        ).toBe(false);
+        expect(
+          registry.get(
+            atoms.history.permissionAtom(ENV_A, { kind: "settings", ns: "skill-rollback" }),
+          ),
+        ).toBe(false);
+        expect(registry.get(atoms.history.permissionAtom(ENV_A, { kind: "instructions" }))).toBe(
+          true,
+        );
         expect(registry.get(secretProviders.unlock.permissionAtom(ENV_A))).toBe(true);
 
         registry.set(
@@ -222,6 +307,9 @@ describe("profileSync client-runtime state", () => {
         );
         expect(
           registry.get(atoms.approve.permissionAtom(ENV_A, { ns: "workflow", key: "ci" })),
+        ).toBe(true);
+        expect(
+          registry.get(atoms.rejectApproval.permissionAtom(ENV_A, { ns: "workflow", key: "ci" })),
         ).toBe(true);
       }),
   );

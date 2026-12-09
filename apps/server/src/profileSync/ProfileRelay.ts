@@ -22,7 +22,6 @@ import {
   type RelayHeadObjectRef,
   type RelayPeerHeadRef,
   type RelayWrapEntry,
-  base64ToBytes,
   bytesToBase64,
   computeRosterHash,
   decryptRelayBlob,
@@ -32,6 +31,7 @@ import {
   sha256Hex,
   signRelayHead,
   signRelayWrap,
+  tryBase64ToBytes,
   unwrapRelaySenderKey,
   verifyRelayHead,
   verifyRelayWrap,
@@ -49,8 +49,8 @@ import {
   type WireSignedWithdrawal,
   entryToWire,
   maxBlobBytesForNamespace,
-  wireToEntry,
-  wireToWithdrawal,
+  tryWireToEntry,
+  tryWireToWithdrawal,
   withdrawalToWire,
 } from "./ProfileTransport.ts";
 
@@ -60,6 +60,9 @@ export const RELAY_HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const RELAY_BLOB_GC_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const RELAY_DEFAULT_MAX_REDIRECTS = 3;
 const RELAY_DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const RELAY_MAX_OBJECT_BYTES = 16 * 1024 * 1024;
+const RELAY_MAX_BLOB_BYTES = 32 * 1024 * 1024;
+const RELAY_S3_MAX_LIST_PAGES = 100;
 
 const ZERO_HASH = "0".repeat(64);
 const RELAY_SELF_CURSOR_KEY = "__relay_self__" as ProfileMemberId;
@@ -141,6 +144,7 @@ export interface S3RelayStoreConfig extends ValidateS3EndpointOptions {
   readonly secretAccessKey: string;
   readonly sessionToken?: string;
   readonly maxRedirects?: number;
+  readonly maxListPages?: number;
   readonly requestTimeoutMs?: number;
   readonly nowMs?: () => number;
 }
@@ -407,10 +411,12 @@ function isBlockedIpv4(
   octets: readonly [number, number, number, number],
   opts?: RelaySsrfOptions,
 ): boolean {
-  const [a, b] = octets;
+  const [a, b, c, d] = octets;
   if (a === 0) return true;
   if (a === 127) return opts?.allowLoopbackForTest !== true;
   if (a === 169 && b === 254) return true;
+  // Block Alibaba Cloud IMDS (100.100.100.200) inside CGNAT 100.64.0.0/10.
+  if (a === 100 && b === 100 && c === 100 && d === 200) return true;
   if (a >= 224) return true;
   return false;
 }
@@ -463,9 +469,13 @@ export function isBlockedRelayIp(ip: string, opts?: RelaySsrfOptions): boolean {
 
   const g0 = v6[0]!;
   const g1 = v6[1]!;
+  const g2 = v6[2]!;
   if ((g0 & 0xffc0) === 0xfe80) return true;
   if ((g0 & 0xffc0) === 0xfec0) return true;
   if ((g0 & 0xff00) === 0xff00) return true;
+  // Block NAT64 local-use (64:ff9b:1::/48) and 6to4 (2002::/16) IPv4-embedding prefixes.
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true;
+  if (g0 === 0x2002) return true;
   // Block AWS IPv6 IMDS (fd00:ec2::254) before allowing general ULA fc00::/7.
   if (g0 === 0xfd00 && g1 === 0x0ec2) return true;
 
@@ -634,6 +644,10 @@ function isErrnoCode(cause: unknown, code: string): boolean {
   );
 }
 
+function maxBytesForRelayKey(key: string): number {
+  return key.startsWith("blobs/") ? RELAY_MAX_BLOB_BYTES : RELAY_MAX_OBJECT_BYTES;
+}
+
 export function createFolderRelayStore(rootDir: string): RelayObjectStore {
   const resolvedRoot = NodePath.resolve(rootDir);
 
@@ -653,6 +667,24 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
     return Result.succeed(fullPath);
   };
 
+  const assertNoSymlinkSegments = (key: string): void => {
+    let current = resolvedRoot;
+    for (const segment of key.split("/")) {
+      current = NodePath.join(current, segment);
+      try {
+        if (NodeFS.lstatSync(current).isSymbolicLink()) {
+          throw new ProfileRelayError({
+            reason: "invalid_key",
+            detail: `Refusing symlink inside folder relay at ${key}.`,
+          });
+        }
+      } catch (err) {
+        if (isErrnoCode(err, "ENOENT")) return;
+        throw err;
+      }
+    }
+  };
+
   const put = Effect.fn("ProfileSync.folderRelayPut")(function* (
     key: string,
     bytes: Uint8Array,
@@ -661,8 +693,10 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
     const targetPath = yield* Effect.fromResult(resolveSafePath(key));
     yield* Effect.try({
       try: () => {
+        assertNoSymlinkSegments(key);
         const parent = NodePath.dirname(targetPath);
         NodeFS.mkdirSync(parent, { recursive: true });
+        assertNoSymlinkSegments(key);
         const tmpPath = `${targetPath}.tmp.${randomHex(8)}`;
         try {
           NodeFS.writeFileSync(tmpPath, bytes);
@@ -678,7 +712,26 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
                   detail: `Immutable relay object already exists at ${key}.`,
                 });
               }
-              throw linkErr;
+              if (
+                isErrnoCode(linkErr, "EXDEV") ||
+                isErrnoCode(linkErr, "EOPNOTSUPP") ||
+                isErrnoCode(linkErr, "ENOTSUP") ||
+                isErrnoCode(linkErr, "EPERM")
+              ) {
+                try {
+                  NodeFS.writeFileSync(targetPath, bytes, { flag: "wx" });
+                } catch (wxErr) {
+                  if (isErrnoCode(wxErr, "EEXIST")) {
+                    throw new ProfileRelayError({
+                      reason: "already_exists",
+                      detail: `Immutable relay object already exists at ${key}.`,
+                    });
+                  }
+                  throw wxErr;
+                }
+              } else {
+                throw linkErr;
+              }
             }
           } else {
             NodeFS.renameSync(tmpPath, targetPath);
@@ -701,8 +754,29 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
 
   const get = Effect.fn("ProfileSync.folderRelayGet")(function* (key: string) {
     const targetPath = yield* Effect.fromResult(resolveSafePath(key));
+    const maxBytes = maxBytesForRelayKey(key);
     return yield* Effect.try({
       try: () => {
+        assertNoSymlinkSegments(key);
+        let stat: NodeFS.Stats;
+        try {
+          stat = NodeFS.lstatSync(targetPath);
+        } catch (err) {
+          if (isErrnoCode(err, "ENOENT")) return null;
+          throw err;
+        }
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+          throw new ProfileRelayError({
+            reason: "invalid_key",
+            detail: `Folder relay object ${key} is not a regular file.`,
+          });
+        }
+        if (stat.size > maxBytes) {
+          throw new ProfileRelayError({
+            reason: "invalid_document",
+            detail: `Folder relay object ${key} (${stat.size} bytes) exceeded limit (${maxBytes}).`,
+          });
+        }
         try {
           return Uint8Array.from(NodeFS.readFileSync(targetPath));
         } catch (err) {
@@ -711,11 +785,13 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
         }
       },
       catch: (cause) =>
-        new ProfileRelayError({
-          reason: "io_error",
-          detail: `Failed to read folder relay object ${key}.`,
-          cause,
-        }),
+        isProfileRelayError(cause)
+          ? cause
+          : new ProfileRelayError({
+              reason: "io_error",
+              detail: `Failed to read folder relay object ${key}.`,
+              cause,
+            }),
     });
   });
 
@@ -728,7 +804,7 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
         const walk = (dir: string, relBase: string): void => {
           const entries = NodeFS.readdirSync(dir, { withFileTypes: true });
           for (const entry of entries) {
-            if (entry.name.includes(".tmp.")) continue;
+            if (entry.name.includes(".tmp.") || entry.isSymbolicLink()) continue;
             const rel = relBase === "" ? entry.name : `${relBase}/${entry.name}`;
             const full = NodePath.join(dir, entry.name);
             if (entry.isDirectory()) {
@@ -750,11 +826,13 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
         return found.sort(compareLex);
       },
       catch: (cause) =>
-        new ProfileRelayError({
-          reason: "io_error",
-          detail: "Failed to list folder relay objects.",
-          cause,
-        }),
+        isProfileRelayError(cause)
+          ? cause
+          : new ProfileRelayError({
+              reason: "io_error",
+              detail: "Failed to list folder relay objects.",
+              cause,
+            }),
     });
   });
 
@@ -762,14 +840,17 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
     const targetPath = yield* Effect.fromResult(resolveSafePath(key));
     yield* Effect.try({
       try: () => {
+        assertNoSymlinkSegments(key);
         NodeFS.rmSync(targetPath, { force: true });
       },
       catch: (cause) =>
-        new ProfileRelayError({
-          reason: "io_error",
-          detail: `Failed to delete folder relay object ${key}.`,
-          cause,
-        }),
+        isProfileRelayError(cause)
+          ? cause
+          : new ProfileRelayError({
+              reason: "io_error",
+              detail: `Failed to delete folder relay object ${key}.`,
+              cause,
+            }),
     });
   });
 
@@ -1013,8 +1094,21 @@ function executePinnedHttpRequest(input: {
   readonly bodyBytes: Uint8Array;
   readonly addresses: ReadonlyArray<ResolvedAddress>;
   readonly timeoutMs: number;
+  readonly maxResponseBytes?: number;
 }): Promise<RawHttpResult> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const ok = (value: RawHttpResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     const isHttps = input.url.protocol === "https:";
     const transport = isHttps ? NodeHttps : NodeHttp;
     // Pin the connect-time DNS resolution to eliminate DNS rebinding TOCTOU windows.
@@ -1052,25 +1146,58 @@ function executePinnedHttpRequest(input: {
         lookup: pinnedLookup as never,
       },
       (res) => {
+        const maxBytes = input.maxResponseBytes;
+        if (maxBytes !== undefined) {
+          const rawLen = res.headers["content-length"];
+          const declaredLen = typeof rawLen === "string" ? Number(rawLen) : Number.NaN;
+          if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+            res.destroy();
+            req.destroy();
+            fail(
+              new ProfileRelayError({
+                reason: "invalid_document",
+                detail: `S3 relay response Content-Length (${declaredLen}) exceeded limit (${maxBytes}).`,
+                statusCode: res.statusCode ?? 0,
+              }),
+            );
+            return;
+          }
+        }
         const chunks: Array<Buffer> = [];
+        let totalBytes = 0;
         res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+          if (settled) return;
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          totalBytes += buf.byteLength;
+          if (maxBytes !== undefined && totalBytes > maxBytes) {
+            res.destroy();
+            req.destroy();
+            fail(
+              new ProfileRelayError({
+                reason: "invalid_document",
+                detail: `S3 relay response body exceeded limit (${maxBytes} bytes).`,
+                statusCode: res.statusCode ?? 0,
+              }),
+            );
+            return;
+          }
+          chunks.push(buf);
         });
         res.on("end", () => {
-          resolve({
+          ok({
             statusCode: res.statusCode ?? 0,
             headers: res.headers,
             body: Uint8Array.from(Buffer.concat(chunks)),
           });
         });
-        res.on("error", reject);
+        res.on("error", fail);
       },
     );
 
     req.setTimeout(input.timeoutMs, () => {
       req.destroy(new Error("S3 relay request timed out"));
     });
-    req.on("error", reject);
+    req.on("error", fail);
     if (input.bodyBytes.byteLength > 0) {
       req.write(input.bodyBytes);
     }
@@ -1084,6 +1211,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
   const keyPrefix = normalizeS3Prefix(config.prefix);
   const forcePathStyle = config.forcePathStyle ?? false;
   const maxRedirects = config.maxRedirects ?? RELAY_DEFAULT_MAX_REDIRECTS;
+  const maxListPages = config.maxListPages ?? RELAY_S3_MAX_LIST_PAGES;
   const timeoutMs = config.requestTimeoutMs ?? RELAY_DEFAULT_REQUEST_TIMEOUT_MS;
   const ssrfOpts: ValidateS3EndpointOptions = {
     ...(config.allowLoopbackForTest !== undefined
@@ -1100,6 +1228,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
     readonly queryParams?: Readonly<Record<string, string>>;
     readonly extraHeaders?: Readonly<Record<string, string>>;
     readonly bodyBytes?: Uint8Array;
+    readonly maxResponseBytes?: number;
   }) {
     const initialEndpoint = yield* validateS3RelayEndpoint(config.endpoint, ssrfOpts);
     const bodyBytes = input.bodyBytes ?? new Uint8Array(0);
@@ -1136,13 +1265,18 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
             bodyBytes,
             addresses: validated.addresses,
             timeoutMs,
+            ...(input.maxResponseBytes !== undefined
+              ? { maxResponseBytes: input.maxResponseBytes }
+              : {}),
           }),
         catch: (cause) =>
-          new ProfileRelayError({
-            reason: "http_error",
-            detail: `S3 relay ${input.method} request failed.`,
-            cause,
-          }),
+          isProfileRelayError(cause)
+            ? cause
+            : new ProfileRelayError({
+                reason: "http_error",
+                detail: `S3 relay ${input.method} request failed.`,
+                cause,
+              }),
       });
 
       // Only trust Date headers authenticated over HTTPS; never trust plaintext LAN HTTP Date headers.
@@ -1210,6 +1344,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
       method: "PUT",
       objectKey: `${keyPrefix}${validKey}`,
       bodyBytes: bytes,
+      maxResponseBytes: RELAY_MAX_OBJECT_BYTES,
       ...(opts?.ifNoneMatch ? { extraHeaders: { "if-none-match": "*" } } : {}),
     });
     if (response.statusCode === 412 && opts?.ifNoneMatch) {
@@ -1233,6 +1368,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
     const response = yield* signedRequest({
       method: "GET",
       objectKey: `${keyPrefix}${validKey}`,
+      maxResponseBytes: maxBytesForRelayKey(validKey),
     });
     if (response.statusCode === 404) return null;
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -1249,9 +1385,16 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
     const validPrefix = yield* Effect.fromResult(validateRelayPrefix(prefix));
     const fullPrefix = `${keyPrefix}${validPrefix}`;
     const collected: Array<string> = [];
+    const seenTokens = new Set<string>();
     let continuationToken: string | null = null;
 
-    while (true) {
+    for (let page = 0; ; page += 1) {
+      if (page >= maxListPages) {
+        return yield* new ProfileRelayError({
+          reason: "invalid_document",
+          detail: `S3 relay ListObjectsV2 exceeded maximum pagination limit (${maxListPages} pages).`,
+        });
+      }
       const queryParams: Record<string, string> = {
         "list-type": "2",
         prefix: fullPrefix,
@@ -1260,6 +1403,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
       const response = yield* signedRequest({
         method: "GET",
         queryParams,
+        maxResponseBytes: RELAY_MAX_OBJECT_BYTES,
       });
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return yield* new ProfileRelayError({
@@ -1279,6 +1423,13 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
       if (!parsed.isTruncated || parsed.nextContinuationToken === null) {
         break;
       }
+      if (seenTokens.has(parsed.nextContinuationToken)) {
+        return yield* new ProfileRelayError({
+          reason: "invalid_document",
+          detail: "S3 relay ListObjectsV2 returned a repeated continuation token.",
+        });
+      }
+      seenTokens.add(parsed.nextContinuationToken);
       continuationToken = parsed.nextContinuationToken;
     }
 
@@ -1290,6 +1441,7 @@ export function createS3RelayStore(config: S3RelayStoreConfig): RelayObjectStore
     const response = yield* signedRequest({
       method: "DELETE",
       objectKey: `${keyPrefix}${validKey}`,
+      maxResponseBytes: RELAY_MAX_OBJECT_BYTES,
     });
     if (response.statusCode === 404) return;
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -1337,6 +1489,55 @@ function parseHeadPath(
   return { memberId: match[1]! as ProfileMemberId, headSeq: seq };
 }
 
+function parseKeyWrapPath(
+  path: string,
+): { readonly memberId: ProfileMemberId; readonly gen: number; readonly rev: number } | null {
+  const match = /^keys\/([^/]+)\/(\d+)\.(\d+)\.json$/.exec(path);
+  if (match === null) return null;
+  const gen = Number(match[2]);
+  const rev = Number(match[3]);
+  if (!Number.isSafeInteger(gen) || gen < 1 || !Number.isSafeInteger(rev) || rev < 0) return null;
+  return { memberId: match[1]! as ProfileMemberId, gen, rev };
+}
+
+function isPerObjectCorruptionError(error: ProfileRelayError): boolean {
+  return error.reason === "invalid_document" || error.reason === "invalid_key";
+}
+
+function isHeadObjectRef(raw: unknown): raw is RelayHeadObjectRef {
+  if (typeof raw !== "object" || raw === null) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.path === "string" &&
+    typeof obj.objId === "string" &&
+    typeof obj.sha256Ct === "string"
+  );
+}
+
+function isPeerHeadRef(raw: unknown): raw is RelayPeerHeadRef {
+  if (typeof raw !== "object" || raw === null) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.memberId === "string" &&
+    typeof obj.headSeq === "number" &&
+    Number.isSafeInteger(obj.headSeq) &&
+    obj.headSeq >= 1 &&
+    typeof obj.headHash === "string"
+  );
+}
+
+function isRelayWrapEntry(raw: unknown): raw is RelayWrapEntry {
+  if (typeof raw !== "object" || raw === null) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.memberId === "string" &&
+    typeof obj.ephPubB64 === "string" &&
+    typeof obj.ivB64 === "string" &&
+    typeof obj.ctB64 === "string" &&
+    typeof obj.tagB64 === "string"
+  );
+}
+
 function parseHeadDocument(bytes: Uint8Array): RelayHeadDocument | null {
   const raw = decodeJson(bytes);
   if (typeof raw !== "object" || raw === null) return null;
@@ -1345,13 +1546,25 @@ function parseHeadDocument(bytes: Uint8Array): RelayHeadDocument | null {
     typeof obj.profileId !== "string" ||
     typeof obj.memberId !== "string" ||
     typeof obj.headSeq !== "number" ||
+    !Number.isSafeInteger(obj.headSeq) ||
+    obj.headSeq < 1 ||
     typeof obj.prevHeadHash !== "string" ||
     typeof obj.originSeqHi !== "number" ||
+    !Number.isSafeInteger(obj.originSeqHi) ||
+    obj.originSeqHi < 0 ||
     typeof obj.keyGen !== "number" ||
+    !Number.isSafeInteger(obj.keyGen) ||
+    obj.keyGen < 1 ||
     typeof obj.keyRev !== "number" ||
+    !Number.isSafeInteger(obj.keyRev) ||
+    obj.keyRev < 0 ||
     typeof obj.createdAtMs !== "number" ||
+    !Number.isSafeInteger(obj.createdAtMs) ||
+    obj.createdAtMs < 0 ||
     !Array.isArray(obj.objects) ||
+    !obj.objects.every(isHeadObjectRef) ||
     !Array.isArray(obj.peerHeads) ||
+    !obj.peerHeads.every(isPeerHeadRef) ||
     typeof obj.headHash !== "string" ||
     typeof obj.sigB64 !== "string"
   ) {
@@ -1368,9 +1581,14 @@ function parseKeyWrapDocument(bytes: Uint8Array): RelayKeyWrapDocument | null {
     typeof obj.profileId !== "string" ||
     typeof obj.senderMemberId !== "string" ||
     typeof obj.gen !== "number" ||
+    !Number.isSafeInteger(obj.gen) ||
+    obj.gen < 1 ||
     typeof obj.rev !== "number" ||
+    !Number.isSafeInteger(obj.rev) ||
+    obj.rev < 0 ||
     typeof obj.rosterHash !== "string" ||
     !Array.isArray(obj.wraps) ||
+    !obj.wraps.every(isRelayWrapEntry) ||
     typeof obj.digest !== "string" ||
     typeof obj.sigB64 !== "string"
   ) {
@@ -1388,17 +1606,53 @@ function parseRelayObjectPayload(bytes: Uint8Array): RelayObjectPayload | null {
     !Array.isArray(obj.entries) ||
     !Array.isArray(obj.withdrawals) ||
     typeof obj.blobKeys !== "object" ||
-    obj.blobKeys === null
+    obj.blobKeys === null ||
+    Array.isArray(obj.blobKeys)
   ) {
     return null;
   }
-  return obj as unknown as RelayObjectPayload;
+  const cleanBlobKeys: Record<string, RelayBlobKeyDescriptor> = {};
+  for (const [hash, value] of Object.entries(obj.blobKeys as Record<string, unknown>)) {
+    if (typeof value !== "object" || value === null) return null;
+    const desc = value as Record<string, unknown>;
+    if (
+      typeof desc.uploaderMemberId !== "string" ||
+      typeof desc.objId !== "string" ||
+      typeof desc.blobCekB64 !== "string" ||
+      (desc.sha256Ct !== undefined && typeof desc.sha256Ct !== "string")
+    ) {
+      return null;
+    }
+    cleanBlobKeys[hash] = {
+      uploaderMemberId: desc.uploaderMemberId as ProfileMemberId,
+      objId: desc.objId,
+      blobCekB64: desc.blobCekB64,
+      ...(typeof desc.sha256Ct === "string" ? { sha256Ct: desc.sha256Ct } : {}),
+    };
+  }
+  return {
+    kind: obj.kind,
+    entries: obj.entries as ReadonlyArray<WireSignedEntry>,
+    withdrawals: obj.withdrawals as ReadonlyArray<WireSignedWithdrawal>,
+    blobKeys: cleanBlobKeys,
+  };
 }
 
 function memberEntryMergePriority(entry: SignedLedgerEntry): number {
   if (entry.ns !== MEMBER_NAMESPACE) return 2;
   const parsed = parseMemberKey(entry.key);
   return parsed !== null && parsed.kind === "admit" ? 0 : 1;
+}
+
+function excludedOriginsFromRoster(roster: ResolvedRoster): ReadonlySet<ProfileMemberId> {
+  const excluded = new Set<ProfileMemberId>(roster.removedMembers);
+  for (const memberId of roster.unkeptChildren) {
+    excluded.add(memberId);
+  }
+  for (const memberId of roster.disputedMembers) {
+    excluded.add(memberId);
+  }
+  return excluded;
 }
 
 function verifyHeadDocumentSignature(
@@ -1415,6 +1669,8 @@ function verifyHeadDocumentSignature(
   ) {
     return false;
   }
+  const sigBytes = tryBase64ToBytes(head.sigB64);
+  if (sigBytes === null) return false;
   return verifyRelayHead(
     {
       profileId: head.profileId,
@@ -1427,9 +1683,40 @@ function verifyHeadDocumentSignature(
       objects: head.objects,
       peerHeads: head.peerHeads,
     },
-    base64ToBytes(head.sigB64),
+    sigBytes,
     signPubKeyB64,
     head.headHash,
+  );
+}
+
+function verifyKeyWrapDocumentSignature(
+  wrapDoc: RelayKeyWrapDocument,
+  expectedProfileId: ProfileId,
+  expectedSenderMemberId: ProfileMemberId,
+  expectedGen: number,
+  signPubKeyB64: string,
+): boolean {
+  if (
+    wrapDoc.profileId !== expectedProfileId ||
+    wrapDoc.senderMemberId !== expectedSenderMemberId ||
+    wrapDoc.gen !== expectedGen
+  ) {
+    return false;
+  }
+  const sigBytes = tryBase64ToBytes(wrapDoc.sigB64);
+  if (sigBytes === null) return false;
+  return verifyRelayWrap(
+    {
+      profileId: wrapDoc.profileId,
+      senderMemberId: wrapDoc.senderMemberId,
+      gen: wrapDoc.gen,
+      rev: wrapDoc.rev,
+      rosterHash: wrapDoc.rosterHash,
+      wraps: wrapDoc.wraps,
+    },
+    sigBytes,
+    signPubKeyB64,
+    wrapDoc.digest,
   );
 }
 
@@ -1439,8 +1726,15 @@ interface OwnRelayKeyState {
   readonly headCreatedAtMs: number;
   readonly keyGen: number;
   readonly keyRev: number;
-  readonly skM: Uint8Array;
+  readonly skM: Uint8Array | null;
   readonly wrappedMemberIds: ReadonlySet<ProfileMemberId>;
+}
+
+interface DecodedRelayBlobKey {
+  readonly uploaderMemberId: ProfileMemberId;
+  readonly objId: string;
+  readonly blobCek: Uint8Array;
+  readonly sha256Ct?: string;
 }
 
 export function createProfileRelaySync(input: {
@@ -1517,10 +1811,15 @@ export function createProfileRelaySync(input: {
     if (parsedHeads.length === 0) return null;
 
     let latestValidHead: RelayHeadDocument | null = null;
-    let latestWrapRef: RelayHeadObjectRef | null = null;
+    const wrapRefByGenRev = new Map<string, RelayHeadObjectRef>();
 
     for (const item of parsedHeads) {
-      const bytes = yield* store.get(item.path);
+      const getRes = yield* Effect.result(store.get(item.path));
+      if (getRes._tag === "Failure") {
+        if (isPerObjectCorruptionError(getRes.failure)) continue;
+        return yield* getRes.failure;
+      }
+      const bytes = getRes.success;
       if (bytes === null) continue;
       const head = parseHeadDocument(bytes);
       if (
@@ -1539,55 +1838,90 @@ export function createProfileRelaySync(input: {
       const wrapPath = formatRelayKeyWrapPath(selfMemberId, head.keyGen, head.keyRev);
       for (const obj of head.objects) {
         if (obj.path === wrapPath) {
-          latestWrapRef = obj;
+          wrapRefByGenRev.set(`${head.keyGen}.${head.keyRev}`, obj);
         }
       }
     }
 
-    if (latestValidHead === null || latestWrapRef === null) return null;
-    const wrapBytes = yield* store.get(latestWrapRef.path);
-    if (wrapBytes === null || sha256Hex(wrapBytes) !== latestWrapRef.sha256Ct) return null;
-    const wrapDoc = parseKeyWrapDocument(wrapBytes);
-    if (
-      wrapDoc === null ||
-      !verifyRelayWrap(
-        {
-          profileId: wrapDoc.profileId,
-          senderMemberId: wrapDoc.senderMemberId,
-          gen: wrapDoc.gen,
-          rev: wrapDoc.rev,
-          rosterHash: wrapDoc.rosterHash,
-          wraps: wrapDoc.wraps,
-        },
-        base64ToBytes(wrapDoc.sigB64),
-        keys.signPubB64,
-        wrapDoc.digest,
-      )
-    ) {
-      return null;
+    if (latestValidHead === null) return null;
+
+    // Scan keys/<self>/ ignoring junk filenames so missing/corrupt wraps rotate keyGen+1 instead of colliding at seq 1.
+    const keyPaths = yield* store
+      .list(`keys/${selfMemberId}/`)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    let maxExistingKeyGen = latestValidHead.keyGen;
+    for (const keyPath of keyPaths) {
+      const parsedKey = parseKeyWrapPath(keyPath);
+      if (parsedKey === null || parsedKey.memberId !== selfMemberId) continue;
+      if (parsedKey.gen > maxExistingKeyGen) {
+        maxExistingKeyGen = parsedKey.gen;
+      }
     }
 
-    const selfWrap = wrapDoc.wraps.find((entry) => entry.memberId === selfMemberId);
-    if (selfWrap === undefined) return null;
-    const unwrapped = unwrapRelaySenderKey({
-      wrap: selfWrap,
-      recipientEncPrivDer: keys.encPrivDer,
-      profileId,
-      senderMemberId: selfMemberId,
-      gen: wrapDoc.gen,
-    });
-    if (Result.isFailure(unwrapped)) return null;
+    const expectedWrapPath = formatRelayKeyWrapPath(
+      selfMemberId,
+      latestValidHead.keyGen,
+      latestValidHead.keyRev,
+    );
+    const expectedWrapRef = wrapRefByGenRev.get(
+      `${latestValidHead.keyGen}.${latestValidHead.keyRev}`,
+    );
+
+    const wrapGetRes = yield* Effect.result(store.get(expectedWrapPath));
+    if (wrapGetRes._tag === "Failure" && !isPerObjectCorruptionError(wrapGetRes.failure)) {
+      return yield* wrapGetRes.failure;
+    }
+    const wrapBytes = wrapGetRes._tag === "Success" ? wrapGetRes.success : null;
+
+    let recoveredSkM: Uint8Array | null = null;
+    let recoveredWrappedMembers = new Set<ProfileMemberId>();
+    if (
+      wrapBytes !== null &&
+      (expectedWrapRef === undefined || sha256Hex(wrapBytes) === expectedWrapRef.sha256Ct)
+    ) {
+      const wrapDoc = parseKeyWrapDocument(wrapBytes);
+      if (
+        wrapDoc !== null &&
+        wrapDoc.rev === latestValidHead.keyRev &&
+        verifyKeyWrapDocumentSignature(
+          wrapDoc,
+          profileId,
+          selfMemberId,
+          latestValidHead.keyGen,
+          keys.signPubB64,
+        )
+      ) {
+        const selfWrap = wrapDoc.wraps.find((entry) => entry.memberId === selfMemberId);
+        if (selfWrap !== undefined) {
+          const unwrapped = unwrapRelaySenderKey({
+            wrap: selfWrap,
+            recipientEncPrivDer: keys.encPrivDer,
+            profileId,
+            senderMemberId: selfMemberId,
+            gen: wrapDoc.gen,
+          });
+          if (Result.isSuccess(unwrapped)) {
+            recoveredSkM = unwrapped.success;
+            recoveredWrappedMembers = new Set(
+              wrapDoc.wraps.map((entry) => entry.memberId as ProfileMemberId),
+            );
+          }
+        }
+      }
+    }
 
     const recovered: OwnRelayKeyState = {
       headSeq: latestValidHead.headSeq,
       headHash: latestValidHead.headHash,
       headCreatedAtMs: latestValidHead.createdAtMs,
-      keyGen: wrapDoc.gen,
-      keyRev: wrapDoc.rev,
-      skM: unwrapped.success,
-      wrappedMemberIds: new Set(wrapDoc.wraps.map((entry) => entry.memberId as ProfileMemberId)),
+      keyGen: recoveredSkM !== null ? latestValidHead.keyGen : maxExistingKeyGen,
+      keyRev: latestValidHead.keyRev,
+      skM: recoveredSkM,
+      wrappedMemberIds: recoveredWrappedMembers,
     };
-    cachedOwnState = recovered;
+    if (recoveredSkM !== null) {
+      cachedOwnState = recovered;
+    }
     return recovered;
   });
 
@@ -1617,12 +1951,20 @@ export function createProfileRelaySync(input: {
       let rotatedKey = false;
       let extendedWrap = false;
 
-      if (prevState === null || skM === null) {
+      if (prevState === null) {
         skM = Uint8Array.from(NodeCrypto.randomBytes(32));
         keyGen = 1;
         keyRev = 0;
         needsKeyWrap = true;
         needsSnapshot = true;
+      } else if (skM === null) {
+        // Prior head exists but its key wrap could not be recovered: rotate SK_M[gen+1] at headSeq+1.
+        skM = Uint8Array.from(NodeCrypto.randomBytes(32));
+        keyGen = prevState.keyGen + 1;
+        keyRev = 0;
+        needsKeyWrap = true;
+        needsSnapshot = true;
+        rotatedKey = true;
       } else {
         const removedAny = [...prevState.wrappedMemberIds].some((id) => !activeSet.has(id));
         const addedAny = activeMembers.some((id) => !prevState.wrappedMemberIds.has(id));
@@ -1635,9 +1977,10 @@ export function createProfileRelaySync(input: {
           needsSnapshot = true;
           rotatedKey = true;
         } else if (addedAny) {
-          // Member added (+C): wrap existing SK_M[gen] at rev+1 without re-encrypting prior objects.
+          // Member added (+C): extend wrap at rev+1 and write a snapshot without rotating SK_M or re-uploading blobs.
           keyRev = prevState.keyRev + 1;
           needsKeyWrap = true;
+          needsSnapshot = true;
           extendedWrap = true;
         }
       }
@@ -2148,6 +2491,8 @@ export function createProfileRelaySync(input: {
     let progress = true;
     const mergedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
 
+    const excludedOrigins = excludedOriginsFromRoster(roster);
+
     while (progress && remaining.length > 0) {
       progress = false;
       const deferred: Array<SignedLedgerEntry> = [];
@@ -2155,7 +2500,7 @@ export function createProfileRelaySync(input: {
         const res = yield* Effect.result(
           ledger.mergeEntry(entry, {
             wallNowMs: nowMs,
-            removedMembers: roster.removedMembers,
+            removedMembers: excludedOrigins,
           }),
         );
         if (res._tag === "Success") {
@@ -2234,12 +2579,22 @@ export function createProfileRelaySync(input: {
       let cloneDetected = false;
       const latestHeadByPeer = new Map<ProfileMemberId, RelayHeadDocument>();
       const activePeerReferencedBlobs = new Set<string>();
-      const discoveredBlobKeys = new Map<string, RelayBlobKeyDescriptor>();
+      const discoveredBlobKeys = new Map<string, DecodedRelayBlobKey>();
+      const peerHeadGaps = new Map<
+        ProfileMemberId,
+        {
+          readonly missingSeq: number;
+          readonly highestObservedSeq: number;
+          readonly observedHeadCreatedAtMs: number;
+          readonly localHeadSeq: number;
+        }
+      >();
 
       // Run up to 4 discovery passes so newly admitted members learned in pass 1 are also pulled.
       for (let pass = 0; pass < 4; pass += 1) {
         const { profile, roster } = yield* loadProfileAndRoster();
         const selfId = profile.memberId;
+        const excludedOrigins = excludedOriginsFromRoster(roster);
         let passDiscoveredMember = false;
 
         for (const [peerId, headRefs] of headPathsByMember) {
@@ -2247,6 +2602,7 @@ export function createProfileRelaySync(input: {
           if (!roster.activeMembers.has(peerId)) continue;
           const peerIdentity = roster.identities.get(peerId);
           if (peerIdentity === undefined) continue;
+          peerHeadGaps.delete(peerId);
 
           const storedState = yield* ledger.getRelayPeerState(peerId).pipe(
             Effect.mapError(
@@ -2261,6 +2617,7 @@ export function createProfileRelaySync(input: {
 
           // Fetch and verify all heads of peerId to verify the hash chain and collect key wrap refs.
           const verifiedHeads: Array<RelayHeadDocument> = [];
+          const verifiedBySeq = new Map<number, RelayHeadDocument>();
           const wrapRefByGen = new Map<
             number,
             { readonly rev: number; readonly ref: RelayHeadObjectRef }
@@ -2268,7 +2625,12 @@ export function createProfileRelaySync(input: {
           let peerForked = false;
 
           for (const headRef of headRefs) {
-            const rawBytes = yield* store.get(headRef.path);
+            const headGetRes = yield* Effect.result(store.get(headRef.path));
+            if (headGetRes._tag === "Failure") {
+              if (isPerObjectCorruptionError(headGetRes.failure)) continue;
+              return yield* headGetRes.failure;
+            }
+            const rawBytes = headGetRes.success;
             if (rawBytes === null) continue;
             const head = parseHeadDocument(rawBytes);
             if (
@@ -2343,6 +2705,7 @@ export function createProfileRelaySync(input: {
             }
 
             verifiedHeads.push(head);
+            verifiedBySeq.set(head.headSeq, head);
             for (const obj of head.objects) {
               if (obj.path.startsWith(`keys/${peerId}/`)) {
                 const expectedPath = formatRelayKeyWrapPath(peerId, head.keyGen, head.keyRev);
@@ -2363,28 +2726,24 @@ export function createProfileRelaySync(input: {
           // Unwrap every SK_P[gen] whose verified key wrap includes localMemberId.
           const skByGen = new Map<number, Uint8Array>();
           for (const [gen, wrapInfo] of wrapRefByGen) {
-            const wrapBytes = yield* store.get(wrapInfo.ref.path);
+            const wrapGetRes = yield* Effect.result(store.get(wrapInfo.ref.path));
+            if (wrapGetRes._tag === "Failure") {
+              if (isPerObjectCorruptionError(wrapGetRes.failure)) continue;
+              return yield* wrapGetRes.failure;
+            }
+            const wrapBytes = wrapGetRes.success;
             if (wrapBytes === null || sha256Hex(wrapBytes) !== wrapInfo.ref.sha256Ct) {
               continue;
             }
             const wrapDoc = parseKeyWrapDocument(wrapBytes);
             if (
               wrapDoc === null ||
-              wrapDoc.profileId !== profile.profileId ||
-              wrapDoc.senderMemberId !== peerId ||
-              wrapDoc.gen !== gen ||
-              !verifyRelayWrap(
-                {
-                  profileId: wrapDoc.profileId,
-                  senderMemberId: wrapDoc.senderMemberId,
-                  gen: wrapDoc.gen,
-                  rev: wrapDoc.rev,
-                  rosterHash: wrapDoc.rosterHash,
-                  wraps: wrapDoc.wraps,
-                },
-                base64ToBytes(wrapDoc.sigB64),
+              !verifyKeyWrapDocumentSignature(
+                wrapDoc,
+                profile.profileId,
+                peerId,
+                gen,
                 peerIdentity.signPubKeyB64,
-                wrapDoc.digest,
               )
             ) {
               continue;
@@ -2403,26 +2762,48 @@ export function createProfileRelaySync(input: {
             }
           }
 
-          // Determine starting headSeq: if pulling fresh, jump to the latest readable snapshot when prior gens are unreadable.
-          const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
-          let startSeq = lastSeenSeq + 1;
-          if (lastSeenSeq === 0) {
-            let latestReadableSnapSeq = 0;
-            for (const head of verifiedHeads) {
-              if (!skByGen.has(head.keyGen)) continue;
-              if (head.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`))) {
-                latestReadableSnapSeq = head.headSeq;
+          const findLatestReadableSnapshotAfter = (
+            minExclusiveSeq: number,
+          ): RelayHeadDocument | null => {
+            let best: RelayHeadDocument | null = null;
+            for (const candidate of verifiedHeads) {
+              if (candidate.headSeq <= minExclusiveSeq) continue;
+              if (!skByGen.has(candidate.keyGen)) continue;
+              if (candidate.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`))) {
+                best = candidate;
               }
             }
-            if (latestReadableSnapSeq > 0) {
-              startSeq = latestReadableSnapSeq;
+            return best;
+          };
+
+          // Process contiguous heads from lastSeen+1; only jump forward to a readable snapshot beyond a gap.
+          const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
+          let expectedSeq = lastSeenSeq + 1;
+          if (lastSeenSeq === 0) {
+            const latestSnap = findLatestReadableSnapshotAfter(0);
+            if (latestSnap !== null) {
+              expectedSeq = latestSnap.headSeq;
             }
           }
 
-          const headsToIngest = verifiedHeads.filter((head) => head.headSeq >= startSeq);
           let maxIngestedHead: RelayHeadDocument | null = null;
+          while (expectedSeq <= latestVerified.headSeq) {
+            const head = verifiedBySeq.get(expectedSeq);
+            if (head === undefined) {
+              const catchUpSnap = findLatestReadableSnapshotAfter(expectedSeq);
+              if (catchUpSnap !== null) {
+                expectedSeq = catchUpSnap.headSeq;
+                continue;
+              }
+              peerHeadGaps.set(peerId, {
+                missingSeq: expectedSeq,
+                highestObservedSeq: latestVerified.headSeq,
+                observedHeadCreatedAtMs: latestVerified.createdAtMs,
+                localHeadSeq: maxIngestedHead?.headSeq ?? lastSeenSeq,
+              });
+              break;
+            }
 
-          for (const head of headsToIngest) {
             const skP = skByGen.get(head.keyGen);
             const dataObjects = head.objects.filter(
               (obj) =>
@@ -2430,12 +2811,25 @@ export function createProfileRelaySync(input: {
             );
 
             if (dataObjects.length > 0 && skP === undefined) {
-              continue;
+              const catchUpSnap = findLatestReadableSnapshotAfter(expectedSeq);
+              if (catchUpSnap !== null) {
+                expectedSeq = catchUpSnap.headSeq;
+                continue;
+              }
+              break;
             }
 
             let headClean = true;
             for (const objRef of dataObjects) {
-              const ctBytes = yield* store.get(objRef.path);
+              const ctGetRes = yield* Effect.result(store.get(objRef.path));
+              if (ctGetRes._tag === "Failure") {
+                if (isPerObjectCorruptionError(ctGetRes.failure)) {
+                  headClean = false;
+                  continue;
+                }
+                return yield* ctGetRes.failure;
+              }
+              const ctBytes = ctGetRes.success;
               if (ctBytes === null || sha256Hex(ctBytes) !== objRef.sha256Ct) {
                 headClean = false;
                 continue;
@@ -2462,7 +2856,32 @@ export function createProfileRelaySync(input: {
                 continue;
               }
 
-              const decodedEntries = payload.entries.map(wireToEntry);
+              const decodedEntries: Array<SignedLedgerEntry> = [];
+              let payloadMalformed = false;
+              for (const rawEntry of payload.entries) {
+                const decoded = tryWireToEntry(rawEntry);
+                if (decoded === null) {
+                  payloadMalformed = true;
+                  break;
+                }
+                decodedEntries.push(decoded);
+              }
+              const decodedWithdrawals: Array<SignedWithdrawal> = [];
+              if (!payloadMalformed) {
+                for (const rawWithdrawal of payload.withdrawals) {
+                  const decoded = tryWireToWithdrawal(rawWithdrawal);
+                  if (decoded === null) {
+                    payloadMalformed = true;
+                    break;
+                  }
+                  decodedWithdrawals.push(decoded);
+                }
+              }
+              if (payloadMalformed) {
+                headClean = false;
+                continue;
+              }
+
               const memberBatch = decodedEntries.filter((entry) => entry.ns === MEMBER_NAMESPACE);
               const dataBatch = decodedEntries.filter((entry) => entry.ns !== MEMBER_NAMESPACE);
 
@@ -2472,12 +2891,11 @@ export function createProfileRelaySync(input: {
                 passDiscoveredMember = true;
               }
 
-              for (const wireWithdrawal of payload.withdrawals) {
-                const withdrawal = wireToWithdrawal(wireWithdrawal);
+              for (const withdrawal of decodedWithdrawals) {
                 const wRes = yield* Effect.result(
                   ledger.applyWithdrawWithReplacements(withdrawal, {
                     wallNowMs: nowMs,
-                    removedMembers: roster.removedMembers,
+                    removedMembers: excludedOrigins,
                   }),
                 );
                 if (wRes._tag === "Success" && wRes.success.applied) {
@@ -2490,16 +2908,32 @@ export function createProfileRelaySync(input: {
               mergedEntries += dataRes.merged;
 
               for (const [blobHash, descriptor] of Object.entries(payload.blobKeys)) {
-                discoveredBlobKeys.set(blobHash, descriptor);
+                const decodedCek = tryBase64ToBytes(descriptor.blobCekB64);
+                if (decodedCek === null || decodedCek.byteLength !== 32) {
+                  continue;
+                }
                 if (payload.kind === "snap") {
                   activePeerReferencedBlobs.add(blobHash);
                 }
+                const existingIdx = yield* ledger
+                  .getRelayBlobIndex(blobHash)
+                  .pipe(Effect.orElseSucceed(() => null));
+                // Never allow a remote peer descriptor to overwrite a self-owned blob index row.
+                if (existingIdx !== null && existingIdx.uploaderMemberId === selfId) {
+                  continue;
+                }
+                discoveredBlobKeys.set(blobHash, {
+                  uploaderMemberId: descriptor.uploaderMemberId,
+                  objId: descriptor.objId,
+                  blobCek: decodedCek,
+                  ...(descriptor.sha256Ct !== undefined ? { sha256Ct: descriptor.sha256Ct } : {}),
+                });
                 yield* ledger
                   .upsertRelayBlobIndex({
                     blobSha256: blobHash,
                     uploaderMemberId: descriptor.uploaderMemberId,
                     objId: descriptor.objId,
-                    blobCek: base64ToBytes(descriptor.blobCekB64),
+                    blobCek: decodedCek,
                     uploadedAt: nowMs,
                     unreferencedSince: null,
                   })
@@ -2507,9 +2941,25 @@ export function createProfileRelaySync(input: {
               }
             }
 
-            if (headClean) {
-              maxIngestedHead = head;
+            if (!headClean) {
+              const catchUpSnap = findLatestReadableSnapshotAfter(expectedSeq);
+              if (catchUpSnap !== null) {
+                expectedSeq = catchUpSnap.headSeq;
+                continue;
+              }
+              if (expectedSeq < latestVerified.headSeq) {
+                peerHeadGaps.set(peerId, {
+                  missingSeq: expectedSeq,
+                  highestObservedSeq: latestVerified.headSeq,
+                  observedHeadCreatedAtMs: latestVerified.createdAtMs,
+                  localHeadSeq: maxIngestedHead?.headSeq ?? lastSeenSeq,
+                });
+              }
+              break;
             }
+
+            maxIngestedHead = head;
+            expectedSeq = head.headSeq + 1;
           }
 
           if (!peerForked && maxIngestedHead !== null && maxIngestedHead.headSeq > lastSeenSeq) {
@@ -2562,13 +3012,19 @@ export function createProfileRelaySync(input: {
             : null;
         const uploaderMemberId = fromPayload?.uploaderMemberId ?? fromIndex?.uploaderMemberId;
         const objId = fromPayload?.objId ?? fromIndex?.objId;
-        const blobCek =
-          fromPayload !== undefined ? base64ToBytes(fromPayload.blobCekB64) : fromIndex?.blobCek;
+        const blobCek = fromPayload?.blobCek ?? fromIndex?.blobCek;
         if (uploaderMemberId === undefined || objId === undefined || blobCek === undefined) {
           continue;
         }
 
-        const ctBytes = yield* store.get(formatRelayBlobPath(uploaderMemberId, objId));
+        const blobGetRes = yield* Effect.result(
+          store.get(formatRelayBlobPath(uploaderMemberId, objId)),
+        );
+        if (blobGetRes._tag === "Failure") {
+          if (isPerObjectCorruptionError(blobGetRes.failure)) continue;
+          return yield* blobGetRes.failure;
+        }
+        const ctBytes = blobGetRes.success;
         if (ctBytes === null) continue;
         if (fromPayload?.sha256Ct !== undefined && sha256Hex(ctBytes) !== fromPayload.sha256Ct) {
           continue;
@@ -2600,11 +3056,59 @@ export function createProfileRelaySync(input: {
         downloadedBlobs += 1;
       }
 
-      // Check peer_heads withholding gaps after grace period without halting ingest of valid data.
+      // Check peer_heads withholding gaps and missing head sequence gaps after grace period.
       const graceMs =
         options?.withholdingGraceMs ??
         (store.kind === "s3" ? RELAY_S3_WITHHOLDING_GRACE_MS : RELAY_FOLDER_WITHHOLDING_GRACE_MS);
       const withholdingWarnings: Array<RelayWithholdingWarning> = [];
+      const warnedGapKeys = new Set<string>();
+
+      for (const [peerId, gap] of peerHeadGaps) {
+        if (peerId === finalProfile.memberId || !finalRoster.activeMembers.has(peerId)) {
+          continue;
+        }
+        const gapKey = `seq_gap:${peerId}:${gap.missingSeq}`;
+        const observedStart = firstObservedGapMs.get(gapKey);
+        const candidateStart =
+          gap.observedHeadCreatedAtMs <= nowMs ? gap.observedHeadCreatedAtMs : nowMs;
+        const startedAt =
+          observedStart !== undefined ? Math.min(observedStart, candidateStart) : candidateStart;
+        firstObservedGapMs.set(gapKey, startedAt);
+
+        if (nowMs - startedAt >= graceMs) {
+          warnedGapKeys.add(`${peerId}:${gap.highestObservedSeq}`);
+          withholdingWarnings.push({
+            missingMemberId: peerId,
+            reportedByMemberId: peerId,
+            claimedHeadSeq: gap.highestObservedSeq,
+            localHeadSeq: gap.localHeadSeq,
+          });
+          yield* ledger
+            .upsertAttention({
+              id: `relay_gap:${peerId}`,
+              ns: "relay",
+              key: peerId,
+              kind: "relay_gap",
+              detailJson: stringifyJson({
+                message: `Relay is missing head ${gap.missingSeq} from ${peerId}`,
+                missingMemberId: peerId,
+                missingSeq: gap.missingSeq,
+                claimedHeadSeq: gap.highestObservedSeq,
+                localHeadSeq: gap.localHeadSeq,
+              }),
+              createdAt: formatIsoFromMs(nowMs),
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+
+      for (const gapKey of Array.from(firstObservedGapMs.keys())) {
+        if (!gapKey.startsWith("seq_gap:")) continue;
+        const memberId = gapKey.slice("seq_gap:".length).split(":")[0] as ProfileMemberId;
+        if (!peerHeadGaps.has(memberId)) {
+          firstObservedGapMs.delete(gapKey);
+        }
+      }
 
       for (const [reportingPeerId, latestHead] of latestHeadByPeer) {
         for (const claim of latestHead.peerHeads) {
@@ -2626,7 +3130,10 @@ export function createProfileRelaySync(input: {
                 : candidateStart;
             firstObservedGapMs.set(gapKey, startedAt);
 
-            if (nowMs - startedAt >= graceMs) {
+            if (
+              nowMs - startedAt >= graceMs &&
+              !warnedGapKeys.has(`${missingId}:${claim.headSeq}`)
+            ) {
               withholdingWarnings.push({
                 missingMemberId: missingId,
                 reportedByMemberId: reportingPeerId,

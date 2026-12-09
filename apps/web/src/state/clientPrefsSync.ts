@@ -19,15 +19,17 @@ import {
   subscribeClientSettingsHydration,
   subscribeLocalClientSettingsPatches,
 } from "../hooks/useSettings";
+import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { DesktopClientSyncShadow, DesktopClientSyncShadowEntry } from "../vite-env";
 import { environmentPresentations } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { offersProfileSync, profileSyncEnvironment } from "./profileSync";
-import { readEnvironmentScope } from "./session";
+import { environmentSession, sessionHasScope } from "./session";
 
 const SHADOW_STORAGE_KEY = "onicode:client-sync-shadow:v1";
 const WRITE_DEBOUNCE_MS = 400;
+const PULL_POLL_MS = 60_000;
 
 const SHARED_CLIENT_SETTING_KEYS: ReadonlyArray<keyof ClientSettings> = (
   Object.keys(CLIENT_SETTINGS_SYNC) as Array<keyof ClientSettings>
@@ -116,7 +118,7 @@ async function writeShadow(shadow: DesktopClientSyncShadow): Promise<void> {
   } catch {}
 }
 
-export interface ClientPrefSyncPlan {
+interface ClientPrefSyncPlan {
   readonly applyToLocal: ClientSettingsPatch;
   readonly pushToRemote: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
   readonly nextShadow: DesktopClientSyncShadow;
@@ -198,6 +200,8 @@ interface SyncCandidate {
   readonly environmentId: EnvironmentId;
   readonly profileId: ProfileId;
   readonly isPrimary: boolean;
+  readonly generation: number;
+  readonly lastReconciledAt: string | null;
 }
 
 const clientPrefsSyncCandidatesAtom = Atom.make((get): ReadonlyArray<SyncCandidate> => {
@@ -207,15 +211,20 @@ const clientPrefsSyncCandidatesAtom = Atom.make((get): ReadonlyArray<SyncCandida
   for (const [environmentId, presentation] of presentations.entries()) {
     if (presentation.connection.phase !== "connected") continue;
     if (!offersProfileSync(presentation.serverConfig)) continue;
+    const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+    if (!sessionHasScope(sessionResult, AuthSettingsWriteScope)) continue;
     const statusResult = get(profileSyncEnvironment.status({ environmentId, input: {} }));
-    const profileId = AsyncResult.isSuccess(statusResult)
-      ? statusResult.value.profileId
-      : (presentation.serverConfig?.profileId ?? null);
+    const status = AsyncResult.isSuccess(statusResult) ? statusResult.value : null;
+    const profileId =
+      status !== null ? status.profileId : (presentation.serverConfig?.profileId ?? null);
     if (profileId === null) continue;
+    const connectionState = get(environmentCatalog.stateAtom(environmentId));
     candidates.push({
       environmentId,
       profileId,
       isPrimary: environmentId === primaryId,
+      generation: AsyncResult.isSuccess(connectionState) ? connectionState.value.generation : 0,
+      lastReconciledAt: status?.lastReconciledAt ?? null,
     });
   }
   // Prefer the local primary environment when enabled; fall back cleanly to any connected profile member in remote-only mode.
@@ -228,8 +237,20 @@ export function startClientPrefsSync(): () => void {
   let syncPolicyAllowed: boolean | null = null;
   let lastReconciledKey = "";
   let reconcileInFlight = false;
+  let reconcilePending = false;
+  let reconcilePendingForce = false;
+  let syncQueue: Promise<void> = Promise.resolve();
   let pendingWriteKeys = new Set<keyof ClientSettings>();
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const enqueueSyncWork = (work: () => Promise<void>): Promise<void> => {
+    const next = syncQueue.then(work, work);
+    syncQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
 
   const isAllowedByPolicy = async (): Promise<boolean> => {
     if (syncPolicyAllowed !== null) return syncPolicyAllowed;
@@ -241,33 +262,27 @@ export function startClientPrefsSync(): () => void {
     try {
       const policy = await getPolicy();
       syncPolicyAllowed = policy.enabled;
+      return syncPolicyAllowed;
     } catch {
-      syncPolicyAllowed = true;
+      return false;
     }
-    return syncPolicyAllowed;
   };
 
-  const writableCandidates = (): ReadonlyArray<SyncCandidate> => {
+  const runReconcile = async (force: boolean) => {
+    if (disposed || !isClientSettingsHydrated()) return;
+    if (!(await isAllowedByPolicy()) || disposed) return;
     const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
-    return candidates.filter((candidate) =>
-      readEnvironmentScope(candidate.environmentId, AuthSettingsWriteScope),
-    );
-  };
-
-  const reconcileNow = async () => {
-    if (disposed || reconcileInFlight || !isClientSettingsHydrated()) return;
-    if (!(await isAllowedByPolicy())) return;
-    const candidates = writableCandidates();
     if (candidates.length === 0) return;
 
     const targetProfileId = candidates[0]!.profileId;
     const profileMembers = candidates.filter(
       (candidate) => candidate.profileId === targetProfileId,
     );
-    const reconcileKey = `${targetProfileId}:${profileMembers.map((entry) => entry.environmentId).join(",")}`;
-    if (reconcileKey === lastReconciledKey) return;
+    const reconcileKey = `${targetProfileId}:${profileMembers
+      .map((entry) => `${entry.environmentId}@${entry.generation}:${entry.lastReconciledAt ?? ""}`)
+      .join(",")}`;
+    if (!force && reconcileKey === lastReconciledKey) return;
 
-    reconcileInFlight = true;
     let succeeded = false;
     await ensureClientSettingsHydrated().catch(() => undefined);
     const shadow = await readShadow();
@@ -293,8 +308,9 @@ export function startClientPrefsSync(): () => void {
         await applySyncedClientSettingsPatch(plan.applyToLocal);
       }
 
+      let nextShadow = plan.nextShadow;
       if (plan.pushToRemote.length > 0) {
-        let wrote = false;
+        let wroteOn: SyncCandidate | null = null;
         for (const writer of profileMembers) {
           const writeResult = await runAtomCommand(
             appAtomRegistry,
@@ -303,30 +319,77 @@ export function startClientPrefsSync(): () => void {
             { reportFailure: false },
           );
           if (AsyncResult.isSuccess(writeResult)) {
-            wrote = true;
+            wroteOn = writer;
             break;
           }
         }
-        if (!wrote) continue;
+        if (wroteOn === null) continue;
+
+        // Read back server-assigned HLCs so pushed keys never persist hlcWall: 0 in client_sync_shadow.
+        const readAfter = await runAtomCommand(
+          appAtomRegistry,
+          profileSyncEnvironment.readClientPrefs,
+          { environmentId: wroteOn.environmentId, input: {} },
+          { reportFailure: false },
+        );
+        const updatedKeys: Record<string, DesktopClientSyncShadowEntry> = { ...nextShadow.keys };
+        const fallbackWall = Date.now();
+        for (const pushed of plan.pushToRemote) {
+          const remote = AsyncResult.isSuccess(readAfter)
+            ? readAfter.value.entries[pushed.key]
+            : undefined;
+          const previousEntry = updatedKeys[pushed.key];
+          updatedKeys[pushed.key] = {
+            hlcWall: remote?.hlcWall ?? Math.max(previousEntry?.hlcWall ?? 0, fallbackWall),
+            hlcCnt: remote?.hlcCnt ?? 0,
+            valueHash: previousEntry?.valueHash ?? hashClientPrefValue(pushed.value),
+          };
+        }
+        nextShadow = {
+          version: 1,
+          profileId: targetProfileId,
+          keys: updatedKeys,
+        };
       }
 
-      await writeShadow(plan.nextShadow);
+      await writeShadow(nextShadow);
       lastReconciledKey = reconcileKey;
       succeeded = true;
       break;
     }
 
-    reconcileInFlight = false;
     if (succeeded && pendingWriteKeys.size > 0) {
       scheduleFlushWrites();
     }
   };
 
-  const flushLocalWrites = async () => {
-    writeTimer = null;
+  const reconcileNow = (force = false) => {
+    if (disposed) return;
+    if (reconcileInFlight) {
+      reconcilePending = true;
+      if (force) reconcilePendingForce = true;
+      return;
+    }
+    reconcileInFlight = true;
+    void enqueueSyncWork(async () => {
+      try {
+        await runReconcile(force);
+      } finally {
+        reconcileInFlight = false;
+        if (!disposed && reconcilePending) {
+          const nextForce = reconcilePendingForce;
+          reconcilePending = false;
+          reconcilePendingForce = false;
+          reconcileNow(nextForce);
+        }
+      }
+    });
+  };
+
+  const runFlushLocalWrites = async () => {
     if (disposed || pendingWriteKeys.size === 0 || !isClientSettingsHydrated()) return;
-    if (!(await isAllowedByPolicy())) return;
-    const candidates = writableCandidates();
+    if (!(await isAllowedByPolicy()) || disposed) return;
+    const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
     if (candidates.length === 0) return;
 
     const keysToPush = [...pendingWriteKeys];
@@ -381,16 +444,21 @@ export function startClientPrefsSync(): () => void {
   const scheduleFlushWrites = () => {
     if (disposed || writeTimer !== null) return;
     writeTimer = setTimeout(() => {
-      void flushLocalWrites();
+      writeTimer = null;
+      void enqueueSyncWork(runFlushLocalWrites);
     }, WRITE_DEBOUNCE_MS);
+  };
+
+  const handleWindowFocus = () => {
+    reconcileNow(true);
   };
 
   const unsubscribes = [
     appAtomRegistry.subscribe(clientPrefsSyncCandidatesAtom, () => {
-      void reconcileNow();
+      reconcileNow();
     }),
     subscribeClientSettingsHydration(() => {
-      void reconcileNow();
+      reconcileNow();
     }),
     subscribeLocalClientSettingsPatches((patch) => {
       let hasShared = false;
@@ -406,10 +474,21 @@ export function startClientPrefsSync(): () => void {
     }),
   ];
 
-  void reconcileNow();
+  const pollTimer = setInterval(() => {
+    reconcileNow(true);
+  }, PULL_POLL_MS);
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", handleWindowFocus);
+  }
+
+  reconcileNow();
 
   return () => {
     disposed = true;
+    clearInterval(pollTimer);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", handleWindowFocus);
+    }
     if (writeTimer !== null) {
       clearTimeout(writeTimer);
       writeTimer = null;

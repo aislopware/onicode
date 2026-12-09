@@ -2652,19 +2652,31 @@ function MoveRemoteScheduleDialog({
           binding.repoScopeKey === replica.repoScopeKey && binding.boundVia !== "unlinked",
       )
     : undefined;
-  const initialProjectId =
+  const defaultProjectId =
     (matchedBinding && destProjects.some((project) => project.id === matchedBinding.projectId)
       ? matchedBinding.projectId
       : destProjects[0]?.id) ?? "";
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId);
+  const [chosenProjectId, setChosenProjectId] = useState<string | null>(null);
+  const selectedProjectId =
+    chosenProjectId !== null && destProjects.some((project) => project.id === chosenProjectId)
+      ? chosenProjectId
+      : defaultProjectId;
   const [offlineConfirmed, setOfflineConfirmed] = useState(false);
   const [moving, setMoving] = useState(false);
 
+  const canUpsertDestination = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(destinationEnvironment.environmentId),
+  );
   const destProviders = useAtomValue(
     serverEnvironment.providersValueAtom(destinationEnvironment.environmentId),
   );
   const destSettings = useEnvironmentSettings(destinationEnvironment.environmentId);
+  const destinationRuntimeMode =
+    clampManagedRuntimeMode(
+      destinationEnvironment.serverConfig?.managedPolicy,
+      destSettings.defaultRuntimeMode,
+    ) ?? destSettings.defaultRuntimeMode;
   const selectedProject = destProjects.find((project) => project.id === selectedProjectId) ?? null;
   const instanceEntries = providerInstanceEntriesFor(
     destProviders ?? [],
@@ -2692,6 +2704,7 @@ function MoveRemoteScheduleDialog({
 
   const canConfirm =
     !moving &&
+    canUpsertDestination &&
     convertedSchedule !== null &&
     selectedProject !== null &&
     defaultModel !== null &&
@@ -2711,7 +2724,7 @@ function MoveRemoteScheduleDialog({
       threadMode: replica.threadMode === "continue" ? "new_thread" : replica.threadMode,
       workspaceStrategy: { type: "root" },
       modelSelection: defaultModel,
-      runtimeMode: "full-access",
+      runtimeMode: destinationRuntimeMode,
       interactionMode: "default",
       movedFrom: {
         memberId: replica.ownerMemberId,
@@ -2808,7 +2821,7 @@ function MoveRemoteScheduleDialog({
                 <Select
                   value={selectedProjectId}
                   onValueChange={(value) => {
-                    if (typeof value === "string") setSelectedProjectId(value);
+                    if (typeof value === "string") setChosenProjectId(value);
                   }}
                 >
                   <SelectTrigger id="move-remote-schedule-project" size="sm">

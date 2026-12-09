@@ -12,7 +12,19 @@ function parseSyncTab(raw: unknown): SyncTab | undefined {
 
 function SettingsSyncRoute() {
   const { tab } = Route.useSearch();
-  return <SyncedMachinesSettings {...(tab !== undefined ? { initialTab: tab } : {})} />;
+  const navigate = Route.useNavigate();
+  const activeTab: SyncTab = tab ?? "machines";
+  return (
+    <SyncedMachinesSettings
+      tab={activeTab}
+      onTabChange={(next) => {
+        void navigate({
+          search: (prev) => ({ ...prev, tab: next }),
+          replace: true,
+        });
+      }}
+    />
+  );
 }
 
 export const Route = createFileRoute("/_chat/settings/sync")({

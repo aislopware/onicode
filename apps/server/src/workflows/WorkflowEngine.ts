@@ -381,6 +381,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return yield* other(earlier);
       }
+      if (
+        earlier === undefined &&
+        Option.isSome(triggerControl) &&
+        (yield* triggerControl.value.isDraining(definition.name))
+      ) {
+        return yield* new WorkflowInputError({
+          problem: `Workflow ${definition.name} is draining after removal and cannot start new runs.`,
+        });
+      }
       // A pruned run has no row to answer with, and its work must not start again. A live row
       // another start just wrote is not a receipt: it goes on to the holder check below.
       if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {

@@ -26,6 +26,8 @@ import {
   type SecretReference,
   type ServerSettings,
 } from "@onicode/contracts";
+import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,6 +45,7 @@ import {
   type IssueTrackerConnectionListWithSecrets,
   type IssueTrackerConnectionWithSecret,
 } from "../issue/IssueTrackerConnections.ts";
+import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import { preserveLocalMcpSecretsOnSync } from "../mcpServerSecrets.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -801,6 +804,68 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
             clientSupportsProfileSync: false,
           }),
         );
+      }),
+  );
+
+  it.effect(
+    "9. refuses plaintext LAN Bitwarden authenticate/unlock and resolves MCP SecretReferences at runtime",
+    () =>
+      Effect.gen(function* () {
+        const authErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+          isLoopback: false,
+          isTls: false,
+          isTailscale: false,
+          providerId: "bw-1",
+          operation: "authenticate",
+        }).pipe(Effect.flip);
+        assert.strictEqual(authErr.reason, "insecure_transport");
+        assert.strictEqual(authErr.operation, "authenticate");
+
+        const unlockErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+          isLoopback: false,
+          isTls: false,
+          isTailscale: false,
+          providerId: "bw-1",
+          operation: "unlock",
+        }).pipe(Effect.flip);
+        assert.strictEqual(unlockErr.reason, "insecure_transport");
+        assert.strictEqual(unlockErr.operation, "unlock");
+
+        const provider = SecretProviderId.make("bw_work");
+        const resolver = SecretResolver.SecretResolver.of({
+          read: (refs) =>
+            Effect.succeed(
+              refs.map((r) => (r.reference === "bw://item/api" ? "secret-token-123" : undefined)),
+            ),
+          invalidate: () => Effect.void,
+          label: () => Effect.succeed("Bitwarden"),
+        });
+        const resolved = yield* resolveEnvironmentReferences(
+          [
+            {
+              name: "linear",
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [
+                  {
+                    name: "Authorization",
+                    value: "",
+                    sensitive: true,
+                    secret: { provider, reference: "bw://item/api" },
+                  },
+                ],
+              },
+            },
+          ],
+          Option.none(),
+        ).pipe(Effect.provideService(SecretResolver.SecretResolver, resolver));
+        assert.deepStrictEqual(resolved.leftOut, []);
+        const transport = resolved.servers[0]?.transport;
+        assert.strictEqual(transport?.type, "http");
+        if (transport?.type === "http") {
+          assert.strictEqual(transport.headers[0]?.value, "secret-token-123");
+        }
       }),
   );
 });

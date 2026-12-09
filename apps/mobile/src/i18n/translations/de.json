@@ -12058,7 +12058,7 @@
   "519576f0b5cd7caf": "Auf diesem Rechner sind noch keine Geheimnisanbieter konfiguriert. Füge einen in den Desktop-Einstellungen hinzu.",
   "e2dafd62cb100cc1": "Diese Sitzung benötigt Berechtigungen zur Anbieterverwaltung, um diesen Tresor zu prüfen oder zu entsperren.",
   "e5d510cc428dc291": "Unsichere Verbindung blockiert",
-  "fe6ee37727d6e34e": "Das Entsperren von Bitwarden aus der Ferne erfordert HTTPS oder Tailscale. Unverschlüsselte LAN-Verbindungen sind blockiert.",
+  "45c8cf14cc206573": "Das Anmelden bei oder Entsperren von Bitwarden aus der Ferne erfordert HTTPS, Tailscale oder einen SSH-Tunnel. Unverschlüsselte LAN- und nicht verifizierte CGNAT-Verbindungen werden blockiert.",
   "d3b6c6048fd5fe98": "Melde dich im Headless-Modus mit deinem Bitwarden-API-Schlüssel an (client_id und client_secret aus den Sicherheitseinstellungen deines Bitwarden-Kontos).",
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Übernehmen",
@@ -12148,6 +12148,7 @@
   ],
   "6259b6bf43690cf3": "Vordatierter Eintrag konnte nicht verworfen werden.",
   "b5dfbcaffe0d655a": "Konflikt konnte nicht gelöst werden.",
+  "0815cbb2d8a56b76": "Automatisch angenommene Skill-Updates",
   "28a6f12ccddf0941": "Ausstehende Genehmigungen",
   "2f00cc4d4a0a7695": "Synchronisierte ausführbare Elemente bleiben auf diesem Rechner deaktiviert, bis du sie prüfst und genehmigst.",
   "6dc6e15aee107fc5": ["Von ", ["origin"]],
@@ -12168,6 +12169,19 @@
   "47fe8ccb0390a6ed": "Wegen vorgestellter Uhr zurückgehalten",
   "dba1b8a455e26bb9": "Einträge mit einem Zeitstempel mehr als 5 Minuten vor der Uhr dieses Rechners warten bis zum Erreichen ihres Zeitstempels, sofern sie nicht verworfen werden.",
   "7a67ba2b824320de": "Weitere Sync-Hinweise",
+  "56a820af6908a6dc": "Automatische Annahme konnte nicht widerrufen werden.",
+  "60a0c6b435c4e0a2": [
+    "Stellt die zuvor genehmigte Version dieses Skills auf ",
+    ["machine"],
+    " wieder her und pausiert automatische Updates."
+  ],
+  "2c2613721b3f9d01": "Skill konnte nicht zurückgesetzt werden.",
+  "67abffb3107aefe2": [
+    "Auf ",
+    ["machine"],
+    " automatisch aktualisierte Skills können widerrufen oder auf ihre zuvor genehmigte Version zurückgesetzt werden."
+  ],
+  "4a23617c29ecbe77": "Automatische Annahme widerrufen",
   "af3b4e84f72a4aa4": "Noch keinem Sync-Profil beigetreten.",
   "4aa0de9665ef4c3d": "Alles ist auf dem neuesten Stand.",
   "457b4471cec8cdf5": [
@@ -12454,7 +12468,6 @@
     ["machine"],
     " wieder her."
   ],
-  "2c2613721b3f9d01": "Skill konnte nicht zurückgesetzt werden.",
   "53c865bb26124a44": ["Auf ", ["count"], " Rechnern genehmigen"],
   "5d18e8a86f226a1a": ["Auf ", ["machine"], " genehmigen"],
   "b5a6cb0d57f8b508": "Genehmigungsdetails werden geladen…",

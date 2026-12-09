@@ -5,6 +5,7 @@ import {
   ProfileReplicaId,
   type ProfileSyncAttentionItem,
   type ProfileSyncPendingApproval,
+  type ProfileSyncSettingsRestoreRecord,
 } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +14,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import type { EnvironmentAttentionBucket } from "../../state/profileSync";
+import { toastManager } from "../ui/toast";
 import { NeedsAttentionPanel } from "./NeedsAttentionPanel";
 
 const laptopEnvId = EnvironmentId.make("env-laptop");
@@ -22,30 +24,71 @@ const profileId = ProfileId.make("prof-1");
 
 const trueAtom = Atom.make(true);
 
+const mockSyncState = vi.hoisted(() => ({
+  joinedEnvironments: [] as ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>,
+  historyRecords: [] as ReadonlyArray<ProfileSyncSettingsRestoreRecord>,
+  approvePermissionSpy: vi.fn((_envId: EnvironmentId, _input?: unknown) => undefined),
+  rejectPermissionSpy: vi.fn((_envId: EnvironmentId, _input?: unknown) => undefined),
+}));
+
 vi.mock("../../state/profileSync", () => {
   const cmd = { permissionAtom: () => trueAtom };
   return {
     offersProfileSync: () => true,
     useProfileSyncAttentionSummary: () => ({
       buckets: [],
+      joinedEnvironments: mockSyncState.joinedEnvironments,
       totalCount: 0,
       pendingApprovalCount: 0,
       hasCritical: false,
     }),
     profileSyncEnvironment: {
-      approve: cmd,
-      rejectApproval: cmd,
+      approve: {
+        permissionAtom: (envId: EnvironmentId, input?: unknown) => {
+          mockSyncState.approvePermissionSpy(envId, input);
+          return trueAtom;
+        },
+      },
+      rejectApproval: {
+        permissionAtom: (envId: EnvironmentId, input?: unknown) => {
+          mockSyncState.rejectPermissionSpy(envId, input);
+          return trueAtom;
+        },
+      },
       trustSkillOrigin: cmd,
       rollbackSkill: cmd,
       discardFutureEntry: cmd,
       resolveDispute: cmd,
       bindRepo: cmd,
       unlinkRepo: cmd,
-      history: () => null,
+      history: Object.assign(
+        (target: { readonly environmentId: EnvironmentId; readonly input: unknown }) => ({
+          kind: "history",
+          target,
+        }),
+        { permissionAtom: () => trueAtom },
+      ),
       repoBindings: () => null,
     },
   };
 });
+
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (request: { readonly kind?: string } | null) => {
+    if (request?.kind === "history") {
+      return {
+        data: { kind: "settings", settings: mockSyncState.historyRecords },
+        error: null,
+        isPending: false,
+        refresh: vi.fn(),
+      };
+    }
+    return { data: null, error: null, isPending: false, refresh: vi.fn() };
+  },
+}));
 
 function makeApproval(
   overrides: Partial<ProfileSyncPendingApproval> = {},
@@ -102,7 +145,12 @@ function makeBucket(
 }
 
 describe("NeedsAttentionPanel", () => {
-  it("renders diff/warnings, fans out approval per checked env, and triggers unslop opt-in on skill updates only", async () => {
+  it("renders diff/warnings, checks dynamic approval scopes, fans out approval per checked env, and triggers unslop opt-in on skill updates only", async () => {
+    mockSyncState.joinedEnvironments = [];
+    mockSyncState.historyRecords = [];
+    mockSyncState.approvePermissionSpy.mockClear();
+    mockSyncState.rejectPermissionSpy.mockClear();
+
     const skillUpdate = makeApproval({ isUpdate: true, canAutoAcceptUpdates: true });
     const onApprove = vi.fn().mockResolvedValue(true);
     const onTrustSkillOrigin = vi.fn().mockResolvedValue(true);
@@ -118,6 +166,19 @@ describe("NeedsAttentionPanel", () => {
         onTrustSkillOriginOverride={onTrustSkillOrigin}
       />,
     );
+
+    expect(mockSyncState.approvePermissionSpy).toHaveBeenCalledWith(laptopEnvId, {
+      ns: "skill",
+      key: "deploy-helper",
+    });
+    expect(mockSyncState.approvePermissionSpy).toHaveBeenCalledWith(serverEnvId, {
+      ns: "skill",
+      key: "deploy-helper",
+    });
+    expect(mockSyncState.rejectPermissionSpy).toHaveBeenCalledWith(laptopEnvId, {
+      ns: "skill",
+      key: "deploy-helper",
+    });
 
     await expect.element(screen.getByText("Needs attention on Laptop")).toBeVisible();
     await expect.element(screen.getByText("https://api.example.com/deploy")).toBeVisible();
@@ -208,5 +269,82 @@ describe("NeedsAttentionPanel", () => {
       ns: "settings",
       key: "defaultModelSelection",
     });
+  });
+
+  it("renders auto-accepted skill history with revoke and rollback even when 0 pending approvals exist", async () => {
+    mockSyncState.joinedEnvironments = [{ environmentId: laptopEnvId, label: "Laptop" }];
+    mockSyncState.historyRecords = [
+      {
+        id: "skill-rb-1",
+        ns: "skill-rollback",
+        key: "deploy-helper",
+        prevValueJson: {},
+        replacedAt: "2026-12-09T09:15:00.000Z",
+        byMemberId: originMemberId,
+        diffSummary: "Auto-accepted skill update for deploy-helper",
+      },
+    ];
+    const onTrustSkillOrigin = vi.fn().mockResolvedValue(true);
+    const onRollbackSkill = vi.fn().mockResolvedValue(true);
+
+    await using screen = await render(
+      <NeedsAttentionPanel
+        onTrustSkillOriginOverride={onTrustSkillOrigin}
+        onRollbackSkillOverride={onRollbackSkill}
+      />,
+    );
+
+    await expect.element(screen.getByText("Everything is up to date")).toBeVisible();
+    await expect.element(screen.getByText("Auto-accepted skill updates")).toBeVisible();
+    await expect
+      .element(screen.getByText("Auto-accepted skill update for deploy-helper"))
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Revoke auto-accept" }));
+    expect(onTrustSkillOrigin).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      skillSlug: "deploy-helper",
+      originMemberId,
+      enabled: false,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Roll back" }));
+    expect(onRollbackSkill).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      skillSlug: "deploy-helper",
+    });
+  });
+
+  it("shows a warning toast when enabling skill auto-accept fails after approval", async () => {
+    mockSyncState.joinedEnvironments = [];
+    mockSyncState.historyRecords = [];
+    const addToastSpy = vi.spyOn(toastManager, "add");
+    const skillUpdate = makeApproval({ isUpdate: true, canAutoAcceptUpdates: true });
+    const onApprove = vi.fn().mockResolvedValue(true);
+    const onTrustSkillOrigin = vi.fn().mockResolvedValue(false);
+
+    await using screen = await render(
+      <NeedsAttentionPanel
+        environmentId={laptopEnvId}
+        bucketsOverride={[makeBucket(laptopEnvId, "Laptop", [skillUpdate])]}
+        onApproveOverride={onApprove}
+        onTrustSkillOriginOverride={onTrustSkillOrigin}
+      />,
+    );
+
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Automatically accept future updates to deploy-helper from Studio Mac/,
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(addToastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: expect.stringContaining("auto-accept could not be enabled"),
+      }),
+    );
+    addToastSpy.mockRestore();
   });
 });

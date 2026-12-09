@@ -189,12 +189,16 @@ The environment issues its own sessions and enforces their capabilities. See
   [`ProfileTransport.ts`](../../apps/server/src/profileSync/ProfileTransport.ts)). `/profile-sync`
   rejects RPC tokens, peer links, Tailscale Funnel requests, and loopback trust, and a
   `profile-replica` identity has no access to any other route.
-- **`profile-pipe` forwards ciphertext without sharing credentials.** When a remote-only desktop
-  bridges two servers through `/profile-sync/pipe`
-  ([`DesktopProfilePipe.ts`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts)), it mints a
-  `profile-pipe` WebSocket ticket on each side (`access:write` required on both) and relays opaque
-  binary frames. Neither server receives the other's credentials, desktop never sees plaintext or
-  member keys, and mismatched profiles fail SIGMA-I verification on the first handshake frame.
+- **`profile-pipe` forwards ciphertext without sharing credentials.** When desktop bridges two
+  same-profile servers through `/profile-sync/pipe`
+  ([`DesktopProfilePipe.ts`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts))—either when
+  `localEnvironmentEnabled` is off and the two servers are not already directly connected, or when
+  two same-profile servers cannot reach each other directly—it enforces managed policy fail-closed
+  (denying pipes when a policy file is unreadable or corrupt), mints a `profile-pipe` WebSocket
+  ticket on each side (`access:write` required on both, cross-checking `peerMemberId`), and relays
+  opaque binary frames. Neither server receives the other's credentials, desktop never sees
+  plaintext or member keys, and mismatched profiles fail SIGMA-I verification on the first handshake
+  frame.
 - **Sync administration and approvals are excluded from MCP and Code Mode.** Agent surfaces
   ([`codeModeOps.ts`](../../apps/server/src/codeMode/codeModeOps.ts),
   [`mcp/toolkits/sync/handlers.ts`](../../apps/server/src/mcp/toolkits/sync/handlers.ts)) expose

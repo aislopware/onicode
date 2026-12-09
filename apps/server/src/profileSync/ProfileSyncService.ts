@@ -28,6 +28,7 @@ import {
   type ScheduledTaskId,
   type ServerSettings,
   SkillsError,
+  isManagedSettingPath,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
@@ -44,6 +45,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -111,9 +114,11 @@ import {
   isClassBApprovalTarget,
   type MassDeleteBreakerResult,
   type NativeShadowState,
+  policyPathsForEntry,
   projectEntriesToLocalStores,
   type ProjectorStoreHooks,
   resolveMemberSignPubHex,
+  sanitizeSharedRepoOverridesForSync,
   skillAutoAcceptLookupKey,
   type SyncedRepoSettingsPayload,
   type SyncedSkillPayload,
@@ -134,6 +139,7 @@ import {
   createSessionRegistry,
   entryToWire,
   type OfferedRouteRecord,
+  type ProfileDialer,
   type ProfilePipeHub,
   ProfileTransportError,
   type SyncByteStream,
@@ -184,6 +190,7 @@ function sessionOutcomeFromDialError(
 const SECRET_PENDING_MEMBER_ID = "profile-sync-pending-member-id";
 const SECRET_RELAY_FOLDER_PATH = "profile-sync-relay-folder-path";
 const SECRET_RELAY_S3_CREDS = "profile-sync-relay-s3-creds";
+const RELAY_SELF_CURSOR_KEY = "__relay_self__" as ProfileMemberId;
 const MAX_JOIN_BUNDLE_INLINE_BYTES = 2 * 1024 * 1024;
 const SKILL_ROLLBACK_NS = "skill-rollback";
 const PROFILE_META_KEY = "meta";
@@ -521,6 +528,7 @@ export interface ProfileSyncServiceShape {
   }) => Effect.Effect<boolean>;
   readonly isFirstReconcileCompleted: Effect.Effect<boolean>;
   readonly awaitFirstReconcile: (timeoutMs?: number) => Effect.Effect<void>;
+  readonly isApplyingProjection: Effect.Effect<boolean>;
 
   // Domain Publish Hooks
   readonly publishLocalSettingsChange: (input: {
@@ -640,6 +648,26 @@ function clearFileSqliteTables(dbPath: string): void {
   }
 }
 
+function clearFileSqliteRelayTables(dbPath: string): void {
+  if (dbPath === ":memory:" || !NodeFS.existsSync(dbPath)) return;
+  const db = new NodeSqlite.DatabaseSync(dbPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("BEGIN IMMEDIATE;");
+    db.exec("DELETE FROM relay_peer_state;");
+    db.exec("DELETE FROM relay_blob_index;");
+    db.exec("COMMIT;");
+  } catch {
+    try {
+      db.exec("ROLLBACK;");
+    } catch {
+      // Ignore rollback failure on partial error.
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function* (
   options: ProfileSyncServiceOptions = {},
 ) {
@@ -687,6 +715,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const firstReconcileDeferred = yield* Deferred.make<void>();
   const firstReconcileRef = yield* Ref.make(false);
+  const applyingProjectionDepthRef = yield* Ref.make(0);
+  const projectionSemaphore = yield* Semaphore.make(1);
+  const publishSemaphore = yield* Semaphore.make(1);
   const lastReconciledAtRef = yield* Ref.make<IsoDateTime | null>(null);
   const lastRelaySyncedAtRef = yield* Ref.make<IsoDateTime | null>(null);
   const lastRelayWarningRef = yield* Ref.make<string | undefined>(undefined);
@@ -697,9 +728,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const localRelayS3CredsRef = yield* Ref.make<RelayS3Credentials | null>(null);
 
   const lastSyncedAtByMember = new Map<ProfileMemberId, IsoDateTime>();
+  const lastTransportByMember = new Map<ProfileMemberId, "direct" | "ssh" | "pipe" | "relay">();
+  const rolledBackSkillContentHashBySlug = new Map<string, string>();
   const duplicateReplicaIds = new Set<string>();
   const duplicateMemberIds = new Set<string>();
   const clockOrEquivocationAlarmMemberIds = new Set<string>();
+  let cachedDialer: { readonly profileId: ProfileId; readonly dialer: ProfileDialer } | null = null;
+
+  const withApplySuppression = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Ref.update(applyingProjectionDepthRef, (depth) => depth + 1),
+      () => effect,
+      () => Ref.update(applyingProjectionDepthRef, (depth) => Math.max(0, depth - 1)),
+    );
+
+  const isSyncDisabledByPolicy = () =>
+    managedCapabilityDenial(policySummary, "profileSync") !== undefined;
 
   const readSecretString = (name: string): Effect.Effect<string | null> =>
     Option.isSome(secretStoreOpt)
@@ -985,7 +1029,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     ? NodePath.join(serverConfigOpt.value.stateDir, "profile-staging", "workflows")
                     : NodePath.join(NodePath.sep, "tmp", "onicode-workflow-staging"),
                   closure: input.payload.closure,
-                  triggersEnabled: false,
                 })
                 .pipe(Effect.asVoid),
             removeWorkflow: (_workflowKey, name) =>
@@ -1142,28 +1185,49 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const runProjection = Effect.fn("ProfileSync.runProjection")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
   ) {
-    const state = yield* buildProjectionInputs(ctx);
-    return yield* projectEntriesToLocalStores({
-      entries: state.entries,
-      localMemberId: ctx.profile.memberId,
-      roster: ctx.roster,
-      wallNowMs: state.wallNowMs,
-      belowMinProtocol: state.belowMinProtocol,
-      duplicateReplicaIds,
-      duplicateMemberIds,
-      readBlob: (hash) => ledger.getBlob(hash).pipe(Effect.orElseSucceed(() => null)),
-      availableBlobs: state.availableBlobs,
-      blobSizes: state.blobSizes,
-      managedPolicySummary: policySummary,
-      managedSettings,
-      machineOverrideKeys: state.machineOverrideKeys,
-      shadowedNatives: state.shadowedNatives,
-      approvals: state.approvals,
-      skillAutoAccepts: state.skillAutoAccepts,
-      clockOrEquivocationAlarmMemberIds,
-      localClockState: ctx.profile.clockState,
-      hooks,
-    });
+    return yield* projectionSemaphore.withPermits(1)(
+      withApplySuppression(
+        Effect.gen(function* () {
+          const state = yield* buildProjectionInputs(ctx);
+          return yield* projectEntriesToLocalStores({
+            entries: state.entries,
+            localMemberId: ctx.profile.memberId,
+            roster: ctx.roster,
+            wallNowMs: state.wallNowMs,
+            belowMinProtocol: state.belowMinProtocol,
+            duplicateReplicaIds,
+            duplicateMemberIds,
+            readBlob: (hash) => ledger.getBlob(hash).pipe(Effect.orElseSucceed(() => null)),
+            availableBlobs: state.availableBlobs,
+            blobSizes: state.blobSizes,
+            managedPolicySummary: policySummary,
+            managedSettings,
+            machineOverrideKeys: state.machineOverrideKeys,
+            shadowedNatives: state.shadowedNatives,
+            approvals: state.approvals,
+            skillAutoAccepts: state.skillAutoAccepts,
+            clockOrEquivocationAlarmMemberIds,
+            localClockState: ctx.profile.clockState,
+            hooks,
+          });
+        }),
+      ),
+    );
+  });
+
+  const projectAfterInboundMerge = Effect.fn("ProfileSync.projectAfterInboundMerge")(function* () {
+    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+    if (ctx === null) return;
+    for (const excludedId of [...ctx.roster.removedMembers, ...ctx.roster.unkeptChildren]) {
+      yield* ledger.purgeRemovedOriginEntries(excludedId).pipe(Effect.ignore);
+    }
+    yield* runProjection(ctx).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to project inbound profile sync entries", { error }),
+      ),
+    );
+    const nowIso = isoFromMs(yield* Clock.currentTimeMillis);
+    yield* Ref.set(lastReconciledAtRef, nowIso);
   });
 
   const buildSessionOptions = (): SyncSessionOptions => ({
@@ -1280,6 +1344,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       return {
         kind: "folder" as const,
         enabled: true,
+        localPath: folderPath.trim(),
         lastSyncedAt,
         ...(warning !== undefined ? { warning } : {}),
       } satisfies ProfileSyncStatus["relay"];
@@ -1292,11 +1357,60 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       return {
         kind: "s3" as const,
         enabled: true,
+        endpoint: s3Config.endpoint,
+        bucket: s3Config.bucket,
+        region: s3Config.region,
+        prefix: s3Config.prefix,
+        forcePathStyle: s3Config.forcePathStyle,
         lastSyncedAt,
         ...(warning !== undefined ? { warning } : {}),
       } satisfies ProfileSyncStatus["relay"];
     }
     return null;
+  });
+
+  const resetRelaySyncState = Effect.fn("ProfileSync.resetRelaySyncState")(function* () {
+    yield* ledger
+      .setCursor(RELAY_SELF_CURSOR_KEY, 0)
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("resetRelaySelfCursor")));
+    if (dbPath !== undefined) {
+      clearFileSqliteRelayTables(dbPath);
+    }
+    // Reset in-memory / remaining peer head cursors and blob index entries so switching relay targets never causes false forks.
+    const peerStates = yield* ledger.listRelayPeerStates().pipe(Effect.orElseSucceed(() => []));
+    for (const row of peerStates) {
+      yield* ledger
+        .upsertRelayPeerState({
+          memberId: row.memberId,
+          lastSeenHeadSeq: 0,
+          lastSeenHeadHash: "",
+          lastSeenAt: 0,
+        })
+        .pipe(Effect.ignore);
+    }
+    const entries = yield* ledger.listEntries().pipe(Effect.orElseSucceed(() => []));
+    const seenBlobHashes = new Set<string>();
+    for (const entry of entries) {
+      for (const hash of entry.blobHashes) {
+        if (seenBlobHashes.has(hash)) continue;
+        seenBlobHashes.add(hash);
+        yield* ledger.deleteRelayBlobIndex(hash).pipe(Effect.ignore);
+      }
+    }
+    const unreferenced = yield* ledger
+      .listUnreferencedRelayBlobs(Number.MAX_SAFE_INTEGER)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const blob of unreferenced) {
+      yield* ledger.deleteRelayBlobIndex(blob.blobSha256).pipe(Effect.ignore);
+    }
+    const attention = yield* ledger.listAttention().pipe(Effect.orElseSucceed(() => []));
+    for (const row of attention) {
+      if (row.id.startsWith("relay_head_fork:")) {
+        yield* ledger.deleteAttention(row.id).pipe(Effect.ignore);
+      }
+    }
+    yield* Ref.set(lastRelaySyncedAtRef, null);
+    yield* Ref.set(lastRelayWarningRef, undefined);
   });
 
   const publishLocalSettingsItems = Effect.fn("ProfileSync.publishLocalSettingsItems")(function* (
@@ -1308,134 +1422,230 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly adoptFleetOnCollision?: boolean;
     },
   ) {
-    const wallNowMs = yield* Clock.currentTimeMillis;
-    const nowIso = isoFromMs(wallNowMs);
-    const overridesList = yield* ledger
-      .listMachineOverrideKeys()
-      .pipe(Effect.mapError(mapCauseToProfileSyncError("listMachineOverrideKeys")));
-    const overrideSet = new Set(overridesList.map((o) => `${o.ns}/${o.key}`));
+    return yield* publishSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const wallNowMs = yield* Clock.currentTimeMillis;
+        const nowIso = isoFromMs(wallNowMs);
+        const overridesList = yield* ledger
+          .listMachineOverrideKeys()
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("listMachineOverrideKeys")));
+        const overrideSet = new Set(overridesList.map((o) => `${o.ns}/${o.key}`));
 
-    const rawStored =
-      input.rawStoredSettings !== undefined
-        ? input.rawStoredSettings
-        : yield* readRawUserSettings();
-    const extracted = extractSyncableServerSettings({
-      rawStoredSettings: rawStored,
-      userSettings: input.userSettings,
-      managedDefaults: managedSettings.defaults,
-      ...(policySummary?.lockedSettings !== undefined
-        ? { lockedPaths: policySummary.lockedSettings }
-        : {}),
-      machineOverrideKeys: overrideSet,
-      ...(input.explicitlyChangedKeys !== undefined
-        ? { explicitlyChangedKeys: input.explicitlyChangedKeys }
-        : {}),
-    });
+        const rawStored =
+          input.rawStoredSettings !== undefined
+            ? input.rawStoredSettings
+            : yield* readRawUserSettings();
+        const extracted = extractSyncableServerSettings({
+          rawStoredSettings: rawStored,
+          userSettings: input.userSettings,
+          managedDefaults: managedSettings.defaults,
+          ...(policySummary?.lockedSettings !== undefined
+            ? { lockedPaths: policySummary.lockedSettings }
+            : {}),
+          machineOverrideKeys: overrideSet,
+          ...(input.explicitlyChangedKeys !== undefined
+            ? { explicitlyChangedKeys: input.explicitlyChangedKeys }
+            : {}),
+        });
 
-    const batch: Array<AuthorBatchItem> = [];
-    const selfApproveItems: Array<{
-      readonly ns: string;
-      readonly key: string;
-      readonly payload: unknown;
-      readonly encoded: Uint8Array;
-    }> = [];
+        const batch: Array<AuthorBatchItem> = [];
+        const selfApproveItems: Array<{
+          readonly ns: string;
+          readonly key: string;
+          readonly payload: unknown;
+          readonly encoded: Uint8Array;
+        }> = [];
+        const extractedKeySet = new Set<string>();
 
-    for (const item of extracted) {
-      const encoded = encodeEntryJsonPayload(item.payload);
-      if (input.adoptFleetOnCollision === true) {
-        const existing = yield* ledger
-          .getEntry(item.ns, item.key)
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("checkFleetCollision")));
-        if (existing !== null && existing.deleted === 0) {
-          const existingPayload = decodeEntryJsonPayload(existing.value);
-          if (canonicalizeJson(existingPayload) !== canonicalizeJson(item.payload)) {
-            yield* ledger
-              .setMachineOverrideKey(item.ns, item.key, nowIso)
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("setCollisionOverride")));
+        for (const item of extracted) {
+          extractedKeySet.add(`${item.ns}/${item.key}`);
+          const encoded = encodeEntryJsonPayload(item.payload);
+          if (input.adoptFleetOnCollision === true) {
+            const existing = yield* ledger
+              .getEntry(item.ns, item.key)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("checkFleetCollision")));
+            if (existing !== null && existing.deleted === 0) {
+              const existingPayload = decodeEntryJsonPayload(existing.value);
+              if (canonicalizeJson(existingPayload) !== canonicalizeJson(item.payload)) {
+                yield* ledger
+                  .setMachineOverrideKey(item.ns, item.key, nowIso)
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("setCollisionOverride")));
+              }
+              continue;
+            }
           }
-          continue;
-        }
-      }
-      batch.push({ ns: item.ns, key: item.key, value: encoded });
-      if (isClassBApprovalTarget(item.ns, item.key)) {
-        selfApproveItems.push({ ns: item.ns, key: item.key, payload: item.payload, encoded });
-      }
-    }
-
-    // Join/create-time repo override promotion (excludes `.mcp.json` and 6 local host-posture keys).
-    const projectOverrides = input.userSettings.projectSettingsOverrides;
-    if (Object.keys(projectOverrides).length > 0 && Option.isSome(repoBindingsOpt)) {
-      const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
-      const byScope = new Map<string, Record<string, ProjectSettingsOverrides>>();
-      for (const binding of bindings) {
-        if (binding.repoScopeKey === null || binding.boundVia === "unlinked") continue;
-        const ov = projectOverrides[binding.projectId];
-        if (ov === undefined) continue;
-        const group = byScope.get(binding.repoScopeKey) ?? {};
-        group[binding.projectId] = ov;
-        byScope.set(binding.repoScopeKey, group);
-      }
-      for (const [repoScopeKey, grouped] of Array.from(byScope.entries())) {
-        const promoted = extractPromotableRepoOverrides(grouped);
-        if (Object.keys(promoted.promotedShared).length > 0) {
-          const existing = input.adoptFleetOnCollision
-            ? yield* ledger
-                .getEntry("repo-settings", repoScopeKey)
-                .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoCollision")))
-            : null;
-          if (existing === null || existing.deleted > 0) {
-            batch.push({
-              ns: "repo-settings",
-              key: repoScopeKey,
-              value: encodeEntryJsonPayload({ overrides: promoted.promotedShared }),
-            });
+          batch.push({ ns: item.ns, key: item.key, value: encoded });
+          if (isClassBApprovalTarget(item.ns, item.key)) {
+            selfApproveItems.push({ ns: item.ns, key: item.key, payload: item.payload, encoded });
           }
         }
-        if (promoted.promotedExec.defaultProjectScripts !== undefined) {
-          const key = `${repoScopeKey}/defaultProjectScripts`;
-          const existing = input.adoptFleetOnCollision
-            ? yield* ledger
-                .getEntry("repo-exec", key)
-                .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoExecCollision")))
-            : null;
-          if (existing === null || existing.deleted > 0) {
-            const encoded = encodeEntryJsonPayload(promoted.promotedExec.defaultProjectScripts);
-            batch.push({ ns: "repo-exec", key, value: encoded });
-            selfApproveItems.push({
-              ns: "repo-exec",
-              key,
-              payload: promoted.promotedExec.defaultProjectScripts,
-              encoded,
-            });
+
+        // Emit tombstones for collection items removed from local settings, never deleting unapproved remote Class B entries.
+        if (input.adoptFleetOnCollision !== true) {
+          const shouldDiffSetting = (settingKey: string): boolean =>
+            (input.explicitlyChangedKeys === undefined ||
+              input.explicitlyChangedKeys.has(settingKey)) &&
+            (policySummary === undefined || !isManagedSettingPath(policySummary, settingKey));
+
+          const appendMissingTombstones = Effect.fnUntraced(function* (
+            ns: string,
+            keyPredicate?: (key: string) => boolean,
+            approvalGateNs?: string,
+          ) {
+            const existingEntries = yield* ledger
+              .listEntries(ns)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("listEntriesForTombstone")));
+            for (const entry of existingEntries) {
+              if (entry.deleted > 0) continue;
+              if (keyPredicate !== undefined && !keyPredicate(entry.key)) continue;
+              if (extractedKeySet.has(`${entry.ns}/${entry.key}`)) continue;
+              if (overrideSet.has(`${entry.ns}/${entry.key}`)) continue;
+              if (
+                policySummary !== undefined &&
+                policyPathsForEntry(entry.ns, entry.key).some((p) =>
+                  isManagedSettingPath(policySummary, p),
+                )
+              ) {
+                continue;
+              }
+              if (isFutureClockEntry(entry, wallNowMs)) continue;
+              const gateNs =
+                approvalGateNs ?? (isClassBApprovalTarget(entry.ns, entry.key) ? entry.ns : null);
+              if (gateNs !== null && entry.originMemberId !== ctx.profile.memberId) {
+                const approval = yield* ledger
+                  .getApproval(gateNs, entry.key)
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("checkApprovalForTombstone")));
+                if (approval === null) continue;
+              }
+              batch.push({ ns: entry.ns, key: entry.key, value: null, deleted: 1 });
+            }
+          });
+
+          if (shouldDiffSetting("mcpServers")) {
+            yield* appendMissingTombstones("mcp");
+            yield* appendMissingTombstones("mcp-switch", undefined, "mcp");
+          }
+          if (shouldDiffSetting("providerInstances")) {
+            yield* appendMissingTombstones("provider");
+            yield* appendMissingTombstones("provider-exec");
+          }
+          if (shouldDiffSetting("favorites")) {
+            yield* appendMissingTombstones("model-favorite");
+          }
+          if (shouldDiffSetting("providerModelPreferences")) {
+            yield* appendMissingTombstones("model-pref");
+          }
+          if (shouldDiffSetting("textGenerators")) {
+            yield* appendMissingTombstones("text-generator");
+          }
+          if (shouldDiffSetting("usageLimitSources")) {
+            yield* appendMissingTombstones("usage-source");
+          }
+          if (shouldDiffSetting("secretProviders")) {
+            yield* appendMissingTombstones("secret-provider");
+          }
+          if (shouldDiffSetting("deviceHosts")) {
+            yield* appendMissingTombstones("device-host", (k) => k.startsWith("ssh/"));
+          }
+          if (shouldDiffSetting("easDeviceHosts")) {
+            yield* appendMissingTombstones("device-host", (k) => k.startsWith("eas/"));
+          }
+          if (shouldDiffSetting("farmDeviceHosts")) {
+            yield* appendMissingTombstones("device-host", (k) => k.startsWith("farm/"));
+          }
+          if (shouldDiffSetting("sourceControlHosts")) {
+            yield* appendMissingTombstones("settings", (k) => k.startsWith("sourceControlHost."));
+            yield* appendMissingTombstones("source-control-exec");
+          }
+          if (shouldDiffSetting("observability")) {
+            yield* appendMissingTombstones("settings-exec", (k) => k === "otlpUrls");
+          }
+          if (shouldDiffSetting("cloudSpeechCredentials")) {
+            yield* appendMissingTombstones("settings-exec", (k) => k === "cloudSpeechCredentials");
           }
         }
-      }
-    }
 
-    if (batch.length > 0) {
-      yield* ledger
-        .authorBatch({
-          items: batch,
-          wallNowMs,
-          signPrivDer: ctx.keys.signPrivDer,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
-      yield* countAuthoredItems(batch);
-    }
+        // Join/create-time repo override promotion (excludes `.mcp.json` and 6 local host-posture keys).
+        const projectOverrides = input.userSettings.projectSettingsOverrides;
+        if (
+          (input.explicitlyChangedKeys === undefined ||
+            input.explicitlyChangedKeys.has("projectSettingsOverrides")) &&
+          Object.keys(projectOverrides).length > 0 &&
+          Option.isSome(repoBindingsOpt)
+        ) {
+          const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
+          const byScope = new Map<string, Record<string, ProjectSettingsOverrides>>();
+          for (const binding of bindings) {
+            if (binding.repoScopeKey === null || binding.boundVia === "unlinked") continue;
+            const ov = projectOverrides[binding.projectId];
+            if (ov === undefined) continue;
+            const group = byScope.get(binding.repoScopeKey) ?? {};
+            group[binding.projectId] = ov;
+            byScope.set(binding.repoScopeKey, group);
+          }
+          for (const [repoScopeKey, grouped] of Array.from(byScope.entries())) {
+            const promoted = extractPromotableRepoOverrides(grouped);
+            if (Object.keys(promoted.promotedShared).length > 0) {
+              const existing = input.adoptFleetOnCollision
+                ? yield* ledger
+                    .getEntry("repo-settings", repoScopeKey)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoCollision")))
+                : null;
+              if (existing === null || existing.deleted > 0) {
+                batch.push({
+                  ns: "repo-settings",
+                  key: repoScopeKey,
+                  value: encodeEntryJsonPayload({ overrides: promoted.promotedShared }),
+                });
+              }
+            }
+            if (promoted.promotedExec.defaultProjectScripts !== undefined) {
+              const key = `${repoScopeKey}/defaultProjectScripts`;
+              const existing = input.adoptFleetOnCollision
+                ? yield* ledger
+                    .getEntry("repo-exec", key)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoExecCollision")))
+                : null;
+              if (existing === null || existing.deleted > 0) {
+                const encoded = encodeEntryJsonPayload(promoted.promotedExec.defaultProjectScripts);
+                batch.push({ ns: "repo-exec", key, value: encoded });
+                selfApproveItems.push({
+                  ns: "repo-exec",
+                  key,
+                  payload: promoted.promotedExec.defaultProjectScripts,
+                  encoded,
+                });
+              }
+            }
+          }
+        }
 
-    for (const item of selfApproveItems) {
-      yield* ledger
-        .putApproval({
-          ns: item.ns,
-          key: item.key,
-          execHash: computeExecHash(item.ns, item.key, item.payload, []),
-          snapshot: item.encoded,
-          approvedAt: nowIso,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveLocalItem")));
-    }
+        if (batch.length > 0) {
+          yield* ledger
+            .authorBatch({
+              items: batch,
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
+          yield* countAuthoredItems(batch);
+        }
 
-    return batch.length;
+        for (const item of selfApproveItems) {
+          yield* ledger
+            .putApproval({
+              ns: item.ns,
+              key: item.key,
+              execHash: computeExecHash(item.ns, item.key, item.payload, []),
+              snapshot: item.encoded,
+              approvedAt: nowIso,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveLocalItem")));
+        }
+
+        return batch.length;
+      }),
+    );
   });
 
   const computePendingApprovalsList = Effect.fn("ProfileSync.computePendingApprovalsList")(
@@ -1507,6 +1717,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       });
     }
 
+    const discardedFutureDecisions = new Map<string, string>();
+    for (const decision of ctx.localDecisions) {
+      if (decision.kind === "discarded_future") {
+        discardedFutureDecisions.set(decision.targetId, decision.decision);
+      }
+    }
+
     const nowIso = isoFromMs(state.wallNowMs);
     for (const entry of state.entries) {
       if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
@@ -1525,6 +1742,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         clockOrEquivocationAlarmMemberIds,
         localClockState: ctx.profile.clockState,
       });
+      if (detail.held === "future_clock") {
+        const discardedDecision = discardedFutureDecisions.get(`${entry.ns}/${entry.key}`);
+        if (discardedDecision !== undefined) {
+          if (discardedDecision === entry.entryId) continue;
+          const parsedDecision = Option.getOrUndefined(decodeUnknownJsonOption(discardedDecision));
+          if (
+            isRecord(parsedDecision) &&
+            parsedDecision.entryId === entry.entryId &&
+            parsedDecision.originMemberId === entry.originMemberId &&
+            parsedDecision.originReplicaId === entry.originReplicaId
+          ) {
+            continue;
+          }
+        }
+      }
       if (
         detail.held === "approval" ||
         detail.held === "future_clock" ||
@@ -2034,7 +2266,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     batch.push({
       ns: MEMBER_NAMESPACE,
-      key: memberRemovedKey(input.memberId),
+      key: memberRemovedKey(input.memberId, ctx.profile.memberId),
       value: encodeMemberRemovedValue({
         removedBy: ctx.profile.memberId,
         keepAdmitted: [...input.keepAdmitted],
@@ -2062,14 +2294,37 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .purgeRemovedOriginEntries(input.memberId)
       .pipe(Effect.mapError(mapCauseToProfileSyncError("purgeRemovedOriginEntries")));
 
-    // Revoke any local skill auto-accept grants bound to the removed member's signing key.
-    const removedSignPubHex = resolveMemberSignPubHex(ctx.roster, input.memberId);
-    if (removedSignPubHex !== null) {
+    let purgedEntries = purged.purgedEntries;
+    let purgedWithdrawals = purged.purgedWithdrawals;
+
+    // Revoke any local skill auto-accept grants bound to the removed member's or newly unkept children's signing keys.
+    const updatedCtx = yield* loadActiveContext();
+    const excludedAfterRemoval = new Set<ProfileMemberId>([input.memberId]);
+    if (updatedCtx !== null) {
+      for (const unkeptId of updatedCtx.roster.unkeptChildren) {
+        excludedAfterRemoval.add(unkeptId);
+        if (unkeptId === input.memberId) continue;
+        const unkeptPurged = yield* ledger
+          .purgeRemovedOriginEntries(unkeptId)
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("purgeUnkeptChildEntries")));
+        purgedEntries += unkeptPurged.purgedEntries;
+        purgedWithdrawals += unkeptPurged.purgedWithdrawals;
+      }
+    }
+
+    const removedSignPubHexes = new Set<string>();
+    for (const excludedId of excludedAfterRemoval) {
+      const hex =
+        resolveMemberSignPubHex(ctx.roster, excludedId) ??
+        (updatedCtx !== null ? resolveMemberSignPubHex(updatedCtx.roster, excludedId) : null);
+      if (hex !== null) removedSignPubHexes.add(hex.toLowerCase());
+    }
+    if (removedSignPubHexes.size > 0) {
       const grants = yield* ledger
         .listSkillAutoAccepts()
         .pipe(Effect.mapError(mapCauseToProfileSyncError("listSkillAutoAccepts")));
       for (const grant of grants) {
-        if (grant.originSignPubHex.toLowerCase() === removedSignPubHex.toLowerCase()) {
+        if (removedSignPubHexes.has(grant.originSignPubHex.toLowerCase())) {
           yield* ledger
             .revokeSkillAutoAccept(grant.skillSlug, grant.originSignPubHex)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("revokeRemovedSkillAutoAccept")));
@@ -2079,7 +2334,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // Rotate relay SK_M immediately if relay is configured so removed member cannot decrypt future deltas.
     let rotatedRelayKey = false;
-    const updatedCtx = yield* loadActiveContext();
     if (updatedCtx !== null) {
       const activeRelay = yield* resolveActiveRelay(updatedCtx);
       if (activeRelay !== null) {
@@ -2137,8 +2391,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return {
       removedMemberId: input.memberId,
       reauthoredCount: reauthored.length,
-      purgedEntries: purged.purgedEntries,
-      purgedWithdrawals: purged.purgedWithdrawals,
+      purgedEntries,
+      purgedWithdrawals,
       revokedPeerLink,
       revokedSessionCount,
       rotatedRelayKey,
@@ -2162,7 +2416,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* ledger
       .authorEntry({
         ns: MEMBER_NAMESPACE,
-        key: memberRemovedKey(ctx.profile.memberId),
+        key: memberRemovedKey(ctx.profile.memberId, ctx.profile.memberId),
         value: encodeMemberRemovedValue({
           removedBy: ctx.profile.memberId,
           keepAdmitted: otherActive,
@@ -2214,6 +2468,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* removeSecret(SECRET_PENDING_MEMBER_ID);
     yield* removeSecret(SECRET_RELAY_FOLDER_PATH);
     yield* removeSecret(SECRET_RELAY_S3_CREDS);
+
+    lastSyncedAtByMember.clear();
+    lastTransportByMember.clear();
+    rolledBackSkillContentHashBySlug.clear();
+    cachedDialer = null;
 
     yield* Ref.set(localRelayFolderPathRef, null);
     yield* Ref.set(localRelayS3CredsRef, null);
@@ -2345,6 +2604,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("updateCleanEpochMeta")));
 
+    cachedDialer = null;
     yield* Ref.set(profileNameRef, nextName);
 
     return {
@@ -2357,6 +2617,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const members = Effect.fn("ProfileSync.members")(function* () {
     const ctx = yield* loadActiveContext();
     if (ctx === null) return [];
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    const relayConfigured = (yield* getRelayStatusSummary(ctx)) !== null;
+    const offeredMembers = new Set(
+      (yield* offerRoutes.listRoutes(nowMs)).map((route) => route.memberId),
+    );
 
     const list: Array<ProfileSyncMemberSummary> = [];
     for (const memberId of Array.from(ctx.roster.everAdmitted).sort(compareLex)) {
@@ -2373,6 +2639,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           : ctx.roster.unkeptChildren.has(memberId)
             ? "unendorsed"
             : "removed";
+      const isSelf = memberId === ctx.profile.memberId;
+      const connected = sessionRegistry.isMemberConnected(memberId);
+      const transport: NonNullable<ProfileSyncMemberSummary["transport"]> = isSelf
+        ? "direct"
+        : memberStatus !== "active"
+          ? "offline"
+          : connected
+            ? (lastTransportByMember.get(memberId) ??
+              (offeredMembers.has(memberId) ? "ssh" : "direct"))
+            : (lastTransportByMember.get(memberId) ?? (relayConfigured ? "relay" : "offline"));
 
       list.push({
         memberId,
@@ -2383,9 +2659,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         alwaysOn: selfRec?.alwaysOn ?? false,
         origins: [...(selfRec?.origins ?? [])],
         status: memberStatus,
-        isSelf: memberId === ctx.profile.memberId,
+        isSelf,
         admittedBy: [...identity.admittedBy],
-        connected: sessionRegistry.isMemberConnected(memberId),
+        connected,
+        transport,
         lastSyncedAt: lastSyncedAtByMember.get(memberId) ?? null,
       });
     }
@@ -2481,15 +2758,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       (yield* offerRoutes.listRoutes(nowMs)).map((route) => route.url),
     );
 
-    const dialer = createProfileDialer({
-      ledger,
-      keys: ctx.keys,
-      offerRoutes,
-      sessionOptions: buildSessionOptions(),
-      ...(options.dialStream !== undefined ? { dialStream: options.dialStream } : {}),
-    });
+    if (cachedDialer === null || cachedDialer.profileId !== ctx.profile.profileId) {
+      cachedDialer = {
+        profileId: ctx.profile.profileId,
+        dialer: createProfileDialer({
+          ledger,
+          keys: ctx.keys,
+          offerRoutes,
+          sessionOptions: buildSessionOptions(),
+          ...(options.dialStream !== undefined ? { dialStream: options.dialStream } : {}),
+        }),
+      };
+    }
 
-    const outcomes = yield* dialer
+    const outcomes = yield* cachedDialer.dialer
       .reconcileNow({
         ...(reconcileOpts?.memberId !== undefined ? { memberId: reconcileOpts.memberId } : {}),
         force: reconcileOpts?.force ?? true,
@@ -2501,17 +2783,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     let failedPeers = 0;
     let mergedEntries = 0;
     for (const outcome of outcomes) {
-      const transport = offeredRouteUrls.has(outcome.url) ? "ssh_offer" : "direct";
+      const isSshOffer = offeredRouteUrls.has(outcome.url);
+      const transport = isSshOffer ? "ssh_offer" : "direct";
       if (outcome.ok && outcome.result !== undefined) {
         syncedPeers += 1;
         mergedEntries += outcome.result.mergedEntries;
         lastSyncedAtByMember.set(outcome.memberId, nowIso);
+        lastTransportByMember.set(outcome.memberId, isSshOffer ? "ssh" : "direct");
         yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
           transport,
           outcome: "ok",
         });
       } else {
         failedPeers += 1;
+        if (lastTransportByMember.get(outcome.memberId) !== "relay") {
+          lastTransportByMember.delete(outcome.memberId);
+        }
         yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
           transport,
           outcome: sessionOutcomeFromDialError(outcome.error),
@@ -2540,6 +2827,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           yield* Ref.set(lastRelayWarningRef, undefined);
         }
         yield* Ref.set(lastRelaySyncedAtRef, nowIso);
+        const peerStates = yield* ledger.listRelayPeerStates().pipe(Effect.orElseSucceed(() => []));
+        for (const peerState of peerStates) {
+          if (peerState.memberId === ctx.profile.memberId || peerState.lastSeenHeadSeq <= 0) {
+            continue;
+          }
+          if (!lastSyncedAtByMember.has(peerState.memberId) && peerState.lastSeenAt > 0) {
+            lastSyncedAtByMember.set(peerState.memberId, isoFromMs(peerState.lastSeenAt));
+          }
+          if (
+            !sessionRegistry.isMemberConnected(peerState.memberId) &&
+            !lastTransportByMember.has(peerState.memberId)
+          ) {
+            lastTransportByMember.set(peerState.memberId, "relay");
+          }
+        }
       }
       const pushRes = yield* activeRelay.sync
         .pushToRelay({ nowMs })
@@ -2639,11 +2941,84 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
     const ctx = yield* loadActiveContext();
     if (ctx === null) return null;
+
+    const activePipePeers = new Set<ProfileMemberId>();
+    const trackedSessionRegistry: typeof sessionRegistry = {
+      ...sessionRegistry,
+      register: (record) => {
+        const result = sessionRegistry.register(record);
+        lastTransportByMember.set(
+          record.memberId,
+          activePipePeers.has(record.memberId) ? "pipe" : "direct",
+        );
+        lastSyncedAtByMember.set(record.memberId, isoFromMs(record.connectedAtMs));
+        return result;
+      },
+    };
+    const inboundLedger: ProfileLedger["Service"] = {
+      ...ledger,
+      mergeEntry: (entry, mergeOpts) =>
+        ledger
+          .mergeEntry(entry, mergeOpts)
+          .pipe(
+            Effect.tap((outcome) =>
+              outcome.outcome === "applied" ? projectAfterInboundMerge() : Effect.void,
+            ),
+          ),
+      mergeBatch: (entries, mergeOpts) =>
+        ledger
+          .mergeBatch(entries, mergeOpts)
+          .pipe(
+            Effect.tap((outcomes) =>
+              outcomes.some((outcome) => outcome.outcome === "applied")
+                ? projectAfterInboundMerge()
+                : Effect.void,
+            ),
+          ),
+      applyWithdrawWithReplacements: (withdrawal, withdrawOpts) =>
+        ledger
+          .applyWithdrawWithReplacements(withdrawal, withdrawOpts)
+          .pipe(
+            Effect.tap((result) => (result.applied ? projectAfterInboundMerge() : Effect.void)),
+          ),
+      putBlob: (bytes, nowMs) =>
+        ledger.putBlob(bytes, nowMs).pipe(Effect.tap(() => projectAfterInboundMerge())),
+    };
+    const trackedPipeHub: ProfilePipeHub = {
+      ...pipeHub,
+      runServerPipe: (stream, peerMemberId, pipeLedger, keys, pipeOpts) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            activePipePeers.add(peerMemberId);
+          }),
+          () =>
+            pipeHub.runServerPipe(stream, peerMemberId, pipeLedger, keys, pipeOpts).pipe(
+              Effect.tap(() =>
+                Clock.currentTimeMillis.pipe(
+                  Effect.tap((ms) =>
+                    Effect.sync(() => {
+                      lastTransportByMember.set(peerMemberId, "pipe");
+                      lastSyncedAtByMember.set(peerMemberId, isoFromMs(ms));
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          () =>
+            Effect.sync(() => {
+              activePipePeers.delete(peerMemberId);
+            }),
+        ),
+    };
+
     return {
-      ledger,
+      ledger: inboundLedger,
       keys: ctx.keys,
-      sessionOptions: buildSessionOptions(),
-      pipeHub,
+      sessionOptions: {
+        ...buildSessionOptions(),
+        sessionRegistry: trackedSessionRegistry,
+      },
+      pipeHub: trackedPipeHub,
       profileId: ctx.profile.profileId,
     } satisfies ProfileSyncTransportContext;
   });
@@ -2656,16 +3031,31 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const wallNowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMs(wallNowMs);
 
+    const prevFolderPath =
+      (yield* Ref.get(localRelayFolderPathRef)) ??
+      (yield* readSecretString(SECRET_RELAY_FOLDER_PATH));
+    const prevS3Entry = yield* ledger
+      .getEntry("relay", "s3")
+      .pipe(Effect.mapError(mapCauseToProfileSyncError("getRelayS3")));
+    const prevS3 = parseS3RelayEntryPayload(prevS3Entry);
+    const prevTargetKey =
+      prevFolderPath !== null && prevFolderPath.trim().length > 0
+        ? `folder:${prevFolderPath.trim()}`
+        : prevS3 !== null && prevS3.enabled
+          ? `s3:${prevS3.endpoint}|${prevS3.bucket}|${prevS3.region}|${prevS3.prefix}`
+          : "none";
+
     if (input.config === null || !input.config.enabled) {
       yield* Ref.set(localRelayFolderPathRef, null);
       yield* Ref.set(localRelayS3CredsRef, null);
-      yield* Ref.set(lastRelayWarningRef, undefined);
       yield* removeSecret(SECRET_RELAY_FOLDER_PATH);
       yield* removeSecret(SECRET_RELAY_S3_CREDS);
-      const existingS3 = yield* ledger
-        .getEntry("relay", "s3")
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("getRelayS3")));
-      if (existingS3 !== null && existingS3.deleted === 0) {
+      if (prevTargetKey !== "none") {
+        yield* resetRelaySyncState();
+      } else {
+        yield* Ref.set(lastRelayWarningRef, undefined);
+      }
+      if (prevS3Entry !== null && prevS3Entry.deleted === 0) {
         yield* ledger
           .authorEntry({
             ns: "relay",
@@ -2690,6 +3080,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           detail: "Folder relay requires a non-empty localPath.",
         });
       }
+      const nextTargetKey = `folder:${localPath}`;
+      if (prevTargetKey !== nextTargetKey) {
+        yield* resetRelaySyncState();
+      }
       yield* Ref.set(localRelayFolderPathRef, localPath);
       yield* writeSecretString(SECRET_RELAY_FOLDER_PATH, localPath);
       return {
@@ -2697,6 +3091,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         relay: {
           kind: "folder" as const,
           enabled: true,
+          localPath,
           lastSyncedAt: yield* Ref.get(lastRelaySyncedAtRef),
         },
       };
@@ -2715,6 +3110,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       ),
       Effect.mapError(mapCauseToProfileSyncError("validateS3RelayEndpoint")),
     );
+
+    const nextTargetKey = `s3:${input.config.endpoint}|${input.config.bucket}|${input.config.region}|${input.config.prefix}`;
+    if (prevTargetKey !== nextTargetKey) {
+      yield* resetRelaySyncState();
+    }
+
+    // Clear any local folder relay override so S3 becomes the active relay backend.
+    yield* Ref.set(localRelayFolderPathRef, null);
+    yield* removeSecret(SECRET_RELAY_FOLDER_PATH);
 
     if (input.credentials !== undefined) {
       yield* Ref.set(localRelayS3CredsRef, input.credentials);
@@ -2760,6 +3164,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       relay: {
         kind: "s3" as const,
         enabled: true,
+        endpoint: payload.endpoint,
+        bucket: payload.bucket,
+        region: payload.region,
+        prefix: payload.prefix,
+        forcePathStyle: payload.forcePathStyle,
         lastSyncedAt: yield* Ref.get(lastRelaySyncedAtRef),
       },
     };
@@ -2808,6 +3217,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           diffSummary: `Approved skill update for ${input.key}`,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("recordSkillRollback")));
+    }
+
+    if (input.ns === "skill") {
+      rolledBackSkillContentHashBySlug.delete(input.key);
     }
 
     yield* ledger
@@ -2948,12 +3361,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("restoreSkillApproval")));
 
+    // Keep skill rollback strictly local: suppress publish echo and pin rolled-back content hash locally.
+    rolledBackSkillContentHashBySlug.set(input.skillSlug, typedPayload.contentHash);
     if (hooks.applySkill !== undefined) {
-      yield* hooks.applySkill({
-        slug: input.skillSlug,
-        payload: typedPayload,
-        readBlob: (sha256) => ledger.getBlob(sha256).pipe(Effect.orElseSucceed(() => null)),
-      });
+      yield* withApplySuppression(
+        hooks.applySkill({
+          slug: input.skillSlug,
+          payload: typedPayload,
+          readBlob: (sha256) => ledger.getBlob(sha256).pipe(Effect.orElseSucceed(() => null)),
+        }),
+      );
     }
 
     yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
@@ -2980,7 +3397,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const wallNowMs = yield* Clock.currentTimeMillis;
-    if (entry.originMemberId === ctx.profile.memberId && isFutureClockEntry(entry, wallNowMs)) {
+    if (
+      entry.originMemberId === ctx.profile.memberId &&
+      entry.originReplicaId === ctx.profile.replicaId &&
+      isFutureClockEntry(entry, wallNowMs)
+    ) {
       const measuredSkewMs = Math.max(0, entry.hlcWall - wallNowMs);
       yield* ledger
         .authorWithdrawWithReplacements({
@@ -2996,7 +3417,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         .setLocalDecision({
           kind: "discarded_future",
           targetId: `${input.ns}/${input.key}`,
-          decision: entry.entryId,
+          decision: encodeUnknownJsonSync({
+            entryId: entry.entryId,
+            originMemberId: entry.originMemberId,
+            originReplicaId: entry.originReplicaId,
+          }),
           decidedAt: isoFromMs(wallNowMs),
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("recordDiscardedFuture")));
@@ -3075,6 +3500,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const writeClientPrefs = Effect.fn("ProfileSync.writeClientPrefs")(function* (input: {
     readonly entries: Readonly<Record<string, unknown>>;
   }) {
+    yield* assertPolicyAllows("profileSync");
     const ctx = yield* requireActiveContext();
     const batch: Array<AuthorBatchItem> = [];
     const writtenKeys: Array<string> = [];
@@ -3226,12 +3652,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     );
   });
 
+  const isApplyingProjection: Effect.Effect<boolean> = Ref.get(applyingProjectionDepthRef).pipe(
+    Effect.map((depth) => depth > 0),
+  );
+
   const publishLocalSettingsChange = Effect.fn("ProfileSync.publishLocalSettingsChange")(
     function* (input: {
       readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
       readonly userSettings: ServerSettings;
       readonly explicitlyChangedKeys?: ReadonlySet<string>;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { publishedCount: 0 };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { publishedCount: 0 };
       const publishedCount = yield* publishLocalSettingsItems(ctx, {
@@ -3253,6 +3686,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly repoScopeKey?: string;
       readonly text: string;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { published: false };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { published: false };
       const key =
@@ -3262,18 +3698,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             ? `repo/${input.repoScopeKey.trim()}`
             : null;
       if (key === null) return { published: false };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      yield* ledger
-        .authorEntry({
-          ns: "instructions",
-          key,
-          value: encodeEntryJsonPayload({ text: input.text }),
-          wallNowMs,
-          signPrivDer: ctx.keys.signPrivDer,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
-      yield* countAuthoredItems([{ ns: "instructions" }]);
-      return { published: true };
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          yield* ledger
+            .authorEntry({
+              ns: "instructions",
+              key,
+              value: encodeEntryJsonPayload({ text: input.text }),
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
+          yield* countAuthoredItems([{ ns: "instructions" }]);
+          return { published: true };
+        }),
+      );
     },
   );
 
@@ -3285,34 +3725,57 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly note: MemoryStore.SyncedMemoryNote | null;
       readonly purge?: boolean;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { published: false };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { published: false };
       if (input.scope.startsWith("repo:local:")) {
         return { published: false };
       }
-      const key = `${input.scope}/${input.name}`;
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      yield* ledger
-        .authorEntry({
-          ns: "memory",
-          key,
-          value:
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const key = `${input.scope}/${input.name}`;
+          const existing = yield* ledger
+            .getEntry("memory", key)
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingMemoryEntry")));
+          const nextPayload =
             input.note === null
               ? null
-              : encodeEntryJsonPayload({
+              : {
                   scope: input.scope,
                   ...(input.scopeLabel !== undefined ? { scopeLabel: input.scopeLabel } : {}),
                   name: input.name,
                   note: input.note,
-                }),
-          deleted: input.note === null ? (input.purge ? 2 : 1) : 0,
-          ...(input.note === null && input.purge ? { incrementPurgeGen: true } : {}),
-          wallNowMs,
-          signPrivDer: ctx.keys.signPrivDer,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalMemoryChange")));
-      yield* countAuthoredItems([{ ns: "memory" }]);
-      return { published: true };
+                };
+          if (nextPayload === null) {
+            const targetDeleted = input.purge ? 2 : 1;
+            if (existing !== null && existing.deleted >= targetDeleted) {
+              return { published: false };
+            }
+          } else if (existing !== null && existing.deleted === 0) {
+            const existingPayload = decodeEntryJsonPayload(existing.value);
+            if (canonicalizeJson(existingPayload) === canonicalizeJson(nextPayload)) {
+              return { published: false };
+            }
+          }
+
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          yield* ledger
+            .authorEntry({
+              ns: "memory",
+              key,
+              value: nextPayload === null ? null : encodeEntryJsonPayload(nextPayload),
+              deleted: nextPayload === null ? (input.purge ? 2 : 1) : 0,
+              ...(nextPayload === null && input.purge ? { incrementPurgeGen: true } : {}),
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalMemoryChange")));
+          yield* countAuthoredItems([{ ns: "memory" }]);
+          return { published: true };
+        }),
+      );
     },
   );
 
@@ -3329,6 +3792,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly deletedSlugs: ReadonlyArray<string>;
       readonly confirmedByUser?: boolean;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { publishedCount: 0, breaker: { action: "allow" as const } };
+      }
       const breaker = evaluateMassDeleteBreaker({
         source: input.source,
         storeReadable: input.storeReadable,
@@ -3347,63 +3813,114 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { publishedCount: 0, breaker };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      const nowIso = isoFromMs(wallNowMs);
-      const batch: Array<AuthorBatchItem> = [];
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          const nowIso = isoFromMs(wallNowMs);
+          const batch: Array<AuthorBatchItem> = [];
+          const selfApproveSkills: Array<{
+            readonly slug: string;
+            readonly execHash: string;
+            readonly encoded: Uint8Array;
+          }> = [];
 
-      for (const skill of input.skills) {
-        const blobHashes: Array<string> = [];
-        if (skill.blobs !== undefined) {
-          for (const bytes of Array.from(skill.blobs.values())) {
-            const stored = yield* ledger
-              .putBlob(bytes, wallNowMs)
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("putSkillBlob")));
-            blobHashes.push(stored.hash);
+          for (const skill of input.skills) {
+            const rolledBackHash = rolledBackSkillContentHashBySlug.get(skill.slug);
+            if (rolledBackHash !== undefined) {
+              if (rolledBackHash === skill.payload.contentHash) {
+                continue;
+              }
+              rolledBackSkillContentHashBySlug.delete(skill.slug);
+            }
+
+            // Never echo or re-sign an identical skill already in the ledger (prevents self-approval laundering).
+            const existing = yield* ledger
+              .getEntry("skill", skill.slug)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingSkillEntry")));
+            if (existing !== null && existing.deleted === 0) {
+              const existingPayload = decodeEntryJsonPayload(existing.value);
+              if (
+                isRecord(existingPayload) &&
+                existingPayload.contentHash === skill.payload.contentHash
+              ) {
+                continue;
+              }
+            }
+
+            const blobHashes: Array<string> = [];
+            if (skill.blobs !== undefined) {
+              for (const bytes of Array.from(skill.blobs.values())) {
+                const stored = yield* ledger
+                  .putBlob(bytes, wallNowMs)
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("putSkillBlob")));
+                blobHashes.push(stored.hash);
+              }
+            } else {
+              for (const file of skill.payload.manifest) {
+                blobHashes.push(file.sha256);
+              }
+            }
+            const encoded = encodeEntryJsonPayload(skill.payload);
+            batch.push({
+              ns: "skill",
+              key: skill.slug,
+              value: encoded,
+              blobHashes,
+            });
+            selfApproveSkills.push({
+              slug: skill.slug,
+              execHash: computeExecHash("skill", skill.slug, skill.payload, blobHashes),
+              encoded,
+            });
           }
-        } else {
-          for (const file of skill.payload.manifest) {
-            blobHashes.push(file.sha256);
+
+          for (const deletedSlug of input.deletedSlugs) {
+            rolledBackSkillContentHashBySlug.delete(deletedSlug);
+            const existing = yield* ledger
+              .getEntry("skill", deletedSlug)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("getDeletedSkillEntry")));
+            if (existing !== null && existing.deleted === 0) {
+              if (existing.originMemberId !== ctx.profile.memberId) {
+                const approval = yield* ledger
+                  .getApproval("skill", deletedSlug)
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("checkSkillDeleteApproval")));
+                if (approval === null) continue;
+              }
+            }
+            batch.push({
+              ns: "skill",
+              key: deletedSlug,
+              value: null,
+              deleted: 1,
+            });
           }
-        }
-        const encoded = encodeEntryJsonPayload(skill.payload);
-        batch.push({
-          ns: "skill",
-          key: skill.slug,
-          value: encoded,
-          blobHashes,
-        });
-        yield* ledger
-          .putApproval({
-            ns: "skill",
-            key: skill.slug,
-            execHash: computeExecHash("skill", skill.slug, skill.payload, blobHashes),
-            snapshot: encoded,
-            approvedAt: nowIso,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveSkill")));
-      }
 
-      for (const deletedSlug of input.deletedSlugs) {
-        batch.push({
-          ns: "skill",
-          key: deletedSlug,
-          value: null,
-          deleted: 1,
-        });
-      }
+          if (batch.length > 0) {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSkillChange")));
+            yield* countAuthoredItems(batch);
+          }
 
-      if (batch.length > 0) {
-        yield* ledger
-          .authorBatch({
-            items: batch,
-            wallNowMs,
-            signPrivDer: ctx.keys.signPrivDer,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSkillChange")));
-        yield* countAuthoredItems(batch);
-      }
+          for (const approved of selfApproveSkills) {
+            yield* ledger
+              .putApproval({
+                ns: "skill",
+                key: approved.slug,
+                execHash: approved.execHash,
+                snapshot: approved.encoded,
+                approvedAt: nowIso,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveSkill")));
+          }
 
-      return { publishedCount: batch.length, breaker };
+          return { publishedCount: batch.length, breaker };
+        }),
+      );
     },
   );
 
@@ -3412,36 +3929,43 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       replicas: ReadonlyArray<ScheduledTaskService.ScheduleReplica>,
       removedTaskIds: ReadonlyArray<ScheduledTaskId> = [],
     ) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { publishedCount: 0 };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { publishedCount: 0 };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      const batch: Array<AuthorBatchItem> = [];
-      for (const replica of replicas) {
-        batch.push({
-          ns: "schedule",
-          key: `${ctx.profile.memberId}/${replica.taskId}`,
-          value: encodeEntryJsonPayload(replica),
-        });
-      }
-      for (const taskId of removedTaskIds) {
-        batch.push({
-          ns: "schedule",
-          key: `${ctx.profile.memberId}/${taskId}`,
-          value: null,
-          deleted: 1,
-        });
-      }
-      if (batch.length > 0) {
-        yield* ledger
-          .authorBatch({
-            items: batch,
-            wallNowMs,
-            signPrivDer: ctx.keys.signPrivDer,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalScheduleReplicas")));
-        yield* countAuthoredItems(batch);
-      }
-      return { publishedCount: batch.length };
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          const batch: Array<AuthorBatchItem> = [];
+          for (const replica of replicas) {
+            batch.push({
+              ns: "schedule",
+              key: `${ctx.profile.memberId}/${replica.taskId}`,
+              value: encodeEntryJsonPayload(replica),
+            });
+          }
+          for (const taskId of removedTaskIds) {
+            batch.push({
+              ns: "schedule",
+              key: `${ctx.profile.memberId}/${taskId}`,
+              value: null,
+              deleted: 1,
+            });
+          }
+          if (batch.length > 0) {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalScheduleReplicas")));
+            yield* countAuthoredItems(batch);
+          }
+          return { publishedCount: batch.length };
+        }),
+      );
     },
   );
 
@@ -3452,68 +3976,108 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly css?: string | null;
       readonly background?: EnvironmentTheme.SyncedThemeBackground | null;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { publishedCount: 0 };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { publishedCount: 0 };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      const nowIso = isoFromMs(wallNowMs);
-      const batch: Array<AuthorBatchItem> = [];
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          const nowIso = isoFromMs(wallNowMs);
+          const batch: Array<AuthorBatchItem> = [];
+          let cssApproval: {
+            readonly execHash: string;
+            readonly encoded: Uint8Array;
+          } | null = null;
 
-      if (input.theme === null) {
-        batch.push({ ns: "theme", key: input.themeId, value: null, deleted: 1 });
-        batch.push({ ns: "theme-css", key: input.themeId, value: null, deleted: 1 });
-      } else {
-        const blobHashes: Array<string> = [];
-        let bgRef: {
-          readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
-          readonly sha256: string;
-        } | null = null;
-        if (input.background !== undefined && input.background !== null) {
-          const stored = yield* ledger
-            .putBlob(input.background.bytes, wallNowMs)
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("putThemeBgBlob")));
-          blobHashes.push(stored.hash);
-          bgRef = { extension: input.background.extension, sha256: stored.hash };
-        }
-        batch.push({
-          ns: "theme",
-          key: input.themeId,
-          value: encodeEntryJsonPayload({
-            theme: input.theme,
-            ...(input.background !== undefined ? { background: bgRef } : {}),
-          }),
-          blobHashes,
-        });
-        if (input.css !== undefined) {
-          if (input.css === null || input.css.length === 0) {
+          if (input.theme === null) {
+            batch.push({ ns: "theme", key: input.themeId, value: null, deleted: 1 });
             batch.push({ ns: "theme-css", key: input.themeId, value: null, deleted: 1 });
           } else {
-            const cssPayload = { css: input.css };
-            const encodedCss = encodeEntryJsonPayload(cssPayload);
-            batch.push({ ns: "theme-css", key: input.themeId, value: encodedCss });
+            const blobHashes: Array<string> = [];
+            let bgRef: {
+              readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
+              readonly sha256: string;
+            } | null = null;
+            if (input.background !== undefined && input.background !== null) {
+              const stored = yield* ledger
+                .putBlob(input.background.bytes, wallNowMs)
+                .pipe(Effect.mapError(mapCauseToProfileSyncError("putThemeBgBlob")));
+              blobHashes.push(stored.hash);
+              bgRef = { extension: input.background.extension, sha256: stored.hash };
+            }
+            const nextThemePayload = {
+              theme: input.theme,
+              ...(input.background !== undefined ? { background: bgRef } : {}),
+            };
+            const existingTheme = yield* ledger
+              .getEntry("theme", input.themeId)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingThemeEntry")));
+            const themeUnchanged =
+              existingTheme !== null &&
+              existingTheme.deleted === 0 &&
+              canonicalizeJson(decodeEntryJsonPayload(existingTheme.value)) ===
+                canonicalizeJson(nextThemePayload);
+            if (!themeUnchanged) {
+              batch.push({
+                ns: "theme",
+                key: input.themeId,
+                value: encodeEntryJsonPayload(nextThemePayload),
+                blobHashes,
+              });
+            }
+            if (input.css !== undefined) {
+              const existingCss = yield* ledger
+                .getEntry("theme-css", input.themeId)
+                .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingThemeCssEntry")));
+              if (input.css === null || input.css.length === 0) {
+                if (existingCss !== null && existingCss.deleted === 0) {
+                  batch.push({ ns: "theme-css", key: input.themeId, value: null, deleted: 1 });
+                }
+              } else {
+                const cssPayload = { css: input.css };
+                const cssUnchanged =
+                  existingCss !== null &&
+                  existingCss.deleted === 0 &&
+                  canonicalizeJson(decodeEntryJsonPayload(existingCss.value)) ===
+                    canonicalizeJson(cssPayload);
+                if (!cssUnchanged) {
+                  const encodedCss = encodeEntryJsonPayload(cssPayload);
+                  batch.push({ ns: "theme-css", key: input.themeId, value: encodedCss });
+                  cssApproval = {
+                    execHash: computeExecHash("theme-css", input.themeId, cssPayload, []),
+                    encoded: encodedCss,
+                  };
+                }
+              }
+            }
+          }
+
+          if (batch.length > 0) {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalThemeChange")));
+            yield* countAuthoredItems(batch);
+          }
+          if (cssApproval !== null) {
             yield* ledger
               .putApproval({
                 ns: "theme-css",
                 key: input.themeId,
-                execHash: computeExecHash("theme-css", input.themeId, cssPayload, []),
-                snapshot: encodedCss,
+                execHash: cssApproval.execHash,
+                snapshot: cssApproval.encoded,
                 approvedAt: nowIso,
               })
               .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveThemeCss")));
           }
-        }
-      }
-
-      if (batch.length > 0) {
-        yield* ledger
-          .authorBatch({
-            items: batch,
-            wallNowMs,
-            signPrivDer: ctx.keys.signPrivDer,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalThemeChange")));
-        yield* countAuthoredItems(batch);
-      }
-      return { publishedCount: batch.length };
+          return { publishedCount: batch.length };
+        }),
+      );
     },
   );
 
@@ -3522,26 +4086,33 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly platform: Keybindings.KeybindingSyncPlatform;
       readonly entries: ReadonlyArray<Keybindings.SyncedKeybindingDeltaPatch>;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { publishedCount: 0 };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { publishedCount: 0 };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      const batch: Array<AuthorBatchItem> = input.entries.map((delta) => ({
-        ns: "keybinding",
-        key: `${input.platform}/${delta.ruleKey}`,
-        value: delta.rule === null ? null : encodeEntryJsonPayload(delta.rule),
-        deleted: delta.rule === null ? 1 : 0,
-      }));
-      if (batch.length > 0) {
-        yield* ledger
-          .authorBatch({
-            items: batch,
-            wallNowMs,
-            signPrivDer: ctx.keys.signPrivDer,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalKeybindingDeltas")));
-        yield* countAuthoredItems(batch);
-      }
-      return { publishedCount: batch.length };
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          const batch: Array<AuthorBatchItem> = input.entries.map((delta) => ({
+            ns: "keybinding",
+            key: `${input.platform}/${delta.ruleKey}`,
+            value: delta.rule === null ? null : encodeEntryJsonPayload(delta.rule),
+            deleted: delta.rule === null ? 1 : 0,
+          }));
+          if (batch.length > 0) {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalKeybindingDeltas")));
+            yield* countAuthoredItems(batch);
+          }
+          return { publishedCount: batch.length };
+        }),
+      );
     },
   );
 
@@ -3550,22 +4121,66 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly repoScopeKey: string;
       readonly payload: SyncedRepoSettingsPayload;
     }) {
+      if (isSyncDisabledByPolicy() || (yield* isApplyingProjection)) {
+        return { published: false };
+      }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { published: false };
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      yield* ledger
-        .authorEntry({
-          ns: "repo-settings",
-          key: input.repoScopeKey,
-          value: encodeEntryJsonPayload(input.payload),
-          wallNowMs,
-          signPrivDer: ctx.keys.signPrivDer,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalRepoSettings")));
-      yield* countAuthoredItems([{ ns: "repo-settings" }]);
-      return { published: true };
+      return yield* publishSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const sanitizedPayload: SyncedRepoSettingsPayload = {
+            ...input.payload,
+            overrides: sanitizeSharedRepoOverridesForSync(input.payload.overrides),
+          };
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          yield* ledger
+            .authorEntry({
+              ns: "repo-settings",
+              key: input.repoScopeKey,
+              value: encodeEntryJsonPayload(sanitizedPayload),
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalRepoSettings")));
+          yield* countAuthoredItems([{ ns: "repo-settings" }]);
+          return { published: true };
+        }),
+      );
     },
   );
+
+  // Subscribe inside MemoryStore's per-scope lock so WS and MCP writes publish in commit order.
+  if (
+    Option.isSome(memoryStoreOpt) &&
+    memoryStoreOpt.value.registerMutationListener !== undefined
+  ) {
+    const registerMemoryListener = memoryStoreOpt.value.registerMutationListener;
+    yield* registerMemoryListener((event: MemoryStore.MemoryStoreMutationEvent) =>
+      (event.kind === "write"
+        ? publishLocalMemoryChange({
+            scope: event.scope,
+            ...(event.scopeLabel !== undefined ? { scopeLabel: event.scopeLabel } : {}),
+            name: event.name,
+            note: event.note,
+          })
+        : publishLocalMemoryChange({
+            scope: event.scope,
+            name: event.name,
+            note: null,
+            purge: event.purge,
+          })
+      ).pipe(
+        Effect.asVoid,
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to publish local memory mutation to profile sync", { error }),
+        ),
+      ),
+    );
+    const scopeOpt = yield* Effect.serviceOption(Scope.Scope);
+    if (Option.isSome(scopeOpt)) {
+      yield* Scope.addFinalizer(scopeOpt.value, registerMemoryListener(null));
+    }
+  }
 
   return ProfileSyncService.of({
     createProfile,
@@ -3600,6 +4215,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     shouldDeferLegacySettingsPublish,
     isFirstReconcileCompleted,
     awaitFirstReconcile,
+    isApplyingProjection,
     publishLocalSettingsChange,
     publishLocalSharedInstruction,
     publishLocalMemoryChange,

@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProfileId } from "@onicode/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProfileId, ProjectId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -88,6 +88,42 @@ describe("auto-settle settings sync", () => {
       otherProfilePeer.environmentId,
       unjoinedPeer.environmentId,
     ]);
+  });
+
+  it("keeps per-project override fan-out across same-profile environments when projectSelected is true", () => {
+    const profileA = ProfileId.make("profile-a");
+    const projectA = ProjectId.make("proj-a");
+    const projectB = ProjectId.make("proj-b");
+    const differingSettings = {
+      ...reference.settings,
+      sidebarAutoSettleAfterDays: null,
+      sidebarAutoSettleOnMerge: false,
+    };
+
+    const refProject = {
+      ...reference,
+      projectId: projectA,
+      serverConfig: { profileId: profileA },
+    };
+    const sameProfilePeerProject = {
+      environmentId: EnvironmentId.make("same-profile"),
+      projectId: projectB,
+      label: "MacBook Pro",
+      serverConfig: { profileId: profileA },
+      settings: differingSettings,
+    };
+
+    const plan = planAutoSettleSettingsSync(
+      refProject,
+      [sameProfilePeerProject],
+      new Map([
+        [refProject.environmentId, profileA],
+        [sameProfilePeerProject.environmentId, profileA],
+      ]),
+      { projectSelected: true },
+    );
+
+    expect(plan.mismatches).toEqual([sameProfilePeerProject]);
   });
 
   it("prefers the live profileIdByEnvironment map over stale serverConfig profileId", () => {

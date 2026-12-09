@@ -767,7 +767,7 @@ describe("ProfileSim DST & Property Oracles", () => {
         });
         const removalEntry = yield* nodeA.ledger.authorEntry({
           ns: MEMBER_NAMESPACE,
-          key: memberRemovedKey(nodeX.id),
+          key: memberRemovedKey(nodeX.id, nodeA.id),
           value: encodeMemberRemovedValue({
             removedBy: nodeA.id,
             keepAdmitted: [],
@@ -908,7 +908,7 @@ describe("ProfileSim DST & Property Oracles", () => {
       });
       yield* nodeF.ledger.authorEntry({
         ns: MEMBER_NAMESPACE,
-        key: memberRemovedKey(nodeX.id),
+        key: memberRemovedKey(nodeX.id, nodeF.id),
         value: encodeMemberRemovedValue({
           removedBy: nodeF.id,
           keepAdmitted: [],
@@ -1237,6 +1237,491 @@ describe("ProfileSim DST & Property Oracles", () => {
         });
         assert.deepEqual(yield* abc.ledger.computeNamespaceDigests(), abc.digests);
         assert.equal((yield* abc.ledger.getProfile())!.nextFeedSeq, beforeFeedSeq);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Blocker #4 DST: grow-only removal edges prevent removed X from overwriting F's removal of Y",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b4-grow-only");
+        const founderId = mid("F");
+        const nodeF = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("F"),
+          replicaId: rid("rep-F"),
+          wallNowMs: T0,
+        });
+        const nodeX = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("X"),
+          replicaId: rid("rep-X"),
+          wallNowMs: T0,
+        });
+        const nodeY = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("Y"),
+          replicaId: rid("rep-Y"),
+          wallNowMs: T0,
+        });
+        const nodeP = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("P"),
+          replicaId: rid("rep-P"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeF, nodeX, nodeY, nodeP];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeF, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [nodeF, nodeX],
+            [nodeF, nodeY],
+            [nodeF, nodeP],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // F removes both X and Y at T0 + 500.
+        yield* nodeF.ledger.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberRemovedKey(nodeX.id, nodeF.id),
+              value: encodeMemberRemovedValue({
+                removedBy: nodeF.id,
+                keepAdmitted: [],
+                removedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberRemovedKey(nodeY.id, nodeF.id),
+              value: encodeMemberRemovedValue({
+                removedBy: nodeF.id,
+                keepAdmitted: [],
+                removedAt: ISO_T0,
+              }),
+            },
+          ],
+          wallNowMs: T0 + 500,
+          signPrivDer: nodeF.keys.signPrivDer,
+        });
+
+        // X tries to publish its own higher-HLC removal of Y to shadow F's removal edge.
+        const xRemY = yield* nodeX.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(nodeY.id, nodeX.id),
+          value: encodeMemberRemovedValue({
+            removedBy: nodeX.id,
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 5_000,
+          signPrivDer: nodeX.keys.signPrivDer,
+        });
+
+        // Deliver X's removal to P BEFORE reconciling with F; P must still see F's removal of Y!
+        yield* applyPacket(
+          nodeP,
+          { kind: "entry", from: nodeX.id, to: nodeP.id, entry: xRemY },
+          founderId,
+          T0 + 5_100,
+          keyMap,
+        );
+        yield* reconcileEdges([[nodeF, nodeP]], founderId, T0 + 5_200, keyMap, 3);
+
+        for (const active of [nodeF, nodeP]) {
+          const { roster } = yield* currentRemovedSet(active, founderId);
+          assert.isTrue(roster.removedMembers.has(nodeX.id));
+          assert.isTrue(roster.removedMembers.has(nodeY.id));
+          assert.isFalse(roster.activeMembers.has(nodeX.id));
+          assert.isFalse(roster.activeMembers.has(nodeY.id));
+          assert.isTrue(roster.activeMembers.has(nodeF.id));
+          assert.isTrue(roster.activeMembers.has(nodeP.id));
+        }
+        assert.deepEqual(
+          yield* nodeF.ledger.computeNamespaceDigests(),
+          yield* nodeP.ledger.computeNamespaceDigests(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Blocker #6 DST: removing both R1 and R2 eliminates doubly-admitted Sybil S even after S admits and removes T",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b6-sybil");
+        const founderId = mid("F");
+        const nodeF = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("F"),
+          replicaId: rid("rep-F"),
+          wallNowMs: T0,
+        });
+        const nodeR1 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("R1"),
+          replicaId: rid("rep-R1"),
+          wallNowMs: T0,
+        });
+        const nodeR2 = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("R2"),
+          replicaId: rid("rep-R2"),
+          wallNowMs: T0,
+        });
+        const nodeS = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("S"),
+          replicaId: rid("rep-S"),
+          wallNowMs: T0,
+        });
+        const nodeT = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("T"),
+          replicaId: rid("rep-T"),
+          wallNowMs: T0,
+        });
+        const nodeP = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("P"),
+          replicaId: rid("rep-P"),
+          wallNowMs: T0,
+        });
+        const keyMap = new Map(
+          [nodeF, nodeR1, nodeR2, nodeS, nodeT, nodeP].map((n) => [n.id, n.keys]),
+        );
+
+        yield* bootstrapAdmits(nodeF, [nodeF, nodeR1, nodeR2, nodeP], T0);
+        yield* reconcileEdges(
+          [
+            [nodeF, nodeR1],
+            [nodeF, nodeR2],
+            [nodeF, nodeP],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        // Both R1 and R2 admit S.
+        for (const admitter of [nodeR1, nodeR2]) {
+          yield* admitter.ledger.authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberAdmitKey(nodeS.id, admitter.id),
+            value: encodeMemberAdmitValue({
+              memberId: nodeS.id,
+              environmentId: eid("env-S"),
+              signPubKeyB64: nodeS.keys.signPubB64,
+              encPubKeyB64: nodeS.keys.encPubB64,
+              admittedBy: admitter.id,
+              admittedAt: ISO_T0,
+            }),
+            wallNowMs: T0 + 200,
+            signPrivDer: admitter.keys.signPrivDer,
+          });
+        }
+        yield* reconcileEdges(
+          [
+            [nodeF, nodeR1],
+            [nodeF, nodeR2],
+            [nodeR1, nodeS],
+            [nodeF, nodeP],
+          ],
+          founderId,
+          T0 + 300,
+          keyMap,
+        );
+
+        // S admits T and removes T, trying to bootstrap itself via an accepted removal edge.
+        yield* nodeS.ledger.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(nodeT.id, nodeS.id),
+              value: encodeMemberAdmitValue({
+                memberId: nodeT.id,
+                environmentId: eid("env-T"),
+                signPubKeyB64: nodeT.keys.signPubB64,
+                encPubKeyB64: nodeT.keys.encPubB64,
+                admittedBy: nodeS.id,
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberRemovedKey(nodeT.id, nodeS.id),
+              value: encodeMemberRemovedValue({
+                removedBy: nodeS.id,
+                keepAdmitted: [],
+                removedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: "settings",
+              key: "sybilKey",
+              value: ENCODER.encode('"pwned"'),
+            },
+          ],
+          wallNowMs: T0 + 400,
+          signPrivDer: nodeS.keys.signPrivDer,
+        });
+        yield* reconcileEdges(
+          [
+            [nodeS, nodeF],
+            [nodeF, nodeP],
+          ],
+          founderId,
+          T0 + 500,
+          keyMap,
+        );
+
+        // F removes BOTH R1 and R2 without keeping S.
+        yield* nodeF.ledger.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberRemovedKey(nodeR1.id, nodeF.id),
+              value: encodeMemberRemovedValue({
+                removedBy: nodeF.id,
+                keepAdmitted: [],
+                removedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberRemovedKey(nodeR2.id, nodeF.id),
+              value: encodeMemberRemovedValue({
+                removedBy: nodeF.id,
+                keepAdmitted: [],
+                removedAt: ISO_T0,
+              }),
+            },
+          ],
+          wallNowMs: T0 + 600,
+          signPrivDer: nodeF.keys.signPrivDer,
+        });
+        // Mirror ProfileSyncService.removeMember: purge newly excluded origins (removed + unkept children) on remover F.
+        const { excluded: fExcluded } = yield* currentRemovedSet(nodeF, founderId);
+        for (const excludedId of fExcluded) {
+          yield* nodeF.ledger.purgeRemovedOriginEntries(excludedId);
+        }
+        yield* reconcileEdges([[nodeF, nodeP]], founderId, T0 + 700, keyMap, 3);
+
+        for (const active of [nodeF, nodeP]) {
+          const { roster } = yield* currentRemovedSet(active, founderId);
+          assert.isFalse(roster.activeMembers.has(nodeS.id));
+          assert.isTrue(roster.unkeptChildren.has(nodeS.id));
+          assert.isTrue(roster.removedMembers.has(nodeR1.id));
+          assert.isTrue(roster.removedMembers.has(nodeR2.id));
+          assert.isNull(yield* active.ledger.getEntry("settings", "sybilKey"));
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Blocker #14 DST: re-authored entry from remover 'A' beats removed 'Z' despite A < Z lexical order",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-b14-reauthor");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeZ = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("Z"),
+          replicaId: rid("rep-Z"),
+          wallNowMs: T0,
+        });
+        const nodeP = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("P"),
+          replicaId: rid("rep-P"),
+          wallNowMs: T0,
+        });
+        const allNodes = [nodeA, nodeZ, nodeP];
+        const keyMap = new Map(allNodes.map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeA, allNodes, T0);
+        yield* reconcileEdges(
+          [
+            [nodeA, nodeZ],
+            [nodeA, nodeP],
+          ],
+          founderId,
+          T0 + 100,
+          keyMap,
+        );
+
+        const zEntry = yield* nodeZ.ledger.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"from-Z"'),
+          wallNowMs: T0 + 1_000,
+          signPrivDer: nodeZ.keys.signPrivDer,
+        });
+        yield* reconcileEdges(
+          [
+            [nodeZ, nodeA],
+            [nodeZ, nodeP],
+          ],
+          founderId,
+          T0 + 1_100,
+          keyMap,
+        );
+
+        // A removes Z and re-authors Z's entry preserving exact HLC (originMemberId 'A' < 'Z').
+        const reauthored = yield* nodeA.ledger.reauthorEntriesOf({
+          targetMemberId: nodeZ.id,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        assert.equal(reauthored.length, 1);
+        assert.equal(reauthored[0]?.hlcWall, zEntry.hlcWall);
+        const remZ = yield* nodeA.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(nodeZ.id, nodeA.id),
+          value: encodeMemberRemovedValue({
+            removedBy: nodeA.id,
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 2_000,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* nodeA.ledger.purgeRemovedOriginEntries(nodeZ.id);
+
+        // Deliver removal to P first (without manually purging Z first), then merge A's re-authored entry.
+        const resolveSignPubKey = (id: ProfileMemberId) => keyMap.get(id)?.signPubB64 ?? null;
+        yield* nodeP.ledger.mergeEntry(remZ, { wallNowMs: T0 + 2_100, resolveSignPubKey });
+        const { excluded } = yield* currentRemovedSet(nodeP, founderId);
+        const mergeReauthored = yield* nodeP.ledger.mergeEntry(reauthored[0]!, {
+          wallNowMs: T0 + 2_100,
+          resolveSignPubKey,
+          removedMembers: excluded,
+        });
+        assert.equal(mergeReauthored.outcome, "applied");
+        yield* nodeP.ledger.purgeRemovedOriginEntries(nodeZ.id);
+
+        const pTheme = yield* nodeP.ledger.getEntry("settings", "defaultTheme");
+        assert.isNotNull(pTheme);
+        assert.equal(pTheme!.originMemberId, nodeA.id);
+        assert.equal(DECODER.decode(pTheme!.value!), '"from-Z"');
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeP.ledger.computeNamespaceDigests(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "withdraw author and peer converge identically when restoring future_fallback_entries",
+    () =>
+      Effect.gen(function* () {
+        const profileId = pid("prof-withdraw-conv");
+        const founderId = mid("A");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: founderId,
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+        const keyMap = new Map([nodeA, nodeB].map((n) => [n.id, n.keys]));
+
+        yield* bootstrapAdmits(nodeA, [nodeA, nodeB], T0);
+        yield* reconcileEdges([[nodeA, nodeB]], founderId, T0 + 50, keyMap);
+
+        // B writes healthy value at T0 + 100 and syncs to A.
+        const healthyB = yield* nodeB.ledger.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"healthy-B"'),
+          wallNowMs: T0 + 100,
+          signPrivDer: nodeB.keys.signPrivDer,
+        });
+        yield* applyPacket(
+          nodeA,
+          { kind: "entry", from: nodeB.id, to: nodeA.id, entry: healthyB },
+          founderId,
+          T0 + 110,
+          keyMap,
+        );
+
+        // A writes a +15m future-skewed entry overwriting B, saving B in future_fallback_entries on both nodes.
+        const skewedA = yield* nodeA.ledger.authorEntry({
+          ns: "settings",
+          key: "defaultTheme",
+          value: ENCODER.encode('"skew-A"'),
+          wallNowMs: T0 + 15 * MIN,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* applyPacket(
+          nodeB,
+          { kind: "entry", from: nodeA.id, to: nodeB.id, entry: skewedA },
+          founderId,
+          T0 + 120,
+          keyMap,
+        );
+
+        // A withdraws its skewed entry and delivers the withdrawal to B, then A and B reconcile.
+        const withdrawal = yield* nodeA.ledger.authorWithdrawWithReplacements({
+          seqFrom: skewedA.originSeq,
+          seqTo: skewedA.originSeq,
+          wallNowMs: T0 + 200,
+          measuredSkewMs: 15 * MIN,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* applyPacket(
+          nodeB,
+          { kind: "withdrawal", from: nodeA.id, to: nodeB.id, withdrawal },
+          founderId,
+          T0 + 210,
+          keyMap,
+        );
+        // Peer B immediately restored healthyB from future_fallback_entries (beating repaired skew-A at T0).
+        const bImmediate = yield* nodeB.ledger.getEntry("settings", "defaultTheme");
+        assert.equal(bImmediate?.entryId, healthyB.entryId);
+
+        // One bidirectional reconcile propagates restored healthyB back to A so both converge identically.
+        yield* reconcilePair(nodeA, nodeB, founderId, T0 + 220, keyMap);
+
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeB.ledger.computeNamespaceDigests(),
+        );
+        const aEntry = yield* nodeA.ledger.getEntry("settings", "defaultTheme");
+        const bEntry = yield* nodeB.ledger.getEntry("settings", "defaultTheme");
+        assert.equal(aEntry?.entryId, healthyB.entryId);
+        assert.equal(bEntry?.entryId, healthyB.entryId);
+        assert.equal(DECODER.decode(aEntry!.value!), '"healthy-B"');
       }).pipe(Effect.scoped),
   );
 });

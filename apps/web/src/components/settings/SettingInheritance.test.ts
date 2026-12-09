@@ -56,4 +56,72 @@ describe("settingInheritanceLayers", () => {
       expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
     }
   });
+
+  it("omits Shared repo for unbound checkouts and marks Shared repo effective on bound checkouts", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true },
+      },
+    };
+    const target = {
+      environmentId,
+      label: "Laptop",
+      projectId,
+      ...resolveProjectSettings(settings, projectId),
+    };
+
+    const unbound = settingInheritanceLayers(target, settings, "defaultAutoPull", undefined, {
+      profileActive: true,
+      sharedRepoActive: false,
+    });
+    expect(unbound.some((layer) => layer.key === "shared-repo")).toBe(false);
+    expect(unbound.find((layer) => layer.key === "project")).toMatchObject({
+      effective: true,
+      set: true,
+    });
+
+    const bound = settingInheritanceLayers(target, settings, "defaultAutoPull", undefined, {
+      profileActive: true,
+      sharedRepoActive: true,
+      sharedRepoLabel: "github.com/org/repo",
+      checkoutOverridden: false,
+    });
+    expect(bound.find((layer) => layer.key === "project")).toMatchObject({
+      label: "This checkout",
+      value: "Inherits",
+      effective: false,
+      set: false,
+    });
+    expect(bound.find((layer) => layer.key === "shared-repo")).toMatchObject({
+      label: "Shared repo (github.com/org/repo)",
+      value: "On",
+      effective: true,
+      set: true,
+    });
+
+    const overriddenCheckout = settingInheritanceLayers(
+      target,
+      settings,
+      "defaultAutoPull",
+      undefined,
+      {
+        profileActive: true,
+        sharedRepoActive: true,
+        sharedRepoLabel: "github.com/org/repo",
+        checkoutOverridden: true,
+      },
+    );
+    expect(overriddenCheckout.find((layer) => layer.key === "project")).toMatchObject({
+      label: "This checkout",
+      value: "On",
+      effective: true,
+      set: true,
+    });
+    expect(overriddenCheckout.find((layer) => layer.key === "shared-repo")).toMatchObject({
+      value: "Overridden locally",
+      effective: false,
+      set: false,
+    });
+  });
 });

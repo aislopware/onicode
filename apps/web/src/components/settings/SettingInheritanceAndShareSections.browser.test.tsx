@@ -31,6 +31,7 @@ vi.mock("../../state/environments", () => ({
 vi.mock("../../state/profileSync", () => ({
   offersProfileSync: () => true,
   profileSyncMachineOverridesListAtom: () => Atom.make([]),
+  repoBindingsListAtom: () => Atom.make([]),
   profileSyncEnvironment: {
     environmentProfileIdMapAtom: () => Atom.make(new Map([[laptopEnvId, profileId]])),
     setMachineOverride: { permissionAtom: () => trueAtom },

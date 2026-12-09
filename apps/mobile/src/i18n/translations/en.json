@@ -11899,7 +11899,7 @@
   "519576f0b5cd7caf": "No secret providers configured on this machine yet. Add one in desktop Settings.",
   "e2dafd62cb100cc1": "This session needs provider management permission to inspect or unlock this vault.",
   "e5d510cc428dc291": "Insecure connection blocked",
-  "fe6ee37727d6e34e": "Unlocking Bitwarden remotely requires HTTPS or Tailscale. Plaintext LAN connections are blocked.",
+  "45c8cf14cc206573": "Signing in to or unlocking Bitwarden remotely requires HTTPS, Tailscale, or an SSH tunnel. Plaintext LAN and unverified CGNAT connections are blocked.",
   "d3b6c6048fd5fe98": "Sign in headlessly with your Bitwarden API key (client_id and client_secret from your Bitwarden account security settings).",
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Inherit",
@@ -11989,6 +11989,7 @@
   ],
   "6259b6bf43690cf3": "Could not discard future entry.",
   "b5dfbcaffe0d655a": "Could not resolve dispute.",
+  "0815cbb2d8a56b76": "Auto-accepted skill updates",
   "28a6f12ccddf0941": "Pending approvals",
   "2f00cc4d4a0a7695": "Synced executable items stay disabled on this machine until you review and approve them.",
   "6dc6e15aee107fc5": ["From ", ["origin"]],
@@ -12009,6 +12010,19 @@
   "47fe8ccb0390a6ed": "Held for future clock",
   "dba1b8a455e26bb9": "Entries stamped more than 5 minutes ahead of this machine's clock wait until their timestamp arrives unless discarded.",
   "7a67ba2b824320de": "Other sync notices",
+  "56a820af6908a6dc": "Could not revoke auto-accept.",
+  "60a0c6b435c4e0a2": [
+    "Restores the previous approved version of this skill on ",
+    ["machine"],
+    " and pauses automatic updates."
+  ],
+  "2c2613721b3f9d01": "Could not roll back skill.",
+  "67abffb3107aefe2": [
+    "Skills updated automatically on ",
+    ["machine"],
+    " can be revoked or rolled back to their previous approved version."
+  ],
+  "4a23617c29ecbe77": "Revoke auto-accept",
   "af3b4e84f72a4aa4": "Not joined to a sync profile yet.",
   "4aa0de9665ef4c3d": "Everything is up to date.",
   "457b4471cec8cdf5": [
@@ -12290,7 +12304,6 @@
     ["machine"],
     "."
   ],
-  "2c2613721b3f9d01": "Could not roll back skill.",
   "53c865bb26124a44": ["Approve on ", ["count"], " machines"],
   "5d18e8a86f226a1a": ["Approve on ", ["machine"]],
   "b5a6cb0d57f8b508": "Loading approval details…",

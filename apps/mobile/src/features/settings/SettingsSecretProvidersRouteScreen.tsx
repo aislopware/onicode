@@ -124,6 +124,7 @@ function EnvironmentSecretProviders(props: {
   const transport: BitwardenUnlockTransportResult = checkBitwardenUnlockTransport({
     httpBaseUrl: Option.isSome(prepared) ? prepared.value.httpBaseUrl : environment.displayUrl,
     wsBaseUrl: Option.isSome(prepared) ? prepared.value.socketUrl : null,
+    routeKind: activeRouteKind,
     isTailscaleNetwork: activeRouteKind === "tailnet",
     isSshTunnel:
       activeRouteKind === "ssh" ||
@@ -431,8 +432,8 @@ function SecretProviderRow(props: {
           </View>
           <Text className="text-xs leading-5 text-foreground">
             <T>
-              Unlocking Bitwarden remotely requires HTTPS or Tailscale. Plaintext LAN connections
-              are blocked.
+              Signing in to or unlocking Bitwarden remotely requires HTTPS, Tailscale, or an SSH
+              tunnel. Plaintext LAN and unverified CGNAT connections are blocked.
             </T>
           </Text>
         </View>

@@ -14166,6 +14166,12 @@
   "0d8575616776bfe0": ["Behöver åtgärdas på ", ["machine"]],
   "a49ecbc88f576902": "Godkännandet misslyckades",
   "c92065f33747a216": ["Kunde inte godkänna på ", ["machines"], "."],
+  "88c743d69aa49a84": ["Godkände ", ["item"], ", men automatiskt godkännande kunde inte aktiveras"],
+  "309d1de2759e0bd7": [
+    "Framtida uppdateringar kommer fortfarande att begära godkännande på ",
+    ["machine"],
+    "."
+  ],
   "153a3bb44d9159b0": ["Godkände ", ["item"]],
   "5ed4f2e368bfdc7f": ["Kunde inte avvisa ", ["item"]],
   "391cc5883531ef3c": [
@@ -14185,8 +14191,10 @@
   "b97da25b3e52663e": "Kunde inte uppdatera repokoppling",
   "ea0e4ba9fe677696": ["Aktiveras om ", ["remaining"]],
   "970fc456c50aa21e": ["Återkallade automatiskt godkännande för ", ["skill"]],
+  "452fd89bfdeb4c12": ["Kunde inte återkalla automatiskt godkännande för ", ["skill"]],
   "34583d6e6e45ae54": ["Återställde ", ["skill"]],
   "271e5fa1963eb710": ["Kunde inte återställa ", ["skill"]],
+  "518e3cf42d8d9325": ["Automatiskt godkända skill-uppdateringar på ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP-server",
@@ -14242,9 +14250,9 @@
   "0ada1db07f111bc0": "Håll isolerad",
   "e321d312eb7386a8": "Tillämpa",
   "c9030e703a03c895": "Öppna Synkade datorer",
-  "19bf865dcef54128": "Nyligen automatiskt accepterade skill-uppdateringar",
+  "e4d5ad9aedca350e": "Automatiskt godkända skill-uppdateringar",
   "b3576ada75d19ec0": "Återkalla auto-acceptera",
-  "9dfe7a8bf516ff98": "Återställ",
+  "7193ce455921f6a8": "Återställ",
   "02b90d6452c5c476": "Repots fjärradress har ändrats",
   "c8ab84777e489c39": [
     "Den här mappen utger sig för att vara ",
@@ -20078,6 +20086,7 @@
   "bc5b6345bd95438a": "CLI saknas",
   "921e608e5fef7ef6": "Fel",
   "ba54cb17e3ff312a": ["Uppdatera status för ", ["label"]],
+  "f1e4a92d9e436e77": "Inloggning med en Bitwarden API-nyckel är inaktiverad över okrypterade anslutningar utanför loopback (ws://).",
   "40f517ef5fe04349": "Upplåsning med huvudlösenord är inaktiverad över okrypterade anslutningar som inte är loopback (ws://).",
   "6d44634e5e468243": ["Autentiserade ", ["label"], " på ", ["machine"]],
   "2bb05936e1f8feac": ["Låste upp ", ["label"], " på ", ["machine"]],
@@ -20099,22 +20108,22 @@
   ],
   "13d4f258e93f1dc1": "Anslut en miljö för att hantera de hemlighetsleverantörer som dess leverantörsvariabler läser från.",
   "88466f5a03be2419": "Inställning för hela miljön. Välj en miljö för att ändra den.",
+  "528e51fd629b340f": "Logga in (API-nyckel)",
   "a62519ce18490905": "Kontrollerar status…",
   "6000065dab7815ee": "Kontrollera status",
-  "528e51fd629b340f": "Logga in (API-nyckel)",
   "29454fd7ccb6b16b": "Lås",
-  "e92af5428a42f8ea": [
-    "Upplåsning av ",
+  "001b1dd0a82b18d7": [
+    "Inloggning till eller upplåsning av ",
     {
       "i": 1,
       "v": "v"
     },
-    " med huvudlösenord är inaktiverad över okrypterade anslutningar som inte är loopback (ws://). Anslut till ",
+    " är inaktiverad över okrypterade anslutningar utanför loopback (ws://). Anslut till ",
     {
       "i": 2,
       "v": "v"
     },
-    " via HTTPS, Tailscale eller en SSH-tunnel för att låsa upp."
+    " via HTTPS, Tailscale eller en SSH-tunnel för att fortsätta."
   ],
   "100ae635775a379a": [
     "Logga in på ",
@@ -20131,6 +20140,7 @@
     },
     " med din personliga API-nyckel. Inloggningsuppgifterna skickas direkt till servern och synkas aldrig."
   ],
+  "a66dcd5fb334e570": "Inloggning med en Bitwarden API-nyckel kräver localhost, HTTPS, Tailscale eller en SSH-tunnel.",
   "59239403bc410f31": "Kontots e-post (valfritt)",
   "9a55a35bbf505ab4": [
     "Lås upp ",
@@ -20148,6 +20158,7 @@
     },
     ". Ditt lösenord sparas aldrig på disk."
   ],
+  "52279fbbe27187e4": "Upplåsning med ett Bitwarden-huvudlösenord kräver localhost, HTTPS, Tailscale eller en SSH-tunnel.",
   "a1d5240b86fa28ba": "Huvudlösenord",
   "3a1f900f9fb2ab93": "Lås upp valv",
   "086f5a6d6476d383": [
@@ -20223,8 +20234,8 @@
   "636bd8a40cf879c5": "Ärver",
   "db1b891ba8e9a38d": ["Delat repo (", ["repo"], ")"],
   "acaa1211a1a7788e": "Delat repo",
-  "c43a49756f9f1333": "Delad profil",
   "d889b11010134a16": "Åsidosatt lokalt",
+  "c43a49756f9f1333": "Delad profil",
   "3c99f6570374198e": "Standard",
   "678eb1d78f94aa45": "Kunde inte åsidosätta på den här datorn",
   "108f48fc55587241": "Kunde inte återställa till delad profil",

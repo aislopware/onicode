@@ -21,6 +21,7 @@ import { fromJsonStringPretty } from "@onicode/shared/schemaJson";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
 import { BUILT_IN_THEME_ID, UNPUBLISHABLE_THEME_IDS } from "@onicode/shared/themePalettes";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -545,10 +546,45 @@ export const readPublishedThemes = Effect.fn(function* (
   return themes;
 });
 
+const SyncOwnedThemesFile = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    themeIds: Schema.Array(Schema.String),
+  }),
+);
+const decodeSyncOwnedThemesFile = Schema.decodeUnknownOption(SyncOwnedThemesFile);
+const encodeSyncOwnedThemesFile = Schema.encodeSync(SyncOwnedThemesFile);
+
 const make = Effect.gen(function* () {
-  const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
+  const { environmentThemesDir, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const syncOwnedThemesPath = NodePath.join(stateDir, "synced-themes.json");
+  const initialSyncOwned = new Set<string>();
+  const syncOwnedRaw = yield* fs.readFileString(syncOwnedThemesPath).pipe(Effect.option);
+  if (Option.isSome(syncOwnedRaw)) {
+    const decoded = decodeSyncOwnedThemesFile(syncOwnedRaw.value);
+    if (Option.isSome(decoded)) {
+      for (const id of decoded.value.themeIds) initialSyncOwned.add(id);
+    }
+  }
+  const syncOwnedThemesRef = yield* Ref.make<ReadonlySet<string>>(initialSyncOwned);
+  const persistSyncOwnedThemesLocked = Effect.fn("EnvironmentTheme.persistSyncOwnedThemesLocked")(
+    function* (next: ReadonlySet<string>) {
+      yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const staging = `${syncOwnedThemesPath}.staging-${process.pid}-${nowMs}`;
+      const serialized = encodeSyncOwnedThemesFile({
+        version: 1,
+        themeIds: [...next].toSorted(),
+      });
+      yield* fs.writeFileString(staging, `${serialized}\n`).pipe(
+        Effect.andThen(fs.rename(staging, syncOwnedThemesPath)),
+        Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
+        Effect.ignore,
+      );
+    },
+  );
   // Sequence numbers let subscribers drop queued events older than their initial snapshot.
   const changes = yield* PubSub.sliding<PublishedThemes>(1);
   const published = yield* Ref.make<PublishedThemes>({ seq: 0, themes: [] });
@@ -817,31 +853,44 @@ const make = Effect.gen(function* () {
     themeId: string,
     background: SyncedThemeBackground | null,
   ) {
+    let changed = false;
     const removeOthers = (keepExtension?: ThemeBackgroundExtension) =>
       Effect.forEach(
         THEME_BACKGROUND_EXTENSIONS.filter((ext) => ext !== keepExtension),
-        (ext) =>
-          fs
-            .remove(NodePath.join(environmentThemesDir, `${themeId}.${ext}`), { force: true })
-            .pipe(Effect.ignore),
+        (ext) => {
+          const target = NodePath.join(environmentThemesDir, `${themeId}.${ext}`);
+          if (!pathIsTaken(target)) return Effect.void;
+          changed = true;
+          return fs.remove(target, { force: true }).pipe(Effect.ignore);
+        },
         { discard: true },
       );
 
     if (background === null) {
       yield* removeOthers();
-      return;
+      return changed;
     }
-    const destination = NodePath.join(environmentThemesDir, `${themeId}.${background.extension}`);
-    const staging = `${destination}.staging-${process.pid}`;
-    yield* fs.remove(staging, { force: true }).pipe(
-      Effect.andThen(fs.writeFile(staging, background.bytes, { flag: "wx" })),
-      Effect.andThen(fs.rename(staging, destination)),
-      Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
-      Effect.mapError(
-        (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
-      ),
-    );
+    const existingBg = readThemeBackgroundForSync(environmentThemesDir, themeId);
+    const matchesExisting =
+      existingBg !== null &&
+      "background" in existingBg &&
+      existingBg.background.extension === background.extension &&
+      existingBg.background.sha256 === background.sha256;
+    if (!matchesExisting) {
+      const destination = NodePath.join(environmentThemesDir, `${themeId}.${background.extension}`);
+      const staging = `${destination}.staging-${process.pid}`;
+      yield* fs.remove(staging, { force: true }).pipe(
+        Effect.andThen(fs.writeFile(staging, background.bytes, { flag: "wx" })),
+        Effect.andThen(fs.rename(staging, destination)),
+        Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
+        Effect.mapError(
+          (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
+        ),
+      );
+      changed = true;
+    }
     yield* removeOthers(background.extension);
+    return changed;
   });
 
   const exportSyncableThemes: EnvironmentThemeService["Service"]["exportSyncableThemes"] =
@@ -905,6 +954,7 @@ const make = Effect.gen(function* () {
     return yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const destination = `${environmentThemesDir}/${input.themeId}${THEME_FILE_SUFFIX}`;
+        const existedBefore = pathIsTaken(destination);
         let existingCss: string | undefined;
         const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
         if (existingRaw !== null && existingRaw.trim().length > 0) {
@@ -921,12 +971,35 @@ const make = Effect.gen(function* () {
           ...palette,
           ...(existingCss !== undefined ? { css: existingCss } : {}),
         };
-        const revert = yield* publish(input.themeId, mergedFile);
+        const expectedContents = yield* encodeEnvironmentThemeFileJson(mergedFile).pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentThemeRefusedError({
+                themeId: input.themeId,
+                problem: NOT_PUBLISHED,
+                cause,
+              }),
+          ),
+        );
+        const revert =
+          existingRaw === expectedContents
+            ? Effect.void
+            : yield* publish(input.themeId, mergedFile);
         if (input.background !== undefined) {
-          yield* syncThemeBackgroundLocked(input.themeId, input.background).pipe(
+          const bgChanged = yield* syncThemeBackgroundLocked(input.themeId, input.background).pipe(
             Effect.tapError(() => revert),
           );
-          yield* refresh;
+          if (bgChanged) yield* refresh;
+        }
+        // Only mark themes created by sync as sync-owned so removeSyncedTheme never deletes local themes.
+        if (!existedBefore) {
+          const currentOwned = yield* Ref.get(syncOwnedThemesRef);
+          if (!currentOwned.has(input.themeId)) {
+            const nextOwned = new Set(currentOwned);
+            nextOwned.add(input.themeId);
+            yield* Ref.set(syncOwnedThemesRef, nextOwned);
+            yield* persistSyncOwnedThemesLocked(nextOwned);
+          }
         }
         return { status: "applied" } as const;
       }).pipe(Effect.scoped),
@@ -991,6 +1064,9 @@ const make = Effect.gen(function* () {
     }
     yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        const currentOwned = yield* Ref.get(syncOwnedThemesRef);
+        // Never delete a local theme that was not installed by sync.
+        if (!currentOwned.has(themeId)) return;
         yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
         );
@@ -998,6 +1074,10 @@ const make = Effect.gen(function* () {
           .remove(`${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`, { force: true })
           .pipe(Effect.ignore);
         yield* syncThemeBackgroundLocked(themeId, null);
+        const nextOwned = new Set(currentOwned);
+        nextOwned.delete(themeId);
+        yield* Ref.set(syncOwnedThemesRef, nextOwned);
+        yield* persistSyncOwnedThemesLocked(nextOwned);
         yield* refresh;
       }).pipe(Effect.scoped),
     );

@@ -16,6 +16,7 @@ import { parseRaw32PublicKey } from "./ProfileCrypto.ts";
 export const MEMBER_NAMESPACE = "member";
 export const PROFILE_NAMESPACE = "profile";
 export const PROFILE_MIN_PROTOCOL_KEY = "min_protocol";
+export const MAX_PROFILE_MEMBERS = 64;
 
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
@@ -45,7 +46,11 @@ export type ParsedMemberKey =
     }
   | { readonly kind: "self"; readonly memberId: ProfileMemberId }
   | { readonly kind: "replica"; readonly memberId: ProfileMemberId }
-  | { readonly kind: "removed"; readonly memberId: ProfileMemberId };
+  | {
+      readonly kind: "removed";
+      readonly memberId: ProfileMemberId;
+      readonly remover?: ProfileMemberId;
+    };
 
 export interface RosterMemberEntry {
   readonly ns: string;
@@ -149,8 +154,8 @@ export function memberReplicaKey(memberId: ProfileMemberId): string {
   return `${memberId}/replica`;
 }
 
-export function memberRemovedKey(memberId: ProfileMemberId): string {
-  return `${memberId}/removed`;
+export function memberRemovedKey(memberId: ProfileMemberId, removedBy?: ProfileMemberId): string {
+  return removedBy !== undefined ? `${memberId}/removed/${removedBy}` : `${memberId}/removed`;
 }
 
 export function encodeMemberAdmitValue(payload: ProfileSyncMemberAdmit): Uint8Array {
@@ -196,12 +201,22 @@ export function parseMemberKey(key: string): ParsedMemberKey | null {
   if (parts.some((part) => part.length === 0)) {
     return null;
   }
-  if (parts.length === 3 && parts[1] === "admit") {
-    return {
-      kind: "admit",
-      memberId: parts[0] as ProfileMemberId,
-      admitter: parts[2] as ProfileMemberId,
-    };
+  if (parts.length === 3) {
+    if (parts[1] === "admit") {
+      return {
+        kind: "admit",
+        memberId: parts[0] as ProfileMemberId,
+        admitter: parts[2] as ProfileMemberId,
+      };
+    }
+    if (parts[1] === "removed") {
+      return {
+        kind: "removed",
+        memberId: parts[0] as ProfileMemberId,
+        remover: parts[2] as ProfileMemberId,
+      };
+    }
+    return null;
   }
   if (parts.length === 2) {
     const memberId = parts[0] as ProfileMemberId;
@@ -210,6 +225,15 @@ export function parseMemberKey(key: string): ParsedMemberKey | null {
     if (parts[1] === "removed") return { kind: "removed", memberId };
   }
   return null;
+}
+
+function bytesEqual(left: Uint8Array | null, right: Uint8Array | null): boolean {
+  if (left === null && right === null) return true;
+  if (left === null || right === null || left.byteLength !== right.byteLength) return false;
+  for (let i = 0; i < left.byteLength; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function admitIdentityMatches(
@@ -229,6 +253,7 @@ export function validateMemberEntry(
     ProfileSyncMemberAdmit,
     "environmentId" | "signPubKeyB64" | "encPubKeyB64"
   > | null,
+  existingSameKeyEntry?: Pick<RosterMemberEntry, "entryId" | "value"> | null,
 ): MemberEntryValidationResult {
   if (entry.ns !== MEMBER_NAMESPACE) {
     return { ok: false, reason: "Entry namespace is not member." };
@@ -272,6 +297,18 @@ export function validateMemberEntry(
           reason: "Member admit identity conflicts with an existing admit edge.",
         };
       }
+      if (
+        existingSameKeyEntry !== undefined &&
+        existingSameKeyEntry !== null &&
+        existingSameKeyEntry.entryId !== entry.entryId &&
+        !bytesEqual(existingSameKeyEntry.value, entry.value)
+      ) {
+        return {
+          ok: false,
+          reason:
+            "Member admit edge is write-once and cannot be overwritten with different content.",
+        };
+      }
       return { ok: true, parsedKey };
     }
     case "self": {
@@ -299,12 +336,30 @@ export function validateMemberEntry(
       if (entry.deleted !== 0) {
         return { ok: false, reason: "Member removal is terminal and cannot be deleted." };
       }
+      if (parsedKey.remover !== undefined && entry.originMemberId !== parsedKey.remover) {
+        return { ok: false, reason: "Member removal edge origin must match remover." };
+      }
       const payload = decodeMemberRemovedValue(entry.value);
       if (payload === null) {
         return { ok: false, reason: "Invalid member removed payload." };
       }
       if (payload.removedBy !== entry.originMemberId) {
         return { ok: false, reason: "Member removal removedBy must match originMemberId." };
+      }
+      if (parsedKey.remover !== undefined && payload.removedBy !== parsedKey.remover) {
+        return { ok: false, reason: "Member removal removedBy must match remover key segment." };
+      }
+      if (
+        existingSameKeyEntry !== undefined &&
+        existingSameKeyEntry !== null &&
+        existingSameKeyEntry.entryId !== entry.entryId &&
+        !bytesEqual(existingSameKeyEntry.value, entry.value)
+      ) {
+        return {
+          ok: false,
+          reason:
+            "Member removal edge is write-once and cannot be overwritten with different content.",
+        };
       }
       return { ok: true, parsedKey };
     }
@@ -390,10 +445,13 @@ export function resolveRoster(
     .filter((entry) => entry.ns === MEMBER_NAMESPACE)
     .sort(compareMemberEntries);
 
-  const canonicalAdmitByMember = new Map<ProfileMemberId, ProfileSyncMemberAdmit>();
-  const admitEdgesByTarget = new Map<ProfileMemberId, Set<ProfileMemberId>>();
-  const admitChildrenByAdmitter = new Map<ProfileMemberId, Set<ProfileMemberId>>();
-  const conflictingAdmitEdges: Array<ConflictingAdmitEdge> = [];
+  const validAdmits: Array<{
+    readonly entry: RosterMemberEntry;
+    readonly memberId: ProfileMemberId;
+    readonly admitter: ProfileMemberId;
+    readonly payload: ProfileSyncMemberAdmit;
+  }> = [];
+  const rawAdmitChildrenSet = new Map<ProfileMemberId, Set<ProfileMemberId>>();
 
   const selfEntries = new Map<
     ProfileMemberId,
@@ -413,25 +471,6 @@ export function resolveRoster(
     { entry: RosterMemberEntry; record: ResolvedRemovalRecord }
   >();
 
-  // Pin founder's self-admit edge first if present so no non-founder edge can spoof founder keys.
-  for (const entry of sortedEntries) {
-    const parsed = parseMemberKey(entry.key);
-    if (
-      parsed !== null &&
-      parsed.kind === "admit" &&
-      parsed.memberId === founderMemberId &&
-      parsed.admitter === founderMemberId
-    ) {
-      const check = validateMemberEntry(entry);
-      if (check.ok) {
-        const payload = decodeMemberAdmitValue(entry.value);
-        if (payload !== null && !canonicalAdmitByMember.has(founderMemberId)) {
-          canonicalAdmitByMember.set(founderMemberId, payload);
-        }
-      }
-    }
-  }
-
   for (const entry of sortedEntries) {
     const parsed = parseMemberKey(entry.key);
     if (parsed === null) continue;
@@ -442,29 +481,17 @@ export function resolveRoster(
       const payload = decodeMemberAdmitValue(entry.value);
       if (payload === null) continue;
 
-      const canonical = canonicalAdmitByMember.get(parsed.memberId);
-      if (canonical === undefined) {
-        canonicalAdmitByMember.set(parsed.memberId, payload);
-      } else if (!admitIdentityMatches(canonical, payload)) {
-        conflictingAdmitEdges.push({
-          memberId: parsed.memberId,
-          admitter: parsed.admitter,
-          entryId: entry.entryId,
-        });
-        continue;
-      }
+      validAdmits.push({
+        entry,
+        memberId: parsed.memberId,
+        admitter: parsed.admitter,
+        payload,
+      });
 
-      let admitters = admitEdgesByTarget.get(parsed.memberId);
-      if (admitters === undefined) {
-        admitters = new Set<ProfileMemberId>();
-        admitEdgesByTarget.set(parsed.memberId, admitters);
-      }
-      admitters.add(parsed.admitter);
-
-      let children = admitChildrenByAdmitter.get(parsed.admitter);
+      let children = rawAdmitChildrenSet.get(parsed.admitter);
       if (children === undefined) {
         children = new Set<ProfileMemberId>();
-        admitChildrenByAdmitter.set(parsed.admitter, children);
+        rawAdmitChildrenSet.set(parsed.admitter, children);
       }
       children.add(parsed.memberId);
       continue;
@@ -512,23 +539,30 @@ export function resolveRoster(
         removedAt: payload.removedAt,
         entryId: entry.entryId,
       };
+      // Write-once per (target, remover): earliest canonical entry pins the removal edge.
       const pairKey = `${record.target}\0${record.by}`;
-      const existing = removalByPair.get(pairKey);
-      if (existing === undefined || compareMemberEntries(entry, existing.entry) > 0) {
+      if (!removalByPair.has(pairKey)) {
         removalByPair.set(pairKey, { entry, record });
       }
     }
   }
 
-  // BFS from founder along valid admit edges to compute everAdmitted.
+  const admitChildrenByAdmitter = new Map<ProfileMemberId, ReadonlyArray<ProfileMemberId>>();
+  for (const [admitter, children] of rawAdmitChildrenSet) {
+    admitChildrenByAdmitter.set(admitter, [...children].sort(compareLex));
+  }
+
+  // Deterministic BFS from founder along valid admit edges, capped at MAX_PROFILE_MEMBERS.
   const everAdmitted = new Set<ProfileMemberId>([founderMemberId]);
   const bfsQueue: Array<ProfileMemberId> = [founderMemberId];
-  while (bfsQueue.length > 0) {
-    const current = bfsQueue.shift()!;
+  let bfsHead = 0;
+  while (bfsHead < bfsQueue.length && everAdmitted.size < MAX_PROFILE_MEMBERS) {
+    const current = bfsQueue[bfsHead++]!;
     const children = admitChildrenByAdmitter.get(current);
     if (children === undefined) continue;
     for (const child of children) {
       if (!everAdmitted.has(child)) {
+        if (everAdmitted.size >= MAX_PROFILE_MEMBERS) break;
         everAdmitted.add(child);
         bfsQueue.push(child);
       }
@@ -545,31 +579,53 @@ export function resolveRoster(
         compareLex(left.entryId, right.entryId),
     );
 
+  // Roots start strictly at founder; non-root removals never self-promote their author to a root.
   const computeRoots = (
     accepted: ReadonlySet<ResolvedRemovalRecord>,
     removedSet: ReadonlySet<ProfileMemberId>,
   ): Set<ProfileMemberId> => {
     const roots = new Set<ProfileMemberId>();
-    if (!removedSet.has(founderMemberId)) {
-      roots.add(founderMemberId);
-    }
-    for (const removal of accepted) {
-      if (!removedSet.has(removal.by)) {
-        roots.add(removal.by);
-        for (const kept of removal.keepAdmitted) {
-          if (everAdmitted.has(kept) && !removedSet.has(kept)) {
-            roots.add(kept);
-          }
-        }
-      } else if (removal.by === removal.target) {
-        // Voluntary self-leave (including founder retirement) preserves explicitly kept children.
-        for (const kept of removal.keepAdmitted) {
-          if (everAdmitted.has(kept) && !removedSet.has(kept)) {
-            roots.add(kept);
+    const visitedRemovedRoots = new Set<ProfileMemberId>();
+    const rootQueue: Array<ProfileMemberId> = [founderMemberId];
+    let rootIdx = 0;
+
+    while (rootIdx < rootQueue.length) {
+      const candidate = rootQueue[rootIdx++]!;
+      if (!removedSet.has(candidate)) {
+        roots.add(candidate);
+        continue;
+      }
+      if (visitedRemovedRoots.has(candidate)) continue;
+      visitedRemovedRoots.add(candidate);
+      for (const removal of accepted) {
+        if (removal.target === candidate && removal.by === candidate) {
+          for (const kept of removal.keepAdmitted) {
+            if (everAdmitted.has(kept)) {
+              rootQueue.push(kept);
+            }
           }
         }
       }
     }
+
+    // Sole-root failover: if peer removal retired the last root without self-leave, remover takes over.
+    if (roots.size === 0) {
+      for (const removedRoot of visitedRemovedRoots) {
+        for (const removal of accepted) {
+          if (removal.target === removedRoot && removal.by !== removedRoot) {
+            if (!removedSet.has(removal.by)) {
+              roots.add(removal.by);
+            }
+            for (const kept of removal.keepAdmitted) {
+              if (everAdmitted.has(kept) && !removedSet.has(kept)) {
+                roots.add(kept);
+              }
+            }
+          }
+        }
+      }
+    }
+
     return roots;
   };
 
@@ -582,6 +638,24 @@ export function resolveRoster(
       removedSet.add(removal.target);
     }
     const roots = computeRoots(accepted, removedSet);
+    const keptByRemover = new Map<ProfileMemberId, Array<ProfileMemberId>>();
+    for (const removal of accepted) {
+      if (
+        removal.by !== removal.target &&
+        removal.keepAdmitted.length > 0 &&
+        !removedSet.has(removal.by)
+      ) {
+        let keptList = keptByRemover.get(removal.by);
+        if (keptList === undefined) {
+          keptList = [];
+          keptByRemover.set(removal.by, keptList);
+        }
+        for (const kept of removal.keepAdmitted) {
+          if (everAdmitted.has(kept)) keptList.push(kept);
+        }
+      }
+    }
+
     const active = new Set<ProfileMemberId>();
     const queue: Array<ProfileMemberId> = [];
     for (const root of roots) {
@@ -590,14 +664,30 @@ export function resolveRoster(
         queue.push(root);
       }
     }
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    let idx = 0;
+    while (idx < queue.length) {
+      const current = queue[idx++]!;
       const children = admitChildrenByAdmitter.get(current);
-      if (children === undefined) continue;
-      for (const child of children) {
-        if (!removedSet.has(child) && !blocked.has(child) && !active.has(child)) {
-          active.add(child);
-          queue.push(child);
+      if (children !== undefined) {
+        for (const child of children) {
+          if (
+            everAdmitted.has(child) &&
+            !removedSet.has(child) &&
+            !blocked.has(child) &&
+            !active.has(child)
+          ) {
+            active.add(child);
+            queue.push(child);
+          }
+        }
+      }
+      const keptChildren = keptByRemover.get(current);
+      if (keptChildren !== undefined) {
+        for (const kept of keptChildren) {
+          if (!removedSet.has(kept) && !blocked.has(kept) && !active.has(kept)) {
+            active.add(kept);
+            queue.push(kept);
+          }
         }
       }
     }
@@ -626,20 +716,36 @@ export function resolveRoster(
       const remaining = allRemovals.filter(
         (removal) => !accepted.has(removal) && !defeated.has(removal),
       );
+      if (remaining.length === 0) break;
+
+      // Collective attack check: block all undefeated removal targets once per iteration.
+      const allRemainingTargets = new Set<ProfileMemberId>();
+      const targetCounts = new Map<ProfileMemberId, number>();
+      for (const rem of remaining) {
+        allRemainingTargets.add(rem.target);
+        targetCounts.set(rem.target, (targetCounts.get(rem.target) ?? 0) + 1);
+      }
+      const activeAllBlocked = activeUnder(accepted, allRemainingTargets);
+      const activeWithoutTargetCache = new Map<ProfileMemberId, Set<ProfileMemberId>>();
+
       const newlyAccepted: Array<ResolvedRemovalRecord> = [];
       for (const candidate of remaining) {
-        let attacked = false;
-        for (const attacker of remaining) {
-          if (attacker === candidate) continue;
-          const withAttacker = new Set<ResolvedRemovalRecord>(accepted);
-          withAttacker.add(attacker);
-          if (!activeUnder(withAttacker).has(candidate.by)) {
-            attacked = true;
-            break;
-          }
-        }
-        if (!attacked) {
+        if (activeAllBlocked.has(candidate.by)) {
           newlyAccepted.push(candidate);
+          continue;
+        }
+        // Only removing a uniquely targeted candidate changes the collective blocked target set.
+        if (targetCounts.get(candidate.target) === 1) {
+          let activeWithout = activeWithoutTargetCache.get(candidate.target);
+          if (activeWithout === undefined) {
+            const blockedWithout = new Set<ProfileMemberId>(allRemainingTargets);
+            blockedWithout.delete(candidate.target);
+            activeWithout = activeUnder(accepted, blockedWithout);
+            activeWithoutTargetCache.set(candidate.target, activeWithout);
+          }
+          if (activeWithout.has(candidate.by)) {
+            newlyAccepted.push(candidate);
+          }
         }
       }
       if (newlyAccepted.length > 0) {
@@ -709,6 +815,58 @@ export function resolveRoster(
     if (!removedMembers.has(memberId) && !reachableActive.has(memberId)) {
       unkeptChildren.add(memberId);
     }
+  }
+
+  // Pin identities preferring founder self-admit, then active admitters, then historical admitters.
+  const canonicalAdmitByMember = new Map<ProfileMemberId, ProfileSyncMemberAdmit>();
+  for (const edge of validAdmits) {
+    if (
+      edge.memberId === founderMemberId &&
+      edge.admitter === founderMemberId &&
+      !canonicalAdmitByMember.has(founderMemberId)
+    ) {
+      canonicalAdmitByMember.set(founderMemberId, edge.payload);
+    }
+  }
+  for (const edge of validAdmits) {
+    if (
+      everAdmitted.has(edge.memberId) &&
+      activeMembers.has(edge.admitter) &&
+      !canonicalAdmitByMember.has(edge.memberId)
+    ) {
+      canonicalAdmitByMember.set(edge.memberId, edge.payload);
+    }
+  }
+  for (const edge of validAdmits) {
+    if (
+      everAdmitted.has(edge.memberId) &&
+      everAdmitted.has(edge.admitter) &&
+      !canonicalAdmitByMember.has(edge.memberId)
+    ) {
+      canonicalAdmitByMember.set(edge.memberId, edge.payload);
+    }
+  }
+
+  const admitEdgesByTarget = new Map<ProfileMemberId, Set<ProfileMemberId>>();
+  const conflictingAdmitEdges: Array<ConflictingAdmitEdge> = [];
+  for (const edge of validAdmits) {
+    if (!everAdmitted.has(edge.memberId) || !everAdmitted.has(edge.admitter)) continue;
+    const canonical = canonicalAdmitByMember.get(edge.memberId);
+    if (canonical === undefined) continue;
+    if (!admitIdentityMatches(canonical, edge.payload)) {
+      conflictingAdmitEdges.push({
+        memberId: edge.memberId,
+        admitter: edge.admitter,
+        entryId: edge.entry.entryId,
+      });
+      continue;
+    }
+    let admitters = admitEdgesByTarget.get(edge.memberId);
+    if (admitters === undefined) {
+      admitters = new Set<ProfileMemberId>();
+      admitEdgesByTarget.set(edge.memberId, admitters);
+    }
+    admitters.add(edge.admitter);
   }
 
   const identities = new Map<ProfileMemberId, MemberIdentityRecord>();

@@ -33,6 +33,7 @@ import {
 } from "./ProfileMembership.ts";
 import {
   PROFILE_SYNC_PATH,
+  type SyncByteStream,
   createBlindBinaryPipe,
   createMemoryByteStreamPair,
   createOfferRouteRegistry,
@@ -46,6 +47,8 @@ import {
   runSigmaHandshakeResponder,
   startPersistentSyncSession,
   syncSession,
+  tryWireToEntry,
+  tryWireToWithdrawal,
   validateOfferedLoopbackUrl,
 } from "./ProfileTransport.ts";
 
@@ -357,7 +360,7 @@ describe("ProfileTransport", () => {
         // Remove peerB from peerA's roster; SIGMA-I must reject removed peer immediately.
         yield* peerA.ledger.authorEntry({
           ns: MEMBER_NAMESPACE,
-          key: memberRemovedKey(peerB.memberId),
+          key: memberRemovedKey(peerB.memberId, peerA.memberId),
           value: encodeMemberRemovedValue({
             removedBy: peerA.memberId,
             keepAdmitted: [],
@@ -718,5 +721,260 @@ describe("ProfileTransport", () => {
         assert.equal(resR.failure.reason, "invalid_signature");
       }
     }),
+  );
+
+  it.effect(
+    "authenticates responderWallMs and initiatorWallMs inside SIGMA-I transcript so MITM clock tampering fails",
+    () =>
+      Effect.gen(function* () {
+        const keysI = generateMemberKeys();
+        const keysR = generateMemberKeys();
+
+        const wrapMutateOutgoing = (
+          inner: SyncByteStream,
+          mutate: (msg: Record<string, unknown>) => void,
+        ): SyncByteStream => ({
+          ...inner,
+          send: (bytes) => {
+            try {
+              const parsed = JSON.parse(DECODER.decode(bytes)) as Record<string, unknown>;
+              mutate(parsed);
+              inner.send(ENCODER.encode(JSON.stringify(parsed)));
+            } catch {
+              inner.send(bytes);
+            }
+          },
+        });
+
+        // Case 1: MITM modifies serverWallMs in server_auth -> initiator rejects signature.
+        const [s1I, s1R] = createMemoryByteStreamPair();
+        const tamperedR = wrapMutateOutgoing(s1R, (msg) => {
+          if (msg.type === "server_auth" && typeof msg.serverWallMs === "number") {
+            msg.serverWallMs += 120_000;
+          }
+        });
+        const [r1I, r1R] = yield* Effect.all(
+          [
+            Effect.result(
+              runSigmaHandshakeInitiator(s1I, {
+                profileId: pid("prof-clock-mitm"),
+                localMemberId: mid("member-i"),
+                keys: keysI,
+                wallNowMs: T0,
+                resolveActiveMember: (id) =>
+                  id === mid("member-r") ? { memberId: id, signPubKeyB64: keysR.signPubB64 } : null,
+              }),
+            ),
+            Effect.result(
+              runSigmaHandshakeResponder(tamperedR, {
+                profileId: pid("prof-clock-mitm"),
+                localMemberId: mid("member-r"),
+                keys: keysR,
+                wallNowMs: T0,
+                resolveActiveMember: (id) =>
+                  id === mid("member-i") ? { memberId: id, signPubKeyB64: keysI.signPubB64 } : null,
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(r1I._tag, "Failure");
+        assert.equal(r1R._tag, "Failure");
+        if (r1I._tag === "Failure") {
+          assert.equal(r1I.failure.reason, "invalid_signature");
+        }
+
+        // Case 2: MITM modifies clientWallMs in client_auth -> responder rejects signature.
+        const [s2I, s2R] = createMemoryByteStreamPair();
+        const tamperedI = wrapMutateOutgoing(s2I, (msg) => {
+          if (msg.type === "client_auth" && typeof msg.clientWallMs === "number") {
+            msg.clientWallMs += 120_000;
+          }
+        });
+        const [r2I, r2R] = yield* Effect.all(
+          [
+            Effect.result(
+              runSigmaHandshakeInitiator(tamperedI, {
+                profileId: pid("prof-clock-mitm"),
+                localMemberId: mid("member-i"),
+                keys: keysI,
+                wallNowMs: T0,
+                resolveActiveMember: (id) =>
+                  id === mid("member-r") ? { memberId: id, signPubKeyB64: keysR.signPubB64 } : null,
+              }),
+            ),
+            Effect.result(
+              runSigmaHandshakeResponder(s2R, {
+                profileId: pid("prof-clock-mitm"),
+                localMemberId: mid("member-r"),
+                keys: keysR,
+                wallNowMs: T0,
+                resolveActiveMember: (id) =>
+                  id === mid("member-i") ? { memberId: id, signPubKeyB64: keysI.signPubB64 } : null,
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(r2R._tag, "Failure");
+        if (r2R._tag === "Failure") {
+          assert.equal(r2R.failure.reason, "invalid_signature");
+        }
+        if (r2I._tag === "Success") {
+          s2I.close();
+        }
+      }),
+  );
+
+  it.effect(
+    "enforces pre-auth connection cap (429), 1 MiB frame cap, and safe base64/wire decoding without defects",
+    () =>
+      Effect.gen(function* () {
+        const [, peerB] = yield* createPairedPeers({ profileId: pid("prof-preauth-cap") });
+        const routeLayer = makeProfileSyncRouteLayer(
+          () =>
+            Effect.succeed({
+              ledger: peerB.ledger,
+              keys: peerB.keys,
+              sessionOptions: {
+                wallNowMs: () => T0,
+                handshakeTimeoutMs: 5_000,
+              },
+            }),
+          "oneshot",
+          { maxPreAuthConnections: 2 },
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const baseUrl = HttpServer.formatAddress(server.address);
+        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}`;
+
+        const openIdleSocket = () =>
+          Effect.promise(
+            () =>
+              new Promise<WebSocket>((resolve, reject) => {
+                const ws = new WebSocket(wsUrl);
+                ws.addEventListener("open", () => resolve(ws), { once: true });
+                ws.addEventListener("error", () => reject(new Error("ws_open_failed")), {
+                  once: true,
+                });
+              }),
+          );
+
+        const ws1 = yield* openIdleSocket();
+        const ws2 = yield* openIdleSocket();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            ws1.close();
+            ws2.close();
+          }),
+        );
+
+        const cappedStatus = yield* Effect.promise(() =>
+          rawHttpStatus(`${baseUrl}${PROFILE_SYNC_PATH}`, {
+            upgrade: "websocket",
+            connection: "Upgrade",
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "sec-websocket-version": "13",
+          }),
+        );
+        assert.equal(cappedStatus, 429);
+
+        // Oversized pre-auth frame (> 1 MiB) is rejected before JSON.parse.
+        const keysR = generateMemberKeys();
+        const [bigI, bigR] = createMemoryByteStreamPair();
+        const [bigRes] = yield* Effect.all(
+          [
+            Effect.result(
+              runSigmaHandshakeResponder(bigR, {
+                profileId: pid("prof-oversized"),
+                localMemberId: mid("member-r"),
+                keys: keysR,
+                wallNowMs: T0,
+                handshakeTimeoutMs: 2_000,
+                resolveActiveMember: () => null,
+              }),
+            ),
+            Effect.sync(() => {
+              bigI.send(new Uint8Array(1024 * 1024 + 64).fill(0x7b));
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(bigRes._tag, "Failure");
+
+        // Malformed base64 in handshake sigR returns typed ProfileTransportError instead of throwing a RangeError defect.
+        const keysI = generateMemberKeys();
+        const [badI, badR] = createMemoryByteStreamPair();
+        badR.onMessage(() => {
+          badR.send(
+            ENCODER.encode(
+              JSON.stringify({
+                type: "server_auth",
+                protocol: 1,
+                profileId: "prof-bad-b64",
+                memberId: "member-r",
+                ephPubR: keysR.encPubB64,
+                sigR: "not!!valid@@base64",
+                serverWallMs: T0,
+              }),
+            ),
+          );
+        });
+        const badB64Res = yield* Effect.result(
+          runSigmaHandshakeInitiator(badI, {
+            profileId: pid("prof-bad-b64"),
+            localMemberId: mid("member-i"),
+            keys: keysI,
+            wallNowMs: T0,
+            handshakeTimeoutMs: 2_000,
+            resolveActiveMember: (id) =>
+              id === mid("member-r") ? { memberId: id, signPubKeyB64: keysR.signPubB64 } : null,
+          }),
+        );
+        assert.equal(badB64Res._tag, "Failure");
+        if (badB64Res._tag === "Failure") {
+          assert.equal(badB64Res.failure.reason, "invalid_signature");
+        }
+
+        // Safe wire decoders return null on malformed base64 or wrong types instead of throwing.
+        assert.isNull(
+          tryWireToEntry({
+            ns: "settings",
+            key: "k",
+            envelopeVer: 1,
+            profileId: "p",
+            purgeGen: 0,
+            hlcWall: T0,
+            hlcCnt: 0,
+            originMemberId: "m",
+            originReplicaId: "r",
+            originSeq: 1,
+            schemaVer: 1,
+            deleted: 0,
+            valueB64: "not!!valid",
+            blobHashes: [],
+            contentHash: "00",
+            entryId: "e1",
+            sigB64: "AAAA",
+          }),
+        );
+        assert.isNull(
+          tryWireToWithdrawal({
+            withdrawId: "w1",
+            profileId: "p",
+            originMemberId: "m",
+            originReplicaId: "r",
+            seqFrom: 1,
+            seqTo: 1,
+            replacements: [],
+            sigB64: "not!!valid",
+          }),
+        );
+      }).pipe(Effect.scoped),
   );
 });

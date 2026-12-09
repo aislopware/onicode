@@ -13308,7 +13308,7 @@
   "519576f0b5cd7caf": "Na tym komputerze nie skonfigurowano jeszcze dostawców sekretów. Dodaj jednego w ustawieniach na komputerze.",
   "e2dafd62cb100cc1": "Ta sesja wymaga uprawnienia zarządzania dostawcami, aby sprawdzić lub odblokować ten sejf.",
   "e5d510cc428dc291": "Zablokowano niezabezpieczone połączenie",
-  "fe6ee37727d6e34e": "Zdalne odblokowywanie Bitwarden wymaga HTTPS lub Tailscale. Nieszyfrowane połączenia LAN są blokowane.",
+  "45c8cf14cc206573": "Zdalne logowanie lub odblokowywanie Bitwarden wymaga HTTPS, Tailscale lub tunelu SSH. Nieszyfrowane połączenia LAN i niezweryfikowane połączenia CGNAT są blokowane.",
   "d3b6c6048fd5fe98": "Zaloguj się w trybie bezinterfejsowym za pomocą klucza API Bitwarden (client_id i client_secret z ustawień bezpieczeństwa konta Bitwarden).",
   "ad3fe30b154b130f": "Wątki",
   "e6535d88f90039cc": "Dziedzicz",
@@ -13398,6 +13398,7 @@
   ],
   "6259b6bf43690cf3": "Nie udało się odrzucić wpisu z przyszłą datą.",
   "b5dfbcaffe0d655a": "Nie udało się rozwiązać sporu.",
+  "0815cbb2d8a56b76": "Automatycznie zaakceptowane aktualizacje umiejętności",
   "28a6f12ccddf0941": "Oczekujące zatwierdzenia",
   "2f00cc4d4a0a7695": "Zsynchronizowane elementy wykonywalne pozostają wyłączone na tym komputerze, dopóki ich nie przejrzysz i nie zatwierdzisz.",
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
@@ -13418,6 +13419,19 @@
   "47fe8ccb0390a6ed": "Wstrzymane z powodu przyszłego zegara",
   "dba1b8a455e26bb9": "Wpisy oznaczone czasem ponad 5 minut przed zegarem tego komputera czekają na nadejście swojego czasu, chyba że zostaną odrzucone.",
   "7a67ba2b824320de": "Inne powiadomienia synchronizacji",
+  "56a820af6908a6dc": "Nie udało się cofnąć automatycznego akceptowania.",
+  "60a0c6b435c4e0a2": [
+    "Przywraca poprzednią zatwierdzoną wersję tej umiejętności na ",
+    ["machine"],
+    " i wstrzymuje automatyczne aktualizacje."
+  ],
+  "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
+  "67abffb3107aefe2": [
+    "Umiejętności zaktualizowane automatycznie na ",
+    ["machine"],
+    " można wycofać lub przywrócić do ich poprzedniej zatwierdzonej wersji."
+  ],
+  "4a23617c29ecbe77": "Cofnij automatyczne akceptowanie",
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
   "457b4471cec8cdf5": [
@@ -13709,7 +13723,6 @@
     ["machine"],
     "."
   ],
-  "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
   "53c865bb26124a44": ["Zatwierdź na komputerach (", ["count"], ")"],
   "5d18e8a86f226a1a": ["Zatwierdź na ", ["machine"]],
   "b5a6cb0d57f8b508": "Wczytywanie szczegółów zatwierdzenia…",

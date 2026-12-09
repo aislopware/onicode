@@ -6,21 +6,27 @@ import {
   type ManagedPolicySummary,
   type McpServerConfig,
   type McpServerOAuth,
+  type McpServerProjectOverride,
   type McpServerTransport,
   type McpServerVariable,
   MemoryScopeId,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
-  type PluginId,
+  PluginId,
   type ProfileMemberId,
   type ProfileSyncHeldReason,
   type ProfileSyncPendingApproval,
+  PROJECT_SCOPED_SYNC_RULES,
+  type ProjectProviderInstanceOverride,
+  type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ScheduledTaskId,
+  type SecretProviderConfig,
+  SecretProviderId,
   type SecretReference,
   SERVER_SETTINGS_SYNC,
   type ServerSettings,
@@ -34,10 +40,12 @@ import {
   withIdleCompaction,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
+import { resolveClampedProjectProviderInstanceEnabled } from "@onicode/shared/projectSettings";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 
 import type {
   AtomicThemeDefaultInput,
@@ -53,7 +61,10 @@ import { unmanagedSettings, type ManagedSettings } from "../policy/managedSettin
 import type { ScheduleReplica } from "../scheduledTasks/ScheduledTaskService.ts";
 import { isProviderEnvDestinationVariable, SECRET_REDACTED } from "../settingsSecrets.ts";
 import type { SkillManifestFileEntry } from "../skills/skillTree.ts";
-import type { WorkflowImportClosure } from "../workflows/WorkflowRuntime.ts";
+import {
+  isValidSyncedWorkflowFilename,
+  type WorkflowImportClosure,
+} from "../workflows/WorkflowRuntime.ts";
 import { DEFAULT_CLOCK_SKEW_TOLERANCE_MS, isFutureClockEntry } from "./ProfileClock.ts";
 import {
   bytesToHex,
@@ -129,7 +140,20 @@ const URL_FIELD_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const SOURCE_CONTROL_EXEC_KEY_PATTERN =
-  /(?:url|host|endpoint|token|secret|key|instance|server|enterprise|origin)/i;
+  /(?:url|host|endpoint|token|secret|key|instance|server|enterprise|origin|command|binary|exec|path|proxy|ca|cert|auth|signin|cookie|header|credential)/i;
+
+const SOURCE_CONTROL_SHARED_HOST_FIELDS: ReadonlySet<string> = new Set([
+  "email",
+  "defaultVisibility",
+  "defaultCloneTransport",
+  "defaultBranch",
+  "account",
+  "label",
+]);
+
+const ONE_PASSWORD_ACCOUNT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
+const isValidPluginId = Schema.is(PluginId);
+const isValidSecretProviderId = Schema.is(SecretProviderId);
 
 const compareLex = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -238,7 +262,7 @@ export function resolveMemberSignPubHex(
   return raw === null ? null : bytesToHex(raw);
 }
 
-function policyPathsForEntry(ns: string, key: string): ReadonlyArray<string> {
+export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<string> {
   switch (ns) {
     case "settings":
       return [key];
@@ -949,6 +973,163 @@ function splitProviderInstanceForSync(
   return { shared, exec };
 }
 
+function sanitizeSourceControlSharedHostPayload(
+  raw: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(raw)) {
+    if (!SOURCE_CONTROL_SHARED_HOST_FIELDS.has(field)) continue;
+    if (typeof value === "string") {
+      if (value === SECRET_REDACTED) continue;
+      clean[field] = value;
+    } else if (typeof value === "boolean" || typeof value === "number") {
+      clean[field] = value;
+    }
+  }
+  return clean;
+}
+
+function sanitizeSecretProviderForSync(raw: unknown): SecretProviderConfig | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.label !== "string") return null;
+  const label = raw.label.trim();
+  if (label.length === 0 || label.length > 64) return null;
+
+  if (raw.kind === "one_password") {
+    if (!isRecord(raw.config) || typeof raw.config.account !== "string") return null;
+    const account = raw.config.account.trim();
+    if (!ONE_PASSWORD_ACCOUNT_PATTERN.test(account)) return null;
+    return {
+      kind: raw.kind as SecretProviderConfig["kind"],
+      label,
+      config: { account },
+    };
+  }
+
+  if (raw.kind === "bitwarden") {
+    const rawConfig = isRecord(raw.config) ? raw.config : {};
+    const cleanConfig: Record<string, string> = {};
+    if (typeof rawConfig.account === "string") {
+      const account = rawConfig.account.trim();
+      if (account.length > 254 || account.startsWith("-") || /\s/.test(account)) return null;
+      if (account.length > 0) cleanConfig.account = account;
+    }
+    if (typeof rawConfig.serverUrl === "string") {
+      const serverUrl = rawConfig.serverUrl.trim();
+      if (serverUrl.length > 512 || serverUrl.startsWith("-")) return null;
+      if (serverUrl.length > 0) {
+        const parsed = URL.parse(serverUrl);
+        if (
+          parsed === null ||
+          (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+          parsed.username !== "" ||
+          parsed.password !== ""
+        ) {
+          return null;
+        }
+        cleanConfig.serverUrl = serverUrl;
+      }
+    }
+    return {
+      kind: raw.kind as SecretProviderConfig["kind"],
+      label,
+      ...(Object.keys(cleanConfig).length > 0 ? { config: cleanConfig } : {}),
+    };
+  }
+
+  return null;
+}
+
+/** Filters `repo-settings` overrides strictly to Class A shared keys and applies machine clamping. */
+export function sanitizeSharedRepoOverridesForSync(
+  rawOverrides: Readonly<Record<string, unknown>>,
+  machineSettings?: Pick<
+    ServerSettings,
+    "disabledSkills" | "mcpServers" | "providerInstances" | "projectSettingsOverrides"
+  > | null,
+): ProjectSettingsOverrides {
+  const clean: Record<string, unknown> = {};
+  const machineDisabledSkillsLower = new Set(
+    (machineSettings?.disabledSkills ?? []).map((skill) => skill.toLowerCase()),
+  );
+
+  for (const [key, value] of Object.entries(rawOverrides)) {
+    if (value === undefined) continue;
+
+    if (key === "mcpServers") {
+      if (!isRecord(value)) continue;
+      const cleanMcp: Record<string, McpServerProjectOverride> = {};
+      for (const [name, entry] of Object.entries(value)) {
+        if (!isRecord(entry) || typeof entry.enabled !== "boolean") continue;
+        // Transports belong in Class B `repo-exec`; `.mcp.json` trust (`repository`) is strictly local.
+        if (entry.transport !== undefined || entry.repository !== undefined) continue;
+        const machineServer =
+          machineSettings !== null &&
+          machineSettings !== undefined &&
+          Object.hasOwn(machineSettings.mcpServers, name)
+            ? machineSettings.mcpServers[name as keyof ServerSettings["mcpServers"]]
+            : undefined;
+        if (entry.enabled === true && machineServer?.enabled === false) continue;
+        cleanMcp[name] = { enabled: entry.enabled };
+      }
+      if (Object.keys(cleanMcp).length > 0) {
+        clean.mcpServers = cleanMcp;
+      }
+      continue;
+    }
+
+    if (key === "providerInstances") {
+      if (!isRecord(value)) continue;
+      const cleanProviders: Record<string, ProjectProviderInstanceOverride> = {};
+      for (const [instanceId, entry] of Object.entries(value)) {
+        if (!isRecord(entry) || typeof entry.enabled !== "boolean") continue;
+        if (
+          entry.enabled === true &&
+          machineSettings !== null &&
+          machineSettings !== undefined &&
+          !resolveClampedProjectProviderInstanceEnabled(
+            machineSettings,
+            null,
+            instanceId as ProviderInstanceId,
+          )
+        ) {
+          continue;
+        }
+        cleanProviders[instanceId] = { enabled: entry.enabled };
+      }
+      if (Object.keys(cleanProviders).length > 0) {
+        clean.providerInstances = cleanProviders;
+      }
+      continue;
+    }
+
+    if (key === "disabledSkills") {
+      if (!isRecord(value)) continue;
+      const cleanSkills: Record<string, boolean> = {};
+      for (const [skillName, disabled] of Object.entries(value)) {
+        if (typeof disabled !== "boolean") continue;
+        if (disabled === false && machineDisabledSkillsLower.has(skillName.toLowerCase())) {
+          continue;
+        }
+        cleanSkills[skillName] = disabled;
+      }
+      if (Object.keys(cleanSkills).length > 0) {
+        clean.disabledSkills = cleanSkills;
+      }
+      continue;
+    }
+
+    if (
+      Object.hasOwn(PROJECT_SCOPED_SYNC_RULES, key) &&
+      PROJECT_SCOPED_SYNC_RULES[key as ProjectScopedServerSettingKey] === "shared"
+    ) {
+      clean[key] = value;
+    }
+  }
+
+  return clean as ProjectSettingsOverrides;
+}
+
 function splitSourceControlHostForSync(
   kind: string,
   rawHost: Readonly<Record<string, unknown>>,
@@ -956,7 +1137,7 @@ function splitSourceControlHostForSync(
   readonly shared: Record<string, unknown> | null;
   readonly exec: Record<string, unknown> | null;
 } {
-  const shared: Record<string, unknown> = {};
+  const shared = sanitizeSourceControlSharedHostPayload(rawHost);
   const exec: Record<string, unknown> = {};
 
   const stripRawSecretsDeep = (val: unknown): unknown => {
@@ -989,7 +1170,8 @@ function splitSourceControlHostForSync(
 
   for (const [field, value] of Object.entries(rawHost)) {
     // OAuth signIns stay strictly local (Class C).
-    if (field === "signIns" || value === undefined) continue;
+    if (field === "signIns" || field === "kind" || value === undefined) continue;
+    if (SOURCE_CONTROL_SHARED_HOST_FIELDS.has(field)) continue;
     if (/(?:token|secret|password|apiKey)/i.test(field)) {
       if (isSecretReference(value)) {
         exec[field] = value;
@@ -1007,9 +1189,7 @@ function splitSourceControlHostForSync(
       if (cleaned !== undefined && !(isRecord(cleaned) && Object.keys(cleaned).length === 0)) {
         exec[field] = cleaned;
       }
-      continue;
     }
-    shared[field] = value;
   }
 
   return {
@@ -1159,10 +1339,13 @@ export function splitServerSettingsForSync(
           break;
         case "secretProviders":
           for (const [id, provider] of Object.entries(settings.secretProviders)) {
+            if (!isValidSecretProviderId(id)) continue;
+            const sanitized = sanitizeSecretProviderForSync(provider);
+            if (sanitized === null) continue;
             items.push({
               ns: "secret-provider",
               key: id,
-              payload: provider,
+              payload: sanitized,
             });
           }
           break;
@@ -1319,13 +1502,19 @@ export function extractSyncableServerSettings(
       : undefined;
 
   const eligibleKeys = new Set<string>();
+  const restrictToExplicit = input.explicitlyChangedKeys !== undefined;
   for (const key of Object.keys(SERVER_SETTINGS_SYNC)) {
     const rule = SERVER_SETTINGS_SYNC[key as keyof ServerSettings];
     if (rule === "local") continue;
     if (lockedSummary !== undefined && isManagedSettingPath(lockedSummary, key)) continue;
 
+    if (restrictToExplicit) {
+      if (!input.explicitlyChangedKeys.has(key)) continue;
+      eligibleKeys.add(key);
+      continue;
+    }
+
     const presentInRaw = Object.hasOwn(raw, key) && raw[key] !== undefined;
-    const explicitlyChanged = input.explicitlyChangedKeys?.has(key) === true;
 
     const policyChangedDefault = !Equal.equals(
       managedDefaults[key as keyof ServerSettings],
@@ -1337,7 +1526,7 @@ export function extractSyncableServerSettings(
       continue;
     }
 
-    if (presentInRaw || explicitlyChanged) {
+    if (presentInRaw) {
       eligibleKeys.add(key);
     }
   }
@@ -1534,27 +1723,65 @@ export interface ProjectEntriesResult {
 }
 
 function mergeProviderInstanceSharedAndExec(
+  instanceId: string,
   existing: ProviderInstanceConfig | undefined,
   shared: Record<string, unknown> | undefined,
   exec: Record<string, unknown> | undefined,
 ): ProviderInstanceConfig | undefined {
   const driver =
+    existing?.driver ??
     (typeof shared?.driver === "string"
       ? (shared.driver as ProviderDriverKind)
       : typeof exec?.driver === "string"
         ? (exec.driver as ProviderDriverKind)
-        : existing?.driver) ?? undefined;
-  if (driver === undefined) return existing;
+        : undefined);
+  if (driver === undefined || driver === "grok") return existing;
 
   const existingConfig = isRecord(existing?.config) ? existing.config : {};
-  const sharedConfig = isRecord(shared?.config) ? shared.config : {};
-  const execConfig = isRecord(exec?.config) ? exec.config : {};
 
-  // Always preserve local machine `enabled`, `usageAccess`, `binaryPath`, `launchArgs`, `setupMode`.
+  // Re-run receiver-side whitelist split so Class A `provider/<id>` can never inject local or Class B fields.
+  const sanitizedSharedConfig =
+    shared !== undefined && isRecord(shared.config)
+      ? (() => {
+          const split = splitProviderInstanceForSync(instanceId, {
+            driver,
+            config: shared.config,
+          });
+          return isRecord(split.shared?.config) ? split.shared.config : {};
+        })()
+      : {};
+
+  const sanitizedExec =
+    exec !== undefined
+      ? (() => {
+          const rawEnv = Array.isArray(exec.environment)
+            ? exec.environment.filter(
+                (item): item is NonNullable<ProviderInstanceConfig["environment"]>[number] =>
+                  isRecord(item) &&
+                  typeof item.name === "string" &&
+                  typeof item.sensitive === "boolean" &&
+                  (typeof item.value === "string" || isSecretReference(item.value)),
+              )
+            : undefined;
+          const split = splitProviderInstanceForSync(instanceId, {
+            driver,
+            ...(rawEnv !== undefined ? { environment: rawEnv } : {}),
+            ...(isRecord(exec.config) ? { config: exec.config } : {}),
+          });
+          return {
+            config: isRecord(split.exec?.config) ? split.exec.config : {},
+            environment: Array.isArray(split.exec?.environment)
+              ? (split.exec.environment as NonNullable<ProviderInstanceConfig["environment"]>)
+              : undefined,
+          };
+        })()
+      : undefined;
+
+  // Always preserve local machine `enabled`, `usageAccess`, `binaryPath`, `launchArgs`, `setupMode`, `commandPath`, `commandArgs`.
   const mergedConfig: Record<string, unknown> = {
     ...existingConfig,
-    ...sharedConfig,
-    ...execConfig,
+    ...sanitizedSharedConfig,
+    ...sanitizedExec?.config,
   };
 
   return {
@@ -1562,9 +1789,7 @@ function mergeProviderInstanceSharedAndExec(
     driver,
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
-    ...(Array.isArray(exec?.environment)
-      ? { environment: exec.environment as NonNullable<ProviderInstanceConfig["environment"]> }
-      : {}),
+    ...(sanitizedExec?.environment !== undefined ? { environment: sanitizedExec.environment } : {}),
     config: mergedConfig,
   };
 }
@@ -1699,12 +1924,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     let settingsMutated = false;
 
     const providerSharedById = new Map<string, Record<string, unknown>>();
+    const providerDeletedIds = new Set<string>();
     const providerExecById = new Map<string, Record<string, unknown>>();
     const mcpTransportByName = new Map<string, McpServerTransport | null>();
     const mcpSwitchByName = new Map<string, boolean>();
     const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
     let sawModelFavorites = false;
     const modelPrefsPatch: Record<string, unknown> = {};
+    const deletedModelPrefKeys = new Set<string>();
     let sawModelPrefs = false;
 
     const memoryBatch: Array<SyncedMemoryBatchEntry> = [];
@@ -1732,14 +1959,16 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
         if (entry.key.startsWith("sourceControlHost.")) {
           const kind = entry.key.slice("sourceControlHost.".length);
-          if (workingSettings !== null && isRecord(payload)) {
-            const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
-            const existingHost = isRecord(hosts[kind]) ? hosts[kind] : {};
-            const { kind: _omitKind, signIns: _omitSignIns, ...rest } = payload;
-            hosts[kind] = { ...existingHost, ...rest };
-            settingsPatch.sourceControlHosts = hosts;
-            settingsMutated = true;
-            markApplied(entry.ns);
+          if (workingSettings !== null && entry.deleted === 0 && isRecord(payload)) {
+            const cleanShared = sanitizeSourceControlSharedHostPayload(payload);
+            if (Object.keys(cleanShared).length > 0) {
+              const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
+              const existingHost = isRecord(hosts[kind]) ? hosts[kind] : {};
+              hosts[kind] = { ...existingHost, ...cleanShared };
+              settingsPatch.sourceControlHosts = hosts;
+              settingsMutated = true;
+              markApplied(entry.ns);
+            }
           }
           continue;
         }
@@ -1822,7 +2051,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           skippedOverrideCount += 1;
           continue;
         }
-        if (entry.deleted === 0 && isRecord(payload)) {
+        if (entry.deleted > 0) {
+          providerDeletedIds.add(entry.key);
+          markApplied(entry.ns);
+        } else if (isRecord(payload)) {
           providerSharedById.set(entry.key, payload);
           markApplied(entry.ns);
         }
@@ -1866,7 +2098,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           continue;
         }
         sawModelPrefs = true;
-        if (entry.deleted === 0 && isRecord(payload)) {
+        if (entry.deleted > 0) {
+          deletedModelPrefKeys.add(entry.key);
+        } else if (isRecord(payload)) {
           modelPrefsPatch[entry.key] = payload;
         }
         markApplied(entry.ns);
@@ -1935,6 +2169,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "secret-provider" && workingSettings !== null) {
+        if (!isValidSecretProviderId(entry.key)) continue;
         const currentMap = workingSettings.secretProviders as ServerSettings["secretProviders"];
         const nextMap: Record<
           string,
@@ -1942,9 +2177,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         > = { ...currentMap };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
-        } else if (isRecord(payload)) {
-          nextMap[entry.key] =
-            payload as unknown as ServerSettings["secretProviders"][keyof ServerSettings["secretProviders"]];
+        } else {
+          const sanitized = sanitizeSecretProviderForSync(payload);
+          if (sanitized === null) continue;
+          nextMap[entry.key] = sanitized;
         }
         const typedMap = nextMap as ServerSettings["secretProviders"];
         settingsPatch.secretProviders = typedMap;
@@ -1959,11 +2195,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         const rawExisting = hosts[entry.key];
         const existingHost = isRecord(rawExisting) ? rawExisting : {};
         if (entry.deleted === 0 && isRecord(payload)) {
-          const { kind: _omitKind, signIns: _omitSignIns, ...rest } = payload;
-          hosts[entry.key] = { ...existingHost, ...rest };
-          settingsPatch.sourceControlHosts = hosts;
-          settingsMutated = true;
-          markApplied(entry.ns);
+          const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
+          if (splitExec !== null) {
+            const { kind: _omitKind, ...rest } = splitExec;
+            hosts[entry.key] = { ...existingHost, ...rest };
+            settingsPatch.sourceControlHosts = hosts;
+            settingsMutated = true;
+            markApplied(entry.ns);
+          }
         }
         continue;
       }
@@ -2011,10 +2250,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
       if (entry.ns === "repo-settings") {
         if (hooks.applyRepoSettings !== undefined && entry.deleted === 0 && isRecord(payload)) {
-          const rawOverrides = (
-            isRecord(payload.overrides) ? payload.overrides : {}
-          ) as ProjectSettingsOverrides;
-          const lockedOverrides = managedSettings.applyRepoLocks(rawOverrides);
+          const rawOverrides = isRecord(payload.overrides) ? payload.overrides : {};
+          const sanitizedOverrides = sanitizeSharedRepoOverridesForSync(
+            rawOverrides,
+            currentSettings,
+          );
+          const lockedOverrides = managedSettings.applyRepoLocks(sanitizedOverrides);
           yield* hooks.applyRepoSettings(entry.key, {
             overrides: lockedOverrides,
             ...(payload.projectIcon !== undefined ? { projectIcon: payload.projectIcon } : {}),
@@ -2162,18 +2403,20 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "plugin") {
+        if (!isValidPluginId(entry.key)) continue;
         if (entry.deleted > 0) {
           if (hooks.removePlugin !== undefined) {
-            yield* hooks.removePlugin(entry.key as PluginId);
+            yield* hooks.removePlugin(entry.key);
             markApplied(entry.ns);
           }
         } else if (isRecord(payload) && hooks.applyPlugin !== undefined) {
+          if (payload.id !== undefined && payload.id !== entry.key) continue;
           const originIdentity = roster.identities.get(entry.originMemberId);
           const originLabel =
             roster.selfRecords.get(entry.originMemberId)?.label ?? entry.originMemberId;
           const shadow = input.shadowedNatives?.get(`plugin/${entry.key}`);
           yield* hooks.applyPlugin({
-            id: entry.key as PluginId,
+            id: entry.key,
             payload: payload as unknown as SyncedPluginPayload,
             originMemberId: entry.originMemberId,
             originLabel,
@@ -2192,12 +2435,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "workflow") {
+        if (!isValidSyncedWorkflowFilename(entry.key)) continue;
         if (entry.deleted > 0) {
           if (hooks.removeWorkflow !== undefined) {
             yield* hooks.removeWorkflow(entry.key, entry.key);
             markApplied(entry.ns);
           }
         } else if (isRecord(payload) && hooks.applyWorkflow !== undefined) {
+          if (
+            !isRecord(payload.closure) ||
+            typeof payload.closure.entryFile !== "string" ||
+            !isValidSyncedWorkflowFilename(payload.closure.entryFile) ||
+            payload.closure.entryFile !== entry.key
+          ) {
+            continue;
+          }
           yield* hooks.applyWorkflow({
             workflowKey: entry.key,
             payload: payload as unknown as SyncedWorkflowPayload,
@@ -2347,7 +2599,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     // Flush aggregated providerInstances, MCP servers, favorites, and model prefs onto settings.
     let nextSettings = workingSettings as unknown as ServerSettings | null;
     if (nextSettings !== null) {
-      if (providerSharedById.size > 0 || providerExecById.size > 0) {
+      if (providerSharedById.size > 0 || providerExecById.size > 0 || providerDeletedIds.size > 0) {
         const allIds = new Set<string>([
           ...Array.from(providerSharedById.keys()),
           ...Array.from(providerExecById.keys()),
@@ -2355,8 +2607,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         const nextInstances: Record<string, ProviderInstanceConfig> = {
           ...nextSettings.providerInstances,
         };
+        for (const deletedId of Array.from(providerDeletedIds)) {
+          if (!providerSharedById.has(deletedId)) {
+            delete nextInstances[deletedId];
+          }
+        }
         for (const id of Array.from(allIds)) {
           const merged = mergeProviderInstanceSharedAndExec(
+            id,
             nextInstances[id],
             providerSharedById.get(id),
             providerExecById.get(id),
@@ -2413,12 +2671,18 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (sawModelPrefs) {
-        const mergedPrefs = {
+        const mergedPrefs: Record<string, unknown> = {
           ...nextSettings.providerModelPreferences,
           ...modelPrefsPatch,
-        } as ServerSettings["providerModelPreferences"];
-        settingsPatch.providerModelPreferences = mergedPrefs;
-        nextSettings = { ...nextSettings, providerModelPreferences: mergedPrefs };
+        };
+        for (const deletedKey of Array.from(deletedModelPrefKeys)) {
+          if (!Object.hasOwn(modelPrefsPatch, deletedKey)) {
+            delete mergedPrefs[deletedKey];
+          }
+        }
+        const typedPrefs = mergedPrefs as ServerSettings["providerModelPreferences"];
+        settingsPatch.providerModelPreferences = typedPrefs;
+        nextSettings = { ...nextSettings, providerModelPreferences: typedPrefs };
         settingsMutated = true;
       }
 

@@ -15,6 +15,7 @@ export interface DesktopSyncPolicyState {
   readonly allowRelay: boolean;
   readonly allowSkillAutoAccept: boolean;
   readonly organization?: string;
+  readonly reason?: string;
 }
 
 export interface DesktopProfilePipeEndpoint {

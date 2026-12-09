@@ -55,6 +55,7 @@ import {
   parseRaw32PublicKey,
   sha256Hex,
   signSigmaTranscript,
+  tryBase64ToBytes,
   verifySigmaTranscript,
 } from "./ProfileCrypto.ts";
 import type {
@@ -79,6 +80,11 @@ const PROFILE_SYNC_PIPE_IDLE_TIMEOUT_MS = 60_000;
 const PROFILE_SYNC_PIPE_MAX_LIFETIME_MS = 5 * 60 * 1000;
 const PROFILE_SYNC_PIPE_MAX_FRAME_BYTES = 1024 * 1024;
 const PROFILE_SYNC_PIPE_MAX_BYTES_PER_SEC = 16 * 1024 * 1024;
+
+const PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS = 16;
+const PROFILE_SYNC_MAX_FRAME_BYTES = 1024 * 1024;
+const PROFILE_SYNC_MAX_BUFFERED_FRAMES = 64;
+const PROFILE_SYNC_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 
 export const PROFILE_SYNC_MAX_SINGLE_FILE_BYTES = 20 * 1024 * 1024;
 const PROFILE_SYNC_DEFAULT_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
@@ -337,6 +343,7 @@ export interface SyncSessionOptions {
   readonly requestTimeoutMs?: number;
   readonly maxBlobBytes?: number;
   readonly maxChunkBytes?: number;
+  readonly onAuthenticated?: () => void;
 }
 
 export interface SyncSessionResult {
@@ -518,6 +525,63 @@ export function wireToEntry(raw: WireSignedEntry): SignedLedgerEntry {
   };
 }
 
+export function tryWireToEntry(raw: unknown): SignedLedgerEntry | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.ns !== "string" ||
+    typeof obj.key !== "string" ||
+    typeof obj.envelopeVer !== "number" ||
+    !Number.isSafeInteger(obj.envelopeVer) ||
+    typeof obj.profileId !== "string" ||
+    typeof obj.purgeGen !== "number" ||
+    !Number.isSafeInteger(obj.purgeGen) ||
+    typeof obj.hlcWall !== "number" ||
+    !Number.isSafeInteger(obj.hlcWall) ||
+    typeof obj.hlcCnt !== "number" ||
+    !Number.isSafeInteger(obj.hlcCnt) ||
+    typeof obj.originMemberId !== "string" ||
+    typeof obj.originReplicaId !== "string" ||
+    typeof obj.originSeq !== "number" ||
+    !Number.isSafeInteger(obj.originSeq) ||
+    typeof obj.schemaVer !== "number" ||
+    !Number.isSafeInteger(obj.schemaVer) ||
+    typeof obj.deleted !== "number" ||
+    !Number.isSafeInteger(obj.deleted) ||
+    (obj.valueB64 !== null && typeof obj.valueB64 !== "string") ||
+    !Array.isArray(obj.blobHashes) ||
+    !obj.blobHashes.every((hash): hash is string => typeof hash === "string") ||
+    typeof obj.contentHash !== "string" ||
+    typeof obj.entryId !== "string" ||
+    typeof obj.sigB64 !== "string"
+  ) {
+    return null;
+  }
+  const value = obj.valueB64 !== null ? tryBase64ToBytes(obj.valueB64) : null;
+  if (obj.valueB64 !== null && value === null) return null;
+  const sig = tryBase64ToBytes(obj.sigB64);
+  if (sig === null) return null;
+  return {
+    ns: obj.ns,
+    key: obj.key,
+    envelopeVer: obj.envelopeVer,
+    profileId: obj.profileId as ProfileId,
+    purgeGen: obj.purgeGen,
+    hlcWall: obj.hlcWall,
+    hlcCnt: obj.hlcCnt,
+    originMemberId: obj.originMemberId as ProfileMemberId,
+    originReplicaId: obj.originReplicaId as ProfileReplicaId,
+    originSeq: obj.originSeq,
+    schemaVer: obj.schemaVer,
+    deleted: obj.deleted,
+    value,
+    blobHashes: [...obj.blobHashes],
+    contentHash: obj.contentHash,
+    entryId: obj.entryId,
+    sig,
+  };
+}
+
 export function withdrawalToWire(withdrawal: SignedWithdrawal): WireSignedWithdrawal {
   return {
     withdrawId: withdrawal.withdrawId,
@@ -531,16 +595,40 @@ export function withdrawalToWire(withdrawal: SignedWithdrawal): WireSignedWithdr
   };
 }
 
-export function wireToWithdrawal(raw: WireSignedWithdrawal): SignedWithdrawal {
+export function tryWireToWithdrawal(raw: unknown): SignedWithdrawal | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.withdrawId !== "string" ||
+    typeof obj.profileId !== "string" ||
+    typeof obj.originMemberId !== "string" ||
+    typeof obj.originReplicaId !== "string" ||
+    typeof obj.seqFrom !== "number" ||
+    !Number.isSafeInteger(obj.seqFrom) ||
+    typeof obj.seqTo !== "number" ||
+    !Number.isSafeInteger(obj.seqTo) ||
+    !Array.isArray(obj.replacements) ||
+    typeof obj.sigB64 !== "string"
+  ) {
+    return null;
+  }
+  const sig = tryBase64ToBytes(obj.sigB64);
+  if (sig === null) return null;
+  const replacements: Array<SignedLedgerEntry> = [];
+  for (const item of obj.replacements) {
+    const entry = tryWireToEntry(item);
+    if (entry === null) return null;
+    replacements.push(entry);
+  }
   return {
-    withdrawId: raw.withdrawId,
-    profileId: raw.profileId as ProfileId,
-    originMemberId: raw.originMemberId as ProfileMemberId,
-    originReplicaId: raw.originReplicaId as ProfileReplicaId,
-    seqFrom: raw.seqFrom,
-    seqTo: raw.seqTo,
-    replacements: raw.replacements.map(wireToEntry),
-    sig: base64ToBytes(raw.sigB64),
+    withdrawId: obj.withdrawId,
+    profileId: obj.profileId as ProfileId,
+    originMemberId: obj.originMemberId as ProfileMemberId,
+    originReplicaId: obj.originReplicaId as ProfileReplicaId,
+    seqFrom: obj.seqFrom,
+    seqTo: obj.seqTo,
+    replacements,
+    sig,
   };
 }
 
@@ -706,26 +794,49 @@ export function createMemoryByteStreamPair(): readonly [SyncByteStream, SyncByte
   return [makeStream(stateA, stateB), makeStream(stateB, stateA)] as const;
 }
 
-function normalizeWsPayload(data: unknown): Uint8Array | null {
+interface InboundStreamLimits {
+  readonly maxFrameBytes?: number;
+  readonly maxBufferedFrames?: number;
+  readonly maxBufferedBytes?: number;
+}
+
+type NormalizedWsPayload =
+  | { readonly kind: "ok"; readonly bytes: Uint8Array }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid" };
+
+function normalizeWsPayload(data: unknown, maxFrameBytes: number): NormalizedWsPayload {
   if (data instanceof Uint8Array) {
-    return Uint8Array.from(data);
+    if (data.byteLength > maxFrameBytes) return { kind: "too_large" };
+    return { kind: "ok", bytes: Uint8Array.from(data) };
   }
   if (data instanceof ArrayBuffer) {
-    return Uint8Array.from(new Uint8Array(data));
+    if (data.byteLength > maxFrameBytes) return { kind: "too_large" };
+    return { kind: "ok", bytes: Uint8Array.from(new Uint8Array(data)) };
   }
   if (ArrayBuffer.isView(data)) {
-    return Uint8Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    if (data.byteLength > maxFrameBytes) return { kind: "too_large" };
+    return {
+      kind: "ok",
+      bytes: Uint8Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)),
+    };
   }
   if (typeof data === "string") {
-    return UTF8_ENCODER.encode(data);
+    if (Buffer.byteLength(data, "utf8") > maxFrameBytes) return { kind: "too_large" };
+    return { kind: "ok", bytes: UTF8_ENCODER.encode(data) };
   }
   if (Array.isArray(data)) {
     const buffers = data.filter((chunk): chunk is Uint8Array => chunk instanceof Uint8Array);
     if (buffers.length === data.length) {
-      return Uint8Array.from(Buffer.concat(buffers));
+      let total = 0;
+      for (const buf of buffers) {
+        total += buf.byteLength;
+        if (total > maxFrameBytes) return { kind: "too_large" };
+      }
+      return { kind: "ok", bytes: Uint8Array.from(Buffer.concat(buffers)) };
     }
   }
-  return null;
+  return { kind: "invalid" };
 }
 
 function sendableWsCloseCode(code?: number): number {
@@ -734,7 +845,13 @@ function sendableWsCloseCode(code?: number): number {
   return 1000;
 }
 
-function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
+function webSocketToSyncByteStream(
+  ws: WebSocketLike,
+  limits?: InboundStreamLimits,
+): SyncByteStream {
+  const maxFrameBytes = limits?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
+  const maxBufferedFrames = limits?.maxBufferedFrames ?? PROFILE_SYNC_MAX_BUFFERED_FRAMES;
+  const maxBufferedBytes = limits?.maxBufferedBytes ?? PROFILE_SYNC_MAX_BUFFERED_BYTES;
   try {
     ws.binaryType = "arraybuffer";
   } catch {
@@ -746,29 +863,58 @@ function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
   const messageListeners = new Set<(bytes: Uint8Array) => void>();
   const closeListeners = new Set<(info: SyncByteStreamCloseInfo) => void>();
   const pendingMessages: Array<Uint8Array> = [];
-
-  const emitMessage = (raw: unknown) => {
-    if (closed) return;
-    const bytes = normalizeWsPayload(raw);
-    if (bytes === null) return;
-    if (messageListeners.size === 0) {
-      pendingMessages.push(bytes);
-      return;
-    }
-    for (const listener of Array.from(messageListeners)) {
-      listener(bytes);
-    }
-  };
+  let pendingBytes = 0;
 
   const emitClose = (info: SyncByteStreamCloseInfo) => {
     if (closed) return;
     closed = true;
     closeInfo = info;
+    pendingMessages.length = 0;
+    pendingBytes = 0;
     for (const listener of Array.from(closeListeners)) {
       listener(info);
     }
     messageListeners.clear();
     closeListeners.clear();
+  };
+
+  const closeSocketAndEmit = (code: number, reason: string) => {
+    const safeCode = sendableWsCloseCode(code);
+    const safeReason = reason.slice(0, 120);
+    try {
+      if (ws.readyState === 0 || ws.readyState === 1) {
+        ws.close(safeCode, safeReason);
+      }
+    } catch {
+      // Ignore close errors on already-broken sockets.
+    }
+    emitClose({ code: safeCode, reason: safeReason });
+  };
+
+  const emitMessage = (raw: unknown) => {
+    if (closed) return;
+    const normalized = normalizeWsPayload(raw, maxFrameBytes);
+    if (normalized.kind === "too_large") {
+      closeSocketAndEmit(1009, "frame_too_large");
+      return;
+    }
+    if (normalized.kind === "invalid") return;
+    const bytes = normalized.bytes;
+    if (messageListeners.size === 0) {
+      if (
+        pendingMessages.length >= maxBufferedFrames ||
+        pendingBytes + bytes.byteLength > maxBufferedBytes
+      ) {
+        closeSocketAndEmit(1008, "inbound_queue_overflow");
+        return;
+      }
+      pendingMessages.push(bytes);
+      pendingBytes += bytes.byteLength;
+      return;
+    }
+    for (const listener of Array.from(messageListeners)) {
+      listener(bytes);
+    }
   };
 
   if (typeof ws.addEventListener === "function") {
@@ -830,6 +976,7 @@ function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
       messageListeners.add(cb);
       if (pendingMessages.length > 0) {
         const queued = pendingMessages.splice(0, pendingMessages.length);
+        pendingBytes = 0;
         queueMicrotask(() => {
           for (const frame of queued) {
             if (!closed && messageListeners.has(cb)) {
@@ -872,7 +1019,10 @@ function webSocketToSyncByteStream(ws: WebSocketLike): SyncByteStream {
 }
 
 const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncByteStream")(
-  function* (socket: Socket.Socket) {
+  function* (socket: Socket.Socket, limits?: InboundStreamLimits) {
+    const maxFrameBytes = limits?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
+    const maxBufferedFrames = limits?.maxBufferedFrames ?? PROFILE_SYNC_MAX_BUFFERED_FRAMES;
+    const maxBufferedBytes = limits?.maxBufferedBytes ?? PROFILE_SYNC_MAX_BUFFERED_BYTES;
     const reader = yield* socket.reader.pipe(
       Effect.mapError(
         (cause) =>
@@ -896,12 +1046,15 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
     const messageListeners = new Set<(bytes: Uint8Array) => void>();
     const closeListeners = new Set<(info: SyncByteStreamCloseInfo) => void>();
     const pendingMessages: Array<Uint8Array> = [];
+    let pendingBytes = 0;
 
     const emitClose = (info: SyncByteStreamCloseInfo) => {
       if (closed) return;
       closed = true;
       closing = true;
       closeInfo = info;
+      pendingMessages.length = 0;
+      pendingBytes = 0;
       for (const listener of Array.from(closeListeners)) {
         listener(info);
       }
@@ -909,15 +1062,23 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       closeListeners.clear();
     };
 
-    const emitMessage = (bytes: Uint8Array) => {
-      if (closed) return;
+    const emitMessage = (bytes: Uint8Array): boolean => {
+      if (closed) return false;
       if (messageListeners.size === 0) {
+        if (
+          pendingMessages.length >= maxBufferedFrames ||
+          pendingBytes + bytes.byteLength > maxBufferedBytes
+        ) {
+          return false;
+        }
         pendingMessages.push(bytes);
-        return;
+        pendingBytes += bytes.byteLength;
+        return true;
       }
       for (const listener of Array.from(messageListeners)) {
         listener(bytes);
       }
+      return true;
     };
 
     // Per-frame pump runs for the socket lifetime; tracing every frame would flood spans.
@@ -960,9 +1121,20 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
           return;
         }
         for (const chunk of pulled.success) {
-          emitMessage(
-            typeof chunk === "string" ? UTF8_ENCODER.encode(chunk) : Uint8Array.from(chunk),
-          );
+          const chunkLen =
+            typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength;
+          if (chunkLen > maxFrameBytes) {
+            Queue.offerUnsafe(outbound, new Socket.CloseEvent(1009, "frame_too_large"));
+            emitClose({ code: 1009, reason: "frame_too_large" });
+            return;
+          }
+          const bytes =
+            typeof chunk === "string" ? UTF8_ENCODER.encode(chunk) : Uint8Array.from(chunk);
+          if (!emitMessage(bytes)) {
+            Queue.offerUnsafe(outbound, new Socket.CloseEvent(1008, "inbound_queue_overflow"));
+            emitClose({ code: 1008, reason: "inbound_queue_overflow" });
+            return;
+          }
         }
       }
     });
@@ -985,6 +1157,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
         messageListeners.add(cb);
         if (pendingMessages.length > 0) {
           const queued = pendingMessages.splice(0, pendingMessages.length);
+          pendingBytes = 0;
           queueMicrotask(() => {
             for (const frame of queued) {
               if (!closed && messageListeners.has(cb)) {
@@ -1130,21 +1303,60 @@ type InboundStreamEvent =
   | { readonly kind: "close"; readonly info: SyncByteStreamCloseInfo };
 
 interface AttachedStreamInbox {
-  readonly queue: Queue.Queue<InboundStreamEvent>;
+  readonly takeEvent: Effect.Effect<InboundStreamEvent>;
   readonly detach: () => void;
 }
 
 // Shares the enclosing handshake or session span.
-const attachStreamInbox = Effect.fnUntraced(function* (stream: SyncByteStream) {
-  const queue = yield* Queue.unbounded<InboundStreamEvent>();
+const attachStreamInbox = Effect.fnUntraced(function* (
+  stream: SyncByteStream,
+  limits?: InboundStreamLimits,
+) {
+  const maxFrameBytes = limits?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
+  const maxBufferedFrames = limits?.maxBufferedFrames ?? PROFILE_SYNC_MAX_BUFFERED_FRAMES;
+  const maxBufferedBytes = limits?.maxBufferedBytes ?? PROFILE_SYNC_MAX_BUFFERED_BYTES;
+  const queue = yield* Queue.bounded<InboundStreamEvent>(maxBufferedFrames + 1);
+  let queuedFrames = 0;
+  let queuedBytes = 0;
+  let overflowed = false;
+
   const offMsg = stream.onMessage((bytes) => {
+    if (overflowed) return;
+    if (bytes.byteLength > maxFrameBytes) {
+      overflowed = true;
+      stream.close(1009, "frame_too_large");
+      Queue.offerUnsafe(queue, {
+        kind: "close",
+        info: { code: 1009, reason: "frame_too_large" },
+      });
+      return;
+    }
+    if (queuedFrames >= maxBufferedFrames || queuedBytes + bytes.byteLength > maxBufferedBytes) {
+      overflowed = true;
+      stream.close(1008, "inbound_queue_overflow");
+      Queue.offerUnsafe(queue, {
+        kind: "close",
+        info: { code: 1008, reason: "inbound_queue_overflow" },
+      });
+      return;
+    }
+    queuedFrames += 1;
+    queuedBytes += bytes.byteLength;
     Queue.offerUnsafe(queue, { kind: "frame", bytes });
   });
   const offClose = stream.onClose((info) => {
     Queue.offerUnsafe(queue, { kind: "close", info });
   });
+  const takeEvent = Effect.tap(Queue.take(queue), (event) =>
+    Effect.sync(() => {
+      if (event.kind === "frame") {
+        queuedFrames = Math.max(0, queuedFrames - 1);
+        queuedBytes = Math.max(0, queuedBytes - event.bytes.byteLength);
+      }
+    }),
+  );
   return {
-    queue,
+    takeEvent,
     detach: () => {
       offMsg();
       offClose();
@@ -1154,8 +1366,8 @@ const attachStreamInbox = Effect.fnUntraced(function* (stream: SyncByteStream) {
 
 const readNextFrame =
   /* Used inside handshake and frame loops; parent operation owns tracing. */
-  Effect.fnUntraced(function* (queue: Queue.Queue<InboundStreamEvent>, timeoutMs: number) {
-    const next = yield* Queue.take(queue).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
+  Effect.fnUntraced(function* (inbox: AttachedStreamInbox, timeoutMs: number) {
+    const next = yield* inbox.takeEvent.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
     if (Option.isNone(next)) {
       return yield* new ProfileTransportError({
         reason: "timeout",
@@ -1168,10 +1380,17 @@ const readNextFrame =
         detail: `Peer closed stream (${next.value.info.code ?? 0}: ${next.value.info.reason ?? ""}).`,
       });
     }
+    if (next.value.bytes.byteLength > PROFILE_SYNC_MAX_FRAME_BYTES) {
+      return yield* new ProfileTransportError({
+        reason: "protocol_error",
+        detail: "Received oversized frame exceeding 1 MiB limit.",
+      });
+    }
     return next.value.bytes;
   });
 
 function parseHandshakeMessage(bytes: Uint8Array): HandshakeMessage | null {
+  if (bytes.byteLength > PROFILE_SYNC_MAX_FRAME_BYTES) return null;
   const parsed = decodeJsonBytes(bytes);
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) return null;
   const obj = parsed as Record<string, unknown>;
@@ -1199,7 +1418,9 @@ function parseHandshakeMessage(bytes: Uint8Array): HandshakeMessage | null {
         typeof obj.memberId === "string" &&
         typeof obj.ephPubR === "string" &&
         typeof obj.sigR === "string" &&
-        typeof obj.serverWallMs === "number"
+        typeof obj.serverWallMs === "number" &&
+        Number.isSafeInteger(obj.serverWallMs) &&
+        obj.serverWallMs >= 0
       ) {
         return {
           type: "server_auth",
@@ -1213,7 +1434,12 @@ function parseHandshakeMessage(bytes: Uint8Array): HandshakeMessage | null {
       }
       return null;
     case "client_auth":
-      if (typeof obj.sigI === "string" && typeof obj.clientWallMs === "number") {
+      if (
+        typeof obj.sigI === "string" &&
+        typeof obj.clientWallMs === "number" &&
+        Number.isSafeInteger(obj.clientWallMs) &&
+        obj.clientWallMs >= 0
+      ) {
         return {
           type: "client_auth",
           sigI: obj.sigI,
@@ -1260,7 +1486,7 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
       }),
     );
 
-    const frame = yield* readNextFrame(inbox.queue, timeoutMs);
+    const frame = yield* readNextFrame(inbox, timeoutMs);
     const serverMsg = parseHandshakeMessage(frame);
     if (serverMsg === null) {
       stream.close(4002, "invalid_server_auth");
@@ -1319,16 +1545,16 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
     }
 
     const ephPubR = parseRaw32PublicKey(serverMsg.ephPubR);
-    const sigR = base64ToBytes(serverMsg.sigR);
-    if (ephPubR === null || sigR.byteLength !== 64) {
+    const sigR = tryBase64ToBytes(serverMsg.sigR);
+    if (ephPubR === null || sigR === null || sigR.byteLength !== 64) {
       sendRejectAndClose(stream, "invalid_signature", 4003);
       return yield* new ProfileTransportError({
         reason: "invalid_signature",
-        detail: "Responder ephemeral key or signature has invalid length.",
+        detail: "Responder ephemeral key or signature has invalid encoding or length.",
       });
     }
 
-    // Responder proves identity first; initiator refuses to disclose sigI until sigR verifies.
+    // Responder proves identity and authenticates serverWallMs before initiator discloses sigI.
     const verifiedR = verifySigmaTranscript(
       {
         role: "responder",
@@ -1337,6 +1563,7 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
         ephPubR,
         memberI: options.localMemberId,
         memberR: peerMemberId,
+        responderWallMs: serverMsg.serverWallMs,
       },
       sigR,
       peerIdentity.signPubKeyB64,
@@ -1358,6 +1585,8 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
         ephPubR,
         memberI: options.localMemberId,
         memberR: peerMemberId,
+        responderWallMs: serverMsg.serverWallMs,
+        initiatorWallMs: observedLocalWallMs,
       },
       options.keys.signPrivDer,
     );
@@ -1370,6 +1599,8 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
       ephPubR,
       memberI: options.localMemberId,
       memberR: peerMemberId,
+      responderWallMs: serverMsg.serverWallMs,
+      initiatorWallMs: observedLocalWallMs,
     });
     if (Result.isFailure(sessionKeysResult)) {
       sendRejectAndClose(stream, "key_derivation_failed", 4002);
@@ -1413,7 +1644,7 @@ const runSigmaHandshakeInitiatorWithInbox = Effect.fn("ProfileSync.sigmaHandshak
 const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshakeResponder")(
   function* (stream: SyncByteStream, inbox: AttachedStreamInbox, options: SigmaHandshakeOptions) {
     const timeoutMs = options.handshakeTimeoutMs ?? PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS;
-    const helloFrame = yield* readNextFrame(inbox.queue, timeoutMs);
+    const helloFrame = yield* readNextFrame(inbox, timeoutMs);
     const helloMsg = parseHandshakeMessage(helloFrame);
     if (helloMsg === null || helloMsg.type !== "hello") {
       sendRejectAndClose(stream, "invalid_hello", 4002);
@@ -1476,6 +1707,7 @@ const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshak
         ephPubR: ephR.pubRaw,
         memberI: peerMemberId,
         memberR: options.localMemberId,
+        responderWallMs: serverWallMs,
       },
       options.keys.signPrivDer,
     );
@@ -1492,7 +1724,7 @@ const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshak
       }),
     );
 
-    const authFrame = yield* readNextFrame(inbox.queue, timeoutMs);
+    const authFrame = yield* readNextFrame(inbox, timeoutMs);
     const clientMsg = parseHandshakeMessage(authFrame);
     if (clientMsg === null) {
       sendRejectAndClose(stream, "invalid_client_auth", 4002);
@@ -1516,7 +1748,14 @@ const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshak
       });
     }
 
-    const sigI = base64ToBytes(clientMsg.sigI);
+    const sigI = tryBase64ToBytes(clientMsg.sigI);
+    if (sigI === null || sigI.byteLength !== 64) {
+      sendRejectAndClose(stream, "invalid_signature", 4003);
+      return yield* new ProfileTransportError({
+        reason: "invalid_signature",
+        detail: "Initiator SIGMA-I signature has invalid encoding or length.",
+      });
+    }
     const verifiedI = verifySigmaTranscript(
       {
         role: "initiator",
@@ -1525,6 +1764,8 @@ const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshak
         ephPubR: ephR.pubRaw,
         memberI: peerMemberId,
         memberR: options.localMemberId,
+        responderWallMs: serverWallMs,
+        initiatorWallMs: clientMsg.clientWallMs,
       },
       sigI,
       peerIdentity.signPubKeyB64,
@@ -1546,6 +1787,8 @@ const runSigmaHandshakeResponderWithInbox = Effect.fn("ProfileSync.sigmaHandshak
       ephPubR: ephR.pubRaw,
       memberI: peerMemberId,
       memberR: options.localMemberId,
+      responderWallMs: serverWallMs,
+      initiatorWallMs: clientMsg.clientWallMs,
     });
     if (Result.isFailure(sessionKeysResult)) {
       sendRejectAndClose(stream, "key_derivation_failed", 4002);
@@ -1655,12 +1898,82 @@ function memberEntryMergePriority(entry: SignedLedgerEntry): number {
   return 1;
 }
 
+function excludedOriginsFromRoster(roster: ResolvedRoster): ReadonlySet<ProfileMemberId> {
+  const excluded = new Set<ProfileMemberId>(roster.removedMembers);
+  for (const id of roster.unkeptChildren) excluded.add(id);
+  for (const id of roster.disputedMembers) excluded.add(id);
+  return excluded;
+}
+
 function parseSyncWireMessage(bytes: Uint8Array): SyncWireMessage | null {
+  if (bytes.byteLength > PROFILE_SYNC_MAX_FRAME_BYTES) return null;
   const parsed = decodeJsonBytes(bytes);
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) return null;
-  const type = (parsed as { readonly type: unknown }).type;
-  if (typeof type !== "string") return null;
-  return parsed as SyncWireMessage;
+  const obj = parsed as Record<string, unknown>;
+  switch (obj.type) {
+    case "hello_meta":
+      return typeof obj.replicaId === "string" &&
+        typeof obj.localMaxSeq === "number" &&
+        typeof obj.observedPeerSeq === "number" &&
+        typeof obj.wallMs === "number" &&
+        typeof obj.digests === "object" &&
+        obj.digests !== null &&
+        !Array.isArray(obj.digests)
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "seq_ack":
+      return typeof obj.forReplicaId === "string" && typeof obj.observedMaxSeq === "number"
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "nudge":
+      return typeof obj.feedSeq === "number" ? (obj as unknown as SyncWireMessage) : null;
+    case "pull":
+      return typeof obj.afterFeedSeq === "number" && typeof obj.limit === "number"
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "pull_resp":
+      return Array.isArray(obj.items) &&
+        typeof obj.nextFeedSeq === "number" &&
+        typeof obj.hasMore === "boolean"
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "manifest_req":
+      return typeof obj.ns === "string" ? (obj as unknown as SyncWireMessage) : null;
+    case "manifest_resp":
+      return typeof obj.ns === "string" && Array.isArray(obj.items)
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "entries_req":
+      return Array.isArray(obj.entryIds) &&
+        obj.entryIds.every((id): id is string => typeof id === "string")
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "entries_resp":
+      return Array.isArray(obj.entries) ? (obj as unknown as SyncWireMessage) : null;
+    case "blobs_req":
+      return Array.isArray(obj.hashes) &&
+        obj.hashes.every((h): h is string => typeof h === "string")
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "blobs_resp":
+      return Array.isArray(obj.blobs) ? (obj as unknown as SyncWireMessage) : null;
+    case "blob_chunk":
+      return typeof obj.hash === "string" &&
+        typeof obj.offset === "number" &&
+        Number.isSafeInteger(obj.offset) &&
+        typeof obj.totalBytes === "number" &&
+        Number.isSafeInteger(obj.totalBytes) &&
+        typeof obj.dataBase64 === "string"
+        ? (obj as unknown as SyncWireMessage)
+        : null;
+    case "ping":
+    case "pong":
+      return typeof obj.wallMs === "number" ? (obj as unknown as SyncWireMessage) : null;
+    case "sync_done":
+      return { type: "sync_done" };
+    default:
+      return null;
+  }
 }
 
 function chunkArray<T>(items: ReadonlyArray<T>, chunkSize: number): Array<ReadonlyArray<T>> {
@@ -1712,6 +2025,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       role === "initiator"
         ? yield* runSigmaHandshakeInitiatorWithInbox(stream, inbox, handshakeOptions)
         : yield* runSigmaHandshakeResponderWithInbox(stream, inbox, handshakeOptions);
+    options?.onAuthenticated?.();
 
     const clockReport: AuthenticatedClockReport = {
       sourceId: `peer:${handshake.peerMemberId}`,
@@ -1868,6 +2182,8 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       const mergedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
       const nowMs = yield* getWallNowMs();
 
+      const excludedOrigins = excludedOriginsFromRoster(currentRoster);
+
       // Retry unknown_origin entries while admit edges make progress so multi-hop admit chains converge in one batch.
       let progress = true;
       while (progress && remaining.length > 0) {
@@ -1877,7 +2193,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           const mergeRes = yield* Effect.result(
             ledger.mergeEntry(entry, {
               wallNowMs: nowMs,
-              removedMembers: currentRoster.removedMembers,
+              removedMembers: excludedOrigins,
             }),
           );
           if (mergeRes._tag === "Success") {
@@ -1942,9 +2258,25 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
 
         for (const item of resp.items) {
           if (item.kind === "entry") {
-            batchEntries.push(wireToEntry(item.entry));
+            const decoded = tryWireToEntry(item.entry);
+            if (decoded === null) {
+              stream.close(4002, "invalid_wire_payload");
+              return yield* new ProfileTransportError({
+                reason: "protocol_error",
+                detail: "Received malformed entry payload in pull_resp.",
+              });
+            }
+            batchEntries.push(decoded);
           } else {
-            batchWithdrawals.push(wireToWithdrawal(item.withdrawal));
+            const decoded = tryWireToWithdrawal(item.withdrawal);
+            if (decoded === null) {
+              stream.close(4002, "invalid_wire_payload");
+              return yield* new ProfileTransportError({
+                reason: "protocol_error",
+                detail: "Received malformed withdrawal payload in pull_resp.",
+              });
+            }
+            batchWithdrawals.push(decoded);
           }
         }
 
@@ -1954,11 +2286,12 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         totalMerged += yield* mergeEntriesBatch(memberEntries);
 
         const nowMs = yield* getWallNowMs();
+        const excludedOrigins = excludedOriginsFromRoster(currentRoster);
         for (const withdrawal of batchWithdrawals) {
           const applyRes = yield* Effect.result(
             ledger.applyWithdrawWithReplacements(withdrawal, {
               wallNowMs: nowMs,
-              removedMembers: currentRoster.removedMembers,
+              removedMembers: excludedOrigins,
             }),
           );
           if (applyRes._tag === "Success" && applyRes.success.applied) {
@@ -2091,7 +2424,12 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         );
 
         for (const item of resp.blobs) {
-          yield* storeVerifiedBlob(item.hash, base64ToBytes(item.bytesBase64));
+          const decoded = tryBase64ToBytes(item.bytesBase64);
+          if (decoded === null) {
+            rejectedBlobs.push({ hash: item.hash, reason: "invalid_encoding" });
+            continue;
+          }
+          yield* storeVerifiedBlob(item.hash, decoded);
         }
 
         if (resp.chunkedHashes !== undefined) {
@@ -2175,7 +2513,19 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
             (reqId) => ({ type: "entries_req", reqId, entryIds: idBatch }),
             "entries_resp",
           );
-          mergedEntries += yield* mergeEntriesBatch(entriesResp.entries.map(wireToEntry));
+          const decodedEntries: Array<SignedLedgerEntry> = [];
+          for (const rawEntry of entriesResp.entries) {
+            const decoded = tryWireToEntry(rawEntry);
+            if (decoded === null) {
+              stream.close(4002, "invalid_wire_payload");
+              return yield* new ProfileTransportError({
+                reason: "protocol_error",
+                detail: "Received malformed entry payload in entries_resp.",
+              });
+            }
+            decodedEntries.push(decoded);
+          }
+          mergedEntries += yield* mergeEntriesBatch(decodedEntries);
         }
       }
 
@@ -2193,7 +2543,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         case "hello_meta": {
           yield* Deferred.succeed(peerHelloDeferred, msg);
           const observedMaxSeq = yield* ledger
-            .getMaxObservedOriginSeq(msg.replicaId as ProfileReplicaId)
+            .getMaxObservedOriginSeq(msg.replicaId as ProfileReplicaId, handshake.peerMemberId)
             .pipe(Effect.orElseSucceed(() => 0));
           yield* sendEncrypted({
             type: "seq_ack",
@@ -2280,6 +2630,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
             }
           }
 
+          let inlineBytes = 0;
           for (const hash of msg.hashes) {
             const bytes = yield* ledger.getBlob(hash).pipe(Effect.orElseSucceed(() => null));
             if (bytes === null) continue;
@@ -2289,9 +2640,13 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
               rejected.push({ hash, reason: "too_large" });
               continue;
             }
-            if (bytes.byteLength > maxChunkBytes) {
+            if (
+              bytes.byteLength > maxChunkBytes ||
+              inlineBytes + bytes.byteLength > maxChunkBytes
+            ) {
               chunkedPayloads.push({ hash, bytes });
             } else {
+              inlineBytes += bytes.byteLength;
               inlineBlobs.push({ hash, bytesBase64: bytesToBase64(bytes) });
             }
           }
@@ -2325,7 +2680,8 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           return;
         }
         case "blob_chunk": {
-          const chunkBytes = base64ToBytes(msg.dataBase64);
+          const chunkBytes = tryBase64ToBytes(msg.dataBase64);
+          if (chunkBytes === null) return;
           let state = pendingBlobChunks.get(msg.hash);
           if (state === undefined) {
             const maxAllowed = options?.maxBlobBytes ?? PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES;
@@ -2378,7 +2734,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     // Main encrypted frame reader loop shares the session span.
     const readerLoop = Effect.fnUntraced(function* () {
       while (true) {
-        const event = yield* Queue.take(inbox.queue);
+        const event = yield* inbox.takeEvent;
         if (event.kind === "close") {
           yield* failAllPending(
             new ProfileTransportError({
@@ -2442,7 +2798,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
     const observedPeerSeq =
       knownPeerReplica !== undefined
         ? yield* ledger
-            .getMaxObservedOriginSeq(knownPeerReplica)
+            .getMaxObservedOriginSeq(knownPeerReplica, handshake.peerMemberId)
             .pipe(Effect.orElseSucceed(() => 0))
         : 0;
     const helloWallMs = yield* getWallNowMs();
@@ -3261,10 +3617,17 @@ function sessionOutcomeForTransportError(
   }
 }
 
+interface PreAuthConnectionLimiter {
+  active: number;
+  readonly limit: number;
+  readonly maxFrameBytes: number;
+}
+
 const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade")(function* (
   request: HttpServerRequest.HttpServerRequest,
   context: ProfileSyncUpgradeContext,
   mode: "oneshot" | "persistent" = "oneshot",
+  preAuthLimiter?: PreAuthConnectionLimiter,
 ) {
   // Never serve /profile-sync over the PublicAccess Tailscale Funnel listener.
   if (yield* IsPublicRequest) {
@@ -3289,63 +3652,97 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
     });
   }
 
-  tryDeclineSocketCompression(request);
-  const socket = yield* request.upgrade.pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProfileTransportError({
-          reason: "handshake_failed",
-          detail: "Failed to upgrade /profile-sync WebSocket request.",
-          cause,
+  if (preAuthLimiter !== undefined && preAuthLimiter.active >= preAuthLimiter.limit) {
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+      transport: "direct",
+      outcome: "rejected",
+    });
+    return HttpServerResponse.text("Too many unauthenticated profile sync connections.", {
+      status: 429,
+    });
+  }
+
+  let releasedPreAuthSlot = false;
+  if (preAuthLimiter !== undefined) {
+    preAuthLimiter.active += 1;
+  }
+  const releasePreAuthSlot = () => {
+    if (preAuthLimiter === undefined || releasedPreAuthSlot) return;
+    releasedPreAuthSlot = true;
+    preAuthLimiter.active = Math.max(0, preAuthLimiter.active - 1);
+  };
+
+  const maxFrameBytes = preAuthLimiter?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
+  const sessionOptions: SyncSessionOptions = {
+    ...context.sessionOptions,
+    onAuthenticated: () => {
+      releasePreAuthSlot();
+      context.sessionOptions?.onAuthenticated?.();
+    },
+  };
+
+  return yield* Effect.gen(function* () {
+    tryDeclineSocketCompression(request);
+    const socket = yield* request.upgrade.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProfileTransportError({
+            reason: "handshake_failed",
+            detail: "Failed to upgrade /profile-sync WebSocket request.",
+            cause,
+          }),
+      ),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* effectSocketToSyncByteStream(socket, { maxFrameBytes });
+        if (mode === "persistent") {
+          const handle = yield* startPersistentSyncSession(
+            stream,
+            "responder",
+            context.ledger,
+            context.keys,
+            sessionOptions,
+          );
+          yield* handle.awaitClosed;
+        } else {
+          yield* syncSession(stream, "responder", context.ledger, context.keys, sessionOptions);
+        }
+      }),
+    ).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "direct",
+          outcome: "ok",
         }),
-    ),
-  );
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "direct",
+          outcome: sessionOutcomeForTransportError(error),
+        }),
+      ),
+      Effect.ignore,
+    );
 
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const stream = yield* effectSocketToSyncByteStream(socket);
-      if (mode === "persistent") {
-        const handle = yield* startPersistentSyncSession(
-          stream,
-          "responder",
-          context.ledger,
-          context.keys,
-          context.sessionOptions,
-        );
-        yield* handle.awaitClosed;
-      } else {
-        yield* syncSession(
-          stream,
-          "responder",
-          context.ledger,
-          context.keys,
-          context.sessionOptions,
-        );
-      }
-    }),
-  ).pipe(
-    Effect.tap(() =>
-      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-        transport: "direct",
-        outcome: "ok",
-      }),
-    ),
-    Effect.tapError((error) =>
-      FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
-        transport: "direct",
-        outcome: sessionOutcomeForTransportError(error),
-      }),
-    ),
-    Effect.ignore,
-  );
-
-  return HttpServerResponse.empty();
+    return HttpServerResponse.empty();
+  }).pipe(Effect.ensuring(Effect.sync(releasePreAuthSlot)));
 });
 
 export function makeProfileSyncRouteLayer(
   resolveContext: () => Effect.Effect<ProfileSyncUpgradeContext | null>,
   mode: "oneshot" | "persistent" = "oneshot",
+  routeOptions?: {
+    readonly maxPreAuthConnections?: number;
+    readonly maxFrameBytes?: number;
+  },
 ) {
+  const preAuthLimiter: PreAuthConnectionLimiter = {
+    active: 0,
+    limit: routeOptions?.maxPreAuthConnections ?? PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS,
+    maxFrameBytes: routeOptions?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES,
+  };
   return HttpRouter.add(
     "GET",
     PROFILE_SYNC_PATH,
@@ -3355,7 +3752,7 @@ export function makeProfileSyncRouteLayer(
       if (context === null) {
         return HttpServerResponse.text("Profile sync is not active.", { status: 404 });
       }
-      return yield* handleProfileSyncUpgrade(request, context, mode).pipe(
+      return yield* handleProfileSyncUpgrade(request, context, mode, preAuthLimiter).pipe(
         Effect.orElseSucceed(() => HttpServerResponse.text("Upgrade failed.", { status: 500 })),
       );
     }),
@@ -3417,7 +3814,9 @@ const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade
 
   yield* Effect.scoped(
     Effect.gen(function* () {
-      const stream = yield* effectSocketToSyncByteStream(socket);
+      const stream = yield* effectSocketToSyncByteStream(socket, {
+        maxFrameBytes: context.pipeHub.limits.maxFrameBytes,
+      });
       yield* context.pipeHub.runServerPipe(
         stream,
         peerMemberId as ProfileMemberId,

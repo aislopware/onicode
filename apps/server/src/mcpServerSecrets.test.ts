@@ -344,6 +344,69 @@ describe("mcpServerSecrets", () => {
         assert.equal(stdio.env[0]?.value, "");
         assert.deepEqual(stdio.env[0]?.secret, missingRef);
       }
+
+      // Runtime array overload resolves ResolvedMcpServer entries directly (used by mcpEnvironmentReferences).
+      const resolvedServers = yield* resolveMcpServerSecrets(resolver, [
+        {
+          name: linearName,
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: [{ name: "Authorization", value: "", sensitive: true, secret: headerRef }],
+            oauth: {
+              clientId: "cid",
+              clientSecret: { value: "", sensitive: true, secret: oauthRef },
+            },
+          },
+        },
+      ]);
+      const runtimeHttp = resolvedServers[0]?.transport;
+      assert.equal(runtimeHttp?.type, "http");
+      if (runtimeHttp?.type === "http") {
+        assert.equal(runtimeHttp.headers[0]?.value, "Bearer resolved-header");
+        assert.equal(runtimeHttp.oauth?.clientSecret?.value, "resolved-oauth");
+      }
     }),
   );
+
+  it("preserveLocalMcpSecretsOnSync preserves local secret across an unambiguous MCP server rename", () => {
+    const oldName = McpServerName.make("linear-old");
+    const newName = McpServerName.make("linear-new");
+    const current = settingsWith({
+      mcpServers: {
+        [oldName]: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+          },
+        },
+      },
+    });
+    const syncedRenamed = settingsWith({
+      mcpServers: {
+        [newName]: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: [{ name: "Authorization", value: "", sensitive: true }],
+          },
+        },
+      },
+    });
+    const preserved = preserveLocalMcpSecretsOnSync(current, syncedRenamed);
+    const transport = preserved.mcpServers[newName]?.transport;
+    assert.equal(transport?.type, "http");
+    if (transport?.type === "http") {
+      assert.equal(transport.headers[0]?.valueRedacted, true);
+      assert.deepEqual(transport.headers[0]?.storedAs, {
+        server: oldName,
+        variable: "Authorization",
+      });
+    }
+    const planned = planMcpServerSecrets(current, preserved);
+    assert.isTrue(planned.changes.some((change) => change.kind === "copy"));
+  });
 });

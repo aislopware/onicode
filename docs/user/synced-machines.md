@@ -39,9 +39,10 @@ A few behaviors are worth knowing up front:
   undone by a shared repository setting.
 - **Auto-updating skills:** Every skill requires manual approval the first time it arrives on a
   machine. On later updates to a skill you already approved, you can opt in locally on that machine
-  to trust future updates from the originating machine automatically, with a diff log, one-click
-  revoke, and rollback (unless your organization's [managed policy](./managed-policy.md) disables
-  it).
+  to trust future updates from the originating machine automatically (unless your organization's
+  [managed policy](./managed-policy.md) disables it). Auto-accepted skill history with diff
+  summaries, one-click revoke, and rollback stays available under **Needs attention** on both
+  desktop and mobile even when no pending approvals remain.
 - **Workflows:** Approving a synced workflow installs its definition on the receiving machine with
   its triggers turned off, so schedules and webhooks never fire twice unless you turn them on
   there.
@@ -96,8 +97,8 @@ Git remote URL a folder reports.
 - When you add an unfamiliar local folder whose remote matches a synced repository, Onicode asks
   whether to apply the synced repository settings or keep that checkout isolated.
 - Changing a folder's Git remote URL later never silently rebinds it. Onicode asks before switching
-  bindings, and you can rebind or unlink a checkout at any time in project settings or **Settings →
-  Synced machines**.
+  bindings, and you can bind, rebind, or unlink any checkout at any time in **Settings → Synced
+  machines**.
 
 ## Remove a machine or revoke a lost laptop
 

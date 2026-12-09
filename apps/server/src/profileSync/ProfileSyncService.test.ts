@@ -6,6 +6,8 @@ import {
   type McpServerName,
   MemoryScopeId,
   type ProfileMemberId,
+  ProfileReplicaId,
+  ProviderInstanceId,
   type ServerSettings,
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
@@ -642,4 +644,356 @@ describe("ProfileSyncService", () => {
       "sync_status",
     ]);
   });
+
+  it.effect(
+    "inbound getTransportContext() projects merged entries immediately, suppresses re-publish echo loops, and populates member.transport",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-a",
+          label: "Host A",
+          initialSettings: { ...DEFAULT_SERVER_SETTINGS, ghqCloneLayout: false },
+        });
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Echo Guard Fleet" });
+
+        let echoPublishedCount = -1;
+        let sawApplyingDuringHook = false;
+        let nodeBSyncRef: ProfileSyncService["Service"] | null = null;
+        let nodeBSettings: ServerSettings = DEFAULT_SERVER_SETTINGS;
+
+        const nodeB = yield* makeNode({
+          environmentId: "env-b",
+          label: "Host B",
+          initialSettings: DEFAULT_SERVER_SETTINGS,
+          options: {
+            hooks: {
+              getServerSettings: () => Effect.succeed(nodeBSettings),
+              applyServerSettings: (next) =>
+                Effect.gen(function* () {
+                  nodeBSettings = next;
+                  if (nodeBSyncRef !== null) {
+                    sawApplyingDuringHook = yield* nodeBSyncRef.isApplyingProjection;
+                    const res = yield* nodeBSyncRef
+                      .publishLocalSettingsChange({
+                        userSettings: next,
+                        explicitlyChangedKeys: new Set(["ghqCloneLayout"]),
+                      })
+                      .pipe(Effect.orElseSucceed(() => ({ publishedCount: -99 })));
+                    echoPublishedCount = res.publishedCount;
+                  }
+                }),
+            },
+          },
+        });
+        nodeBSyncRef = nodeB.sync;
+
+        const candidate = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate });
+        yield* nodeB.sync.completeJoin(bundle);
+
+        // Node A publishes ghqCloneLayout=true; merge via Node B's inbound transport context.
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: { ...DEFAULT_SERVER_SETTINGS, ghqCloneLayout: true },
+          explicitlyChangedKeys: new Set(["ghqCloneLayout"]),
+        });
+        const entryFromA = yield* nodeA.ledger.getEntry("settings", "ghqCloneLayout");
+        expect(entryFromA).not.toBeNull();
+
+        const transportCtx = yield* nodeB.sync.getTransportContext();
+        expect(transportCtx).not.toBeNull();
+        const memberEntries = yield* nodeA.ledger.listEntries("member");
+        const roster = resolveRoster(memberEntries, statusA.memberId!, []);
+        const wallNowMs = yield* Clock.currentTimeMillis;
+
+        yield* transportCtx!.ledger.mergeEntry(entryFromA!, {
+          wallNowMs,
+          resolveSignPubKey: (memberId) => roster.identities.get(memberId)?.signPubKeyB64 ?? null,
+        });
+
+        // Inbound merge projected immediately without manual reconcileNow(), and echo publish was suppressed.
+        expect(nodeBSettings.ghqCloneLayout).toBe(true);
+        expect(sawApplyingDuringHook).toBe(true);
+        expect(echoPublishedCount).toBe(0);
+        const entryOnB = yield* nodeB.ledger.getEntry("settings", "ghqCloneLayout");
+        expect(entryOnB?.originMemberId).toBe(statusA.memberId);
+
+        const membersB = yield* nodeB.sync.members();
+        const selfB = membersB.find((m) => m.isSelf);
+        const peerA = membersB.find((m) => !m.isSelf);
+        expect(selfB?.transport).toBe("direct");
+        expect(peerA?.transport).toBe("offline");
+      }),
+  );
+
+  it.effect(
+    "emits tombstones for removed MCP servers & favorites without tombstoning unapproved remote Class B entries",
+    () =>
+      Effect.gen(function* () {
+        const mcp1 = "mcp-one" as McpServerName;
+        const mcp2 = "mcp-two" as McpServerName;
+        const mcpLocalB = "mcp-b-only" as McpServerName;
+        const claudeProv = ProviderInstanceId.make("claudeAgent");
+
+        const initialA: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          favorites: [{ provider: claudeProv, model: "claude-sonnet" }],
+          mcpServers: {
+            [mcp1]: {
+              enabled: true,
+              transport: { type: "stdio", command: "npx", args: ["-y", "one"], env: [] },
+            },
+            [mcp2]: {
+              enabled: true,
+              transport: { type: "stdio", command: "npx", args: ["-y", "two"], env: [] },
+            },
+          },
+        };
+        const nodeA = yield* makeNode({
+          environmentId: "env-a",
+          label: "Host A",
+          initialSettings: initialA,
+          rawStoredSettings: {
+            favorites: initialA.favorites,
+            mcpServers: initialA.mcpServers,
+          },
+        });
+        yield* nodeA.sync.createProfile({ profileName: "Tombstone Fleet" });
+
+        const nodeB = yield* makeNode({ environmentId: "env-b", label: "Host B" });
+        const candidate = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate });
+        yield* nodeB.sync.completeJoin(bundle);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+
+        // Node B has NOT approved mcp1/mcp2. Publishing mcpLocalB on B must NOT tombstone A's unapproved mcp1/mcp2.
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              [mcpLocalB]: {
+                enabled: true,
+                transport: { type: "stdio", command: "npx", args: ["-y", "b"], env: [] },
+              },
+            },
+          },
+          explicitlyChangedKeys: new Set(["mcpServers"]),
+        });
+        expect((yield* nodeB.ledger.getEntry("mcp", mcp1))?.deleted).toBe(0);
+        expect((yield* nodeB.ledger.getEntry("mcp-switch", mcp1))?.deleted).toBe(0);
+
+        // Node A removes mcp1 and clears favorites -> explicit deleted=1 tombstones authored.
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: {
+            ...initialA,
+            favorites: [],
+            mcpServers: { [mcp2]: initialA.mcpServers[mcp2]! },
+          },
+          explicitlyChangedKeys: new Set(["mcpServers", "favorites"]),
+        });
+        expect((yield* nodeA.ledger.getEntry("mcp", mcp1))?.deleted).toBe(1);
+        expect((yield* nodeA.ledger.getEntry("mcp-switch", mcp1))?.deleted).toBe(1);
+        expect((yield* nodeA.ledger.getEntry("mcp", mcp2))?.deleted).toBe(0);
+        expect(
+          (yield* nodeA.ledger.getEntry("model-favorite", `${claudeProv}/claude-sonnet`))?.deleted,
+        ).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "resets relay cursors & peer head state when configureRelay target changes and exposes relay config fields in status()",
+    () =>
+      Effect.gen(function* () {
+        const node = yield* makeNode({ environmentId: "env-relay", label: "Relay Host" });
+        yield* node.sync.createProfile({ profileName: "Relay Reset" });
+
+        const first = yield* node.sync.configureRelay({
+          config: { kind: "folder", enabled: true, localPath: "/tmp/relay-target-1" },
+        });
+        expect(first.relay?.kind).toBe("folder");
+        expect(first.relay?.localPath).toBe("/tmp/relay-target-1");
+        expect((yield* node.sync.status()).relay?.localPath).toBe("/tmp/relay-target-1");
+
+        // Seed stale relay cursors and a relay_head_fork attention item for the old target.
+        const selfCursorKey = "__relay_self__" as ProfileMemberId;
+        const peerId = "mem-peer-1" as ProfileMemberId;
+        yield* node.ledger.setCursor(selfCursorKey, 42);
+        yield* node.ledger.upsertRelayPeerState({
+          memberId: peerId,
+          lastSeenHeadSeq: 7,
+          lastSeenHeadHash: "deadbeef",
+          lastSeenAt: 1_760_000_000_000,
+        });
+        yield* node.ledger.upsertAttention({
+          id: `relay_head_fork:${peerId}:7`,
+          ns: "member",
+          key: `${peerId}/replica`,
+          kind: "duplicate_replica",
+          detailJson: "{}",
+          createdAt: "2026-10-15T12:00:00.000Z",
+        });
+
+        // Switching relay localPath resets cursors, peer head state, and stale fork attention.
+        const second = yield* node.sync.configureRelay({
+          config: { kind: "folder", enabled: true, localPath: "/tmp/relay-target-2" },
+        });
+        expect(second.relay?.localPath).toBe("/tmp/relay-target-2");
+        expect(yield* node.ledger.getCursor(selfCursorKey)).toBe(0);
+        expect((yield* node.ledger.getRelayPeerState(peerId))?.lastSeenHeadSeq).toBe(0);
+        expect(
+          (yield* node.ledger.listAttention()).some((row) => row.id.startsWith("relay_head_fork:")),
+        ).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "enforces ManagedPolicy sync.enabled=false on publishLocal* & writeClientPrefs, keeps skill rollback local, and checks originReplicaId in discardFutureEntry",
+    () =>
+      Effect.gen(function* () {
+        // Policy sync.enabled=false blocks writeClientPrefs and publishLocal* calls.
+        const deniedNode = yield* makeNode({
+          environmentId: "env-policy-off",
+          label: "Policy Off",
+          managedPolicyDoc: {
+            schemaVersion: 1,
+            organization: "LockedCorp",
+            limits: { sync: { enabled: false } },
+          },
+        });
+        const prefErr = yield* deniedNode.sync
+          .writeClientPrefs({ entries: { diffLayout: "split" } })
+          .pipe(Effect.flip);
+        expect(prefErr.reason).toBe("policy_denied");
+        expect(
+          (yield* deniedNode.sync.publishLocalSettingsChange({
+            userSettings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+            explicitlyChangedKeys: new Set(["defaultAutoPull"]),
+          })).publishedCount,
+        ).toBe(0);
+
+        // Local-only skill rollback & no skill echo/laundering.
+        const nodeA = yield* makeNode({ environmentId: "env-skill-a", label: "Skill A" });
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "Skill Rollback" });
+        const nodeB = yield* makeNode({ environmentId: "env-skill-b", label: "Skill B" });
+        const candidate = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate });
+        yield* nodeB.sync.completeJoin(bundle);
+
+        const makeSkill = (
+          content: string,
+        ): {
+          readonly payload: SyncedSkillPayload;
+          readonly blobs: ReadonlyMap<string, Uint8Array>;
+        } => {
+          const bytes = UTF8_ENCODER.encode(content);
+          const hash = sha256Hex(bytes);
+          return {
+            payload: {
+              slug: "deploy-helper",
+              manifest: [{ path: "SKILL.md", sha256: hash, exec: false }],
+              contentHash: hash,
+            },
+            blobs: new Map([[hash, bytes]]),
+          };
+        };
+
+        const v1 = makeSkill("# Deploy v1");
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 0,
+          skills: [{ slug: "deploy-helper", payload: v1.payload, blobs: v1.blobs }],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        const pendingV1 = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "skill" && p.key === "deploy-helper",
+        );
+        expect(pendingV1).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "skill",
+          key: "deploy-helper",
+          execHash: pendingV1!.execHash,
+        });
+
+        // Echoing A's v1 skill from B must NOT re-author under B's memberId.
+        const echoRes = yield* nodeB.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [{ slug: "deploy-helper", payload: v1.payload, blobs: v1.blobs }],
+          deletedSlugs: [],
+        });
+        expect(echoRes.publishedCount).toBe(0);
+        expect((yield* nodeB.ledger.getEntry("skill", "deploy-helper"))?.originMemberId).toBe(
+          statusA.memberId,
+        );
+
+        // Update to v2, approve on B, then rollbackSkill on B -> stays strictly local.
+        const v2 = makeSkill("# Deploy v2");
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [{ slug: "deploy-helper", payload: v2.payload, blobs: v2.blobs }],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        const pendingV2 = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "skill" && p.key === "deploy-helper",
+        );
+        expect(pendingV2).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "skill",
+          key: "deploy-helper",
+          execHash: pendingV2!.execHash,
+        });
+
+        yield* nodeB.sync.rollbackSkill({ skillSlug: "deploy-helper" });
+        // Ledger still has A's v2 entry (rollback did not push fleet-wide), and watcher scan of v1 is suppressed.
+        expect((yield* nodeB.ledger.getEntry("skill", "deploy-helper"))?.originMemberId).toBe(
+          statusA.memberId,
+        );
+        const postRollbackRes = yield* nodeB.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [{ slug: "deploy-helper", payload: v1.payload, blobs: v1.blobs }],
+          deletedSlugs: [],
+        });
+        expect(postRollbackRes.publishedCount).toBe(0);
+
+        // discardFutureEntry for an older replica of self records local decision instead of withdrawing current replica seq.
+        const nowMs = yield* Clock.currentTimeMillis;
+        const keysB = yield* nodeB.crypto.ensureMemberKeys();
+        const futureWall = nowMs + 60 * 60 * 1000;
+        const authoredFuture = yield* nodeB.ledger.authorEntry({
+          ns: "settings",
+          key: "ghqCloneLayout",
+          value: UTF8_ENCODER.encode("true"),
+          wallNowMs: futureWall,
+          signPrivDer: keysB.signPrivDer,
+        });
+        // Rotate B's local replica so the future entry now belongs to an older replicaId.
+        yield* nodeB.ledger.rotateLocalReplica({
+          newReplicaId: ProfileReplicaId.make("rep-rotated-b"),
+        });
+        expect(
+          (yield* nodeB.sync.attentionItems()).some(
+            (item) => item.kind === "future_clock" && item.key === "ghqCloneLayout",
+          ),
+        ).toBe(true);
+        yield* nodeB.sync.discardFutureEntry({ ns: "settings", key: "ghqCloneLayout" });
+        const localDecision = yield* nodeB.ledger.getLocalDecision(
+          "discarded_future",
+          "settings/ghqCloneLayout",
+        );
+        expect(localDecision).not.toBeNull();
+        expect(localDecision?.decision).toContain(authoredFuture.originReplicaId);
+        expect(
+          (yield* nodeB.sync.attentionItems()).some(
+            (item) => item.kind === "future_clock" && item.key === "ghqCloneLayout",
+          ),
+        ).toBe(false);
+      }),
+  );
 });

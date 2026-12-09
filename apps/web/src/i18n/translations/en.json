@@ -14019,6 +14019,8 @@
   "0d8575616776bfe0": ["Needs attention on ", ["machine"]],
   "a49ecbc88f576902": "Approval failed",
   "c92065f33747a216": ["Could not approve on ", ["machines"], "."],
+  "88c743d69aa49a84": ["Approved ", ["item"], ", but auto-accept could not be enabled"],
+  "309d1de2759e0bd7": ["Future updates will still ask for approval on ", ["machine"], "."],
   "153a3bb44d9159b0": ["Approved ", ["item"]],
   "5ed4f2e368bfdc7f": ["Could not reject ", ["item"]],
   "391cc5883531ef3c": ["Automatically accept future updates to ", ["skill"], " from ", ["machine"]],
@@ -14032,8 +14034,10 @@
   "b97da25b3e52663e": "Could not update repository binding",
   "ea0e4ba9fe677696": ["Activates in ", ["remaining"]],
   "970fc456c50aa21e": ["Revoked auto-accept for ", ["skill"]],
+  "452fd89bfdeb4c12": ["Could not revoke auto-accept for ", ["skill"]],
   "34583d6e6e45ae54": ["Rolled back ", ["skill"]],
   "271e5fa1963eb710": ["Could not roll back ", ["skill"]],
+  "518e3cf42d8d9325": ["Auto-accepted skill updates on ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP server",
@@ -14089,9 +14093,9 @@
   "0ada1db07f111bc0": "Keep isolated",
   "e321d312eb7386a8": "Apply",
   "c9030e703a03c895": "Open Synced Machines",
-  "19bf865dcef54128": "Recent auto-accepted skill updates",
+  "e4d5ad9aedca350e": "Auto-accepted skill updates",
   "b3576ada75d19ec0": "Revoke auto-accept",
-  "9dfe7a8bf516ff98": "Rollback",
+  "7193ce455921f6a8": "Roll back",
   "02b90d6452c5c476": "Repository remote changed",
   "c8ab84777e489c39": [
     "This folder claims to be ",
@@ -19969,6 +19973,7 @@
   "bc5b6345bd95438a": "CLI missing",
   "921e608e5fef7ef6": "Error",
   "ba54cb17e3ff312a": ["Refresh ", ["label"], " status"],
+  "f1e4a92d9e436e77": "Signing in with a Bitwarden API key is disabled over plaintext non-loopback connections (ws://).",
   "40f517ef5fe04349": "Unlocking with a master password is disabled over plaintext non-loopback connections (ws://).",
   "6d44634e5e468243": ["Authenticated ", ["label"], " on ", ["machine"]],
   "2bb05936e1f8feac": ["Unlocked ", ["label"], " on ", ["machine"]],
@@ -19990,22 +19995,22 @@
   ],
   "13d4f258e93f1dc1": "Connect an environment to manage the secret providers its provider variables read from.",
   "88466f5a03be2419": "Environment-wide setting. Select an environment to change it.",
+  "528e51fd629b340f": "Sign in (API key)",
   "a62519ce18490905": "Checking status…",
   "6000065dab7815ee": "Check status",
-  "528e51fd629b340f": "Sign in (API key)",
   "29454fd7ccb6b16b": "Lock",
-  "e92af5428a42f8ea": [
-    "Unlocking ",
+  "001b1dd0a82b18d7": [
+    "Signing in to or unlocking ",
     {
       "i": 1,
       "v": "v"
     },
-    " with a master password is disabled over plaintext non-loopback connections (ws://). Connect to ",
+    " is disabled over plaintext non-loopback connections (ws://). Connect to ",
     {
       "i": 2,
       "v": "v"
     },
-    " over HTTPS, Tailscale, or an SSH tunnel to unlock."
+    " over HTTPS, Tailscale, or an SSH tunnel to continue."
   ],
   "100ae635775a379a": [
     "Sign in to ",
@@ -20022,6 +20027,7 @@
     },
     " using your personal API key. Credentials are passed directly to the server and never synced."
   ],
+  "a66dcd5fb334e570": "Signing in with a Bitwarden API key requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
   "59239403bc410f31": "Account email (optional)",
   "9a55a35bbf505ab4": [
     "Unlock ",
@@ -20039,6 +20045,7 @@
     },
     ". Your password is never persisted."
   ],
+  "52279fbbe27187e4": "Unlocking with a Bitwarden master password requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
   "a1d5240b86fa28ba": "Master password",
   "3a1f900f9fb2ab93": "Unlock vault",
   "086f5a6d6476d383": [
@@ -20114,8 +20121,8 @@
   "636bd8a40cf879c5": "Inherits",
   "db1b891ba8e9a38d": ["Shared repo (", ["repo"], ")"],
   "acaa1211a1a7788e": "Shared repo",
-  "c43a49756f9f1333": "Shared profile",
   "d889b11010134a16": "Overridden locally",
+  "c43a49756f9f1333": "Shared profile",
   "3c99f6570374198e": "Default",
   "678eb1d78f94aa45": "Could not override on this machine",
   "108f48fc55587241": "Could not reset to shared profile",

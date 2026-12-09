@@ -844,7 +844,7 @@ it.effect(
         const defs = yield* WorkflowRuntime.WorkflowDefinitions;
         const workflows = yield* Workflows.Workflows;
 
-        // Applying approved synced workflow writes isolated helper under `_synced/w1/` and defaults triggersEnabled=false.
+        // Applying approved synced workflow writes isolated helper under `_synced/<hash>/` and defaults triggersEnabled=false.
         const applied = yield* defs.applyApprovedSyncedWorkflow({
           workflowKey: "w1",
           stagingRoot,
@@ -852,10 +852,12 @@ it.effect(
         });
         assert.isTrue(applied.changed);
         assert.deepStrictEqual(applied.problems, []);
-        assert.isTrue(yield* fileSystem.exists(at("_synced/w1/lib/helper.ts")));
         const state = yield* defs.getWorkflowControlState("w1");
         assert.isFalse(state.triggersEnabled);
         assert.isFalse(state.draining);
+        assert.isTrue(state.syncOwned);
+        assert.isDefined(state.closureDir);
+        assert.isTrue(yield* fileSystem.exists(at(`${state.closureDir!}/lib/helper.ts`)));
 
         // Webhook trigger is blocked while triggersEnabled === false.
         const [hook] = yield* workflows.hooks;
@@ -870,8 +872,16 @@ it.effect(
         });
         assert.isTrue(Option.isNone(blocked));
 
-        // Enabling triggers locally lets the webhook fire.
+        // Enabling triggers locally lets the webhook fire, and a subsequent approved update preserves triggersEnabled=true.
         yield* defs.setWorkflowTriggersEnabled("w1", true);
+        const reapplied = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "w1",
+          stagingRoot,
+          closure,
+        });
+        assert.deepStrictEqual(reapplied.problems, []);
+        assert.isTrue((yield* defs.getWorkflowControlState("w1")).triggersEnabled);
+
         const fired = yield* workflows.deliver({
           hookId,
           token,
@@ -881,11 +891,15 @@ it.effect(
         const runId = Option.getOrThrow(fired).runId;
         yield* workflows.waitFor(runId, (run) => run.status === "waiting");
 
-        // Deleting while unfinished marks `draining: true` (blocking new webhooks immediately) and keeps the file until done.
+        // Deleting while unfinished marks `draining: true` (blocking new webhooks & starts) and keeps the file until done.
         const draining = yield* defs.drainAndDeleteSyncedWorkflow({ name: "w1.ts" });
         assert.strictEqual(draining.status, "draining");
         assert.strictEqual(draining.unfinishedRuns, 1);
         assert.isTrue((yield* defs.getWorkflowControlState("w1")).draining);
+        const blockedStart = yield* workflows
+          .start("w1", {}, { idempotencyKey: "start-while-draining", version: 1 })
+          .pipe(Effect.flip);
+        assert.strictEqual(blockedStart._tag, "WorkflowInputError");
         const blockedWhileDraining = yield* workflows.deliver({
           hookId,
           token,
@@ -899,12 +913,110 @@ it.effect(
         yield* workflows.waitFor(runId, (run) => run.status === "completed");
         yield* defs.reconcileDrainingWorkflows();
         assert.isFalse(yield* fileSystem.exists(at("w1.ts")));
-        assert.isFalse(yield* fileSystem.exists(at("_synced/w1")));
+        assert.isFalse(yield* fileSystem.exists(at(state.closureDir!)));
         assert.isFalse((yield* defs.getWorkflowControlState("w1")).draining);
       }).pipe(
         Effect.provide(runtime),
         Effect.scoped,
         Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live(
+  "synced workflow apply and tombstone reject path traversal and protect non-sync-owned local workflows",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const srcDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-wf-guard-src-" });
+      const stagingRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-wf-guard-stage-" });
+      const { fileSystem, at, runtime } = yield* setup();
+
+      yield* fileSystem.writeFileString(at("local-owned.ts"), greet("local"));
+
+      yield* fs.writeFileString(path.join(srcDir, "local-owned.ts"), greet("remote"));
+      const localOwnedClosure = yield* WorkflowRuntime.collectWorkflowImportClosure(
+        srcDir,
+        "local-owned.ts",
+      );
+
+      yield* fs.makeDirectory(path.join(srcDir, "lib"), { recursive: true });
+      yield* fs.writeFileString(path.join(srcDir, "lib", "v.ts"), "export const V = 'v';\n");
+      yield* fs.writeFileString(
+        path.join(srcDir, "ab-dot.ts"),
+        `import { V } from "./lib/v.ts";
+Onicode.workflow("ab-dot", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(V));
+`,
+      );
+      yield* fs.writeFileString(
+        path.join(srcDir, "ab-under.ts"),
+        `import { V } from "./lib/v.ts";
+Onicode.workflow("ab-under", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(V));
+`,
+      );
+      const dotClosure = yield* WorkflowRuntime.collectWorkflowImportClosure(srcDir, "ab-dot.ts");
+      const underClosure = yield* WorkflowRuntime.collectWorkflowImportClosure(
+        srcDir,
+        "ab-under.ts",
+      );
+
+      yield* Effect.gen(function* () {
+        const defs = yield* WorkflowRuntime.WorkflowDefinitions;
+
+        // Path traversal filenames are rejected for both apply and tombstone delete.
+        const badDelete = yield* defs.drainAndDeleteSyncedWorkflow({ name: "../outside.ts" });
+        assert.strictEqual(badDelete.status, "skipped");
+        assert.strictEqual(badDelete.unfinishedRuns, 0);
+
+        const badApply = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "evil",
+          stagingRoot,
+          closure: {
+            entryFile: "../evil.ts",
+            files: [{ relativePath: "../evil.ts", content: greet("evil"), sha256: "00" }],
+            closureHash: "00",
+          },
+        });
+        assert.isFalse(badApply.changed);
+        assert.isAtLeast(badApply.problems.length, 1);
+
+        // Pre-existing non-sync-owned local workflow is never deleted or overwritten by sync.
+        const skippedDelete = yield* defs.drainAndDeleteSyncedWorkflow({ name: "local-owned.ts" });
+        assert.strictEqual(skippedDelete.status, "skipped");
+        assert.isTrue(yield* fileSystem.exists(at("local-owned.ts")));
+
+        const blockedOverwrite = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "local-owned",
+          stagingRoot,
+          closure: localOwnedClosure,
+        });
+        assert.isFalse(blockedOverwrite.changed);
+        assert.isTrue(blockedOverwrite.problems.length > 0);
+        assert.strictEqual(yield* fileSystem.readFileString(at("local-owned.ts")), greet("local"));
+
+        // Distinct workflowKeys that normalize to the same slug (`a.b` vs `a_b`) get distinct closure dirs.
+        const appliedDot = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "a.b.ts",
+          stagingRoot,
+          closure: dotClosure,
+        });
+        const appliedUnder = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "a_b.ts",
+          stagingRoot,
+          closure: underClosure,
+        });
+        assert.deepStrictEqual(appliedDot.problems, []);
+        assert.deepStrictEqual(appliedUnder.problems, []);
+        const dotState = yield* defs.getWorkflowControlState("ab-dot");
+        const underState = yield* defs.getWorkflowControlState("ab-under");
+        assert.isDefined(dotState.closureDir);
+        assert.isDefined(underState.closureDir);
+        assert.notStrictEqual(dotState.closureDir, underState.closureDir);
+        assert.isTrue(yield* fileSystem.exists(path.join(at(dotState.closureDir!), "lib", "v.ts")));
+        assert.isTrue(
+          yield* fileSystem.exists(path.join(at(underState.closureDir!), "lib", "v.ts")),
+        );
+      }).pipe(Effect.provide(runtime), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -1,5 +1,6 @@
 import type { McpServerVariable, ResolvedMcpServer } from "@onicode/contracts";
 import type { McpLeftOutServer } from "@onicode/provider-core/server/mcpSession";
+import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -7,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { resolveMcpServerSecrets } from "../mcpServerSecrets.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
@@ -111,6 +113,14 @@ const loginShellMemo = Context.Reference<Map<string, string | undefined> | null>
 export const withLoginShellMemo = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => Effect.provideService(effect, loginShellMemo, new Map()));
 
+const resolveSecretReferencesIfAvailable = Effect.fnUntraced(function* (
+  servers: ReadonlyArray<ResolvedMcpServer>,
+) {
+  const resolverOpt = yield* Effect.serviceOption(SecretResolver.SecretResolver);
+  if (Option.isNone(resolverOpt)) return servers;
+  return yield* resolveMcpServerSecrets(resolverOpt.value, servers);
+});
+
 /**
  * {@link expandEnvironmentReferences} from the environment Onicode runs in, then the login shell,
  * where a desktop launch never saw the user's exports. Read each time, so a rotated token counts.
@@ -121,7 +131,9 @@ export const resolveEnvironmentReferences = Effect.fn("resolveEnvironmentReferen
 ) {
   const names = environmentReferenceNames(servers);
   const none: ReadonlyArray<McpLeftOutServer> = [];
-  if (names.length === 0) return { servers, leftOut: none };
+  if (names.length === 0) {
+    return { servers: yield* resolveSecretReferencesIfAvailable(servers), leftOut: none };
+  }
   const environment = yield* HostProcess.Environment;
   const memo = yield* loginShellMemo;
   const unread = names.filter((name) => environment[name] === undefined && !memo?.has(name));
@@ -132,10 +144,14 @@ export const resolveEnvironmentReferences = Effect.fn("resolveEnvironmentReferen
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
         );
   for (const name of unread) memo?.set(name, shell[name]);
-  return expandEnvironmentReferences(
+  const expanded = expandEnvironmentReferences(
     servers,
     (name) => environment[name] ?? (memo === null ? shell[name] : memo.get(name)),
   );
+  return {
+    servers: yield* resolveSecretReferencesIfAvailable(expanded.servers),
+    leftOut: expanded.leftOut,
+  };
 });
 
 /**
@@ -150,7 +166,9 @@ export const resolveEnvironmentReferencesKeepUnset = Effect.fn(
 ) {
   const leftOut = new Set<string>();
   const names = environmentReferenceNames(servers);
-  if (names.length === 0) return { servers, leftOut };
+  if (names.length === 0) {
+    return { servers: yield* resolveSecretReferencesIfAvailable(servers), leftOut };
+  }
   const environment = yield* HostProcess.Environment;
   const memo = yield* loginShellMemo;
   const unread = names.filter((name) => environment[name] === undefined && !memo?.has(name));
@@ -170,7 +188,10 @@ export const resolveEnvironmentReferencesKeepUnset = Effect.fn(
     if (expandedServer === undefined) leftOut.add(server.name);
     return expandedServer ?? server;
   });
-  return { servers: expandedServers, leftOut };
+  return {
+    servers: yield* resolveSecretReferencesIfAvailable(expandedServers),
+    leftOut,
+  };
 });
 
 const SHELL_PRESENCE_MS = 60_000;

@@ -68,8 +68,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
    expected environment, a token paired over HTTPS sent over plain HTTP, or a
-   remote Bitwarden unlock accepted over plaintext non-loopback `ws://` or
-   `http://`.
+   remote Bitwarden API key sign-in (`authenticate`) or master-password unlock
+   (`unlock`) accepted over plaintext non-loopback `ws://` or `http://` (anything
+   other than localhost, real TLS, an SSH tunnel, or verified Tailscale; raw
+   CGNAT ranges and spoofed proxy headers are never trusted).
 6. **Impersonation and egress.** Another process impersonating an environment;
    endpoint discovery, previews, or S3 profile sync relays used to reach
    arbitrary or link-local/metadata hosts (SSRF).
@@ -147,10 +149,12 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - **Unlocked Bitwarden vaults in host memory.** While a Bitwarden secret
   provider is unlocked in server memory on a host, any full-access agent or
   local process running as that OS user on that host can trigger reads through
-  the server or exercise the unlocked provider's capabilities. Remote unlock
-  refuses plaintext non-loopback `ws://`/`http://` connections (localhost,
-  HTTPS/WSS, or Tailscale is required); bypassing that transport check is in
-  scope (see 5).
+  the server or exercise the unlocked provider's capabilities. Both remote API
+  key sign-in (`authenticate`) and master-password unlock (`unlock`) refuse
+  plaintext non-loopback `ws://`/`http://` connections (localhost, real
+  HTTPS/WSS, an SSH tunnel, or verified Tailscale is required; raw CGNAT
+  ranges and spoofed proxy headers are never trusted); bypassing that transport
+  check is in scope (see 5).
 - **BYO Encrypted Relay availability after member removal.** Removing a profile
   member rotates per-sender `SK_M` keys, protecting the confidentiality of all
   future updates on a Folder or S3 relay. Revoking a lost device's ability to

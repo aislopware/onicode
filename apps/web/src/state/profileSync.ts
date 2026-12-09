@@ -69,9 +69,23 @@ export const profileSyncMachineOverridesListAtom = environmentAtomList(
   (environmentId) => profileSyncEnvironment.machineOverrides({ environmentId, input: {} }),
 );
 
-export function useHasProfileSyncEnvironment(): boolean {
+export function useHasJoinedSyncProfile(): boolean {
   const { environments } = useEnvironments();
-  return environments.some((environment) => offersProfileSync(environment.serverConfig));
+  const syncEnvs = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+  );
+  const profileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      syncEnvs.map((environment) => environment.environmentId),
+    ),
+  );
+  return syncEnvs.some((environment) => {
+    const profileId = profileIds.has(environment.environmentId)
+      ? (profileIds.get(environment.environmentId) ?? null)
+      : (environment.serverConfig?.profileId ?? null);
+    return profileId !== null;
+  });
 }
 
 export interface EnvironmentAttentionBucket {
@@ -94,6 +108,10 @@ const CRITICAL_ATTENTION_KINDS = new Set([
 
 export function useProfileSyncAttentionSummary(): {
   readonly buckets: ReadonlyArray<EnvironmentAttentionBucket>;
+  readonly joinedEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
   readonly totalCount: number;
   readonly pendingApprovalCount: number;
   readonly hasCritical: boolean;
@@ -109,6 +127,10 @@ export function useProfileSyncAttentionSummary(): {
   const attentionLists = useAtomValue(profileSyncAttentionListAtom(key));
 
   const buckets: EnvironmentAttentionBucket[] = [];
+  const joinedEnvironments: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }> = [];
   let totalCount = 0;
   let pendingApprovalCount = 0;
   let hasCritical = false;
@@ -119,6 +141,13 @@ export function useProfileSyncAttentionSummary(): {
     const approvalsResult = approvalsLists[index];
     const attentionResult = attentionLists[index];
     const status = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
+    const isJoined =
+      statusResult !== undefined && AsyncResult.isSuccess(statusResult)
+        ? statusResult.value.profileId !== null
+        : (env.serverConfig?.profileId ?? null) !== null;
+    if (isJoined) {
+      joinedEnvironments.push({ environmentId: env.environmentId, label: env.label });
+    }
     const approvals = approvalsResult
       ? (AsyncResult.getOrElse(approvalsResult, () => null)?.approvals ?? [])
       : [];
@@ -149,7 +178,7 @@ export function useProfileSyncAttentionSummary(): {
     if (critical) hasCritical = true;
   }
 
-  return { buckets, totalCount, pendingApprovalCount, hasCritical };
+  return { buckets, joinedEnvironments, totalCount, pendingApprovalCount, hasCritical };
 }
 
 const PIPE_TICKET_TIMEOUT_MS = 8_000;

@@ -714,8 +714,27 @@ export const layer = Layer.effect(
     const reconcileGate = yield* Effect.serviceOption(ScheduledTaskReconcileGate);
     const gateOpenedAtRef = yield* Ref.make<number | null>(null);
     const remoteSchedulesRef = yield* Ref.make<ReadonlyMap<string, ScheduleReplica>>(new Map());
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS scheduled_task_moved_from (
+        task_id TEXT PRIMARY KEY,
+        member_id TEXT NOT NULL,
+        source_task_id TEXT NOT NULL
+      )
+    `.pipe(Effect.ignore);
+    const initialMovedRows = yield* sql<{
+      readonly task_id: string;
+      readonly member_id: string;
+      readonly source_task_id: string;
+    }>`SELECT task_id, member_id, source_task_id FROM scheduled_task_moved_from`.pipe(
+      Effect.orElseSucceed(() => []),
+    );
     const movedFromByTaskIdRef = yield* Ref.make<ReadonlyMap<ScheduledTaskId, ScheduleMovedFrom>>(
-      new Map(),
+      new Map(
+        initialMovedRows.map((row) => [
+          ScheduledTaskId.make(row.task_id),
+          { memberId: row.member_id, taskId: row.source_task_id },
+        ]),
+      ),
     );
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1070,10 +1089,19 @@ export const layer = Layer.effect(
       sql
         .withTransaction(
           sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
+            Effect.andThen(sql`DELETE FROM scheduled_task_moved_from WHERE task_id = ${id}`),
             Effect.andThen(sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`),
           ),
         )
         .pipe(
+          Effect.tap(() =>
+            Ref.update(movedFromByTaskIdRef, (map) => {
+              if (!map.has(id)) return map;
+              const next = new Map(map);
+              next.delete(id);
+              return next;
+            }),
+          ),
           Effect.mapError((cause) =>
             taskError("Could not delete schedule task.", { taskId: id, cause }),
           ),
@@ -1324,6 +1352,17 @@ export const layer = Layer.effect(
             AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
           RETURNING task_id
         `;
+        if (removed.length > 0) {
+          yield* sql`DELETE FROM scheduled_task_moved_from WHERE task_id = ${taskId}`.pipe(
+            Effect.ignore,
+          );
+          yield* Ref.update(movedFromByTaskIdRef, (map) => {
+            if (!map.has(taskId)) return map;
+            const next = new Map(map);
+            next.delete(taskId);
+            return next;
+          });
+        }
         if (cleared.length > 0 || removed.length > 0) yield* notifyChanged;
         return yield* finished;
       }
@@ -2006,6 +2045,13 @@ export const layer = Layer.effect(
       const stored = yield* findStored(id);
       const resolvedMovedFrom = options?.movedFrom ?? input.movedFrom;
       if (resolvedMovedFrom !== undefined) {
+        yield* sql`
+          INSERT INTO scheduled_task_moved_from (task_id, member_id, source_task_id)
+          VALUES (${id}, ${resolvedMovedFrom.memberId}, ${resolvedMovedFrom.taskId})
+          ON CONFLICT(task_id) DO UPDATE SET
+            member_id = excluded.member_id,
+            source_task_id = excluded.source_task_id
+        `.pipe(Effect.ignore);
         yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, resolvedMovedFrom));
       }
       const existingTask = stored?.task ?? null;

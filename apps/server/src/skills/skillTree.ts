@@ -160,7 +160,10 @@ const ioError = (message: string) => (cause: unknown) =>
  * Every regular file below `directory`, sorted by path. A symlink is refused: a copied link could
  * point anywhere on the machine, and providers would follow it.
  */
-export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: string) {
+export const readSkillTree = Effect.fn("SkillTree.read")(function* (
+  directory: string,
+  options?: { readonly preservedExecPaths?: ReadonlySet<string> },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const files: Array<SkillTreeFile> = [];
@@ -199,7 +202,9 @@ export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: s
       const bytes = yield* fs
         .readFile(path.join(directory, child))
         .pipe(Effect.mapError(ioError(`Couldn't read ${child}.`)));
-      const executable = isPosix && (info.mode & 0o111) !== 0;
+      const executable = isPosix
+        ? (info.mode & 0o111) !== 0
+        : options?.preservedExecPaths?.has(child) === true;
       total += bytes.byteLength;
       files.push({ path: child, bytes, ...(executable ? { executable: true } : {}) });
     }

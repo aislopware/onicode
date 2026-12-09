@@ -91,8 +91,12 @@ type SyncSettingsTab = "machines" | "attention" | "relay" | "repos";
 
 export function SyncedMachinesSettings({
   initialTab = "machines",
+  tab: controlledTab,
+  onTabChange: onControlledTabChange,
 }: {
   readonly initialTab?: SyncSettingsTab;
+  readonly tab?: SyncSettingsTab;
+  readonly onTabChange?: (tab: SyncSettingsTab) => void;
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
@@ -106,7 +110,20 @@ export function SyncedMachinesSettings({
     syncEnvironments.find((env) => env.environmentId === primaryEnvironmentId) ??
     syncEnvironments[0] ??
     null;
-  const [tab, setTab] = useState<SyncSettingsTab>(initialTab);
+  const [uncontrolledTab, setUncontrolledTab] = useState<SyncSettingsTab>(initialTab);
+  const [prevInitialTab, setPrevInitialTab] = useState<SyncSettingsTab>(initialTab);
+  if (initialTab !== prevInitialTab) {
+    setPrevInitialTab(initialTab);
+    setUncontrolledTab(initialTab);
+  }
+  const tab = controlledTab ?? uncontrolledTab;
+  const handleTabChange = (next: SyncSettingsTab) => {
+    if (onControlledTabChange) {
+      onControlledTabChange(next);
+    } else {
+      setUncontrolledTab(next);
+    }
+  };
   const attentionSummary = useProfileSyncAttentionSummary();
 
   return (
@@ -134,7 +151,7 @@ export function SyncedMachinesSettings({
           allSyncEnvironments={syncEnvironments}
           onSelectEnvironment={setSelectedEnvId}
           tab={tab}
-          onTabChange={setTab}
+          onTabChange={handleTabChange}
           totalAttentionCount={attentionSummary.totalCount}
         />
       )}
@@ -470,7 +487,12 @@ function SyncedMachinesBody({
               headerAction={
                 <div className="flex items-center gap-1.5">
                   {allSyncEnvironments.length > 1 ? (
-                    <Button size="xs" variant="outline" onClick={() => setJoinWizardOpen(true)}>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={syncPolicyDenial !== undefined}
+                      onClick={() => setJoinWizardOpen(true)}
+                    >
                       <PlusIcon className="size-3" />
                       <T>Add machine…</T>
                     </Button>
@@ -571,10 +593,12 @@ function SyncedMachinesBody({
 
       {tab === "relay" ? (
         <RelayAndBackupTab
+          key={environmentId}
           environmentId={environmentId}
           profileName={status?.profileName ?? "onicode-profile"}
           inProfile={inProfile}
           relayStatus={status?.relay ?? null}
+          syncPolicyDenial={syncPolicyDenial}
           relayPolicyDenial={relayPolicyDenial}
           canConfigureRelay={canConfigureRelay}
           canExportBackup={canExportBackup}
@@ -794,19 +818,24 @@ function JoinProfileWizardDialog({
       environments.map((env) => env.environmentId),
     ),
   );
-  const joinedEnvs = environments.filter(
-    (env) => (profileIds.get(env.environmentId) ?? env.serverConfig?.profileId ?? null) !== null,
-  );
-  const unjoinedEnvs = environments.filter(
-    (env) => (profileIds.get(env.environmentId) ?? env.serverConfig?.profileId ?? null) === null,
-  );
+  const profileIdOf = (env: EnvironmentPresentation) =>
+    profileIds.has(env.environmentId)
+      ? (profileIds.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+  const joinedEnvs = environments.filter((env) => profileIdOf(env) !== null);
+  const unjoinedEnvs = environments.filter((env) => profileIdOf(env) === null);
 
-  const [admitterId, setAdmitterId] = useState<EnvironmentId | null>(
-    joinedEnvs[0]?.environmentId ?? null,
-  );
-  const [joinerId, setJoinerId] = useState<EnvironmentId | null>(
-    unjoinedEnvs[0]?.environmentId ?? null,
-  );
+  const [selectedAdmitterId, setSelectedAdmitterId] = useState<EnvironmentId | null>(null);
+  const [selectedJoinerId, setSelectedJoinerId] = useState<EnvironmentId | null>(null);
+  const admitterId =
+    selectedAdmitterId !== null &&
+    joinedEnvs.some((env) => env.environmentId === selectedAdmitterId)
+      ? selectedAdmitterId
+      : (joinedEnvs[0]?.environmentId ?? null);
+  const joinerId =
+    selectedJoinerId !== null && unjoinedEnvs.some((env) => env.environmentId === selectedJoinerId)
+      ? selectedJoinerId
+      : (unjoinedEnvs[0]?.environmentId ?? null);
   const [alwaysOn, setAlwaysOn] = useState(false);
   const [step, setStep] = useState<"idle" | "prepare" | "admit" | "complete">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -817,21 +846,9 @@ function JoinProfileWizardDialog({
     reportFailure: false,
   });
 
-  const canPrepare = useAtomValue(
-    profileSyncEnvironment.prepareJoin.permissionAtom(
-      joinerId ?? environments[0]?.environmentId ?? ("" as EnvironmentId),
-    ),
-  );
-  const canAdmit = useAtomValue(
-    profileSyncEnvironment.admit.permissionAtom(
-      admitterId ?? environments[0]?.environmentId ?? ("" as EnvironmentId),
-    ),
-  );
-  const canComplete = useAtomValue(
-    profileSyncEnvironment.completeJoin.permissionAtom(
-      joinerId ?? environments[0]?.environmentId ?? ("" as EnvironmentId),
-    ),
-  );
+  const canPrepare = useAtomValue(profileSyncEnvironment.prepareJoin.permissionAtom(joinerId));
+  const canAdmit = useAtomValue(profileSyncEnvironment.admit.permissionAtom(admitterId));
+  const canComplete = useAtomValue(profileSyncEnvironment.completeJoin.permissionAtom(joinerId));
 
   const runJoin = async () => {
     if (admitterId === null || joinerId === null) return;
@@ -922,7 +939,7 @@ function JoinProfileWizardDialog({
                   <Select
                     value={admitterId ?? ""}
                     onValueChange={(next) => {
-                      if (typeof next === "string") setAdmitterId(next as EnvironmentId);
+                      if (typeof next === "string") setSelectedAdmitterId(next as EnvironmentId);
                     }}
                     disabled={busy}
                   >
@@ -948,7 +965,7 @@ function JoinProfileWizardDialog({
                   <Select
                     value={joinerId ?? ""}
                     onValueChange={(next) => {
-                      if (typeof next === "string") setJoinerId(next as EnvironmentId);
+                      if (typeof next === "string") setSelectedJoinerId(next as EnvironmentId);
                     }}
                     disabled={busy}
                   >
@@ -1238,6 +1255,7 @@ function RelayAndBackupTab({
   profileName,
   inProfile,
   relayStatus,
+  syncPolicyDenial,
   relayPolicyDenial,
   canConfigureRelay,
   canExportBackup,
@@ -1247,6 +1265,7 @@ function RelayAndBackupTab({
   readonly profileName: string;
   readonly inProfile: boolean;
   readonly relayStatus: ProfileSyncStatus["relay"];
+  readonly syncPolicyDenial: string | undefined;
   readonly relayPolicyDenial: string | undefined;
   readonly canConfigureRelay: boolean;
   readonly canExportBackup: boolean;
@@ -1264,19 +1283,26 @@ function RelayAndBackupTab({
     reportFailure: false,
   });
 
-  const [relayKind, setRelayKind] = useState<"none" | "folder" | "s3">(
-    relayStatus?.enabled ? relayStatus.kind : "none",
-  );
-  const [folderPath, setFolderPath] = useState("");
-  const [s3Endpoint, setS3Endpoint] = useState("");
-  const [s3Bucket, setS3Bucket] = useState("");
-  const [s3Region, setS3Region] = useState("auto");
-  const [s3Prefix, setS3Prefix] = useState("");
-  const [s3ForcePathStyle, setS3ForcePathStyle] = useState(false);
+  const [relayKindDraft, setRelayKindDraft] = useState<"none" | "folder" | "s3" | null>(null);
+  const [folderPathDraft, setFolderPathDraft] = useState<string | null>(null);
+  const [s3EndpointDraft, setS3EndpointDraft] = useState<string | null>(null);
+  const [s3BucketDraft, setS3BucketDraft] = useState<string | null>(null);
+  const [s3RegionDraft, setS3RegionDraft] = useState<string | null>(null);
+  const [s3PrefixDraft, setS3PrefixDraft] = useState<string | null>(null);
+  const [s3ForcePathStyleDraft, setS3ForcePathStyleDraft] = useState<boolean | null>(null);
   const [s3AccessKeyId, setS3AccessKeyId] = useState("");
   const [s3SecretAccessKey, setS3SecretAccessKey] = useState("");
   const [s3SessionToken, setS3SessionToken] = useState("");
   const [savingRelay, setSavingRelay] = useState(false);
+
+  const relayKind: "none" | "folder" | "s3" =
+    relayKindDraft ?? (relayStatus?.enabled ? relayStatus.kind : "none");
+  const folderPath = folderPathDraft ?? relayStatus?.localPath ?? "";
+  const s3Endpoint = s3EndpointDraft ?? relayStatus?.endpoint ?? "";
+  const s3Bucket = s3BucketDraft ?? relayStatus?.bucket ?? "";
+  const s3Region = s3RegionDraft ?? relayStatus?.region ?? "auto";
+  const s3Prefix = s3PrefixDraft ?? relayStatus?.prefix ?? "";
+  const s3ForcePathStyle = s3ForcePathStyleDraft ?? relayStatus?.forcePathStyle ?? false;
 
   const [exportPassphrase, setExportPassphrase] = useState("");
   const [exportConfirm, setExportConfirm] = useState("");
@@ -1295,7 +1321,7 @@ function RelayAndBackupTab({
     const api = readLocalApi();
     if (!api) return;
     const picked = await api.dialogs.pickFolder({ targetEnvironmentId: environmentId });
-    if (picked) setFolderPath(picked);
+    if (picked) setFolderPathDraft(picked);
   };
 
   const handleSaveRelay = async () => {
@@ -1343,6 +1369,13 @@ function RelayAndBackupTab({
     });
     setSavingRelay(false);
     if (result._tag === "Success") {
+      setRelayKindDraft(null);
+      setFolderPathDraft(null);
+      setS3EndpointDraft(null);
+      setS3BucketDraft(null);
+      setS3RegionDraft(null);
+      setS3PrefixDraft(null);
+      setS3ForcePathStyleDraft(null);
       setS3SecretAccessKey("");
       setS3SessionToken("");
       toastManager.add({
@@ -1413,7 +1446,12 @@ function RelayAndBackupTab({
     }
   };
 
-  const relayReadOnly = !inProfile || !canConfigureRelay || relayPolicyDenial !== undefined;
+  const relayReadOnly =
+    !inProfile ||
+    !canConfigureRelay ||
+    syncPolicyDenial !== undefined ||
+    relayPolicyDenial !== undefined;
+  const importDisabled = !canImportBackup || importing || syncPolicyDenial !== undefined;
   const canSubmitRelay =
     !relayReadOnly &&
     !savingRelay &&
@@ -1461,7 +1499,7 @@ function RelayAndBackupTab({
               value={relayKind}
               disabled={relayReadOnly}
               onValueChange={(next) => {
-                if (next === "none" || next === "folder" || next === "s3") setRelayKind(next);
+                if (next === "none" || next === "folder" || next === "s3") setRelayKindDraft(next);
               }}
             >
               <SelectTrigger size="sm" aria-label={gt`Relay backend`}>
@@ -1491,7 +1529,7 @@ function RelayAndBackupTab({
                 <Input
                   size="sm"
                   value={folderPath}
-                  onChange={(event) => setFolderPath(event.target.value)}
+                  onChange={(event) => setFolderPathDraft(event.target.value)}
                   placeholder="/Users/you/Library/Mobile Documents/com~apple~CloudDocs/onicode-sync"
                   aria-label={gt`Local relay folder`}
                   disabled={relayReadOnly}
@@ -1520,7 +1558,7 @@ function RelayAndBackupTab({
                 id="relay-s3-endpoint"
                 size="sm"
                 value={s3Endpoint}
-                onChange={(event) => setS3Endpoint(event.target.value)}
+                onChange={(event) => setS3EndpointDraft(event.target.value)}
                 placeholder="https://<account>.r2.cloudflarestorage.com"
                 disabled={relayReadOnly}
               />
@@ -1533,7 +1571,7 @@ function RelayAndBackupTab({
                 id="relay-s3-bucket"
                 size="sm"
                 value={s3Bucket}
-                onChange={(event) => setS3Bucket(event.target.value)}
+                onChange={(event) => setS3BucketDraft(event.target.value)}
                 placeholder="onicode-profile-relay"
                 disabled={relayReadOnly}
               />
@@ -1546,7 +1584,7 @@ function RelayAndBackupTab({
                 id="relay-s3-region"
                 size="sm"
                 value={s3Region}
-                onChange={(event) => setS3Region(event.target.value)}
+                onChange={(event) => setS3RegionDraft(event.target.value)}
                 placeholder="auto"
                 disabled={relayReadOnly}
               />
@@ -1559,7 +1597,7 @@ function RelayAndBackupTab({
                 id="relay-s3-prefix"
                 size="sm"
                 value={s3Prefix}
-                onChange={(event) => setS3Prefix(event.target.value)}
+                onChange={(event) => setS3PrefixDraft(event.target.value)}
                 placeholder="profile/"
                 disabled={relayReadOnly}
               />
@@ -1614,7 +1652,7 @@ function RelayAndBackupTab({
                   id="relay-s3-path-style"
                   checked={s3ForcePathStyle}
                   disabled={relayReadOnly}
-                  onCheckedChange={(next) => setS3ForcePathStyle(next === true)}
+                  onCheckedChange={(next) => setS3ForcePathStyleDraft(next === true)}
                 />
                 <span>
                   <T>Use path-style S3 URLs (MinIO / Garage)</T>
@@ -1726,7 +1764,7 @@ function RelayAndBackupTab({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!canImportBackup || importing}
+                disabled={importDisabled}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <HardDriveIcon className="size-3.5" />
@@ -1747,17 +1785,14 @@ function RelayAndBackupTab({
                 value={importPassphrase}
                 onChange={(event) => setImportPassphrase(event.target.value)}
                 autoComplete="current-password"
-                disabled={!canImportBackup || importing}
+                disabled={importDisabled}
               />
             </div>
             <div className="mt-auto pt-1">
               <Button
                 size="sm"
                 disabled={
-                  !canImportBackup ||
-                  importing ||
-                  importFile === null ||
-                  importPassphrase.trim().length === 0
+                  importDisabled || importFile === null || importPassphrase.trim().length === 0
                 }
                 onClick={() => void handleImport()}
               >

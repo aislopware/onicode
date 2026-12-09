@@ -291,18 +291,26 @@ function EnvironmentAttentionBlock(props: {
     totalItems === 0
   ) {
     return (
-      <SettingsSection {...(props.showMachineHeading ? { title: environment.label } : {})}>
-        <View className="flex-row items-center gap-3 px-4 py-3">
-          <SymbolView
-            name="checkmark.circle"
-            size={20}
-            tintColorClassName="accent-adaptive-emerald-700-300"
-          />
-          <Text className="min-w-0 flex-1 text-base text-foreground">
-            <T>Everything is up to date.</T>
-          </Text>
-        </View>
-      </SettingsSection>
+      <View className="gap-5">
+        <SettingsSection {...(props.showMachineHeading ? { title: environment.label } : {})}>
+          <View className="flex-row items-center gap-3 px-4 py-3">
+            <SymbolView
+              name="checkmark.circle"
+              size={20}
+              tintColorClassName="accent-adaptive-emerald-700-300"
+            />
+            <Text className="min-w-0 flex-1 text-base text-foreground">
+              <T>Everything is up to date.</T>
+            </Text>
+          </View>
+        </SettingsSection>
+        <AutoAcceptedSkillUpdatesSection
+          environmentId={environmentId}
+          machineLabel={environment.label}
+          title={heading(gt`Auto-accepted skill updates`)}
+          joined={joined}
+        />
+      </View>
     );
   }
 
@@ -557,6 +565,167 @@ function EnvironmentAttentionBlock(props: {
           ))}
         </SettingsSection>
       ) : null}
+
+      <AutoAcceptedSkillUpdatesSection
+        environmentId={environmentId}
+        machineLabel={environment.label}
+        title={heading(gt`Auto-accepted skill updates`)}
+        joined={joined}
+      />
     </View>
+  );
+}
+
+const SKILL_ROLLBACK_HISTORY_INPUT = {
+  kind: "settings",
+  ns: "skill-rollback",
+} as const;
+
+export function AutoAcceptedSkillUpdatesSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly machineLabel: string;
+  readonly title: string;
+  readonly joined: boolean;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { environmentId, machineLabel, title, joined } = props;
+  const canReadHistory = useAtomValue(
+    profileSyncEnvironment.history.permissionAtom(environmentId, SKILL_ROLLBACK_HISTORY_INPUT),
+  );
+  const canTrustSkill = useAtomValue(
+    profileSyncEnvironment.trustSkillOrigin.permissionAtom(environmentId),
+  );
+  const canRollbackSkill = useAtomValue(
+    profileSyncEnvironment.rollbackSkill.permissionAtom(environmentId),
+  );
+  const historyQuery = useEnvironmentQuery(
+    joined && canReadHistory
+      ? profileSyncEnvironment.history({
+          environmentId,
+          input: SKILL_ROLLBACK_HISTORY_INPUT,
+        })
+      : null,
+  );
+  const trustSkillOrigin = useAtomCommand(profileSyncEnvironment.trustSkillOrigin, {
+    reportFailure: false,
+  });
+  const rollbackSkill = useAtomCommand(profileSyncEnvironment.rollbackSkill, {
+    reportFailure: false,
+  });
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const records = (historyQuery.data?.settings ?? []).filter(
+    (record) => record.ns === "skill-rollback",
+  );
+  if (records.length === 0) return null;
+
+  const handleRevoke = async (skillSlug: string, originMemberId: ProfileMemberId, id: string) => {
+    if (!canTrustSkill || busyKey !== null) return;
+    setBusyKey(`revoke:${id}`);
+    setError(null);
+    const result = await trustSkillOrigin({
+      environmentId,
+      input: { skillSlug, originMemberId, enabled: false },
+    });
+    setBusyKey(null);
+    if (result._tag === "Success") {
+      historyQuery.refresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          : gt`Could not revoke auto-accept.`,
+      );
+    }
+  };
+
+  const handleRollback = (skillSlug: string, id: string) => {
+    if (!canRollbackSkill || busyKey !== null) return;
+    Dialog.confirm({
+      title: gt`Roll back ${{ skill: skillSlug }}?`,
+      message: gt`Restores the previous approved version of this skill on ${{ machine: machineLabel }} and pauses automatic updates.`,
+      confirmText: gt`Roll back`,
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setBusyKey(`rollback:${id}`);
+          setError(null);
+          const result = await rollbackSkill({
+            environmentId,
+            input: { skillSlug },
+          });
+          setBusyKey(null);
+          if (result._tag === "Success") {
+            historyQuery.refresh();
+            return;
+          }
+          if (!isAtomCommandInterrupted(result)) {
+            const cause = squashAtomCommandFailure(result);
+            setError(
+              cause instanceof Error
+                ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                : gt`Could not roll back skill.`,
+            );
+          }
+        })();
+      },
+    });
+  };
+
+  return (
+    <SettingsSection
+      title={title}
+      footer={gt`Skills updated automatically on ${{ machine: machineLabel }} can be revoked or rolled back to their previous approved version.`}
+    >
+      {error !== null ? (
+        <Text accessibilityRole="alert" className="px-4 pt-3 text-sm text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+      {records.slice(0, 5).map((record, index) => (
+        <View
+          key={record.id}
+          className={index > 0 ? "gap-2.5 border-t border-border-subtle p-4" : "gap-2.5 p-4"}
+        >
+          <View className="gap-1">
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <Text className="font-oni-medium text-base text-foreground" numberOfLines={1}>
+                {record.key}
+              </Text>
+              <Text textRole="caption" className="text-foreground-muted">
+                <RelativeTime timestamp={record.replacedAt} />
+              </Text>
+            </View>
+            {record.diffSummary !== null && record.diffSummary.trim().length > 0 ? (
+              <Text className="text-sm text-foreground-muted">{record.diffSummary}</Text>
+            ) : null}
+          </View>
+          <View className="flex-row flex-wrap gap-2">
+            <Button
+              label={gt`Revoke auto-accept`}
+              tone="secondary"
+              size="compact"
+              disabled={!canTrustSkill || busyKey !== null}
+              loading={busyKey === `revoke:${record.id}`}
+              onPress={() => void handleRevoke(record.key, record.byMemberId, record.id)}
+            />
+            <Button
+              label={gt`Roll back`}
+              icon="arrow.uturn.backward"
+              tone="danger"
+              size="compact"
+              disabled={!canRollbackSkill || busyKey !== null}
+              loading={busyKey === `rollback:${record.id}`}
+              onPress={() => handleRollback(record.key, record.id)}
+            />
+          </View>
+        </View>
+      ))}
+    </SettingsSection>
   );
 }

@@ -866,16 +866,20 @@ const make = Effect.gen(function* () {
         return yield* upsertSemaphore.withPermits(1)(
           Effect.gen(function* () {
             const customConfig = yield* loadWritableCustomKeybindingsConfig();
-            let working = [...customConfig];
+            let localSurviving = [...customConfig];
+            let incomingAdditions: Array<{
+              readonly value: unknown;
+              readonly rule: KeybindingRule;
+            }> = [];
 
             for (const { ruleKey, rule } of input.entries) {
               if (rule === null) {
-                working = working.filter(
-                  ({ rule: entry }) =>
-                    entry === null ||
-                    isDefaultKeybindingRule(entry) ||
-                    keybindingSyncRuleKey(entry) !== ruleKey,
-                );
+                const keep = ({ rule: entry }: { readonly rule: KeybindingRule | null }) =>
+                  entry === null ||
+                  isDefaultKeybindingRule(entry) ||
+                  keybindingSyncRuleKey(entry) !== ruleKey;
+                localSurviving = localSurviving.filter(keep);
+                incomingAdditions = incomingAdditions.filter(keep);
                 continue;
               }
               const decodedRule = decodeKeybindingRuleExit(rule);
@@ -895,7 +899,7 @@ const make = Effect.gen(function* () {
               }
               const normalizedKey = normalizedRuleShortcut(validRule);
               const isUnbindRule = validRule.when?.trim() === "false";
-              working = working.filter(({ rule: entry }) => {
+              const keep = ({ rule: entry }: { readonly rule: KeybindingRule | null }) => {
                 if (entry === null) return true;
                 if (
                   keybindingSyncRuleKey(entry) === ruleKey ||
@@ -912,15 +916,26 @@ const make = Effect.gen(function* () {
                   return false;
                 }
                 return true;
-              });
-              working.push({ value: validRule, rule: validRule });
+              };
+              localSurviving = localSurviving.filter(keep);
+              incomingAdditions = incomingAdditions.filter(keep);
+              incomingAdditions.push({ value: validRule, rule: validRule });
             }
 
-            const truncated =
-              working.length > MAX_KEYBINDINGS_COUNT
-                ? working.slice(-MAX_KEYBINDINGS_COUNT)
-                : working;
-            if (working.length > MAX_KEYBINDINGS_COUNT) {
+            // Preserve surviving local user rules first so incoming remote deltas never evict them.
+            const keptLocal =
+              localSurviving.length > MAX_KEYBINDINGS_COUNT
+                ? localSurviving.slice(-MAX_KEYBINDINGS_COUNT)
+                : localSurviving;
+            const remainingSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - keptLocal.length);
+            const keptIncoming =
+              remainingSlots === 0
+                ? []
+                : incomingAdditions.length > remainingSlots
+                  ? incomingAdditions.slice(-remainingSlots)
+                  : incomingAdditions;
+            const truncated = [...keptLocal, ...keptIncoming];
+            if (localSurviving.length + incomingAdditions.length > MAX_KEYBINDINGS_COUNT) {
               yield* Effect.logWarning("truncating keybindings config to max entries", {
                 path: keybindingsConfigPath,
                 maxEntries: MAX_KEYBINDINGS_COUNT,

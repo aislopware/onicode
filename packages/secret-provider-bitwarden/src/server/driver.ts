@@ -83,18 +83,21 @@ export function isSecureBitwardenUnlockTransport(
   return transport.isLoopback || transport.isTls || transport.isTailscale;
 }
 
-/** Refuses plaintext LAN master-password unlocks; requires loopback, TLS, or Tailscale. */
+/** Refuses plaintext LAN master-password/API-key operations; requires loopback, TLS, or Tailscale. */
 export function assertSecureBitwardenUnlockTransport(
-  input: BitwardenUnlockTransportContext & { readonly providerId?: string },
+  input: BitwardenUnlockTransportContext & {
+    readonly providerId?: string;
+    readonly operation?: "unlock" | "authenticate";
+  },
 ): Effect.Effect<void, SecretProviderOperationError> {
   if (isSecureBitwardenUnlockTransport(input)) return Effect.void;
+  const operation = input.operation ?? "unlock";
   return Effect.fail(
     new SecretProviderOperationError({
       providerId: input.providerId ?? "bitwarden",
-      operation: "unlock",
+      operation,
       reason: "insecure_transport",
-      detail:
-        "Bitwarden unlock is refused over plaintext LAN connections. Connect over localhost, HTTPS/WSS, or Tailscale.",
+      detail: `Bitwarden ${operation} is refused over plaintext LAN connections. Connect over localhost, HTTPS/WSS, or Tailscale.`,
     }),
   );
 }

@@ -14289,6 +14289,15 @@
   "0d8575616776bfe0": ["Requiert votre attention sur ", ["machine"]],
   "a49ecbc88f576902": "Échec de l’approbation",
   "c92065f33747a216": ["Impossible d’approuver sur ", ["machines"], "."],
+  "88c743d69aa49a84": [
+    ["item"],
+    " approuvé, mais l'acceptation automatique n'a pas pu être activée"
+  ],
+  "309d1de2759e0bd7": [
+    "Les prochaines mises à jour demanderont toujours une approbation sur ",
+    ["machine"],
+    "."
+  ],
   "153a3bb44d9159b0": [["item"], " approuvé"],
   "5ed4f2e368bfdc7f": ["Impossible de rejeter ", ["item"]],
   "391cc5883531ef3c": [
@@ -14307,8 +14316,10 @@
   "b97da25b3e52663e": "Impossible de mettre à jour l’association du dépôt",
   "ea0e4ba9fe677696": ["S’active dans ", ["remaining"]],
   "970fc456c50aa21e": ["Acceptation automatique révoquée pour ", ["skill"]],
+  "452fd89bfdeb4c12": ["Impossible de révoquer l'acceptation automatique pour ", ["skill"]],
   "34583d6e6e45ae54": [["skill"], " restaurée"],
   "271e5fa1963eb710": ["Impossible de restaurer ", ["skill"]],
+  "518e3cf42d8d9325": ["Mises à jour de skills acceptées automatiquement sur ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "Serveur MCP",
@@ -14364,9 +14375,9 @@
   "0ada1db07f111bc0": "Garder isolé",
   "e321d312eb7386a8": "Appliquer",
   "c9030e703a03c895": "Ouvrir Machines synchronisées",
-  "19bf865dcef54128": "Mises à jour de skills acceptées automatiquement",
+  "e4d5ad9aedca350e": "Mises à jour de skills acceptées automatiquement",
   "b3576ada75d19ec0": "Révoquer l’acceptation auto",
-  "9dfe7a8bf516ff98": "Restaurer",
+  "7193ce455921f6a8": "Revenir en arrière",
   "02b90d6452c5c476": "Le dépôt distant a changé",
   "c8ab84777e489c39": [
     "Ce dossier se déclare comme ",
@@ -20280,6 +20291,7 @@
   "bc5b6345bd95438a": "CLI manquante",
   "921e608e5fef7ef6": "Erreur",
   "ba54cb17e3ff312a": ["Actualiser l’état de ", ["label"]],
+  "f1e4a92d9e436e77": "La connexion avec une clé API Bitwarden est désactivée sur les connexions non chiffrées hors loopback (ws://).",
   "40f517ef5fe04349": "Le déverrouillage par mot de passe maître est désactivé sur les connexions en clair non locales (ws://).",
   "6d44634e5e468243": [["label"], " authentifié sur ", ["machine"]],
   "2bb05936e1f8feac": [["label"], " déverrouillé sur ", ["machine"]],
@@ -20301,22 +20313,22 @@
   ],
   "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
   "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
+  "528e51fd629b340f": "Se connecter (clé API)",
   "a62519ce18490905": "Vérification de l’état…",
   "6000065dab7815ee": "Vérifier l’état",
-  "528e51fd629b340f": "Se connecter (clé API)",
   "29454fd7ccb6b16b": "Verrouiller",
-  "e92af5428a42f8ea": [
-    "Le déverrouillage de ",
+  "001b1dd0a82b18d7": [
+    "La connexion ou le déverrouillage de ",
     {
       "i": 1,
       "v": "v"
     },
-    " par mot de passe maître est désactivé sur les connexions en clair non locales (ws://). Connectez-vous à ",
+    " est désactivé sur les connexions non chiffrées hors loopback (ws://). Connectez-vous à ",
     {
       "i": 2,
       "v": "v"
     },
-    " via HTTPS, Tailscale ou un tunnel SSH pour déverrouiller."
+    " via HTTPS, Tailscale ou un tunnel SSH pour continuer."
   ],
   "100ae635775a379a": [
     "Se connecter à ",
@@ -20333,6 +20345,7 @@
     },
     " avec votre clé API personnelle. Les identifiants sont transmis directement au serveur et ne sont jamais synchronisés."
   ],
+  "a66dcd5fb334e570": "La connexion avec une clé API Bitwarden nécessite localhost, HTTPS, Tailscale ou un tunnel SSH.",
   "59239403bc410f31": "E-mail du compte (facultatif)",
   "9a55a35bbf505ab4": [
     "Déverrouiller ",
@@ -20350,6 +20363,7 @@
     },
     ". Votre mot de passe n’est jamais enregistré sur disque."
   ],
+  "52279fbbe27187e4": "Le déverrouillage avec un mot de passe maître Bitwarden nécessite localhost, HTTPS, Tailscale ou un tunnel SSH.",
   "a1d5240b86fa28ba": "Mot de passe maître",
   "3a1f900f9fb2ab93": "Déverrouiller le coffre",
   "086f5a6d6476d383": [
@@ -20425,8 +20439,8 @@
   "636bd8a40cf879c5": "Hérite",
   "db1b891ba8e9a38d": ["Dépôt partagé (", ["repo"], ")"],
   "acaa1211a1a7788e": "Dépôt partagé",
-  "c43a49756f9f1333": "Profil partagé",
   "d889b11010134a16": "Remplacé localement",
+  "c43a49756f9f1333": "Profil partagé",
   "3c99f6570374198e": "Par défaut",
   "678eb1d78f94aa45": "Impossible de remplacer sur cette machine",
   "108f48fc55587241": "Impossible de réinitialiser au profil partagé",

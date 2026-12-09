@@ -190,6 +190,7 @@ vi.mock("../../state/profileSync", () => {
     offersProfileSync: () => true,
     useProfileSyncAttentionSummary: () => ({
       buckets: [],
+      joinedEnvironments: [],
       totalCount: 0,
       pendingApprovalCount: 0,
       hasCritical: false,
@@ -199,6 +200,9 @@ vi.mock("../../state/profileSync", () => {
       members: () => ({ kind: "members" }),
       attention: () => ({ kind: "attention" }),
       repoBindings: () => ({ kind: "repoBindings" }),
+      history: Object.assign(() => ({ kind: "history" }), {
+        permissionAtom: () => (mockState.permitted ? permittedAtom : deniedAtom),
+      }),
       environmentProfileIdMapAtom: () => Atom.make(mockState.profileIds),
       reconcile: makeCmd("reconcile"),
       create: makeCmd("create"),
@@ -308,5 +312,47 @@ describe("SyncedMachinesSettings", () => {
       .element(screen.getByRole("button", { name: "Export .oniprofile.enc" }))
       .toBeDisabled();
     await expect.element(screen.getByRole("button", { name: "Disable relay" })).toBeDisabled();
+  });
+
+  it("pre-fills S3 relay fields from status, respects server member.transport, disables policy-denied actions, and responds to initialTab changes", async () => {
+    setup({ permitted: true });
+    mockState.status = makeStatus({
+      policyDeniedReason: "Disabled by corporate policy",
+      relay: {
+        kind: "s3",
+        enabled: true,
+        lastSyncedAt: "2026-12-09T09:00:00.000Z",
+        endpoint: "https://acct.r2.cloudflarestorage.com",
+        bucket: "team-sync-bucket",
+        region: "us-east-1",
+        prefix: "profiles/",
+        forcePathStyle: true,
+      },
+    });
+    mockState.members = [
+      {
+        ...makeMembers()[0]!,
+        transport: "pipe",
+      },
+    ];
+
+    await using screen = await render(<SyncedMachinesSettings initialTab="machines" />);
+
+    await expect.element(screen.getByText("Blind pipe")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Add machine/ })).toBeDisabled();
+
+    await screen.rerender(<SyncedMachinesSettings initialTab="relay" />);
+
+    await expect
+      .element(screen.getByLabelText("Endpoint URL"))
+      .toHaveValue("https://acct.r2.cloudflarestorage.com");
+    await expect.element(screen.getByLabelText("Bucket")).toHaveValue("team-sync-bucket");
+    await expect.element(screen.getByLabelText("Region")).toHaveValue("us-east-1");
+    await expect.element(screen.getByLabelText("Prefix (optional)")).toHaveValue("profiles/");
+    await expect
+      .element(screen.getByRole("checkbox", { name: /Use path-style S3 URLs/ }))
+      .toBeChecked();
+    await expect.element(screen.getByRole("button", { name: /Choose file/ })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Import backup" })).toBeDisabled();
   });
 });

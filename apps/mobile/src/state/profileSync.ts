@@ -9,7 +9,7 @@ import {
   offersProfileSync,
 } from "@onicode/client-runtime/state/profile-sync";
 import type { EnvironmentId, ProfileSyncStatus } from "@onicode/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments, type EnvironmentPresentation } from "./environments";
@@ -39,10 +39,22 @@ export const profileSyncMembersListAtom = environmentAtomList(
   (environmentId) => profileSyncEnvironment.members({ environmentId, input: {} }),
 );
 
-export const profileSyncApprovePermissionsAtom = environmentAtomList(
-  "profile-sync:approve-permissions",
-  (environmentId) => profileSyncEnvironment.approve.permissionAtom(environmentId),
-);
+const profileSyncApprovePermissionsFamily = Atom.family((cacheKey: string) => {
+  const [ns, key, idsKey] = JSON.parse(cacheKey) as readonly [string, string, string];
+  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+  return Atom.make((get): ReadonlyArray<boolean> =>
+    ids.map((environmentId) =>
+      get(profileSyncEnvironment.approve.permissionAtom(environmentId, { ns, key })),
+    ),
+  ).pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`profile-sync:approve-permissions:${cacheKey}`));
+});
+
+export function profileSyncApprovePermissionsAtom(
+  idsKey: string,
+  target: { readonly ns: string; readonly key: string },
+) {
+  return profileSyncApprovePermissionsFamily(JSON.stringify([target.ns, target.key, idsKey]));
+}
 
 export interface ProfileSyncFleetSummary {
   readonly capableEnvironments: ReadonlyArray<EnvironmentPresentation>;

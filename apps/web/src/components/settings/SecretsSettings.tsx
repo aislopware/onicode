@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRoutes,
+} from "@onicode/client-runtime/connection";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
@@ -9,14 +14,15 @@ import type {
   SecretProviderId,
   SecretProviderStatusResult,
 } from "@onicode/contracts";
+import * as Option from "effect/Option";
 import { KeyRoundIcon, LockIcon, PlusIcon, RefreshCwIcon, TriangleAlertIcon } from "~/icons";
 import { useEffect, useEffectEvent, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
-import { useEnvironmentHttpBaseUrl, type EnvironmentPresentation } from "../../state/environments";
+import { type EnvironmentPresentation } from "../../state/environments";
 import { offersSecretProviderLifecycle, secretProvidersEnvironment } from "../../state/profileSync";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentSessionState, usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BitwardenIcon, OnePasswordIcon, type Icon } from "../Icons";
 import {
@@ -47,7 +53,7 @@ import { toastManager } from "../ui/toast";
 import { SecretProviderDialog } from "./SecretProviderDialog";
 import {
   classifySecretProvider,
-  isPlaintextNonLoopbackHttpUrl,
+  isInsecureBitwardenTransportUrl,
   type SupportedSecretProviderKind,
 } from "./SecretProviderDialog.logic";
 import { secretProviderUses, secretsSettingsState } from "./SecretsSettings.logic";
@@ -225,8 +231,7 @@ function EnvironmentSecretProviders({
                 status={
                   supportsLifecycle && classified.kind !== "unsupported" ? (
                     <SecretProviderLifecycleBar
-                      environmentId={environmentId}
-                      environmentLabel={environment.label}
+                      environment={environment}
                       providerId={id}
                       providerLabel={config.label}
                       kind={classified.kind}
@@ -289,16 +294,14 @@ function secretProviderStatusBadgeVariant(state: SecretProviderStatusResult["sta
 }
 
 function SecretProviderLifecycleBar({
-  environmentId,
-  environmentLabel,
+  environment,
   providerId,
   providerLabel,
   kind,
   defaultAccount,
   readOnly,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly environment: EnvironmentPresentation;
   readonly providerId: SecretProviderId;
   readonly providerLabel: string;
   readonly kind: SupportedSecretProviderKind;
@@ -306,8 +309,27 @@ function SecretProviderLifecycleBar({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
-  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
-  const insecureTransport = isPlaintextNonLoopbackHttpUrl(httpBaseUrl);
+  const environmentId = environment.environmentId;
+  const environmentLabel = environment.label;
+  const prepared = usePreparedConnection(environmentId);
+  const activeRoute = (() => {
+    if (!Option.isSome(prepared)) return null;
+    const activeId = connectionRouteId(prepared.value.target);
+    return (
+      connectionRoutes(environment.entry).find(
+        (route) => connectionRouteId(route.target) === activeId,
+      ) ?? null
+    );
+  })();
+  const activeRouteKind = activeRoute === null ? null : connectionRouteKind(activeRoute);
+  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : environment.displayUrl;
+  const insecureTransport = isInsecureBitwardenTransportUrl(httpBaseUrl, {
+    isTailscaleRoute: activeRouteKind === "tailnet",
+    isSshTunnel:
+      activeRouteKind === "ssh" ||
+      environment.entry.target._tag === "SshConnectionTarget" ||
+      (Option.isSome(prepared) && prepared.value.target._tag === "SshConnectionTarget"),
+  });
 
   const canStatus = useAtomValue(secretProvidersEnvironment.status.permissionAtom(environmentId));
   const canAuthenticate = useAtomValue(
@@ -399,6 +421,17 @@ function SecretProviderLifecycleBar({
               ? gt`CLI missing`
               : gt`Error`;
 
+  const authenticateButton = (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={insecureTransport || checking}
+      onClick={() => setAuthDialogOpen(true)}
+    >
+      <T>Sign in (API key)</T>
+    </Button>
+  );
+
   const unlockButton = (
     <Button
       size="xs"
@@ -447,14 +480,16 @@ function SecretProviderLifecycleBar({
         {kind === "bitwarden" && !readOnly ? (
           <>
             {canAuthenticate ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={checking}
-                onClick={() => setAuthDialogOpen(true)}
-              >
-                <T>Sign in (API key)</T>
-              </Button>
+              insecureTransport ? (
+                <SharedTooltipTrigger
+                  render={<span className="inline-flex" />}
+                  label={gt`Signing in with a Bitwarden API key is disabled over plaintext non-loopback connections (ws://).`}
+                >
+                  {authenticateButton}
+                </SharedTooltipTrigger>
+              ) : (
+                authenticateButton
+              )
             ) : null}
             {status?.state === "ready" ? (
               canLock ? (
@@ -484,14 +519,14 @@ function SecretProviderLifecycleBar({
         ) : null}
       </div>
 
-      {kind === "bitwarden" && !readOnly && insecureTransport && status?.state !== "ready" ? (
+      {kind === "bitwarden" && !readOnly && insecureTransport ? (
         <p className="flex items-start gap-1.5 text-xs text-warning-foreground">
           <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
           <span>
             <T>
-              Unlocking <Var>{providerLabel}</Var> with a master password is disabled over plaintext
+              Signing in to or unlocking <Var>{providerLabel}</Var> is disabled over plaintext
               non-loopback connections (ws://). Connect to <Var>{environmentLabel}</Var> over HTTPS,
-              Tailscale, or an SSH tunnel to unlock.
+              Tailscale, or an SSH tunnel to continue.
             </T>
           </span>
         </p>
@@ -504,6 +539,7 @@ function SecretProviderLifecycleBar({
           providerId={providerId}
           providerLabel={providerLabel}
           defaultAccount={defaultAccount}
+          insecureTransport={insecureTransport}
           onClose={() => setAuthDialogOpen(false)}
           onAuthenticated={() => {
             setAuthDialogOpen(false);
@@ -518,6 +554,7 @@ function SecretProviderLifecycleBar({
           environmentLabel={environmentLabel}
           providerId={providerId}
           providerLabel={providerLabel}
+          insecureTransport={insecureTransport}
           onClose={() => setUnlockDialogOpen(false)}
           onUnlocked={() => {
             setUnlockDialogOpen(false);
@@ -535,6 +572,7 @@ function BitwardenAuthenticateDialog({
   providerId,
   providerLabel,
   defaultAccount,
+  insecureTransport,
   onClose,
   onAuthenticated,
 }: {
@@ -543,6 +581,7 @@ function BitwardenAuthenticateDialog({
   readonly providerId: SecretProviderId;
   readonly providerLabel: string;
   readonly defaultAccount: string;
+  readonly insecureTransport: boolean;
   readonly onClose: () => void;
   readonly onAuthenticated: () => void;
 }) {
@@ -556,7 +595,11 @@ function BitwardenAuthenticateDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = !submitting && clientId.trim().length > 0 && clientSecret.trim().length > 0;
+  const canSubmit =
+    !insecureTransport &&
+    !submitting &&
+    clientId.trim().length > 0 &&
+    clientSecret.trim().length > 0;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -618,6 +661,14 @@ function BitwardenAuthenticateDialog({
               void handleSubmit();
             }}
           >
+            {insecureTransport ? (
+              <p role="alert" className="text-xs text-warning-foreground">
+                <T>
+                  Signing in with a Bitwarden API key requires localhost, HTTPS, Tailscale, or an
+                  SSH tunnel.
+                </T>
+              </p>
+            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="bitwarden-client-id">
                 <T>Client ID</T>
@@ -629,7 +680,7 @@ function BitwardenAuthenticateDialog({
                 placeholder="user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
                 value={clientId}
                 onChange={(event) => setClientId(event.target.value)}
-                disabled={submitting}
+                disabled={submitting || insecureTransport}
                 autoFocus
               />
             </div>
@@ -643,7 +694,7 @@ function BitwardenAuthenticateDialog({
                 autoComplete="off"
                 value={clientSecret}
                 onChange={(event) => setClientSecret(event.target.value)}
-                disabled={submitting}
+                disabled={submitting || insecureTransport}
               />
             </div>
             <div className="grid gap-1.5">
@@ -657,7 +708,7 @@ function BitwardenAuthenticateDialog({
                 placeholder="you@example.com"
                 value={account}
                 onChange={(event) => setAccount(event.target.value)}
-                disabled={submitting}
+                disabled={submitting || insecureTransport}
               />
             </div>
             {error ? (
@@ -686,6 +737,7 @@ function BitwardenUnlockDialog({
   environmentLabel,
   providerId,
   providerLabel,
+  insecureTransport,
   onClose,
   onUnlocked,
 }: {
@@ -693,6 +745,7 @@ function BitwardenUnlockDialog({
   readonly environmentLabel: string;
   readonly providerId: SecretProviderId;
   readonly providerLabel: string;
+  readonly insecureTransport: boolean;
   readonly onClose: () => void;
   readonly onUnlocked: () => void;
 }) {
@@ -702,7 +755,7 @@ function BitwardenUnlockDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = !submitting && masterPassword.length > 0;
+  const canSubmit = !insecureTransport && !submitting && masterPassword.length > 0;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -761,6 +814,14 @@ function BitwardenUnlockDialog({
               void handleSubmit();
             }}
           >
+            {insecureTransport ? (
+              <p role="alert" className="text-xs text-warning-foreground">
+                <T>
+                  Unlocking with a Bitwarden master password requires localhost, HTTPS, Tailscale,
+                  or an SSH tunnel.
+                </T>
+              </p>
+            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="bitwarden-master-password">
                 <T>Master password</T>
@@ -771,7 +832,7 @@ function BitwardenUnlockDialog({
                 autoComplete="current-password"
                 value={masterPassword}
                 onChange={(event) => setMasterPassword(event.target.value)}
-                disabled={submitting}
+                disabled={submitting || insecureTransport}
                 autoFocus
               />
             </div>
