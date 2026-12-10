@@ -617,6 +617,7 @@ export function SettingInheritance({
     const managedPolicy = environment.serverConfig.managedPolicy;
     const managedPath = field ? `${String(key)}.${field}` : String(key);
     const managedLocked = isManagedSettingPath(managedPolicy, managedPath);
+    const wholeKeyManagedLocked = isManagedSettingPath(managedPolicy, String(key));
     const syncContext: SettingInheritanceSyncContext | undefined =
       profileActive || managedLocked
         ? {
@@ -668,7 +669,7 @@ export function SettingInheritance({
         machineOverridden,
         canOverrideLocally:
           profileActive &&
-          !managedLocked &&
+          !wholeKeyManagedLocked &&
           target.projectId === null &&
           SERVER_SETTINGS_SYNC[key] === "shared",
         modelNotice,

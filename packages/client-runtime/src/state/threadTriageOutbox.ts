@@ -178,9 +178,11 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
     input.runtime.atom((get) => {
       get.addFinalizer(() => replayed.delete(environmentId));
-      return get(input.shellStatusAtom(environmentId)) === "live"
-        ? replay(get.registry, environmentId)
-        : Effect.asVoid(read(get.registry));
+      if (get(input.shellStatusAtom(environmentId)) === "live") {
+        replayed.set(environmentId, new Set());
+        return replay(get.registry, environmentId);
+      }
+      return Effect.asVoid(read(get.registry));
     }),
   );
   // Another tab's change arrives only through storage; the next shell status would be too late.
@@ -190,9 +192,13 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       yield* Stream.runForEach(store.changes, () =>
         read(get.registry).pipe(
           Effect.map((entries) => {
+            const toRefresh = new Set<EnvironmentId>();
             for (const { environmentId, commandId } of entries) {
               const seen = replayed.get(environmentId);
-              if (seen && !seen.has(commandId)) get.registry.refresh(syncAtom(environmentId));
+              if (seen && !seen.has(commandId)) toRefresh.add(environmentId);
+            }
+            for (const environmentId of toRefresh) {
+              get.registry.refresh(syncAtom(environmentId));
             }
           }),
           Effect.ignore,

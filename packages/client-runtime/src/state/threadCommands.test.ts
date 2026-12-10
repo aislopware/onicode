@@ -41,6 +41,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadTriageOutboxStore,
+  ThreadTriageOutboxStorageError,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { createProviderSessionEnvironmentAtoms } from "./providerSession.ts";
@@ -114,7 +115,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly client?: Record<string, unknown>;
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
-  readonly storage?: { value: string | null; onRead?: () => void };
+  readonly storage?: { value: string | null; onRead?: () => void; failNextReads?: number };
   /** Another tab's writes to `storage`. */
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
@@ -160,13 +161,19 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const storage = options?.storage ?? { value: null };
   const store = makeThreadTriageOutboxStore(
     (next) =>
-      Effect.sync(() => {
-        const updated = next(storage.value);
-        if (updated !== null) {
-          storage.value = updated;
-        } else {
-          storage.onRead?.();
+      Effect.suspend(() => {
+        if ((storage.failNextReads ?? 0) > 0) {
+          storage.failNextReads = (storage.failNextReads ?? 1) - 1;
+          return Effect.fail(new ThreadTriageOutboxStorageError({ cause: "unavailable" }));
         }
+        return Effect.sync(() => {
+          const updated = next(storage.value);
+          if (updated !== null) {
+            storage.value = updated;
+          } else {
+            storage.onRead?.();
+          }
+        });
       }),
     options?.changes,
   );
@@ -804,6 +811,35 @@ describe("settle and snooze while the environment is offline", () => {
       });
       // A change with nothing new leaves the send in flight alone.
       yield* changed;
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(live);
+      yield* expectNothingSent(live);
+    }),
+  );
+
+  it.effect("recovers cross-tab replay on storage changes after an initial live read error", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null, failNextReads: 1 };
+      const changes = yield* Queue.unbounded<void>();
+      const pulls = yield* Queue.unbounded<void>();
+      const live = yield* makeHarness({
+        storage,
+        changes: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+        ),
+      });
+      const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+      yield* Queue.take(pulls);
+      const offline = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+      const [entry] = yield* queued(offline);
+
+      yield* changed;
+      const request = yield* Queue.take(live.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        commandId: entry!.commandId,
+      });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(live);
       yield* expectNothingSent(live);

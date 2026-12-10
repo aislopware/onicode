@@ -213,7 +213,7 @@ describe("SettingInheritance with Profile Sync", () => {
     expect(onResetToShared).toHaveBeenCalledExactlyOnceWith(laptopEnvId, "defaultModelSelection");
   });
 
-  it("scopes managed-policy locking to the row field instead of sibling object fields", async () => {
+  it("scopes managed-policy provenance to the row field while keeping whole-key override locks", async () => {
     const settings: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       sourceControlWritingStyle: {
@@ -243,8 +243,11 @@ describe("SettingInheritance with Profile Sync", () => {
       }),
     );
 
-    await expect.element(page.getByRole("button", { name: "This machine" })).toBeVisible();
     await expect.element(page.getByText(/Managed policy \(Acme\)/)).not.toBeInTheDocument();
+    // Profile Sync overrides apply to the whole setting key, so a sibling lock still blocks them.
+    await expect
+      .element(page.getByRole("button", { name: "This machine" }))
+      .not.toBeInTheDocument();
 
     const fieldLockedEnv = makeEnvironment(settings, {
       organization: "Acme",
@@ -265,6 +268,24 @@ describe("SettingInheritance with Profile Sync", () => {
     await expect
       .element(page.getByRole("button", { name: "This machine" }))
       .not.toBeInTheDocument();
+
+    const unlockedEnv = makeEnvironment(settings, {
+      organization: "Acme",
+      lockedSettings: [],
+    });
+    await screen.rerender(
+      <SettingInheritance
+        state="environment"
+        summary="Set on the environment"
+        targets={[makeTarget(settings)]}
+        environments={[unlockedEnv]}
+        keys={["sourceControlWritingStyle"]}
+        field="followChangeRequestTemplates"
+      />,
+    );
+
+    await expect.element(page.getByRole("button", { name: "This machine" })).toBeVisible();
+    await expect.element(page.getByText(/Managed policy \(Acme\)/)).not.toBeInTheDocument();
   });
 });
 
