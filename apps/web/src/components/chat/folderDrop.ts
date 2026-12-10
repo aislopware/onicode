@@ -18,6 +18,11 @@ export function folderDropTarget(input: {
   hostEnvironmentId?: string | null;
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
   primaryRunsInWsl: boolean;
+  /**
+   * False where a path would replace an upload that works. A saved loopback address can be a
+   * forward to another machine, which does not share this disk.
+   */
+  trustSavedLoopback?: boolean;
 }): FolderDropTarget {
   if (
     !input.localEnvironmentDisabled &&
@@ -34,7 +39,9 @@ export function folderDropTarget(input: {
     return "local";
   }
   if (input.connection === null) return "remote";
-  return isSavedLoopbackConnection(input.connection) ? "local" : "remote";
+  return input.trustSavedLoopback !== false && isSavedLoopbackConnection(input.connection)
+    ? "local"
+    : "remote";
 }
 
 // A direct saved connection to loopback shares the desktop's filesystem; SSH forwards do not.

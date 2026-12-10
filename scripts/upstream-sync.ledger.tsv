@@ -8044,3 +8044,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 0923c44090	take	scheduled tasks warm-cache compaction preserving Onicode latestExecutedRun, two-phase compactions lookup, and idleCompactionProviderThreadId
 5ab5e461d3	take	settings scope search folds accents via foldSearchText
 8a14ea6402	take	CLI project remove explains --force for nonempty projects; adapted live-server test for ServerOwnership lock
+8b316f9f3c	take	direct 2 GiB file attachments on desktop and Tailscale; adapted layerWsRpc 6th param after unlockTransport, Relay-free http/routes, Cloudflare tunnel test, and desktop-only docs
