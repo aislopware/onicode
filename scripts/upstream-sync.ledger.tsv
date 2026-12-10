@@ -8287,3 +8287,4 @@ c9137a69a4	take	fix(server): webhook placeholders, filters and dedupe keys keep 
 e0dea7c65b	take	fix(server): oni_queue keeps flags, joined emoji, and combining marks whole at the text limit (#52782)
 9d40db8118	take	fix(web): the first click after Select All in a read-only source preview clears it (#52775)
 7eb91c3ad8	take	feat: linked environments are always on, out of Labs (#52140)
+7d06017bc6	take	fix(web): citation comment box stays visible when its quote scrolls out of view (#52780)
