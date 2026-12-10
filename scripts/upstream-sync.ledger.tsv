@@ -8324,3 +8324,4 @@ e7252f0dc8	take	Ported; preserved collectComposerContextReferences import and fu
 846d4db502	take	Ported; remapped VIRTUAL_INTERFACE to packages/shared/src/hostClassification.ts, preserved isMachineLocalInterface and tailnet/IPv6 handling, and updated Onicode sysfs test fixture
 33111972ff	take	Ported cleanly
 2d7f46d880	take	Ported; preserved Onicode emulatorExited and endsDevices/routesStreams test fixture fields
+fde543c058	take	Ported cleanly
