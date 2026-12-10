@@ -8172,3 +8172,4 @@ b24897467e	take	ported cleanly (commandLabel.ts + test)
 f8635bb887	take	kept Onicode's borrowed-checkout test case in PullRequestMarkdown.browser.test.tsx
 dff0873264	take	ported cleanly (GitVcsDriver.ts + GitVcsDriverCore.ts + test)
 bd2e14ae8c	take	ported cleanly (useThreadFind.ts)
+d6737b163a	take	adapted Onicode's Effect.uninterruptible in runTask to Effect.uninterruptibleMask so manual runNow still binds uninterruptibly on caller disconnect while scheduled/webhook runs stay interruptible on serviceScope shutdown
