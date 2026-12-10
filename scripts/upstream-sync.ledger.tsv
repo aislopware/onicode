@@ -8258,3 +8258,4 @@ ed2fccbf22	take	omitted @muse-code/sdk@1.4.6 patch and lockfile edits (Onicode i
 b667d4bdab	take	adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
 c10e2fd0a9	take	clean port
 370bbc56d6	take	resolved conflict preserving Onicode shellOptionValues
+d65a9e33d5	take	resolved embeddedScripts.test.ts conflict preserving Onicode cases
