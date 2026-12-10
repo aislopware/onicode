@@ -8339,3 +8339,4 @@ b5d55714a5	take	preserved persistRuntime("ignore") in AgentSessionImporter.ts an
 83e4092ee4	take	preserved parentNode assignment in FakeElement.append
 a3fa5cc9e2	take	clean port
 37abfb406b	take	adapted to Onicode #968 Unified MCP Hub (McpProviderSession.stdioMcpServers) in CodexAdapterV2.ts and CodexAdapterV2.test.ts
+abffe05545	take	preserved configuredNetworkAccess in codexTurnPermissions, 10s pause timeout, pinnedNativeMcpOff, pluginCopiesByThread/stopUnstartedSubagents, heldAppContext+rejectIfRetired+additionalContext rollback in startNativeTurn, and restore-based commit reactions in Orchestrator.ts
