@@ -8214,3 +8214,4 @@ dd76ed4f66	take	applied cleanly
 0351010386	take	preserved useSidebarProjectScope hook in Sidebar.tsx for React Compiler memoization and kept Onicode dock-badge test in ThreadNotificationCoordinator.badge.browser.test.ts
 34f2cfa9b3	take	kept Onicode's shellOptionValues (already handles zsh --emulate and multi-value bundles cleanly); took upstream zsh --emulate regression tests
 77dec7d02d	take	applied cleanly
+dea2bb3933	take	clean port
