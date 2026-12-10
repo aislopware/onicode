@@ -8368,3 +8368,4 @@ ea1084d322	take	fix(composer): keep Onicode's stricter isLineReferenceQuery and 
 4964fb9fff	take	Ported; preserved Onicode's linkLabelDepth wrapper and existing clipboard test cases
 289610fe97	take	Ported cleanly; kept Onicode's tracked-gitignore test alongside upstream's .git file test
 432a51849a	take	Ported cleanly
+e43d3d18a9	take	Ported cleanly
