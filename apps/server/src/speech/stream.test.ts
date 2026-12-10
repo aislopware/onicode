@@ -239,6 +239,7 @@ interface SocketCase {
   readonly opening?: Effect.Effect<void>;
   readonly feed: ReturnType<SpeechStream["feed"]>;
   readonly unwritable?: boolean;
+  readonly hungWriter?: boolean;
   readonly silence: Parameters<typeof TestClock.adjust>[0];
   readonly sent: ReadonlyArray<string>;
   readonly released: boolean;
@@ -327,54 +328,72 @@ it.effect.each<SocketCase>([
     sent: [],
     released: true,
   },
-])("$name", ({ frames, opening = Effect.void, feed, unwritable, silence, sent, released }) =>
-  Effect.gen(function* () {
-    const releasedStream = yield* Deferred.make<void>();
-    const events: string[] = [];
-    let pulls = 0;
-    const start = JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS });
-    const socket = Socket.make({
-      reader: Effect.succeed({
-        pull: Effect.suspend(() =>
-          pulls++ === 0 ? Effect.succeed([start, ...frames] as const) : Effect.never,
-        ),
-        upgrade: () => Effect.void,
-      }),
-      writer: Effect.succeed({
-        write: (chunk: Uint8Array | string | Socket.CloseEvent) =>
-          unwritable
-            ? Effect.fail(
-                new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause: "gone" }) }),
-              )
-            : Effect.sync(() => {
-                if (typeof chunk === "string") events.push(decodeEvent(chunk).type);
-              }),
-        writeAll: () => Effect.void,
-      }),
-    });
-    // The clock moves only once the socket reached the call that the last frame makes.
-    const reached = yield* Deferred.make<void>();
-    const last = frames.at(-1);
-    const signal = (kind: "start" | "feed" | "finish") =>
-      (last === undefined ? "start" : last === finishFrame ? "finish" : "feed") === kind
-        ? Deferred.succeed(reached, undefined)
-        : Effect.void;
-    const stream: SpeechStream = {
-      feed: () => signal("feed").pipe(Effect.andThen(feed)),
-      finish: signal("finish").pipe(Effect.andThen(Effect.never)),
-    };
-    yield* runSpeechSocket(socket, {
-      startStream: () =>
-        Effect.acquireRelease(signal("start"), () =>
-          Deferred.succeed(releasedStream, undefined),
-        ).pipe(Effect.andThen(opening), Effect.as(stream)),
-    }).pipe(Effect.scoped, Effect.forkChild);
+  {
+    name: "releases a stream whose socket writer stalls indefinitely",
+    frames: [],
+    feed: answered,
+    hungWriter: true,
+    silence: "3 minutes",
+    sent: [],
+    released: true,
+  },
+])(
+  "$name",
+  ({ frames, opening = Effect.void, feed, unwritable, hungWriter, silence, sent, released }) =>
+    Effect.gen(function* () {
+      const releasedStream = yield* Deferred.make<void>();
+      const events: string[] = [];
+      let pulls = 0;
+      const start = JSON.stringify({
+        type: "start",
+        options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      });
+      const socket = Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.suspend(() =>
+            pulls++ === 0 ? Effect.succeed([start, ...frames] as const) : Effect.never,
+          ),
+          upgrade: () => Effect.void,
+        }),
+        writer: Effect.succeed({
+          write: (chunk: Uint8Array | string | Socket.CloseEvent) =>
+            hungWriter
+              ? Effect.never
+              : unwritable
+                ? Effect.fail(
+                    new Socket.SocketError({
+                      reason: new Socket.SocketWriteError({ cause: "gone" }),
+                    }),
+                  )
+                : Effect.sync(() => {
+                    if (typeof chunk === "string") events.push(decodeEvent(chunk).type);
+                  }),
+          writeAll: () => Effect.void,
+        }),
+      });
+      // The clock moves only once the socket reached the call that the last frame makes.
+      const reached = yield* Deferred.make<void>();
+      const last = frames.at(-1);
+      const signal = (kind: "start" | "feed" | "finish") =>
+        (last === undefined ? "start" : last === finishFrame ? "finish" : "feed") === kind
+          ? Deferred.succeed(reached, undefined)
+          : Effect.void;
+      const stream: SpeechStream = {
+        feed: () => signal("feed").pipe(Effect.andThen(feed)),
+        finish: signal("finish").pipe(Effect.andThen(Effect.never)),
+      };
+      yield* runSpeechSocket(socket, {
+        startStream: () =>
+          Effect.acquireRelease(signal("start"), () =>
+            Deferred.succeed(releasedStream, undefined),
+          ).pipe(Effect.andThen(opening), Effect.as(stream)),
+      }).pipe(Effect.scoped, Effect.forkChild);
 
-    yield* Deferred.await(reached);
-    yield* TestClock.adjust(silence);
-    expect(events).toEqual(sent);
-    expect(yield* Deferred.isDone(releasedStream)).toBe(released);
-  }),
+      yield* Deferred.await(reached);
+      yield* TestClock.adjust(silence);
+      expect(events).toEqual(sent);
+      expect(yield* Deferred.isDone(releasedStream)).toBe(released);
+    }),
 );
 
 it.effect("releases the stream when the engine never answers a frame", () =>
