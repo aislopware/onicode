@@ -859,6 +859,21 @@ export async function openEpub(archive: OfficeArchive) {
       // SVG metadata holds RDF, whose dc:title would read as a second <title>.
       if (omitted.has(tag) || (mode === "svg" && tag === "metadata")) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
+      if (namespace === undefined && node.name === "epub:switch") {
+        const branch =
+          node.children.find((child) => {
+            if (child.name !== "epub:case" || child.attrs["required-modules"]?.trim()) return false;
+            const required = child.attrs["required-namespace"]?.trim();
+            return (
+              required === "http://www.w3.org/1998/Math/MathML" ||
+              required === "http://www.w3.org/2000/svg"
+            );
+          }) ?? node.children.find((child) => child.name === "epub:default");
+        let children = "";
+        for (const child of branch?.children ?? [])
+          children += await render(child, base, namespace, insideLink);
+        return children;
+      }
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
         const target = localPath(archive, base, node.attrs.data ?? "");
