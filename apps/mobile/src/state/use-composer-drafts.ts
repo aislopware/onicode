@@ -2009,10 +2009,19 @@ export function createNewTaskDraft(project: {
   return draftKey;
 }
 
+/** The branch a new worktree starts from, when the draft chose one. */
+export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | undefined) {
+  return selection?.mode === "worktree" &&
+    selection.worktreePath === null &&
+    selection.pullRequestReference === undefined
+    ? selection.branch
+    : null;
+}
+
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
-  options?: { readonly keepPullRequestWorkspace?: boolean },
+  options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
 ): void {
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
@@ -2026,22 +2035,35 @@ export function retargetNewTaskDraft(
     }
     const { workspaceSelection, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
-    // A picked mode and start point carry over; branches and paths belong to the old project.
+    // A picked mode and start point carry over; branches and paths belong to the old project,
+    // except a new worktree's base when switching machine.
+    const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
       options?.keepPullRequestWorkspace && workspaceSelection?.pullRequestReference !== undefined
         ? { ...workspaceSelection, worktreePath: null }
-        : workspaceSelection?.explicit
-          ? {
-              mode: workspaceSelection.mode,
-              branch: null,
+        : base !== null
+          ? // Tracked repositories are paths on the old machine, so only the base goes along.
+            {
+              mode: "worktree" as const,
+              branch: base,
               worktreePath: null,
-              ...(workspaceSelection.mode === "local" ? { followsCurrentCheckout: true } : {}),
-              ...(workspaceSelection.startFromOrigin !== undefined
+              ...(workspaceSelection?.startFromOrigin !== undefined
                 ? { startFromOrigin: workspaceSelection.startFromOrigin }
                 : {}),
-              explicit: true,
+              ...(workspaceSelection?.explicit ? { explicit: true } : {}),
             }
-          : undefined;
+          : workspaceSelection?.explicit
+            ? {
+                mode: workspaceSelection.mode,
+                branch: null,
+                worktreePath: null,
+                ...(workspaceSelection.mode === "local" ? { followsCurrentCheckout: true } : {}),
+                ...(workspaceSelection.startFromOrigin !== undefined
+                  ? { startFromOrigin: workspaceSelection.startFromOrigin }
+                  : {}),
+                explicit: true,
+              }
+            : undefined;
     // Keep bytes across environment moves but drop server-specific upload stamps.
     const attachments = retained.attachments.map((attachment) =>
       attachment.uploadEnvironmentId !== undefined &&
