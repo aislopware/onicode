@@ -383,6 +383,7 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const pendingInstallVersionRef = yield* Ref.make(Option.none<string>());
+  const installRecordGenerationRef = yield* Ref.make(0);
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
   const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
@@ -405,21 +406,46 @@ export const make = Effect.gen(function* () {
       )
       .pipe(Effect.andThen(emitState));
 
+  // Caller must hold stateMutex.
+  const updateStateLocked = (
+    f: (state: DesktopUpdateState) => DesktopUpdateState,
+  ): Effect.Effect<DesktopUpdateState> =>
+    Ref.updateAndGet(updateStateRef, f).pipe(
+      Effect.tap((nextState) => PubSub.publish(stateChanges, nextState)),
+    );
+
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
     stateMutex
-      .withPermits(1)(
-        Ref.updateAndGet(updateStateRef, f).pipe(
-          Effect.tap((nextState) => PubSub.publish(stateChanges, nextState)),
-        ),
-      )
+      .withPermits(1)(updateStateLocked(f))
       .pipe(Effect.tap(() => emitState));
 
   const withoutPendingInstallVersion = (state: DesktopUpdateState): DesktopUpdateState => {
     if (state.pendingInstallVersion === undefined) return state;
     const { pendingInstallVersion: _pendingInstallVersion, ...rest } = state;
     return rest;
+  };
+
+  // Preserves current install-grace/failure flags when restoring a pre-action snapshot.
+  const withInstallFlags = (
+    snapshot: DesktopUpdateState,
+    current: DesktopUpdateState,
+  ): DesktopUpdateState => {
+    const {
+      notAppliedVersion: _notAppliedVersion,
+      pendingInstallVersion: _pendingInstallVersion,
+      ...rest
+    } = snapshot;
+    return {
+      ...rest,
+      ...(current.notAppliedVersion === undefined
+        ? {}
+        : { notAppliedVersion: current.notAppliedVersion }),
+      ...(current.pendingInstallVersion === undefined
+        ? {}
+        : { pendingInstallVersion: current.pendingInstallVersion }),
+    };
   };
 
   const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
@@ -522,7 +548,8 @@ export const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
-        yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
+        const checkedAt = yield* currentIsoTimestamp;
+        yield* updateState((current) => reduceDesktopUpdateStateOnCheckStart(current, checkedAt));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
@@ -551,7 +578,9 @@ export const make = Effect.gen(function* () {
         }),
       );
     }).pipe(
-      Effect.onInterrupt(() => setState(state)),
+      Effect.onInterrupt(() =>
+        updateState((current) => withInstallFlags(state, current)).pipe(Effect.asVoid),
+      ),
       Effect.ensuring(finishUpdateAction("check")),
     );
   });
@@ -690,9 +719,9 @@ export const make = Effect.gen(function* () {
         ),
       }),
       Effect.onInterrupt(() =>
-        updateState((current) => (current.status === "downloading" ? state : current)).pipe(
-          Effect.asVoid,
-        ),
+        updateState((current) =>
+          current.status === "downloading" ? withInstallFlags(state, current) : current,
+        ).pipe(Effect.asVoid),
       ),
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) {
@@ -758,7 +787,10 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((text) =>
         fileSystem
           .makeDirectory(runtimeDir, { recursive: true })
-          .pipe(Effect.andThen(fileSystem.writeFileString(installRecordPath, text))),
+          .pipe(
+            Effect.andThen(fileSystem.writeFileString(installRecordPath, text)),
+            Effect.andThen(Ref.update(installRecordGenerationRef, (generation) => generation + 1)),
+          ),
       ),
       Effect.catch((error) =>
         logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
@@ -787,14 +819,14 @@ export const make = Effect.gen(function* () {
         : Math.min(INSTALL_APPLY_GRACE_MS, Math.max(0, startedAt + INSTALL_APPLY_GRACE_MS - now));
     return { version, pendingMs };
   });
+  const logNotAppliedInstall = (version: string) =>
+    logUpdaterWarning("the last update install did not apply", {
+      version: environment.appVersion,
+      targetVersion: version,
+    });
   const flagNotAppliedInstall = (version: string) =>
     Ref.set(notAppliedVersionRef, Option.some(version)).pipe(
-      Effect.andThen(
-        logUpdaterWarning("the last update install did not apply", {
-          version: environment.appVersion,
-          targetVersion: version,
-        }),
-      ),
+      Effect.andThen(logNotAppliedInstall(version)),
     );
 
   const baseUpdateState = (disabledReason: Option.Option<string>) =>
@@ -815,40 +847,84 @@ export const make = Effect.gen(function* () {
   const waitForPendingInstall = Effect.fn("desktop.updates.waitForPendingInstall")(function* (
     initialPendingMs: number,
   ) {
-    let remainingMs = initialPendingMs;
-    while (remainingMs > 0) {
-      yield* Effect.sleep(Duration.millis(remainingMs));
-      const { version, pendingMs } = yield* readNotAppliedInstall;
-      if (Option.isNone(version)) {
-        yield* Ref.set(pendingInstallVersionRef, Option.none());
-        yield* updateState(withoutPendingInstallVersion);
-        return;
+    let sleepMs = initialPendingMs;
+    while (true) {
+      if (sleepMs > 0) {
+        yield* Effect.sleep(Duration.millis(sleepMs));
       }
-      if (pendingMs > 0) {
-        yield* Ref.set(pendingInstallVersionRef, version);
-        yield* updateState((state) => ({ ...state, pendingInstallVersion: version.value }));
-        remainingMs = pendingMs;
+      const generation = yield* Ref.get(installRecordGenerationRef);
+      const { version, pendingMs } = yield* readNotAppliedInstall;
+      const outcome = yield* stateMutex.withPermits(1)(
+        Effect.gen(function* () {
+          // A concurrent local install wrote or removed the record; re-read instead of publishing stale state.
+          if ((yield* Ref.get(installRecordGenerationRef)) !== generation) {
+            return "retry" as const;
+          }
+          if (Option.isNone(version)) {
+            yield* Ref.set(pendingInstallVersionRef, Option.none());
+            yield* updateStateLocked(withoutPendingInstallVersion);
+            return "done" as const;
+          }
+          if (pendingMs > 0) {
+            yield* Ref.set(pendingInstallVersionRef, version);
+            yield* updateStateLocked((state) => ({
+              ...state,
+              pendingInstallVersion: version.value,
+            }));
+            return "wait" as const;
+          }
+          yield* Ref.set(pendingInstallVersionRef, Option.none());
+          yield* Ref.set(notAppliedVersionRef, version);
+          yield* updateStateLocked((state) => ({
+            ...withoutPendingInstallVersion(state),
+            notAppliedVersion: version.value,
+          }));
+          return "not-applied" as const;
+        }),
+      );
+      if (outcome === "retry") {
+        sleepMs = 0;
         continue;
       }
-      yield* Ref.set(pendingInstallVersionRef, Option.none());
-      yield* flagNotAppliedInstall(version.value);
-      yield* updateState((state) => ({
-        ...withoutPendingInstallVersion(state),
-        notAppliedVersion: version.value,
-      }));
+      if (outcome === "not-applied" && Option.isSome(version)) {
+        yield* logNotAppliedInstall(version.value);
+      }
+      yield* emitState;
+      if (outcome === "wait") {
+        sleepMs = pendingMs;
+        continue;
+      }
       return;
     }
   });
+
+  const clearPendingInstallRecord = Effect.fn("desktop.updates.clearPendingInstallRecord")(
+    function* (publishState: boolean) {
+      yield* removeInstallRecord;
+      const changed = yield* stateMutex.withPermits(1)(
+        Effect.gen(function* () {
+          yield* Ref.update(installRecordGenerationRef, (generation) => generation + 1);
+          yield* Ref.set(pendingInstallVersionRef, Option.none());
+          if (!publishState) return false;
+          const current = yield* Ref.get(updateStateRef);
+          const next = withoutPendingInstallVersion(current);
+          if (next === current) return false;
+          yield* Ref.set(updateStateRef, next);
+          yield* PubSub.publish(stateChanges, next);
+          return true;
+        }),
+      );
+      if (changed) yield* emitState;
+    },
+  );
 
   const resetInstallAction = Effect.all(
     [
       finishUpdateAction("install"),
       Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
-      Ref.set(pendingInstallVersionRef, Option.none()),
       removeUpdateInProgressMarker,
-      removeInstallRecord,
-      updateState(withoutPendingInstallVersion),
+      clearPendingInstallRecord(true),
     ],
     { discard: true },
   );
@@ -864,9 +940,8 @@ export const make = Effect.gen(function* () {
     if (!ownsRecovery) return;
 
     yield* Ref.set(desktopState.quitting, false);
-    yield* Ref.set(pendingInstallVersionRef, Option.none());
     yield* removeUpdateInProgressMarker;
-    yield* removeInstallRecord;
+    yield* clearPendingInstallRecord(false);
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
       const instances = (yield* pool.list).filter((instance) =>
@@ -1088,7 +1163,7 @@ export const make = Effect.gen(function* () {
         refreshed.availableVersion === null ||
         compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
       ) {
-        yield* setState(retained);
+        yield* updateState((current) => withInstallFlags(retained, current));
       } else {
         const download = yield* downloadAvailableUpdate(false);
         if (!download.completed) {
