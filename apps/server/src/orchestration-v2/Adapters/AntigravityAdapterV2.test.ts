@@ -10237,7 +10237,7 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
   );
 
   it.effect(
-    "keeps an approval-card Cancel effective when an in-flight steer already superseded the owning prompt",
+    "keeps approval-card Cancel and Decline effective when an in-flight steer already superseded the owning prompt",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -10270,11 +10270,14 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
         const instanceId = ProviderInstanceId.make("antigravity-perm-cancel-steer");
         const threadId = ThreadId.make("thread-antigravity-perm-cancel-steer");
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
         let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
         let outgoingResponse: ((requestId: string) => Effect.Effect<void>) | undefined;
-        const prompt1Entered = yield* Deferred.make<void>();
-        const steerDispatched = yield* Deferred.make<void>();
-        const cancelSettled = yield* Deferred.make<void>();
+        let prompt1Entered = yield* Deferred.make<void>();
+        let steerDispatched = yield* Deferred.make<void>();
+        let permissionSettled = yield* Deferred.make<void>();
+        let turnPromptCount = 0;
+        let writeNativeLog = true;
         const promptTexts: Array<string> = [];
 
         const adapter = yield* makeAntigravityAdapterV2({
@@ -10302,6 +10305,10 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
               ),
               Effect.map((runtime): RuntimeService => ({
                 ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
                 handleRequestPermission: (handler) =>
                   Effect.sync(() => {
                     requestPermission = handler;
@@ -10311,20 +10318,35 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
                     const text = payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
                       .join("\n");
-                    const index = promptTexts.push(text);
+                    promptTexts.push(text);
+                    const index = ++turnPromptCount;
                     if (promptOptions?.dispatched !== undefined) {
                       yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (text.includes("The user denied")) {
+                      yield* sessionUpdate!(
+                        normalizeAntigravitySessionUpdate({
+                          sessionId: "mock-session-1",
+                          update: {
+                            sessionUpdate: "agent_message_chunk",
+                            content: { type: "text", text: "Recovered after steer denial." },
+                          },
+                        }),
+                      );
+                      return { stopReason: "end_turn" as const };
                     }
                     if (index === 1) {
                       yield* Deferred.succeed(prompt1Entered, undefined);
                       yield* Deferred.await(steerDispatched);
-                      appendNativeStep(15, 3, "calling run_command");
-                      const requestId = "perm-steer-cancel";
-                      const decision = yield* requestPermission!(
+                      if (writeNativeLog) {
+                        appendNativeStep(15, 3, "calling run_command");
+                      }
+                      const requestId = `perm-steer-${promptTexts.length}`;
+                      yield* requestPermission!(
                         {
                           sessionId: "mock-session-1",
                           toolCall: {
-                            toolCallId: "call_steer_cancel",
+                            toolCallId: `call_steer_${promptTexts.length}`,
                             kind: "execute",
                             title: "Run rm -rf /tmp/x",
                             rawInput: { CommandLine: "rm -rf /tmp/x" },
@@ -10339,17 +10361,18 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
                       if (outgoingResponse !== undefined) {
                         yield* outgoingResponse(requestId);
                       }
-                      assert.equal(decision.outcome.outcome, "cancelled");
-                      appendNativeStep(
-                        132,
-                        7,
-                        'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
-                      );
-                      yield* Deferred.succeed(cancelSettled, undefined);
+                      if (writeNativeLog) {
+                        appendNativeStep(
+                          132,
+                          7,
+                          'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
+                        );
+                      }
+                      yield* Deferred.succeed(permissionSettled, undefined);
                       return { stopReason: "end_turn" as const };
                     }
                     yield* Deferred.succeed(steerDispatched, undefined);
-                    yield* Deferred.await(cancelSettled);
+                    yield* Deferred.await(permissionSettled);
                     return { stopReason: "end_turn" as const };
                   }),
               })),
@@ -10380,66 +10403,93 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           modelSelection,
           runtimePolicy,
         });
-        const now = yield* DateTime.now;
-        const turnInput = makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          modelSelection,
-          runtimePolicy,
-          now,
-          ordinal: 1,
-        });
-        yield* session.startTurn(turnInput);
-        yield* Deferred.await(prompt1Entered);
-        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-        const providerTurnId = yield* Effect.gen(function* () {
-          while (true) {
-            const event = yield* Queue.take(events);
-            seen.push(event);
-            if (event.type === "provider_turn.updated") {
-              return event.providerTurn.id;
+        const runSteeredDecision = (ordinal: number, decision: "cancel" | "decline") =>
+          Effect.gen(function* () {
+            prompt1Entered = yield* Deferred.make<void>();
+            steerDispatched = yield* Deferred.make<void>();
+            permissionSettled = yield* Deferred.make<void>();
+            turnPromptCount = 0;
+            const turnInput = makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              modelSelection,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            });
+            yield* session.startTurn(turnInput);
+            yield* Deferred.await(prompt1Entered);
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const providerTurnId = yield* Effect.gen(function* () {
+              while (true) {
+                const event = yield* Queue.take(events);
+                seen.push(event);
+                if (event.type === "provider_turn.updated") {
+                  return event.providerTurn.id;
+                }
+              }
+            });
+            yield* session.steerTurn!({
+              threadId,
+              runId: turnInput.runId,
+              providerThread,
+              providerTurnId,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make(`message-steer-before-${decision}`),
+                text: "focus on the tests too",
+                attachments: [],
+              },
+            });
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "approval_request" &&
+                event.turnItem.status === "waiting"
+              ) {
+                yield* session
+                  .respondToRuntimeRequest({
+                    requestId: event.turnItem.requestId,
+                    decision,
+                  })
+                  .pipe(Effect.forkScoped({ startImmediately: true }));
+              }
+              if (event.type === "turn.terminal") return seen;
             }
-          }
-        });
-        yield* session.steerTurn!({
-          threadId,
-          runId: turnInput.runId,
-          providerThread,
-          providerTurnId,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("message-steer-before-cancel"),
-            text: "focus on the tests too",
-            attachments: [],
-          },
-        });
-        while (true) {
-          const event = yield* Queue.take(events);
-          seen.push(event);
-          if (
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "approval_request" &&
-            event.turnItem.status === "waiting"
-          ) {
-            yield* session
-              .respondToRuntimeRequest({
-                requestId: event.turnItem.requestId,
-                decision: "cancel",
-              })
-              .pipe(Effect.forkScoped({ startImmediately: true }));
-          }
-          if (event.type === "turn.terminal") break;
-        }
+          });
 
-        const terminal = seen.at(-1);
-        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "cancelled");
+        // 1) Cancel on prompt 1 while steer prompt 2 is live -> cancelled without resuming.
+        writeNativeLog = true;
+        const cancelEvents = yield* runSteeredDecision(1, "cancel");
+        const cancelTerminal = cancelEvents.at(-1);
+        assert.equal(
+          cancelTerminal?.type === "turn.terminal" ? cancelTerminal.status : undefined,
+          "cancelled",
+        );
         assert.lengthOf(
           promptTexts,
           2,
           "must not resume after Cancel even when superseded by steer",
         );
+
+        // 2) Decline on prompt 1 while steer prompt 2 is live (without native SQLite log) -> resumes.
+        writeNativeLog = false;
+        const declineEvents = yield* runSteeredDecision(2, "decline");
+        const declineTerminal = declineEvents.at(-1);
+        assert.equal(
+          declineTerminal?.type === "turn.terminal" ? declineTerminal.status : undefined,
+          "completed",
+        );
+        assert.lengthOf(
+          promptTexts,
+          5,
+          "must recover after Decline across in-flight steer even without native-log fallback",
+        );
+        assert.include(promptTexts[4]!, "The user denied");
       }).pipe(Effect.provide(layerSession)),
   );
 });

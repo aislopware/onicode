@@ -10647,7 +10647,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context !== null &&
                       params.sessionId === (yield* Ref.get(activeSessionId))
                     ) {
-                      const promptSequence = executingPromptSequence(context);
+                      const promptSequence = Math.max(
+                        executingPromptSequence(context),
+                        context.promptSequence,
+                      );
                       const existing =
                         context.deniedPermissionInPrompt?.promptSequence === promptSequence
                           ? context.deniedPermissionInPrompt
@@ -10778,7 +10781,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
                     } else if (decision === "decline" && response.outcome.outcome === "selected") {
                       context.deniedPermissionInPrompt = {
-                        promptSequence: requestPromptSequence,
+                        promptSequence: Math.max(requestPromptSequence, context.promptSequence),
                         source: "user",
                       };
                     }
@@ -12524,7 +12527,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 const deniedAbort =
                   flavor.abortsTurnOnPermissionDeny === true &&
-                  context.deniedPermissionInPrompt?.promptSequence === context.promptSequence
+                  context.deniedPermissionInPrompt !== null &&
+                  context.promptSequence <= context.deniedPermissionInPrompt.promptSequence
                     ? context.deniedPermissionInPrompt
                     : null;
                 if (deniedAbort !== null) {
@@ -13330,6 +13334,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
           readonly untrackedOrdinal?: { value: number };
           readonly bypassSteerNowGate?: Deferred.Deferred<void, never> | undefined;
+          readonly abortWhenSuperseded?: boolean;
         }) => {
           const isStillOwned = () =>
             params.trackedSteers.length === 0 ||
@@ -13340,7 +13345,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             params.context.finalized ||
             params.context.interrupted ||
             params.sequence <= params.context.steerNowCancelledUpToSequence ||
-            !isStillOwned();
+            !isStillOwned() ||
+            (params.abortWhenSuperseded === true &&
+              params.context.promptSequence !== params.sequence);
           let lastAttempt: Deferred.Deferred<void, never> | null = null;
           const clearLastAttempt = () => {
             for (const steer of params.trackedSteers) {
@@ -13553,10 +13560,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.timeoutOption(STEER_PENDING_REQUEST_RETRY_INTERVAL),
             );
             while (
-              !params.context.finalized &&
-              !params.context.interrupted &&
-              params.sequence > params.context.steerNowCancelledUpToSequence &&
-              isStillOwned() &&
+              !isAborted() &&
               [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
                 (pending) => pending.sessionId === params.context.nativeThreadId,
               )
@@ -13575,10 +13579,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 (error) =>
                   remainingRetries > 0 &&
                   flavor.isSteerBlockedByPendingRequestError?.(error) === true &&
-                  !params.context.interrupted &&
-                  !params.context.finalized &&
-                  params.sequence > params.context.steerNowCancelledUpToSequence &&
-                  isStillOwned(),
+                  !isAborted(),
                 () =>
                   Effect.gen(function* () {
                     clearLastAttempt();
@@ -13592,12 +13593,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
                     }
                     yield* waitForRootRequests;
-                    if (
-                      params.context.interrupted ||
-                      params.context.finalized ||
-                      params.sequence <= params.context.steerNowCancelledUpToSequence ||
-                      !isStillOwned()
-                    ) {
+                    if (isAborted()) {
                       return yield* new EffectAcpErrors.AcpTransportError({
                         method: "session/prompt",
                         detail: "Turn ended before the waiting prompt-steer could retry.",
@@ -13742,12 +13738,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           result.stopReason !== "cancelled" &&
                           result.stopReason !== "refusal" &&
                           result.stopReason !== "error" &&
-                          context.deniedPermissionInPrompt?.promptSequence === sequence
+                          context.deniedPermissionInPrompt !== null &&
+                          sequence <= context.deniedPermissionInPrompt.promptSequence
                             ? context.deniedPermissionInPrompt
                             : null;
                         if (
                           context.deniedPermissionInPrompt !== null &&
-                          context.deniedPermissionInPrompt.promptSequence <= sequence
+                          (deniedAbort !== null ||
+                            sequence >= context.deniedPermissionInPrompt.promptSequence)
                         ) {
                           context.deniedPermissionInPrompt = null;
                         }
@@ -14938,6 +14936,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       trackedSteers,
                       resendGenerations,
                       untrackedOrdinal,
+                      abortWhenSuperseded: !trackSteer,
                     });
                     const abandonSteer = Effect.gen(function* () {
                       if (
