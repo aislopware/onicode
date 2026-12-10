@@ -44,7 +44,10 @@ type DurationUnit = keyof typeof UNIT_MINUTES;
 const UNIT_LABELS: Record<DurationUnit, (count: number) => string | Msg> = {
   minutes: (count) => msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
   hours: (count) => msg`${plural({ count }, { one: "hour", other: "hours" })}`,
-  days: (count) => msg`${plural({ count }, { one: "day", other: "days" })}`,
+  days: (count) =>
+    msg({
+      context: "after In, as in: In 2 days",
+    })`${plural({ count }, { one: "day", other: "days" })}`,
 };
 
 const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string | Msg> = {
