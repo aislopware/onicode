@@ -65,9 +65,11 @@ combined size across active scopes:
 
 ## Agents can suggest changes
 
-When you tell an agent something like "from now on, always run the linter before committing", it
-may ask to add that to your local instructions (**This machine** or **This checkout**). You see the
-change as a diff on a card in the thread and choose **Approve** or **Decline**. Approving needs the
+When you ask an agent to update your instructions — for example, "add to my instructions: always
+run the linter before committing" — it proposes the edit for your local instructions (**This
+machine** or **This checkout**). Plain "remember this" preferences and workflow rules go to
+[Memory](./memory.md) instead. You see the change as a diff on a card in the thread and choose
+**Approve** or **Decline**. Approving needs the
 same access as editing them, so a device without it can only decline. Nothing changes until you
 approve, and agents can never edit your instructions themselves or write directly to shared tiers.
 If they changed while the card was open, approving still adds the change when it fits the new text,

@@ -1,4 +1,9 @@
-import { type MemoryError, type MemoryScopeId, OrchestratorMcpFailure } from "@onicode/contracts";
+import {
+  type MemoryError,
+  type MemoryScopeId,
+  type OrchestrationV2ConversationMessage,
+  OrchestratorMcpFailure,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -12,6 +17,18 @@ import { unavailable } from "../../threadAccess.ts";
 import { MemoryToolkit } from "./tools.ts";
 
 const DEFAULT_LIMIT = 10;
+
+const isDirectUserMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+  message.role === "user" &&
+  message.createdBy === "user" &&
+  (message.creationSource === "web" || message.creationSource === "mobile") &&
+  message.scheduledTaskId === undefined &&
+  message.notification === undefined &&
+  message.delegatedCompletion === undefined &&
+  message.senderThreadId === undefined &&
+  message.linkedSender === undefined &&
+  message.idleCompaction === undefined &&
+  message.workflowScript !== true;
 
 const failure = (error: MemoryError) =>
   new OrchestratorMcpFailure({
@@ -28,8 +45,8 @@ const failure = (error: MemoryError) =>
     message: error.message,
   });
 
-/** Who is calling, as memory's write gates need it: the thread's modes, origin and running turn. */
-const memoryAgent = Effect.gen(function* () {
+// Untraced: called only inside `MemoryMcp.withAgent`, which already owns the span.
+const memoryAgent = Effect.fnUntraced(function* (forWrite: boolean) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const execId = scope.codeExec?.execId;
   if (scope.thread === undefined) {
@@ -49,11 +66,23 @@ const memoryAgent = Effect.gen(function* () {
     });
   }
   const runId = shell.activeRunId ?? shell.latestRunId;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const prompt =
-    runId === null
-      ? undefined
-      : yield* projections.getRunMessage(threadId, runId).pipe(Effect.mapError(unavailable));
+  let scheduledTaskId: MemoryService.MemoryAgent["scheduledTaskId"];
+  let humanSteered = false;
+  if (forWrite && runId !== null) {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const prompt = yield* projections
+      .getRunMessage(threadId, runId)
+      .pipe(Effect.mapError(unavailable));
+    scheduledTaskId = prompt?.scheduledTaskId;
+    if (scheduledTaskId !== undefined || prompt?.creationSource === "server") {
+      humanSteered = (yield* projections
+        .getThreadRecords(threadId, ["messages"], {
+          messageRunIds: [runId],
+          messageRoles: ["user"],
+        })
+        .pipe(Effect.mapError(unavailable))).messages.some(isDirectUserMessage);
+    }
+  }
   return {
     threadId,
     projectId: shell.projectId,
@@ -62,7 +91,8 @@ const memoryAgent = Effect.gen(function* () {
     linked:
       scope.client?.linked === true ||
       (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true),
-    ...(prompt?.scheduledTaskId === undefined ? {} : { scheduledTaskId: prompt.scheduledTaskId }),
+    ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+    ...(humanSteered ? { humanSteered: true } : {}),
     workflowRun: shell.workflowRun !== undefined,
     turnKey: `${threadId}:${runId ?? "idle"}`,
     ...(execId === undefined ? {} : { execId }),
@@ -70,13 +100,14 @@ const memoryAgent = Effect.gen(function* () {
 });
 
 const withAgent = Effect.fn("MemoryMcp.withAgent")(function* <A>(
+  forWrite: boolean,
   use: (
     memory: MemoryService.MemoryService["Service"],
     agent: MemoryService.MemoryAgent,
   ) => Effect.Effect<A, MemoryError>,
 ) {
   const memory = yield* MemoryService.MemoryService;
-  const agent = yield* memoryAgent;
+  const agent = yield* memoryAgent(forWrite);
   return yield* use(memory, agent).pipe(Effect.mapError(failure));
 });
 
@@ -104,16 +135,22 @@ const noteFields = (note: MemoryService.AgentNoteHit) => ({
 
 export const layer = McpToolAccess.toLayer(MemoryToolkit, {
   oni_memory_save: McpToolAccess.actsAsCaller((input) =>
-    withAgent((memory, agent) => memory.agentSave(agent, input)).pipe(Effect.map(writeResult)),
+    withAgent(true, (memory, agent) => memory.agentSave(agent, input)).pipe(
+      Effect.map(writeResult),
+    ),
   ),
   oni_memory_update: McpToolAccess.actsAsCaller((input) =>
-    withAgent((memory, agent) => memory.agentUpdate(agent, input)).pipe(Effect.map(writeResult)),
+    withAgent(true, (memory, agent) => memory.agentUpdate(agent, input)).pipe(
+      Effect.map(writeResult),
+    ),
   ),
   oni_memory_delete: McpToolAccess.actsAsCaller((input) =>
-    withAgent((memory, agent) => memory.agentDelete(agent, input)).pipe(Effect.map(writeResult)),
+    withAgent(true, (memory, agent) => memory.agentDelete(agent, input)).pipe(
+      Effect.map(writeResult),
+    ),
   ),
   oni_memory_read: McpToolAccess.reads((input) =>
-    withAgent((memory, agent) => memory.agentRead(agent, input)).pipe(
+    withAgent(false, (memory, agent) => memory.agentRead(agent, input)).pipe(
       Effect.map(({ notes, missing }) => ({
         notes: notes.map((note) => ({ ...noteFields(note), body: note.body })),
         missing,
@@ -123,7 +160,7 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
   oni_memory_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_LIMIT;
-      const found = yield* withAgent((memory, agent) =>
+      const found = yield* withAgent(false, (memory, agent) =>
         memory.agentSearch(agent, { query: input.query, limit }),
       );
       const scope = yield* McpInvocationContext.McpInvocationContext;
