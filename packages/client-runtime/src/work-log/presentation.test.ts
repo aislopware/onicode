@@ -449,10 +449,13 @@ describe("summarizeToolGroup follow-on clauses", () => {
     "Ran 1 command": "1 Befehl ausgeführt",
     "Searched code 1 time": "Code 1-mal durchsucht",
   };
-  const resolve: M = (message, options) => {
-    const english = mFallback(message, options);
-    return (german[String(english)] ?? english) as typeof english;
-  };
+  const resolveWith =
+    (catalog: Record<string, string>): M =>
+    (message, options) => {
+      const english = mFallback(message, options);
+      return (catalog[String(english)] ?? english) as typeof english;
+    };
+  const resolve = resolveWith(german);
   const entries = [
     entry("cmd", "command_execution", "ls"),
     entry("find", "file_search", "Searched files"),
@@ -462,6 +465,16 @@ describe("summarizeToolGroup follow-on clauses", () => {
     expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
       "1 Befehl ausgeführt and Code 1-mal durchsucht",
     );
+    expect(
+      summarizeToolGroup(
+        entries,
+        resolveWith({
+          "Ran 1 command": "1 Befehl ausgeführt",
+          "Searched code 1 time": "Deine Anweisungen 1-mal gelesen",
+        }),
+        "de-DE",
+      ).summary,
+    ).toBe("1 Befehl ausgeführt and deine Anweisungen 1-mal gelesen");
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );

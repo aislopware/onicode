@@ -1000,7 +1000,7 @@ export function summarizeToolGroup(
   // catalog's summary labels are lowercased; keep this list in step with that catalog.
   const isGerman = /^de(?:-|$)/i.test(locale ?? "");
   const lowercaseGermanLead =
-    /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
+    /^(?:An|Auf|Ausstehende|Beobachtet|Deine|Eingereihte|Geplante|Hat|Keine|Nach|Offene|Synchronisierte|Verknüpfte?|Versuchte?|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
     index === 0 || (isGerman && !lowercaseGermanLead.test(label))
       ? label
