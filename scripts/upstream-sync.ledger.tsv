@@ -8061,3 +8061,4 @@ e85c435113	take	re-measured agentContextBudget.json against Onicode baseline (mc
 a8bf05aca8	take	clean port
 d0c31d2c68	take	clean port
 b2c73500a4	take	clean port
+3ffe0703bf	take	clean port; additive wire-safe optional acceptedHandoffId and failure fields on handoff_request
