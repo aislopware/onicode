@@ -17,6 +17,7 @@ import {
   restoreTrailingTokenSpace,
 } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
+import { trimMessageText } from "@onicode/shared/model";
 import * as Schema from "effect/Schema";
 
 import { collectComposerModelMentions } from "./composerModelMentions.ts";
@@ -135,7 +136,7 @@ export function recallableComposerPrompt(
   messageText: string,
   keptContextIds: ReadonlySet<string> = new Set(),
 ): string {
-  let prompt = messageText.trim();
+  let prompt = trimMessageText(messageText);
   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
     prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
   }
@@ -172,7 +173,7 @@ export function recallableComposerPrompt(
     prompt = prompt.slice(0, start) + prompt.slice(end);
   }
 
-  const trimmed = prompt.trim();
+  const trimmed = trimMessageText(prompt);
   if (
     trimmed === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ||
     trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
