@@ -18,7 +18,12 @@ import { makeThreadRequestsResolvedAnnouncer } from "@onicode/client-runtime/sta
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
-import { DraftId, composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  DraftId,
+  composerFileNeedsReattach,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import {
@@ -921,3 +926,112 @@ it.each([
     ]);
   },
 );
+
+it("replaces a reattach marker beside a same-size different-bytes active file even at the attachment cap", async () => {
+  const target = DraftId.make("clipboard-same-size-reattach-cap");
+  const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  store.addFiles(
+    target,
+    [
+      {
+        type: "file",
+        id: "edited",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: new File(["edits"], "notes.txt", { type: "text/plain" }),
+      },
+      {
+        type: "file",
+        id: "marker",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: null,
+      },
+      ...Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2 }, (_, index) => ({
+        type: "file" as const,
+        id: `held-${index}`,
+        name: `held-${index}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        file: new File(["x"], `held-${index}.txt`, { type: "text/plain" }),
+      })),
+    ],
+    { allowDuplicates: true },
+  );
+  rememberCopiedComposerAttachments(
+    sourceEnvironmentId,
+    new Map([["source-attachment", new File(["notes"], "notes.txt", { type: "text/plain" })]]),
+  );
+  using _copy = {
+    [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
+  };
+  using toast = vi.spyOn(toastManager, "add");
+  const input = {
+    environmentId: EnvironmentId.make("clipboard-target"),
+    linkedEnvironments: new Map(),
+    activeThread: undefined,
+    activeThreadId: null,
+    composerDraftTarget: target,
+    attachmentDraftTarget: target,
+    attachmentTargetKey: target,
+    questionAttachmentTarget: null,
+    pendingUserInputs: [],
+    composerContextRecords: new Map(),
+    composerImages: [],
+    addComposerFilesToDraft: (
+      files: Parameters<typeof store.addFiles>[1],
+      options?: { readonly allowDuplicates?: boolean },
+    ) => store.addFiles(target, files, { ...options, appendReference: true }),
+  } satisfies ImportInput;
+  let importer!: Importer;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        importer = value;
+      }}
+    />,
+  );
+  const contextId = ComposerContextId.make("file_source");
+  const record = {
+    version: 1,
+    kind: "file",
+    contextId,
+    label: "notes.txt",
+    attachmentId: "source-attachment",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+  } satisfies ComposerContextRecord;
+  const markerChip = formatInlineContextReference({
+    kind: "file",
+    contextId: toKindScopedComposerContextId("file", "marker"),
+    label: "notes.txt",
+  });
+  await act(async () => {
+    const pasted = importer.importContextRecords([record], sourceEnvironmentId).get(contextId)!;
+    store.setPrompt(
+      target,
+      `${markerChip} ${formatInlineContextReference({ kind: "file", contextId: pasted, label: "notes.txt" })}`,
+    );
+    await vi.waitFor(() => expect(pendingDraftWork.has(target)).toBe(false));
+  });
+  const draft = store.getComposerDraft(target)!;
+  expect(toast).not.toHaveBeenCalled();
+  expect(draft.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(draft.files.some(composerFileNeedsReattach)).toBe(false);
+  const references = collectComposerContextReferences(draft.prompt);
+  expect(references).toHaveLength(2);
+  expect(references[0]?.contextId).toBe(references[1]?.contextId);
+  const pasted = draft.files.find(
+    (file) => toKindScopedComposerContextId("file", file.id) === references[0]?.contextId,
+  );
+  expect(pasted?.id).not.toBe("edited");
+  expect(pasted?.id).not.toBe("marker");
+  expect(await pasted?.file?.text()).toBe("notes");
+  expect(await draft.files.find((file) => file.id === "edited")?.file?.text()).toBe("edits");
+});
