@@ -93,6 +93,10 @@ function odfListStart(node: XmlNode | undefined): number | undefined {
   const value = Number(start);
   return value >= 0 && value <= 2_147_483_647 ? value : undefined;
 }
+const odfMarkerlessItem = (item: XmlNode) =>
+  item.name === "text:list-item" &&
+  item.children.some((child) => child.name === "text:list") &&
+  !item.children.some((child) => child.name === "text:p" || child.name === "text:h");
 // Writer hides text whose style sets text:display="none" (paragraph styles hide their paragraph),
 // and Calc hides a sheet whose table style sets table:display="false". A style without the flag
 // inherits from its parent, a common style per ODF 1.3 Part 3 §19.510; a span whose styles set
@@ -427,6 +431,7 @@ async function odfHtml(
     else if (html) runs.push([html, frame]);
   }
   if (paragraph && childHidden && !children) return "";
+  if (odfMarkerlessItem(node)) return children;
   const tags: Record<string, string> = {
     "text:p": "p",
     "text:h": "h2",
@@ -466,14 +471,19 @@ async function odfHtml(
       : tag === "td"
         ? repeat(node.attrs["table:number-columns-repeated"], TABLE_PREVIEW_MAX_COLUMNS)
         : 1;
-  const start =
+  let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
+    let seen = continuedFrom !== undefined;
     let last = (start ?? 1) - 1;
-    for (const item of node.children)
-      if (item.name === "text:list-item") last = odfListStart(item) ?? last + 1;
+    for (const item of node.children) {
+      if (item.name !== "text:list-item") continue;
+      if (!odfMarkerlessItem(item)) last = odfListStart(item) ?? last + 1;
+      else if (!seen) start = ++last + 1;
+      seen = true;
+    }
     listEnds.set(styleKey, last);
     if (node.attrs["xml:id"]) listIds.set(node.attrs["xml:id"], last);
   }
