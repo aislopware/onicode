@@ -194,6 +194,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     clearWaiting(environmentId);
     activeReplays.set(environmentId, token);
     const skipped = new Set<CommandId>();
+    const skippedWaits = new Map<
+      CommandId,
+      { readonly threadId: ThreadId; readonly minSequence: number }
+    >();
     yield* Effect.gen(function* () {
       while (true) {
         let retrySamePass = false;
@@ -236,7 +240,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           if (family?._tag === "Failure") {
             skipped.add(entry.commandId);
             if (laggingMountedFamily && entry.seenSequence !== undefined) {
-              recordWait(entry.threadId, entry.seenSequence, true);
+              skippedWaits.set(entry.commandId, {
+                threadId: entry.threadId,
+                minSequence: entry.seenSequence,
+              });
             }
             continue;
           }
@@ -294,6 +301,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         }
         if (rerunNeeded.delete(environmentId)) {
           skipped.clear();
+          skippedWaits.clear();
           continue;
         }
         if (retrySamePass) continue;
@@ -308,7 +316,13 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           )
         ) {
           skipped.clear();
+          skippedWaits.clear();
           continue;
+        }
+        const entryIds = new Set(entries.map((entry) => entry.commandId));
+        for (const [commandId, wait] of skippedWaits) {
+          if (entryIds.has(commandId)) recordWait(wait.threadId, wait.minSequence, true);
+          else skippedWaits.delete(commandId);
         }
         if (activeReplays.get(environmentId) === token) {
           activeReplays.delete(environmentId);
