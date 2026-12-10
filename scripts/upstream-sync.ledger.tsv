@@ -8134,3 +8134,4 @@ f36ceb826f	skip	removed hosted web app thread links (HOSTED_LINK / app.t3.codes 
 4b2f05abc3	take	added Google backend to fx status/docs (kept #968 MCP hub note); updated 2 Onicode-only fx status tests for the 5th status probe
 e3243a70ca	take	fix(web): an open device host editor no longer brings back a host removed elsewhere (#52417); preserved #1015 Device Farm/EAS editors
 fd8f4dff2e	take	fix(web): an image too large to compress no longer takes the last attachment slot (#52411); adapted test to addComposerImagesToDraft
+587eb3d33d	take	omitted 3 removed mobile-nitro files and removed AgentAwarenessRelay.test.ts; mocked useQuietThreadShell in useHandoffProject.test.tsx; kept symlink/metrics tests in ProjectService.test.ts
