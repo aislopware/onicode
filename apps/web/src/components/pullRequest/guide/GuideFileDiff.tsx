@@ -11,9 +11,11 @@ import { useState } from "react";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+import { resolveDiffReviewAnchor } from "~/reviewCommentContext";
 
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   toViewerSide,
@@ -75,7 +77,7 @@ export function GuideFileDiff({
     return [...groups.values()];
   })();
 
-  const beginComment = (range: SelectedLineRange | null) => {
+  const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     if (commenting === null) return;
     const next = commentDraftFor({
       path,
@@ -86,6 +88,13 @@ export function GuideFileDiff({
       canComment: commenting.canComment,
     });
     if (next !== null) setDraft(next);
+    else if (
+      explainInvalidSelection &&
+      range !== null &&
+      resolveDiffReviewAnchor(file, range, commenting.rangeComments) === null
+    ) {
+      explainUnanchoredReviewSelection();
+    }
   };
   const interactive = commenting !== null && draft === null;
 
@@ -100,8 +109,8 @@ export function GuideFileDiff({
     unsafeCSS: DIFF_VIEW_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
+    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     loadDiffFiles,
   };
   return (
