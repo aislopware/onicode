@@ -8098,3 +8098,4 @@ c099901fd4	take	kept @onicode/client-runtime/composer-prompt-history import in c
 e48c159fa0	take	fix(shared): thread titles with | or $ no longer break their links (#52333)
 583dc10c6a	take	fix(web): the diff shortcut no longer opens Diff in a folder with no diff (#52359)
 a7ea286f74	take	updated 73 matching + 5 Unicode-ellipsis keys in web zh.json and 20 matching keys in mobile zh.json; omitted removed T3 Connect / absent keys
+187fa2c77a	take	preserved controls.canDismiss and --color-sheet-solid
