@@ -4,7 +4,7 @@ import {
   useProjectIconFallbacksByKey,
 } from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
-import { fileDisplayName } from "@onicode/shared/path";
+import { fileDisplayName, foldSearchText } from "@onicode/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "~/icons";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -307,17 +307,16 @@ function ScopeMenu({
           return allOption ? breakOptionIndex + 1 : breakOptionIndex;
         })()
       : -1;
-    const needle = hasPopupContent ? query.trim().normalize("NFD").toLowerCase() : "";
+    const needle = hasPopupContent ? foldSearchText(query.trim()) : "";
     const filteredValues =
       !hasPopupContent || needle.length === 0
         ? choiceValues
         : choiceValues.filter((choiceValue) => {
             const option = optionByValue.get(choiceValue);
             if (!option) return false;
-            return `${option.label} ${option.secondary ?? ""} ${option.value}`
-              .normalize("NFD")
-              .toLowerCase()
-              .includes(needle);
+            return foldSearchText(
+              `${option.label} ${option.secondary ?? ""} ${option.value}`,
+            ).includes(needle);
           });
     const selectedValue = choiceValues.includes(value) ? value : null;
     const initialSelectedIndex =

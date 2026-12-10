@@ -8042,3 +8042,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 5a366da720	take	cancelling older queued remote follow-up stops only that run
 0684d4f470	take	adopted upstream over Onicode's revealedKey/activeCollapseKey workaround (a5ac82bee40): keeps collapsed groups collapsed while showing only the open thread row, removing render-time state machine
 0923c44090	take	scheduled tasks warm-cache compaction preserving Onicode latestExecutedRun, two-phase compactions lookup, and idleCompactionProviderThreadId
+5ab5e461d3	take	settings scope search folds accents via foldSearchText
