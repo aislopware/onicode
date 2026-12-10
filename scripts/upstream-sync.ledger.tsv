@@ -8348,3 +8348,4 @@ abffe05545	take	preserved configuredNetworkAccess in codexTurnPermissions, 10s p
 21d4f770e0	take	fix(pi): delegated Pi children stay alive for async subagent completions (#52911)
 d440a418a8	take	fix(web): omit phonetic runs from XLSX shared and inline strings (#52909); adapted to fflate OfficeArchive
 3c9596253e	take	fix(web): clearing the project icon search keeps the selected icon visible (#52913)
+f1c02c57e3	take	fix(shared): message search no longer reads a heading and the line after it as one phrase (#52918)
