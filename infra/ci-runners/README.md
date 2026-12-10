@@ -40,8 +40,10 @@ caches local avoids GCE network egress.
 - **Isolation:** Each VM runs with `--no-service-account --no-scopes`, IAP-only SSH firewall
   (`35.235.240.0/20` on TCP 22), and [`guard.nft`](gce/guard.nft) (`Requires=onicode-ci-guard.service`
   on `docker.service` so Docker fails closed) blocking container traffic to the VPC, GCE metadata
-  server (`169.254.169.254`), other Docker networks, and the host. Containers use public DNS
-  (`8.8.8.8`/`1.1.1.1`), get no Docker socket, and are capped at 6 vCPUs / 10 GB RAM each.
+  server (`169.254.169.254`), other Docker networks, and the host. Containers use Docker's embedded
+  DNS via host `systemd-resolved` (so RFC 6761 `localhost.` resolves locally while direct container
+  traffic to `169.254.169.254` stays blocked), get no Docker socket, and are capped at 6 vCPUs / 10
+  GB RAM each.
 
 Setup on a fresh VM (`onicode-ci-1` for `1 3`, `onicode-ci-2` for `4 6`):
 

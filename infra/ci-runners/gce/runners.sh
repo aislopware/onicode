@@ -16,12 +16,12 @@ for n in $(seq "$first" "$last"); do
       if ! docker run --rm -v "$name:/home/runner" --entrypoint test onicode-ci-runner:latest -f /home/runner/.runner; then
         [ -n "$token" ] || read -r token
         docker run --rm -v "$name:/home/runner" -e RUNNER_NAME="gce-ci-$n" -e RUNNER_TOKEN="$token" \
-          -e REGISTER_ONLY=1 --network onicode-ci --dns 8.8.8.8 --dns 1.1.1.1 onicode-ci-runner:latest
+          -e REGISTER_ONLY=1 --network onicode-ci --dns-search=. onicode-ci-runner:latest
       fi
       docker rm -f "$name" >/dev/null 2>&1 || true
       # 3 runners on a 16-vCPU / 32 GB c3d-highcpu-16: each can burst to 6 vCPUs, capped at 10 GB.
       docker run -d --name "$name" --hostname "gce-ci-$n" --restart unless-stopped \
-        --stop-timeout 20 --network onicode-ci --dns 8.8.8.8 --dns 1.1.1.1 \
+        --stop-timeout 20 --network onicode-ci --dns-search=. \
         --cpus 6 --memory 10g --memory-swap 10g --pids-limit 8192 --shm-size 2g \
         --ulimit nofile=65536:65536 --log-opt max-size=10m --log-opt max-file=2 \
         -e RUNNER_NAME="gce-ci-$n" -v "$name:/home/runner" onicode-ci-runner:latest >/dev/null
