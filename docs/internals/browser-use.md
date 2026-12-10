@@ -1,31 +1,36 @@
 # Browser use
 
-Agents browse with [obu](https://github.com/aislopware/oni-browser-use), our
-fork of a browser driver written for agents. Every thread runs code mode, so
-its `browser.*` ops drive obu through `obu data` (below); no provider session
-gets an obu MCP server.
-[`BrowserUseService`](../../apps/server/src/browserUse/BrowserUseService.ts)
-builds that launch for one of three browsers.
+Agents browse with Onicode's built-in browser driver (`@onicode/obu-core`,
+ported from `oni-browser-use`). Every thread runs code mode, so its `browser.*`
+ops talk to a per-thread Bun worker over bidirectional Node IPC
+([`ObuWorkerSessions`](../../apps/server/src/browserUse/ObuWorkerSessions.ts));
+no provider session gets a browser MCP server, and no external `obu` binary is
+downloaded. [`BrowserUseService`](../../apps/server/src/browserUse/BrowserUseService.ts)
+selects one of three targets (`panel`, `isolated`, `personal`) and shares the
+pinned Bun runtime with code mode.
 
 ## The panel keeps its engine
 
 The Browser panel's pages stay Playwright pages. Frame streaming, human
 takeover, recording, downloads, profiles and the desktop webview relay are all
-built on them, and obu offers none of those. What obu replaces is the agent's
-half: reading a page and acting on it.
+built on them. What `@onicode/obu-core` replaces is the agent's half: reading a
+page and acting on it.
 
-So obu does not launch a browser for the panel. It attaches to one, and
-[`PreviewCdpBridge`](../../apps/server/src/preview/PreviewCdpBridge.ts) is the
-debug endpoint it attaches to: a loopback listener that presents one thread's
-panel tabs as the targets of a browser. A second CDP session on the tab's page
-carries obu's commands, beside the session Playwright already holds.
+So the worker does not launch a browser for the panel. It runs the panel lane
+inside the worker process and talks to
+[`PanelCdpHost`](../../apps/server/src/preview/PanelCdpHost.ts) over the
+worker's Node IPC channel: reverse `PanelCdpRpcs` on channel `"r"` handle
+target listing/open/close/attach/detach/capture, and ordered raw CDP frames on
+channel `"p"` carry page commands and events directly to `ServerBrowserDrivers`.
+There is no loopback HTTP/WS bridge or path secret.
 
-## What the bridge decides
+## What `PanelCdpHost` decides
 
-- **Whose tabs.** An endpoint lives under a secret path issued for one MCP
-  credential scope. It lists the tabs that scope's agent may act on and no
-  others, so `Target.getTargets` cannot show another thread's pages. A new
-  provider session gets a new path, and the old one stops answering.
+- **Whose tabs.** An attach session is scoped to one worker incarnation and one
+  MCP credential scope (`hostAssignmentKey`). It lists only the tabs that
+  scope's agent may act on, so `Target.getTargets` cannot show another thread's
+  pages. Changing the provider session or target re-keys the worker and closes
+  the old attach scope.
 - **Target ids are derived**, from the thread and tab id. The bridge keeps no
   table, and obu names files after the id.
 - **Tabs open and close through `PreviewAutomationBroker`**, the same path as
@@ -82,18 +87,24 @@ carries obu's commands, beside the session Playwright already holds.
   webview at the capture's. The repair sends it once the capture has answered,
   and the driver is told the page is still sized when that takes more than
   five seconds.
-- **A capture must fit one CDP message.** obu closes its connection on a
-  message above 224 MiB, and a capture travels as base64. obu caps what it
-  asks for, and the server refuses to send a larger reply instead of ending
-  the driver's session.
+- **Panel captures stay on the server; WS lanes cap at 120 MiB.** On the panel
+  lane, screenshot captures go through reverse RPC `PanelCapture` so image
+  bytes are decoded and written atomically into the exec's `CodeModeMedia` slot
+  on the server without crossing Node JSON IPC (and keeping the 40 MP tile cap
+  and `restoreViewport`). On `isolated` and `personal` WebSocket lanes, Bun's
+  WebSocket client caps a single frame at 128 MiB, so captures scale down to
+  fit within 120 MiB base64 (~24 MP) and emit a note when downscaled.
+- **Panel `beforeunload` stays with the panel prompt.** The worker skips
+  auto-answering `beforeunload` on the panel lane so the panel's Leave/Stay UI
+  handles it, while keeping dialog policy for `alert`/`confirm`/`prompt`.
 - **Page-scoped domains only.** `Browser`, `Storage`, `SystemInfo` and the
   rest of `Target` reach other tabs, the profile or the host, and are refused.
   The table is [`previewCdpPolicy`](../../apps/server/src/preview/previewCdpPolicy.ts).
 
 `ProviderSessionManager` is built below the layer that owns `ServerBrowser`
-and the broker, so the bridge takes them late through `bind`
-(`PreviewCdpBridge.layerBackend`). Both layer levels must provide the same
-`PreviewCdpBridge.layer` reference, or each gets a bridge of its own.
+and the broker, so `PanelCdpHost` takes them late through `bind`
+(`PanelCdpHost.layerBackend`). Both layer levels must provide the same
+`PanelCdpHost.layer` reference, or each gets a host of its own.
 
 ## One way to work a page
 
@@ -107,37 +118,45 @@ issues a new one.
 Onicode's instructions tell an agent that `browser.*` is its browser and that
 it starts none of its own. Which browser that is, `browser.info()` says.
 
-## Code mode drives the page through `obu data`
+## Code mode drives the page through `ObuWorkerRpcs`
 
-A thread's `browser.*` ops talk to a
-per-thread `obu data` child over NDJSON JSON-RPC
-([`ObuDataSessions`](../../apps/server/src/browserUse/ObuDataSessions.ts)), and
-locators run in `@onicode/locator-engine`: the matcher evaluates in the page's
-isolated world, the retry loop and actionability rules run on the server. One
-driver works a page at a time, so the engine holds the tab's lane for an action's
-whole loop. `perform` is strict: a refusal (covered, moving, disabled, stale)
-dispatches nothing and the engine re-observes, and there is no JS `click()`
-fallback, because a synthetic event reports success on an element a user could
-not have clicked, which is exactly what the check exists to catch. The panel's
-refusals reach the script as codes, not prose: `PreviewCdpBridge` adds
-`data.code` (`PANEL_RESTRICTED`, `PANEL_CONTROL`) to its CDP errors and obu
-forwards it.
+A thread's `browser.*` ops talk to a per-thread `@onicode/obu-core` Bun worker
+over typed Effect RPC on Node's JSON IPC channel
+([`ObuWorkerSessions`](../../apps/server/src/browserUse/ObuWorkerSessions.ts)),
+with no RPC pings or automatic reconnects so a crashed worker fails in-flight
+actions with `dispatched: "unknown"` instead of re-dispatching them. Locators
+run in `@onicode/locator-engine`: the worker embeds `@onicode/locator-engine/bundle`
+directly, evaluates the matcher in the page's isolated reader world (never
+calling `Runtime.enable` except inside a bracketed console read), and the
+server runs the retry loop and actionability rules. One driver works a page at
+a time, so the engine holds the tab's lane for an action's whole loop. `perform`
+is strict: a refusal (covered, moving, disabled, stale) dispatches nothing and
+the engine re-observes, with no JS `click()` fallback. `PanelCdpHost` attaches
+`PANEL_RESTRICTED` and `PANEL_CONTROL` (`controlReason`) error data to CDP
+refusals so the worker forwards them cleanly as `ObuWorkerError`. `ObuEvaluate`
+returns `{ value, notes }` directly up to 1 MiB (failing `RESULT_TOO_LARGE`
+above that) rather than wrapping notices in `{ data, note }`.
 
 ## One home, one session per thread
 
 Every thread shares `<state>/browser-use` as `OBU_HOME`, so logins, site
 knowledge and the fingerprint carry over, and `OBU_SESSION` keeps each
-thread's tab record apart inside it. Archiving or deleting a thread closes its
-panel tabs and runs `obu stop --close-tabs` for its session
-([`BrowserUseSessionReactor`](../../apps/server/src/browserUse/BrowserUseSessionReactor.ts)).
+thread's tab record apart inside it. Because workers are separate processes and
+Node/Bun have no `flock`, shared profile templates and HTTP cache slots use
+`O_EXCL` marker files (`pid ts`, stale on dead PID or 120 s); a Rust `obu`
+binary and the TypeScript worker must never share an `OBU_HOME`. Archiving or
+deleting a thread closes its own tabs via `CloseOwnTabs` RPC and tears down the
+worker ([`BrowserUseSessionReactor`](../../apps/server/src/browserUse/BrowserUseSessionReactor.ts)).
+Stopping a `personal`-target worker never tree-kills descendants so the user's
+browser is never terminated.
 
-obu nudges the pointer every few seconds while its agent is idle, for as long as
-its process lives. A pointer move with no button down therefore counts as no use
-of a tab: it refreshes no idle clock on the server and holds no focus on the
-desktop, or a tab an agent once touched would never rest.
+The worker bundle is built into `apps/server/dist/obu-worker.mjs` (and embedded
+as a Node SEA asset for `build-exe`), then materialized to
+`<state>/browser-use/worker/<sha16>/worker.mjs` via `BunChild.materializeRuntime`
+because Bun cannot execute files inside an Electron ASAR. Dev server runs
+`packages/obu-core/src/worker/main.ts` directly from source.
 
-The release is pinned in
-[`pinnedTools.json`](../../apps/server/src/tools/pinnedTools.json), which holds
-the version, sizes and hashes together. The panel target depends on fork
-features (`OBU_SESSION`, `OBU_ENDPOINT_PATH`), so an upstream
-build cannot stand in for it.
+The worker nudges the pointer every few seconds while its agent is idle, for as
+long as its process lives. A pointer move with no button down therefore counts
+as no use of a tab: it refreshes no idle clock on the server and holds no focus
+on the desktop, or a tab an agent once touched would never rest.

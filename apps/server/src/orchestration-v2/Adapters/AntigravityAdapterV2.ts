@@ -197,7 +197,10 @@ export interface AntigravityAdapterV2Options {
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
   /** `CodeModeDirs.forThread`: makes the docs, spill and media dirs before agy is told of them. */
-  readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
+  readonly codeModeThread?: (
+    threadId: ThreadId,
+    capabilities?: ReadonlySet<string>,
+  ) => Effect.Effect<CodeModeThreadDirs, OniError>;
   /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
   readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
 }
@@ -498,7 +501,7 @@ export function makeAntigravityAcpAdapterFlavor(
     if (codeModeThread === undefined || input.mcpCapabilities === undefined) {
       return CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS;
     }
-    const dirs = yield* codeModeThread(input.threadId).pipe(
+    const dirs = yield* codeModeThread(input.threadId, input.mcpCapabilities).pipe(
       Effect.tapError((error) =>
         Effect.logError(
           `OniError ${error.code}: code mode's directories could not be made for Antigravity`,

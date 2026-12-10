@@ -1,0 +1,28 @@
+{
+  "name": "@onicode/farm",
+  "version": "0.5.0",
+  "private": true,
+  "bin": {
+    "farm": "./src/bin.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "build:aot": "node ../../scripts/build-farm.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@onicode/devicefarm-contracts": "workspace:*",
+    "@onicode/devicefarm-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@onicode/shared": "workspace:*",
+    "@tanstack/oracles": "catalog:",
+    "@types/node": "catalog:",
+    "bun": "1.4.5",
+    "fast-check": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

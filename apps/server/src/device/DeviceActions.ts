@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { DeviceHostReady } from "./DeviceHost.ts";
+import type { DeviceHostReady, DeviceInstallAppOptions, DeviceLogsOptions } from "./DeviceHost.ts";
 
 type Runner = DeviceHostReady["run"];
 
@@ -571,4 +571,266 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     settings,
     foregroundApp: focused ? { id: focused[1]! } : null,
   };
+});
+
+export interface FarmAgentDeviceCommand {
+  readonly command: string;
+  readonly positionals: ReadonlyArray<string>;
+  readonly flags?: Readonly<Record<string, unknown>> | undefined;
+  readonly input?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export type FarmDeviceActionPlan =
+  | {
+      readonly supported: true;
+      readonly commands: ReadonlyArray<FarmAgentDeviceCommand>;
+      readonly settingsPatch?: DeviceSettings | undefined;
+    }
+  | {
+      readonly supported: false;
+      readonly operation: string;
+    };
+
+const FARM_ORIENTATIONS: Record<DeviceOrientation, string> = {
+  portrait: "portrait",
+  landscape_left: "landscape-left",
+  portrait_upside_down: "portrait-upside-down",
+  landscape_right: "landscape-right",
+};
+
+/** Maps a typed `DeviceActionInput` into portable `agent_device.command` calls for Device Farm leases. */
+export const planFarmDeviceAction = (
+  platform: DevicePlatform,
+  physical: boolean,
+  input: DeviceActionInput,
+): FarmDeviceActionPlan => {
+  switch (input.type) {
+    case "setAppearance":
+      return {
+        supported: true,
+        commands: [{ command: "settings", positionals: ["appearance", input.value] }],
+        settingsPatch: { appearance: input.value },
+      };
+    case "setTextSize":
+      return {
+        supported: true,
+        commands: [
+          { command: "settings", positionals: ["text-size", IOS_TEXT_SIZES[input.value]] },
+        ],
+        settingsPatch: { textSize: input.value },
+      };
+    case "setToggle":
+      if (platform === "android" && input.setting === "reduceMotion") {
+        return {
+          supported: true,
+          commands: [
+            { command: "settings", positionals: ["animations", input.value ? "off" : "on"] },
+          ],
+          settingsPatch: { reduceMotion: input.value },
+        };
+      }
+      if (platform === "android" && input.setting === "networkEnabled") {
+        const state = input.value ? "on" : "off";
+        return {
+          supported: true,
+          commands: [
+            { command: "settings", positionals: ["wifi", state] },
+            { command: "settings", positionals: ["mobile-data", state] },
+          ],
+          settingsPatch: { networkEnabled: input.value },
+        };
+      }
+      return {
+        supported: false,
+        operation: `${input.type}:${input.setting} (host-only on Device Farm; not exposed via agent-device)`,
+      };
+    case "setLiquidGlass":
+    case "setColorFilter":
+      return {
+        supported: false,
+        operation: `${input.type} (host-only on Device Farm; not exposed via agent-device)`,
+      };
+    case "setOrientation":
+      return {
+        supported: true,
+        commands: [{ command: "orientation", positionals: [FARM_ORIENTATIONS[input.value]] }],
+      };
+    case "setLocation":
+      return {
+        supported: true,
+        commands: [
+          {
+            command: "settings",
+            positionals: ["location", "set", String(input.latitude), String(input.longitude)],
+          },
+        ],
+        settingsPatch: { location: { latitude: input.latitude, longitude: input.longitude } },
+      };
+    case "clearLocation":
+      if (platform === "android") {
+        return { supported: true, commands: [], settingsPatch: { location: null } };
+      }
+      return {
+        supported: false,
+        operation:
+          "clearLocation (host-only on Device Farm; set coordinates via setLocation instead)",
+      };
+    case "setPermission": {
+      if (input.permission === "faceid") {
+        return {
+          supported: false,
+          operation: "setPermission:faceid (not a permission target in agent-device)",
+        };
+      }
+      if (platform === "ios" && input.permission === "notifications") {
+        return {
+          supported: false,
+          operation:
+            "setPermission:notifications (iOS simulators refuse notifications permission in agent-device; use alert accept/dismiss)",
+        };
+      }
+      const action = input.decision === "revoke" ? "deny" : input.decision;
+      return {
+        supported: true,
+        commands: [
+          {
+            command: "settings",
+            positionals: ["permission", action, input.permission],
+            input: { app: input.appId },
+          },
+        ],
+      };
+    }
+    case "openUrl":
+      return {
+        supported: true,
+        commands: [{ command: "open", positionals: [input.url] }],
+      };
+    case "launchApp":
+      return {
+        supported: true,
+        commands: [{ command: "open", positionals: [input.appId] }],
+      };
+    case "terminateApp":
+      return {
+        supported: true,
+        commands: [{ command: "close", positionals: [input.appId] }],
+      };
+    case "shake":
+      if (physical) {
+        return {
+          supported: false,
+          operation: "shake (physical devices do not support simulated shake)",
+        };
+      }
+      return {
+        supported: true,
+        commands: [{ command: "shake", positionals: [] }],
+      };
+    case "sendPush": {
+      const serialized =
+        typeof input.payload === "string"
+          ? JSON.stringify({ aps: { alert: input.payload } })
+          : JSON.stringify(input.payload);
+      return {
+        supported: true,
+        commands: [{ command: "push", positionals: [input.appId, serialized] }],
+      };
+    }
+  }
+};
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const unwrapAgentData = (raw: unknown): Readonly<Record<string, unknown>> | undefined => {
+  if (!isRecord(raw)) return undefined;
+  return isRecord(raw.data) ? raw.data : raw;
+};
+
+export const parseFarmAppState = (raw: unknown): DeviceForegroundApp | null => {
+  const data = unwrapAgentData(raw);
+  if (!data) return null;
+  if (typeof data.package === "string" && data.package.trim()) {
+    return { id: data.package.trim() };
+  }
+  const bundleId = typeof data.appBundleId === "string" ? data.appBundleId.trim() : "";
+  const appName = typeof data.appName === "string" ? data.appName.trim() : "";
+  if (bundleId) {
+    return appName ? { id: bundleId, name: appName } : { id: bundleId };
+  }
+  if (appName) {
+    return { id: appName, name: appName };
+  }
+  return null;
+};
+
+export const parseFarmTextSize = (raw: unknown): DeviceTextSize | undefined => {
+  const data = unwrapAgentData(raw);
+  if (!data) return undefined;
+  const category =
+    typeof data.category === "string"
+      ? data.category.trim().toLowerCase()
+      : typeof data.textSize === "string"
+        ? data.textSize.trim().toLowerCase()
+        : undefined;
+  return category ? textSizeFromIos(category) : undefined;
+};
+
+const DEFAULT_LOG_LINES = 200;
+const MAX_LOG_LINES = 10_000;
+const MAX_HOST_LOG_BYTES = 1_024 * 1_024;
+
+export const readHostDeviceLogs = Effect.fn("DeviceActions.readLogs")(function* (
+  run: Runner,
+  platform: DevicePlatform,
+  deviceId: string,
+  options?: DeviceLogsOptions,
+) {
+  const lines = Math.min(
+    MAX_LOG_LINES,
+    Math.max(1, Math.trunc(options?.lines ?? DEFAULT_LOG_LINES)),
+  );
+  const filter = options?.filter?.trim();
+  const raw =
+    platform === "ios"
+      ? yield* run(
+          "xcrun",
+          ["simctl", "spawn", deviceId, "log", "show", "--last", "2m", "--style", "compact"],
+          { timeoutMs: 20_000, maxOutputBytes: MAX_HOST_LOG_BYTES },
+        ).pipe(Effect.flatMap(ok("logs")))
+      : yield* run(
+          "adb",
+          [
+            "-s",
+            deviceId,
+            "logcat",
+            "-d",
+            "-t",
+            String(filter ? Math.min(MAX_LOG_LINES, Math.max(lines * 5, 1_000)) : lines),
+          ],
+          { timeoutMs: 20_000, maxOutputBytes: MAX_HOST_LOG_BYTES },
+        ).pipe(Effect.flatMap(ok("logs")));
+  const needle = filter?.toLowerCase();
+  const split = raw.split(/\r?\n/u);
+  const filtered = needle ? split.filter((line) => line.toLowerCase().includes(needle)) : split;
+  return filtered.slice(-lines).join("\n");
+});
+
+export const installHostDeviceApp = Effect.fn("DeviceActions.installApp")(function* (
+  run: Runner,
+  platform: DevicePlatform,
+  deviceId: string,
+  options: DeviceInstallAppOptions,
+) {
+  if (platform === "ios") {
+    yield* run("xcrun", ["simctl", "install", deviceId, options.path], {
+      timeoutMs: 120_000,
+    }).pipe(Effect.flatMap(ok("install app")));
+  } else {
+    yield* run("adb", ["-s", deviceId, "install", "-r", options.path], {
+      timeoutMs: 120_000,
+    }).pipe(Effect.flatMap(ok("install app")));
+  }
+  return options.appId ? { appId: options.appId } : {};
 });

@@ -140,7 +140,7 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
     Effect.succeed({
       threadId: input.threadId,
       hostId: "local",
-      deviceId: input.deviceId,
+      deviceId: input.deviceId ?? openSession.deviceId,
       platform: input.platform,
       openedAt: "2026-09-08T00:00:00.000Z",
     }),
@@ -373,8 +373,9 @@ describe("device targeting across hosts", () => {
       agentReadinessIfSupported: () => Effect.succeed(readiness),
       open: (input) =>
         Effect.sync(() => {
-          opened.push({ hostId: input.hostId ?? "local", deviceId: input.deviceId });
-          return session(input.hostId ?? "local", input.deviceId, input.platform);
+          const id = input.deviceId ?? openSession.deviceId;
+          opened.push({ hostId: input.hostId ?? "local", deviceId: id });
+          return session(input.hostId ?? "local", id, input.platform);
         }),
       sessionsForThread: () => Effect.succeed(sessions),
       agentClaims: () => Effect.succeed([]),

@@ -1,14 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - spawns Bun with a Node IPC channel and appends its log.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off - appends the script's log and checks its runtime files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStringDecoder from "node:string_decoder";
 
 import { type ExecId, OniError, OniErrorCode, oniError, type ThreadId } from "@onicode/contracts";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
-import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import * as BunChild from "../bun/BunChild.ts";
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
@@ -47,11 +45,7 @@ export const RESULT_TEXT_CHARS = 24_000;
 /** The log keeps at least this much when the value alone fills the result. */
 const LOG_MIN_CHARS = 4_000;
 const LOG_TAIL_CHARS = 2_000;
-const STOP_GRACE = "2 seconds";
-/** How long stdout and stderr may stay open after Bun exits, held by a stray grandchild. */
-const CLOSE_GRACE = "1 second";
-/** Two builds' servers may share a home: another build's runtime goes once unused this long. */
-const RUNTIME_IDLE_MS = 24 * 60 * 60 * 1000;
+const STOP: BunChild.StopBunChildOptions = { message: { t: "stop" } };
 const BUNFIG = "# Onicode code mode's own Bun config: the checkout's bunfig.toml stays out.\n";
 
 export interface GateMessage {
@@ -133,6 +127,7 @@ type ScriptError =
 type ChildMessage =
   | { readonly t: "ready" }
   | { readonly t: "call"; readonly seq: number; readonly op: string; readonly args: string }
+  | { readonly t: "call"; readonly seq: number; readonly op: string; readonly argsValue: unknown }
   | { readonly t: "cancel"; readonly seq: number }
   /** The script called `process.exit` before it finished; the exit code says with what. */
   | { readonly t: "exit" }
@@ -150,10 +145,7 @@ type ChildEvent =
   | { readonly _tag: "exit" }
   | { readonly _tag: "error"; readonly error: Error };
 
-interface ExitInfo {
-  readonly code: number | null;
-  readonly signal: NodeJS.Signals | null;
-}
+type ExitInfo = BunChild.BunChildExit;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -164,9 +156,11 @@ const childMessage = (value: unknown): ChildMessage | undefined => {
     case "ready":
       return { t: "ready" };
     case "call":
-      return typeof value.seq === "number" &&
-        typeof value.op === "string" &&
-        typeof value.args === "string"
+      if (typeof value.seq !== "number" || typeof value.op !== "string") return undefined;
+      if ("argsValue" in value) {
+        return { t: "call", seq: value.seq, op: value.op, argsValue: value.argsValue };
+      }
+      return typeof value.args === "string"
         ? { t: "call", seq: value.seq, op: value.op, args: value.args }
         : undefined;
     case "cancel":
@@ -444,92 +438,12 @@ const JsonUnknown = Schema.fromJsonString(Schema.Unknown);
 const decodeJson = Schema.decodeUnknownEffect(JsonUnknown);
 const decodeJsonOption = Schema.decodeUnknownOption(JsonUnknown);
 
-const PS_PATHS = ["/bin/ps", "/usr/bin/ps"] as const;
-
-/**
- * `root`'s live descendants and the process groups they lead, from a `ps -o pid=,ppid=,pgid=`
- * table: a child that left Bun's group with `detached` or `setsid` is still found by its parent.
- */
-const processTree = (table: string, root: number) => {
-  const rows = table.split("\n").flatMap((line) => {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    return pid !== undefined && ppid !== undefined && pgid !== undefined && pid > 0
-      ? [{ pid, ppid, pgid }]
-      : [];
-  });
-  const pids = new Set([root]);
-  const groups = new Set([root]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const row of rows) {
-      if (pids.has(row.pid) || !(pids.has(row.ppid) || groups.has(row.pgid))) continue;
-      pids.add(row.pid);
-      if (row.pid === row.pgid) groups.add(row.pid);
-      grew = true;
-    }
-  }
-  return { pids, groups };
-};
-
-const processTable = Effect.callback<string>((resume) => {
-  const ps = PS_PATHS.find((path) => NodeFS.existsSync(path)) ?? "ps";
-  NodeChildProcess.execFile(
-    ps,
-    ["-A", "-o", "pid=,ppid=,pgid="],
-    { timeout: 2_000, maxBuffer: 16 * 1024 * 1024 },
-    (error, stdout) => resume(Effect.succeed(error === null ? stdout : "")),
-  );
-});
-
-const sigkill = (pid: number) => {
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-};
-
-/**
- * Kills Bun and everything it started: its process group on POSIX, its tree on Windows. `forced`
- * (Bun did not stop) walks the tree first: SIGKILL leaves `--no-orphans` no chance to reach a
- * child in a group of its own, such as one a script blocked in `spawnSync` started detached.
- */
-const killTree = Effect.fn("CodeModeRunner.killTree")(function* (
-  pid: number | undefined,
-  forced: boolean,
-) {
-  if (pid === undefined) return;
-  const platform = yield* HostProcess.Platform;
-  if (platform !== "win32") {
-    const tree = forced ? processTree(yield* processTable, pid) : undefined;
-    yield* Effect.sync(() => {
-      for (const group of tree?.groups ?? [pid]) sigkill(-group);
-      for (const member of tree?.pids ?? []) sigkill(member);
-    });
-    return;
-  }
-  const env = yield* HostProcess.Environment;
-  yield* Effect.callback<void>((resume) => {
-    const killer = NodeChildProcess.spawn(
-      windowsSystem32Path(env, "taskkill.exe"),
-      ["/PID", String(pid), "/T", "/F"],
-      { stdio: "ignore", windowsHide: true },
-    );
-    killer.once("error", () => resume(Effect.void));
-    killer.once("exit", () => resume(Effect.void));
-  });
-});
-
-interface Child {
-  readonly pid: number | undefined;
+interface Child extends BunChild.BunChild {
   readonly events: Queue.Queue<ChildEvent>;
-  readonly exited: Deferred.Deferred<ExitInfo>;
-  readonly closed: Deferred.Deferred<void>;
-  readonly disconnected: Deferred.Deferred<void>;
-  readonly send: (message: object) => void;
 }
 
-const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
+// Untraced: `BunChild.spawn` is this operation's span.
+const spawnBun = Effect.fnUntraced(function* (input: {
   readonly bun: string;
   readonly runtimeDir: string;
   readonly entry: string;
@@ -537,99 +451,63 @@ const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
   readonly env: Readonly<Record<string, string>>;
   readonly log: LogSink;
 }) {
-  const platform = yield* HostProcess.Platform;
   const events = yield* Queue.unbounded<ChildEvent>();
-  const exited = yield* Deferred.make<ExitInfo>();
-  const closed = yield* Deferred.make<void>();
-  const disconnected = yield* Deferred.make<void>();
-  return yield* Effect.acquireRelease(
-    Effect.try({
-      try: () => {
-        const child = NodeChildProcess.spawn(
-          input.bun,
-          [
-            "--no-orphans",
-            "--install=fallback",
-            "--no-env-file",
-            `--config=${NodePath.join(input.runtimeDir, "bunfig.toml")}`,
-            "--preload",
-            NodePath.join(input.runtimeDir, "preload.js"),
-            "-",
-          ],
-          {
-            cwd: input.cwd,
-            env: { ...input.env, NO_COLOR: "1", FORCE_COLOR: "0" },
-            stdio: ["pipe", "pipe", "pipe", "ipc"],
-            serialization: "json",
-            // POSIX: a process group of its own, so Stop kills what the script started too.
-            detached: platform !== "win32",
-            windowsHide: true,
-          },
-        );
-        const pid = child.pid;
-        if (pid !== undefined) registerCodeModePid(pid);
-        const clearPid = () => {
-          if (pid !== undefined) unregisterCodeModePid(pid);
-        };
-        child.stdout?.on("data", (chunk: Buffer) => input.log.append("out", chunk));
-        child.stderr?.on("data", (chunk: Buffer) => input.log.append("err", chunk));
-        child.on("message", (raw: unknown) => {
-          const message = childMessage(raw);
-          if (message !== undefined) Queue.offerUnsafe(events, { _tag: "message", message });
-        });
-        child.on("error", (error) => {
-          clearPid();
-          Queue.offerUnsafe(events, { _tag: "error", error });
-        });
-        child.on("exit", (code, signal) => {
-          clearPid();
-          Deferred.doneUnsafe(exited, Exit.succeed({ code, signal }));
-          Queue.offerUnsafe(events, { _tag: "exit" });
-        });
-        child.on("close", () => {
-          clearPid();
-          Deferred.doneUnsafe(closed, Exit.void);
-        });
-        child.on("disconnect", () => Deferred.doneUnsafe(disconnected, Exit.void));
-        child.stdin?.on("error", () => undefined);
-        child.stdin?.end(input.entry);
-        const send = (message: object) => {
-          if (child.connected) child.send(message, () => undefined);
-        };
-        return { pid: child.pid, events, exited, closed, disconnected, send } satisfies Child;
-      },
-      catch: (cause) =>
-        oniError("unavailable", "Code mode's Bun runtime could not start.", {
-          reason: "runtime_unavailable",
-          tool: "run_code",
-          data: { detail: String(cause) },
-        }),
-    }).pipe(
-      Effect.tapError((error) => Effect.logError("code mode could not start Bun", { error })),
-    ),
-    (child) => stopChild(child, input.log),
-  );
-});
-
-/** Stops Bun and what it started, then waits for its output so the log is whole. */
-const stopChild = Effect.fnUntraced(function* (child: Child, log: LogSink) {
-  // No pid: the spawn itself failed, so there is nothing to stop.
-  if (child.pid === undefined) return log.flush();
-  const platform = yield* HostProcess.Platform;
-  if (!(yield* Deferred.isDone(child.exited))) {
-    child.send({ t: "stop" });
-    const ended = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
-    if (Option.isNone(ended)) {
-      yield* killTree(child.pid, true);
-      yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+  let registeredPid: number | undefined;
+  const clearPid = () => {
+    if (registeredPid !== undefined) {
+      unregisterCodeModePid(registeredPid);
+      registeredPid = undefined;
     }
+  };
+  // Registered before spawnBunChild so LIFO finalization unregisters only after stopBunChild finishes.
+  yield* Effect.addFinalizer(() => Effect.sync(clearPid));
+  const child = yield* BunChild.spawnBunChild({
+    bun: input.bun,
+    args: [
+      "--no-orphans",
+      "--install=fallback",
+      "--no-env-file",
+      `--config=${NodePath.join(input.runtimeDir, "bunfig.toml")}`,
+      "--preload",
+      NodePath.join(input.runtimeDir, "preload.js"),
+      "-",
+    ],
+    cwd: input.cwd,
+    env: { ...input.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+    stdin: input.entry,
+    onStdout: (chunk) => input.log.append("out", chunk),
+    onStderr: (chunk) => input.log.append("err", chunk),
+    onMessage: (raw) => {
+      const message = childMessage(raw);
+      if (message !== undefined) Queue.offerUnsafe(events, { _tag: "message", message });
+    },
+    onError: (error) => {
+      clearPid();
+      Queue.offerUnsafe(events, { _tag: "error", error });
+    },
+    onExit: () => {
+      clearPid();
+      Queue.offerUnsafe(events, { _tag: "exit" });
+    },
+    stop: STOP,
+  }).pipe(
+    Effect.catchTags({
+      BunChildSpawnError: (error) =>
+        Effect.fail(
+          oniError("unavailable", "Code mode's Bun runtime could not start.", {
+            reason: "runtime_unavailable",
+            tool: "run_code",
+            data: { detail: String(error.cause) },
+          }),
+        ),
+    }),
+    Effect.tapError((error) => Effect.logError("code mode could not start Bun", { error })),
+  );
+  if (child.pid !== undefined && !(yield* Deferred.isDone(child.exited))) {
+    registeredPid = child.pid;
+    registerCodeModePid(child.pid);
   }
-  // `--no-orphans` ends the script's children on a normal exit; this ends the rest. A
-  // Windows tree cannot be found once its root has exited.
-  if (platform !== "win32") yield* killTree(child.pid, false);
-  yield* Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE));
-  unregisterCodeModePid(child.pid);
-  log.flush();
+  return { ...child, events } satisfies Child;
 });
 
 type ExitKind = "done" | "exit0" | "exit_nonzero" | "signal" | "killed";
@@ -665,65 +543,36 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   let runtimeReady = false;
   const deadlines = new Map<ExecId, { endAt: number }>();
 
-  /** Writes the preload once per build and drops other builds' runtimes once unused for a day. */
-  const writeRuntime = (now: number) =>
-    Effect.try({
-      try: () => {
-        NodeFS.mkdirSync(runtimeRoot, { recursive: true });
-        for (const entry of NodeFS.readdirSync(runtimeRoot)) {
-          if (entry === buildHash) continue;
-          const at = NodePath.join(runtimeRoot, entry);
-          const used = NodeFS.statSync(at, { throwIfNoEntry: false })?.mtimeMs;
-          if (used === undefined || now - used < RUNTIME_IDLE_MS) continue;
-          NodeFS.rmSync(at, { recursive: true, force: true });
-        }
-        if (NodeFS.existsSync(runtimeDir)) return;
-        const staging = `${runtimeDir}.staging-${process.pid}`;
-        NodeFS.rmSync(staging, { recursive: true, force: true });
-        NodeFS.mkdirSync(staging, { recursive: true });
-        for (const [name, text] of [
-          ["preload.js", preload],
-          ["bunfig.toml", BUNFIG],
-        ] as const) {
-          NodeFS.writeFileSync(NodePath.join(staging, name), text);
-        }
-        try {
-          NodeFS.renameSync(staging, runtimeDir);
-        } catch (error) {
-          // Another server sharing this home published the same build first.
-          NodeFS.rmSync(staging, { recursive: true, force: true });
-          if (!NodeFS.existsSync(runtimeDir)) throw error;
-        }
-      },
-      catch: (cause) =>
-        oniError("internal", "Code mode's runtime files could not be written.", {
-          reason: "io_failed",
-          data: { cause: String(cause) },
-        }),
-    });
-
   const runtimePresent = () =>
     runtimeReady && NodeFS.existsSync(NodePath.join(runtimeDir, "preload.js"));
 
   // Rechecked per run, and its mtime moved so a server of another build sees it in use.
   const ensureRuntime = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
     if (!runtimePresent()) {
       yield* runtimeLock.withPermit(
         Effect.suspend(() =>
           runtimePresent()
             ? Effect.void
-            : writeRuntime(now).pipe(Effect.tap(() => Effect.sync(() => (runtimeReady = true)))),
+            : BunChild.materializeRuntime({
+                root: runtimeRoot,
+                buildHash,
+                files: { "preload.js": preload, "bunfig.toml": BUNFIG },
+              }).pipe(
+                Effect.catchTags({
+                  BunRuntimeWriteError: (error) =>
+                    Effect.fail(
+                      oniError("internal", "Code mode's runtime files could not be written.", {
+                        reason: "io_failed",
+                        data: { cause: String(error.cause) },
+                      }),
+                    ),
+                }),
+                Effect.tap(() => Effect.sync(() => (runtimeReady = true))),
+              ),
         ),
       );
     }
-    yield* Effect.sync(() => {
-      try {
-        NodeFS.utimesSync(runtimeDir, now / 1000, now / 1000);
-      } catch {
-        // Gone again: the next run writes it.
-      }
-    });
+    yield* BunChild.touchRuntime(runtimeDir);
     return runtimeDir;
   });
 
@@ -796,17 +645,23 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       });
       /** Waits for Bun to exit after `done`, killing it after the grace, and for its output. */
       const settled = Effect.gen(function* () {
-        const exit = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+        const exit = yield* Deferred.await(child.exited).pipe(
+          Effect.timeoutOption(BunChild.STOP_GRACE),
+        );
         if (Option.isSome(exit)) return { exit: exit.value, killed: false };
-        yield* killTree(child.pid, true);
+        if (child.pid !== undefined) yield* BunChild.killTree(child.pid, true);
         // A failed kill (taskkill can fail) must not hold back the `done` already received.
-        const killed = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+        const killed = yield* Deferred.await(child.exited).pipe(
+          Effect.timeoutOption(BunChild.STOP_GRACE),
+        );
         return {
           exit: Option.getOrElse(killed, (): ExitInfo => ({ code: null, signal: null })),
           killed: true,
         };
       }).pipe(
-        Effect.tap(() => Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE))),
+        Effect.tap(() =>
+          Deferred.await(child.closed).pipe(Effect.timeoutOption(BunChild.CLOSE_GRACE)),
+        ),
         Effect.tap(() => Effect.sync(() => log.flush())),
       );
 
@@ -834,7 +689,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         const { message } = done;
         const { exit, killed } = yield* settled;
         // The preload's `cut` comes on the way out, after `done`: read the channel to its end.
-        yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(CLOSE_GRACE));
+        yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(BunChild.CLOSE_GRACE));
         const cut =
           done.cut ||
           (yield* Queue.clear(child.events)).some(
@@ -903,7 +758,9 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           }
           if (event._tag === "exit") {
             // The exit can be seen before the channel's last messages: read them first.
-            yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(CLOSE_GRACE));
+            yield* Deferred.await(child.disconnected).pipe(
+              Effect.timeoutOption(BunChild.CLOSE_GRACE),
+            );
             const rest = (yield* Queue.clear(child.events)).flatMap((queued) =>
               queued._tag === "message" ? [queued.message] : [],
             );
@@ -920,8 +777,11 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
             case "ready":
               break;
             case "call": {
-              // The preload sends JSON; anything else becomes null and fails the op's decode.
-              const args = Option.getOrNull(decodeJsonOption(message.args));
+              // The preload sends decoded JSON in `argsValue` (or legacy stringified JSON in `args`).
+              const args =
+                "argsValue" in message
+                  ? message.argsValue
+                  : Option.getOrNull(decodeJsonOption(message.args));
               const abort = { aborted: false };
               aborts.set(message.seq, abort);
               yield* input
@@ -1007,7 +867,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       const raced = yield* Effect.raceFirst(loop, deadline);
       if (raced._tag === "Done") return yield* onDone(raced);
       if (raced._tag === "Deadline") {
-        yield* stopChild(child, log);
+        yield* BunChild.stopBunChild(child, STOP);
+        log.flush();
         return yield* failWith(deadlineError(), 0);
       }
       return raced;

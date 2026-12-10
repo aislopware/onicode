@@ -27,7 +27,10 @@ export interface CodeModeThreadDirs {
 export class CodeModeDirs extends Context.Service<
   CodeModeDirs,
   {
-    readonly forThread: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
+    readonly forThread: (
+      threadId: ThreadId,
+      capabilities?: ReadonlySet<string>,
+    ) => Effect.Effect<CodeModeThreadDirs, OniError>;
     readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void, PlatformError>;
   }
 >()("onicode/codeMode/CodeModeDirs") {}
@@ -38,8 +41,11 @@ const make = Effect.gen(function* () {
   const docs = yield* CodeModeDocs.CodeModeDocs;
 
   return CodeModeDirs.of({
-    forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (threadId: ThreadId) {
-      const { dir, index, signatures } = yield* docs.ensure();
+    forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (
+      threadId: ThreadId,
+      capabilities?: ReadonlySet<string>,
+    ) {
+      const { dir, index, signatures } = yield* docs.ensure(capabilities);
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.makeDirectory(path, { recursive: true }),

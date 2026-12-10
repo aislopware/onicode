@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - checks hardlink inodes and simulates EXDEV/EEXIST fallbacks.
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@onicode/contracts";
@@ -5,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
@@ -114,5 +118,117 @@ describe("CodeModeMedia", () => {
       assert.include(truncatedBytesErr.message, `${truncatedPng.byteLength} bytes`);
       assert.deepEqual((yield* fs.readDirectory(mediaDir)).toSorted(), filesBeforeReject);
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "attach hardlinks validated refs without copying, falls back on EXDEV/EEXIST, and re-validates size mismatches",
+    () =>
+      Effect.gen(function* () {
+        const media = yield* CodeModeMedia;
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const ctx = testExecContext();
+        const ref = yield* media.ingestBytes(ctx, PNG, "image/png");
+        const srcPath = path.join(
+          codeModeThreadDirs(config.stateDir, ctx.threadId).media,
+          `${ref.id}.png`,
+        );
+
+        const linked = yield* media.attach(ctx, ref);
+        const destPath = media.attachedPath(linked);
+        assert.strictEqual(NodeFS.statSync(srcPath).ino, NodeFS.statSync(destPath).ino);
+        assert.deepEqual(Buffer.from(yield* media.attachedBytes(linked)), PNG);
+
+        // Cross-device link falls back to copying the bytes cleanly.
+        const exdevSpy = vi
+          .spyOn(NodeFS.promises, "link")
+          .mockRejectedValueOnce(Object.assign(new Error("cross-device"), { code: "EXDEV" }));
+        const copied = yield* media
+          .attach(ctx, ref)
+          .pipe(Effect.ensuring(Effect.sync(() => exdevSpy.mockRestore())));
+        assert.notStrictEqual(
+          NodeFS.statSync(srcPath).ino,
+          NodeFS.statSync(media.attachedPath(copied)).ino,
+        );
+        assert.deepEqual(Buffer.from(yield* media.attachedBytes(copied)), PNG);
+
+        // Existing destination falls back cleanly without failing the attach.
+        const eexistSpy = vi
+          .spyOn(NodeFS.promises, "link")
+          .mockRejectedValueOnce(Object.assign(new Error("already exists"), { code: "EEXIST" }));
+        const replaced = yield* media
+          .attach(ctx, ref)
+          .pipe(Effect.ensuring(Effect.sync(() => eexistSpy.mockRestore())));
+        assert.deepEqual(Buffer.from(yield* media.attachedBytes(replaced)), PNG);
+
+        // A ref from another exec (not cached in this exec) still reads and validates from disk.
+        const otherExec = { ...ctx, execId: testExecContext().execId };
+        const fromOtherExec = yield* media.attach(otherExec, ref);
+        assert.deepEqual(Buffer.from(yield* media.attachedBytes(fromOtherExec)), PNG);
+
+        // If the cached file size changes on disk, attach falls back to re-validating bytes.
+        const badRef = yield* media.ingestBytes(ctx, PNG, "image/png");
+        const badSrc = path.join(
+          codeModeThreadDirs(config.stateDir, ctx.threadId).media,
+          `${badRef.id}.png`,
+        );
+        yield* fs.writeFile(badSrc, PNG.subarray(0, PNG.byteLength - 12));
+        const err = yield* media.attach(ctx, badRef).pipe(Effect.flip);
+        assert.strictEqual(err.code, "invalid_arguments");
+        assert.strictEqual(err.reason, "decode_failed");
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "attach rejects symlink swaps and same-size in-place mutations instead of trusting the hardlink cache",
+    () =>
+      Effect.gen(function* () {
+        const media = yield* CodeModeMedia;
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const ctx = testExecContext();
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const mediaDir = codeModeThreadDirs(config.stateDir, ctx.threadId).media;
+
+        // 1. Replacing a cached file with a symlink to a same-size non-image file forces re-validation.
+        const nonImageTarget = path.join(dir, "not-an-image.txt");
+        yield* fs.writeFile(nonImageTarget, Buffer.alloc(PNG.byteLength, 0x41));
+        const symlinkBadRef = yield* media.ingestBytes(ctx, PNG, "image/png");
+        const symlinkBadSrc = path.join(mediaDir, `${symlinkBadRef.id}.png`);
+        yield* fs.remove(symlinkBadSrc);
+        NodeFS.symlinkSync(nonImageTarget, symlinkBadSrc);
+        const symlinkErr = yield* media.attach(ctx, symlinkBadRef).pipe(Effect.flip);
+        assert.strictEqual(symlinkErr.code, "invalid_arguments");
+        assert.strictEqual(symlinkErr.reason, "decode_failed");
+
+        // 2. Replacing a cached file with a symlink to a valid PNG writes validated bytes and never hardlinks the symlink.
+        const validTarget = path.join(dir, "valid-target.png");
+        yield* fs.writeFile(validTarget, PNG);
+        const symlinkOkRef = yield* media.ingestBytes(ctx, PNG, "image/png");
+        const symlinkOkSrc = path.join(mediaDir, `${symlinkOkRef.id}.png`);
+        yield* fs.remove(symlinkOkSrc);
+        NodeFS.symlinkSync(validTarget, symlinkOkSrc);
+        const attachedFromSymlink = yield* media.attach(ctx, symlinkOkRef);
+        const attachedSymlinkPath = media.attachedPath(attachedFromSymlink);
+        assert.isFalse(NodeFS.lstatSync(attachedSymlinkPath).isSymbolicLink());
+        assert.notStrictEqual(
+          NodeFS.statSync(validTarget).ino,
+          NodeFS.statSync(attachedSymlinkPath).ino,
+        );
+        assert.deepEqual(Buffer.from(yield* media.attachedBytes(attachedFromSymlink)), PNG);
+
+        // 3. Modifying a cached file in-place with the exact same byte length forces re-validation.
+        const mutatedRef = yield* media.ingestBytes(ctx, PNG, "image/png");
+        const mutatedSrc = path.join(mediaDir, `${mutatedRef.id}.png`);
+        const beforeMtimeSec = NodeFS.lstatSync(mutatedSrc).mtimeMs / 1000;
+        yield* fs.writeFile(mutatedSrc, Buffer.alloc(PNG.byteLength, 0x42));
+        // Advance mtime explicitly so coarse-granularity filesystems also observe the rewrite.
+        yield* fs.utimes(mutatedSrc, beforeMtimeSec + 2, beforeMtimeSec + 2);
+        const mutatedErr = yield* media.attach(ctx, mutatedRef).pipe(Effect.flip);
+        assert.strictEqual(mutatedErr.code, "invalid_arguments");
+        assert.strictEqual(mutatedErr.reason, "decode_failed");
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

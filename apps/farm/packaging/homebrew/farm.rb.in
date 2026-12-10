@@ -1,0 +1,38 @@
+class Farm < Formula
+  desc "Standalone CLI, host agent, and local daemon for mobile device farms"
+  homepage "https://github.com/@REPO@"
+  version "@VERSION@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/@TAG@/farm-aarch64-apple-darwin.tar.gz"
+      sha256 "@SHA_DARWIN_ARM64@"
+    end
+
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/@TAG@/farm-x86_64-apple-darwin.tar.gz"
+      sha256 "@SHA_DARWIN_X64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/@TAG@/farm-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "@SHA_LINUX_ARM64@"
+    end
+
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/@TAG@/farm-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "@SHA_LINUX_X64@"
+    end
+  end
+
+  def install
+    bin.install "farm"
+  end
+
+  test do
+    assert_match(/^farm \d+\.\d+\.\d+/, shell_output("#{bin}/farm --version"))
+  end
+end

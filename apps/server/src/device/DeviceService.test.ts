@@ -3437,4 +3437,189 @@ describe("agentBinding", () => {
       expect(shutDown).toEqual([DeviceId.make("lease-2"), DeviceId.make("lease-1")]);
     }).pipe(Effect.provide(agentSettings)),
   );
+
+  it.effect(
+    "returns Farm lease metadata on open, auto-releases Farm leases on last thread close, and routes listHost/action/detail/logs/installApp",
+    () =>
+      Effect.gen(function* () {
+        const shutDown: Array<string> = [];
+        const bootedContexts: Array<DeviceHost.DeviceOpenContext | undefined> = [];
+        const farmActions: Array<string> = [];
+        let otherHostLists = 0;
+        let leaseActive = false;
+
+        const baseFarm = agentHost("farm");
+        const baseReady = yield* baseFarm.ensureReady(() => Effect.void);
+        const farmReady: DeviceHost.DeviceHostReady = {
+          ...baseReady,
+          devices: {
+            ...baseReady.devices,
+            listDevices: () =>
+              Effect.succeed({
+                devices: leaseActive
+                  ? [
+                      {
+                        id: DeviceId.make("lse_auto_1"),
+                        name: "iPhone 16 Pro",
+                        platform: "ios",
+                        version: "iOS 18.2",
+                        booted: true,
+                        physical: false,
+                        farm: {
+                          deviceId: "ios-sim-1",
+                          leaseId: "lse_auto_1",
+                          leaseExpiresAt: "2030-01-01T00:00:00.000Z",
+                          agentDevice: true,
+                        },
+                      },
+                    ]
+                  : [],
+                detail: undefined,
+              }),
+            boot: (_device, context) =>
+              Effect.sync(() => {
+                bootedContexts.push(context);
+                leaseActive = true;
+                return "lse_auto_1";
+              }),
+            shutdown: (device) =>
+              Effect.sync(() => {
+                shutDown.push(device.id);
+                leaseActive = false;
+              }),
+            action: (_device, input) =>
+              Effect.sync(() => {
+                farmActions.push(input.type);
+              }),
+            detail: () =>
+              Effect.succeed({
+                settings: { appearance: "dark" },
+                foregroundApp: { id: "com.acme.ios", name: "Acme" },
+              }),
+            logs: (_device, options) =>
+              Effect.succeed(
+                `farm-logs lines=${options?.lines ?? 200} filter=${options?.filter ?? ""}`,
+              ),
+            installApp: (_device, options) =>
+              Effect.succeed({ appId: options.appId ?? "com.acme.ios" }),
+          },
+        };
+        const farmHost: DeviceHost.DeviceHost["Service"] = {
+          ...baseFarm,
+          id: "office-farm",
+          label: "Office Farm",
+          summary: Effect.succeed({
+            id: "office-farm",
+            kind: "farm",
+            label: "Office Farm",
+            platforms: [{ platform: "ios", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: true,
+          }),
+          ensureReady: () => Effect.succeed(farmReady),
+          current: Effect.succeed(farmReady),
+        };
+        const baseLocal = agentHost("local");
+        const localBaseReady = yield* baseLocal.ensureReady(() => Effect.void);
+        const localReady: DeviceHost.DeviceHostReady = {
+          ...localBaseReady,
+          devices: {
+            ...localBaseReady.devices,
+            list: Effect.sync(() => {
+              otherHostLists++;
+              return { devices: [], detail: undefined };
+            }),
+          },
+        };
+        const localHost: DeviceHost.DeviceHost["Service"] = {
+          ...baseLocal,
+          ensureReady: () => Effect.succeed(localReady),
+          current: Effect.succeed(localReady),
+        };
+
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([
+            [LOCAL_DEVICE_HOST_ID, localHost],
+            ["office-farm", farmHost],
+          ]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+
+        // listHost only refreshes the targeted host, never unrelated hosts.
+        yield* service.listHost("office-farm");
+        expect(otherHostLists).toBe(0);
+
+        const threadA = ThreadId.make("farm-a");
+        const threadB = ThreadId.make("farm-b");
+        const openedA = yield* service.open({
+          threadId: threadA,
+          hostId: "office-farm",
+          platform: "ios",
+          farm: { model: "iPhone 16 Pro", wait: 60 },
+        });
+        expect(openedA.deviceId).toBe("lse_auto_1");
+        expect(openedA.lease).toEqual({
+          leaseId: "lse_auto_1",
+          hostKind: "farm",
+          expiresAt: "2030-01-01T00:00:00.000Z",
+          farmDeviceId: "ios-sim-1",
+        });
+        expect(bootedContexts[0]?.farm).toEqual({ model: "iPhone 16 Pro", wait: 60 });
+        expect(otherHostLists).toBe(0);
+
+        // Action, detail, logs, and installApp route through Farm host operations.
+        const detail = yield* service.action({
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          type: "setAppearance",
+          value: "dark",
+        });
+        expect(farmActions).toEqual(["setAppearance"]);
+        expect(detail.settings).toEqual({ appearance: "dark" });
+        expect(detail.foregroundApp).toEqual({ id: "com.acme.ios", name: "Acme" });
+        const logRes = yield* service.logs({
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          lines: 40,
+          filter: "err",
+        });
+        expect(logRes.logs).toBe("farm-logs lines=40 filter=err");
+        const installRes = yield* service.installApp({
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          path: "/tmp/app.ipa",
+        });
+        expect(installRes).toEqual({
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          path: "/tmp/app.ipa",
+          appId: "com.acme.ios",
+        });
+
+        // Second thread attaches to the same Farm lease.
+        yield* service.open({
+          threadId: threadB,
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          platform: "ios",
+        });
+
+        // Closing threadA does NOT release while threadB still holds the lease.
+        yield* service.close({ threadId: threadA, hostId: "office-farm" });
+        expect(shutDown).toEqual([]);
+
+        // Closing threadB with release: false keeps the lease alive.
+        yield* service.close({ threadId: threadB, hostId: "office-farm", release: false });
+        expect(shutDown).toEqual([]);
+
+        // Reopen on threadB and close with default release (true on Farm): releases cleanly.
+        yield* service.open({
+          threadId: threadB,
+          hostId: "office-farm",
+          deviceId: DeviceId.make("lse_auto_1"),
+          platform: "ios",
+        });
+        yield* service.close({ threadId: threadB, hostId: "office-farm" });
+        expect(shutDown).toEqual(["lse_auto_1"]);
+      }).pipe(Effect.provide(agentSettings)),
+  );
 });

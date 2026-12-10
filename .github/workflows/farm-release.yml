@@ -1,0 +1,209 @@
+name: Farm Release
+
+on:
+  push:
+    tags:
+      - "farm-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish (e.g. farm-v0.5.0)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: farm-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: bun-darwin-arm64
+            triple: aarch64-apple-darwin
+            os: macos-15
+            ext: ""
+            smoke: true
+          - target: bun-darwin-x64
+            triple: x86_64-apple-darwin
+            os: macos-15
+            ext: ""
+            smoke: false
+          - target: bun-linux-x64
+            triple: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            ext: ""
+            smoke: true
+          - target: bun-linux-x64-baseline
+            triple: x86_64-unknown-linux-gnu-baseline
+            os: ubuntu-24.04
+            ext: ""
+            smoke: false
+          - target: bun-linux-x64-musl
+            triple: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            ext: ""
+            smoke: false
+          - target: bun-linux-arm64
+            triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04
+            ext: ""
+            smoke: false
+          - target: bun-windows-x64
+            triple: x86_64-pc-windows-msvc
+            os: ubuntu-24.04
+            ext: ".exe"
+            smoke: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup workspace dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter @onicode/farm..."
+
+      - name: Setup Bun 1.4.5
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$tag" =~ ^farm-v ]]; then
+            pkg_ver="$(node -p 'require("./apps/farm/package.json").version')"
+            tag="farm-v${pkg_ver}"
+          fi
+          ver="${tag#farm-v}"
+          sha="$(git rev-parse --short=12 HEAD)"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Compile AOT binary
+        shell: bash
+        run: |
+          mkdir -p dist-release/bin
+          node scripts/build-farm.ts \
+            --target "${{ matrix.target }}" \
+            --version "${{ steps.meta.outputs.version }}" \
+            --sha "${{ steps.meta.outputs.sha }}" \
+            --out "dist-release/bin/farm${{ matrix.ext }}"
+
+      - name: Ad-hoc sign Darwin binary
+        if: runner.os == 'macOS'
+        shell: bash
+        run: codesign --sign - --force "dist-release/bin/farm"
+
+      - name: Run AOT smoke test
+        if: matrix.smoke == true
+        shell: bash
+        run: bun apps/farm/test/aot.smoke.ts --bin "dist-release/bin/farm${{ matrix.ext }}"
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          mkdir -p dist-release/assets
+          if [[ "${{ matrix.ext }}" == ".exe" ]]; then
+            (cd dist-release/bin && zip -q "../assets/farm-${{ matrix.triple }}.zip" "farm.exe")
+            cp "dist-release/assets/farm-${{ matrix.triple }}.zip" \
+              "dist-release/assets/farm-v${{ steps.meta.outputs.version }}-${{ matrix.triple }}.zip"
+          else
+            tar -czf "dist-release/assets/farm-${{ matrix.triple }}.tar.gz" -C dist-release/bin farm
+            cp "dist-release/assets/farm-${{ matrix.triple }}.tar.gz" \
+              "dist-release/assets/farm-v${{ steps.meta.outputs.version }}-${{ matrix.triple }}.tar.gz"
+          fi
+
+      - name: Upload target archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d196a052 # v7.0.1
+        with:
+          name: farm-asset-${{ matrix.target }}
+          path: dist-release/assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /apps/farm/package.json
+            /apps/farm/packaging/
+          sparse-checkout-cone-mode: false
+
+      - name: Download built archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: farm-asset-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS, VERSION, and Homebrew formula
+        id: prep
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$tag" =~ ^farm-v ]]; then
+            pkg_ver="$(node -p 'require("./apps/farm/package.json").version')"
+            tag="farm-v${pkg_ver}"
+          fi
+          ver="${tag#farm-v}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+          printf '%s\n' "$ver" > release-assets/VERSION
+          (
+            cd release-assets
+            LC_ALL=C sha256sum farm-*.tar.gz farm-*.zip > SHA256SUMS
+          )
+          node apps/farm/packaging/homebrew/render.ts \
+            --tag "$tag" \
+            --repo "$REPO" \
+            --sha256sums release-assets/SHA256SUMS \
+            --out release-assets/farm.rb
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/farm-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          VERSION: ${{ steps.prep.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "farm v${VERSION}" \
+              --generate-notes
+          fi

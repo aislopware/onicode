@@ -5,7 +5,15 @@ import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import {
+  installHostDeviceApp,
+  parseFarmAppState,
+  parseFarmTextSize,
+  planFarmDeviceAction,
+  readDeviceDetail,
+  readHostDeviceLogs,
+  runDeviceAction,
+} from "./DeviceActions.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
 type Call = { command: string; args: ReadonlyArray<string>; stdin?: string };
@@ -158,6 +166,93 @@ describe("readDeviceDetail", () => {
         networkEnabled: true,
       });
       expect(detail.foregroundApp).toEqual({ id: "com.example.app" });
+    }),
+  );
+});
+
+describe("Farm action planning & host logs/install helpers", () => {
+  it("plans portable DeviceActionInput variants for agent-device and flags host-only actions", () => {
+    expect(
+      planFarmDeviceAction("ios", false, {
+        type: "setAppearance",
+        deviceId: "lse_1",
+        value: "dark",
+      }),
+    ).toEqual({
+      supported: true,
+      commands: [{ command: "settings", positionals: ["appearance", "dark"] }],
+      settingsPatch: { appearance: "dark" },
+    });
+    expect(
+      planFarmDeviceAction("android", false, {
+        type: "setOrientation",
+        deviceId: "lse_1",
+        value: "landscape_left",
+      }),
+    ).toEqual({
+      supported: true,
+      commands: [{ command: "orientation", positionals: ["landscape-left"] }],
+    });
+    expect(
+      planFarmDeviceAction("ios", false, {
+        type: "setPermission",
+        deviceId: "lse_1",
+        appId: "com.example.app",
+        permission: "camera",
+        decision: "revoke",
+      }),
+    ).toEqual({
+      supported: true,
+      commands: [
+        {
+          command: "settings",
+          positionals: ["permission", "deny", "camera"],
+          input: { app: "com.example.app" },
+        },
+      ],
+    });
+    const hostOnly = planFarmDeviceAction("ios", false, {
+      type: "setLiquidGlass",
+      deviceId: "lse_1",
+      value: "tinted",
+    });
+    expect(hostOnly.supported).toBe(false);
+    if (!hostOnly.supported) {
+      expect(hostOnly.operation).toContain("host-only");
+    }
+  });
+
+  it("parses agent-device appstate and text-size responses", () => {
+    expect(
+      parseFarmAppState({ ok: true, data: { platform: "android", package: "com.example.app" } }),
+    ).toEqual({ id: "com.example.app" });
+    expect(
+      parseFarmAppState({
+        ok: true,
+        data: { platform: "ios", appBundleId: "com.apple.Preferences", appName: "Settings" },
+      }),
+    ).toEqual({ id: "com.apple.Preferences", name: "Settings" });
+    expect(parseFarmTextSize({ ok: true, data: { category: "extra-extra-large" } })).toBe("large");
+  });
+
+  it.effect("reads bounded host logs and installs apps on local/SSH hosts", () =>
+    Effect.gen(function* () {
+      const { ready, calls } = makeReady((call) => {
+        if (call.args.includes("logcat")) {
+          return { stdout: "info start\nerror boom\ninfo end" };
+        }
+        return { stdout: "Success\n" };
+      });
+      const logs = yield* readHostDeviceLogs(ready.run, "android", "emulator-5554", {
+        lines: 10,
+        filter: "ERROR",
+      });
+      expect(logs).toBe("error boom");
+      yield* installHostDeviceApp(ready.run, "ios", "SIM-1", { path: "/tmp/App.app" });
+      expect(calls.at(-1)).toEqual({
+        command: "xcrun",
+        args: ["simctl", "install", "SIM-1", "/tmp/App.app"],
+      });
     }),
   );
 });

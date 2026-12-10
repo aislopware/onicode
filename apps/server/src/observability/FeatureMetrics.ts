@@ -639,6 +639,30 @@ export const providerCorruptedMedia = counter(
   },
 );
 
+const BROWSER_USE_TARGETS = ["panel", "isolated", "personal"] as const;
+
+export const browserUseWorkerSpawnMs = distribution(
+  "browser_use.worker.spawn_ms",
+  "millisecond",
+  "Time from starting an OBU worker process to Init completing.",
+  { target: BROWSER_USE_TARGETS, outcome: ["ok", "failed"] },
+);
+
+export const browserUseWorkerExit = counter(
+  "browser_use.worker.exit",
+  "OBU worker processes by how they ended.",
+  {
+    target: BROWSER_USE_TARGETS,
+    reason: ["released", "idle", "crashed", "init_failed"],
+  },
+);
+
+export const browserUsePanelCaptures = counter(
+  "browser_use.panel.capture",
+  "Server-side Browser panel captures executed for OBU workers.",
+  { outcome: ["ok", "refused", "failed"] },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -681,6 +705,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,
+  browserUseWorkerSpawnMs,
+  browserUseWorkerExit,
+  browserUsePanelCaptures,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

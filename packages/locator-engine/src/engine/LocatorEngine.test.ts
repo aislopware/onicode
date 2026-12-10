@@ -11,6 +11,7 @@ import {
   NotToggled,
   Refusal,
   type RefusalCode,
+  type RootRef,
   type Surface,
   type UiNode,
 } from "../expression.ts";
@@ -58,6 +59,13 @@ const fakeDriver = (script: {
   readonly observations: ReadonlyArray<FullObservation>;
   readonly perform?: ReadonlyArray<PerformOutcome>;
   readonly reads?: ReadonlyArray<ReadOutcome>;
+  readonly readAll?: (
+    expr: LocatorExpr,
+    what: "textContent",
+  ) => Effect.Effect<ReadonlyArray<string | null>, OniError>;
+  readonly diagnostics?: (
+    root: RootRef,
+  ) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>;
   readonly screenshots?: ReadonlyArray<"ok" | "stale">;
   readonly nearest?: ReadonlyArray<{ readonly role: string; readonly name: string }>;
   readonly insideViewport?: (node: UiNode) => boolean;
@@ -72,6 +80,8 @@ const fakeDriver = (script: {
     observeCalls: [] as Array<{ sinceRev?: string; waitMs: number; nearest?: boolean }>,
     performCalls: [] as Array<{ h: string | undefined; action: UiAction; surfaceHeld: boolean }>,
     readCalls: [] as Array<{ h: string; what: ReadWhat }>,
+    readAllCalls: [] as Array<{ expr: LocatorExpr; what: "textContent" }>,
+    diagnosticsCalls: [] as Array<RootRef>,
     surfaceTakes: 0,
     waitsTakes: 0,
     surfaceHeld: false,
@@ -145,6 +155,22 @@ const fakeDriver = (script: {
       state.waitsTakes++;
       return hold(waitsLane, "waitsHeld", effect);
     },
+    ...(script.readAll === undefined
+      ? {}
+      : {
+          readAll: (expr, what) => {
+            state.readAllCalls.push({ expr, what });
+            return script.readAll!(expr, what);
+          },
+        }),
+    ...(script.diagnostics === undefined
+      ? {}
+      : {
+          diagnostics: (root) => {
+            state.diagnosticsCalls.push(root);
+            return script.diagnostics!(root);
+          },
+        }),
     ...(script.insideViewport === undefined ? {} : { insideViewport: script.insideViewport }),
   };
   return { driver, state, surfaceLane };
@@ -625,6 +651,135 @@ describe("LocatorEngine.read", () => {
     Effect.gen(function* () {
       const fake = fakeDriver({ observations: [seen([node()])], screenshots: ["stale", "ok"] });
       expect((yield* engine.screenshot(fake.driver, exprOn("browser"))).id).toBe("img-1");
+    }),
+  );
+
+  it.effect("uses driver.readAll in one call for allTextContents and falls back when absent", () =>
+    Effect.gen(function* () {
+      const expr = exprOn("browser");
+      const fast = fakeDriver({
+        observations: [seen([node({ h: "e:1" }), node({ h: "e:2" })])],
+        readAll: () => Effect.succeed(["First", "Second"]),
+      });
+      expect(yield* engine.read(fast.driver, expr, "allTextContents")).toEqual(["First", "Second"]);
+      expect(fast.state.readAllCalls).toEqual([{ expr, what: "textContent" }]);
+      expect(fast.state.observeCalls).toHaveLength(0);
+      expect(fast.state.readCalls).toHaveLength(0);
+
+      const fallback = fakeDriver({
+        observations: [seen([node({ h: "e:1" }), node({ h: "e:2" })])],
+        reads: [{ value: "First" }, { value: "Second" }],
+      });
+      expect(yield* engine.read(fallback.driver, expr, "allTextContents")).toEqual([
+        "First",
+        "Second",
+      ]);
+      expect(fallback.state.observeCalls).toHaveLength(1);
+      expect(fallback.state.readCalls).toEqual([
+        { h: "e:1", what: "textContent" },
+        { h: "e:2", what: "textContent" },
+      ]);
+    }),
+  );
+});
+
+describe("LocatorEngine failure diagnostics", () => {
+  it.effect(
+    "attaches driver diagnostics on LOCATOR_NOT_FOUND, NOT_ACTIONABLE, and ASSERTION_FAILED",
+    () =>
+      Effect.gen(function* () {
+        const expr = exprOn("browser");
+        const diag = { url: "https://example.test", activeTag: "body" };
+
+        const missing = fakeDriver({
+          observations: [seen([])],
+          nearest: [{ role: "button", name: "Sav" }],
+          diagnostics: () => Effect.succeed(diag),
+        });
+        const notFoundError = yield* errorOf(engine.act(missing.driver, expr, "click", undefined));
+        expect(notFoundError).toMatchObject({
+          code: "not_found",
+          reason: "LOCATOR_NOT_FOUND",
+          data: { nearest: [{ role: "button", name: "Sav" }], diagnostics: diag },
+        });
+        expect(missing.state.diagnosticsCalls).toEqual([expr.root]);
+
+        const blocked = fakeDriver({
+          observations: [seen([node({ disabled: true })])],
+          diagnostics: () => Effect.succeed(diag),
+        });
+        const actionableError = yield* errorOf(
+          engine.act(blocked.driver, expr, "click", undefined),
+        );
+        expect(actionableError).toMatchObject({
+          code: "conflict",
+          reason: "NOT_ACTIONABLE",
+          data: { why: "disabled", diagnostics: diag },
+        });
+        expect(blocked.state.diagnosticsCalls).toEqual([expr.root]);
+
+        const assertion = fakeDriver({
+          observations: [seen([node({ text: "Saving" })])],
+          diagnostics: () => Effect.succeed(diag),
+        });
+        const assertError = yield* errorOf(
+          engine.expect(assertion.driver, expr, { kind: "toHaveText", m: { s: "Saved" } }),
+        );
+        expect(assertError).toMatchObject({
+          code: "conflict",
+          reason: "ASSERTION_FAILED",
+          data: { expected: 'toHaveText("Saved")', actual: '"Saving"', diagnostics: diag },
+        });
+        expect(assertion.state.diagnosticsCalls).toEqual([expr.root]);
+      }),
+  );
+
+  it.effect("never masks the original error when diagnostics is absent, slow, or defects", () =>
+    Effect.gen(function* () {
+      const expr = exprOn("browser");
+
+      const absent = fakeDriver({ observations: [seen([])] });
+      const absentError = yield* errorOf(engine.act(absent.driver, expr, "click", undefined));
+      expect(absentError).toMatchObject({
+        code: "not_found",
+        reason: "LOCATOR_NOT_FOUND",
+        data: { nearest: [] },
+      });
+      expect("diagnostics" in (absentError.data as Record<string, unknown>)).toBe(false);
+
+      const slow = fakeDriver({
+        observations: [seen([])],
+        diagnostics: () => Effect.never,
+      });
+      const slowError = yield* errorOf(engine.act(slow.driver, expr, "click", undefined));
+      expect(slowError).toMatchObject({
+        code: "not_found",
+        reason: "LOCATOR_NOT_FOUND",
+        data: { nearest: [] },
+      });
+      expect(slow.state.diagnosticsCalls).toEqual([expr.root]);
+
+      const broken = fakeDriver({
+        observations: [seen([node({ text: "Saving" })])],
+        diagnostics: () => Effect.die(new Error("diag boom")),
+      });
+      const brokenError = yield* errorOf(
+        engine.expect(broken.driver, expr, { kind: "toHaveText", m: { s: "Saved" } }),
+      );
+      expect(brokenError).toMatchObject({
+        code: "conflict",
+        reason: "ASSERTION_FAILED",
+        data: { expected: 'toHaveText("Saved")', actual: '"Saving"' },
+      });
+      expect(broken.state.diagnosticsCalls).toEqual([expr.root]);
+
+      const ambiguous = fakeDriver({
+        observations: [seen([node({ h: "e:1" }), node({ h: "e:2" })])],
+        diagnostics: () => Effect.succeed({ ignored: true }),
+      });
+      const ambiguousError = yield* errorOf(engine.act(ambiguous.driver, expr, "click", undefined));
+      expect(ambiguousError).toMatchObject({ code: "conflict", reason: "LOCATOR_AMBIGUOUS" });
+      expect(ambiguous.state.diagnosticsCalls).toHaveLength(0);
     }),
   );
 });

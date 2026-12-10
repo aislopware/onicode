@@ -134,6 +134,7 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as BunBinary from "./codeMode/bunBinary.ts";
 import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
 import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
@@ -151,9 +152,8 @@ import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
-import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
-import * as ObuDataSessions from "./browserUse/ObuDataSessions.ts";
+import * as ObuWorkerSessions from "./browserUse/ObuWorkerSessions.ts";
 import * as BrowserUseSessionReactor from "./browserUse/BrowserUseSessionReactor.ts";
 import * as AgentDeviceClients from "./codeMode/ui/AgentDeviceClients.ts";
 import * as AgentDeviceSdk from "./codeMode/ui/AgentDeviceSdk.ts";
@@ -171,7 +171,7 @@ import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
-import * as PreviewCdpBridge from "./preview/PreviewCdpBridge.ts";
+import * as PanelCdpHost from "./preview/PanelCdpHost.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1029,10 +1029,9 @@ const layerComputer = ComputerService.layer.pipe(
 );
 
 const layerBrowserUse = BrowserUseService.layer.pipe(
-  Layer.provide(BrowserUseDriver.layer),
-  // Code mode's `obu data` children; it needs only the process spawner.
-  Layer.provide(ObuDataSessions.layer),
-  Layer.provide(PreviewCdpBridge.layer),
+  Layer.provide(ObuWorkerSessions.layer),
+  Layer.provide(PanelCdpHost.layer),
+  Layer.provide(BunBinary.layer),
   Layer.provide(PreviewBrowser.layer),
   Layer.provide(layerServerSettings),
 );
@@ -1477,7 +1476,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
-    PreviewCdpBridge.layerBackend,
+    PanelCdpHost.layerBackend,
     PreviewTunnel.routeLayer,
     // One runner for the server, so installs outlive the connection that started them.
     Ws.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
@@ -1549,7 +1548,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     Layer.provide(PreviewBrowser.layer),
     // The instance browser use hands its sessions, by layer memoization.
-    Layer.provide(PreviewCdpBridge.layer),
+    Layer.provide(PanelCdpHost.layer),
     // Tailnet devices and sign-in, shared by the descriptor, /oauth/token and WebSocket.
     Layer.provide(TailnetAccess.layer),
     // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
@@ -1748,6 +1747,8 @@ const layerMakeServer = Layer.unwrap(
           HubExecControl.layer,
           // Provider session start warms the script runtime the MCP side registers here.
           CodeModeWarmup.layer,
+          // Shared by code mode's runner and browser use's OBU worker so they never race installs.
+          BunBinary.layer,
         ),
       ),
       Layer.provide(layerActivation),

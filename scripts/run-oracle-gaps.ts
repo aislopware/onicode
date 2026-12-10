@@ -47,6 +47,36 @@ const ORACLE_GAP_TARGETS: ReadonlyArray<OracleGapTarget> = [
     source: "src/baseSchemas.ts",
     config: "vitest.oracles.config.ts",
   },
+  {
+    pkg: "apps/server",
+    source: "src/preview/previewCdpPolicy.ts",
+    config: "vitest.oracles.config.ts",
+  },
+  {
+    pkg: "packages/devicefarm-contracts",
+    source: "src/serveSim.ts",
+    config: "vitest.oracles.config.ts",
+  },
+  {
+    pkg: "packages/devicefarm-core",
+    source: "src/hub/Choose.ts",
+    config: "vitest.oracles.config.ts",
+  },
+  {
+    pkg: "packages/devicefarm-core",
+    source: "src/hub/AdPolicy.ts",
+    config: "vitest.oracles.config.ts",
+  },
+  {
+    pkg: "packages/tailscale",
+    source: "src/localApi.ts",
+    config: "vitest.oracles.config.ts",
+  },
+  {
+    pkg: "apps/farm",
+    source: "src/argv.ts",
+    config: "vitest.oracles.config.ts",
+  },
 ];
 
 interface TargetResult {

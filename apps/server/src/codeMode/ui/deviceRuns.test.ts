@@ -1,5 +1,7 @@
 import {
+  type DeviceDetail,
   DeviceHostId,
+  DeviceHostUnavailableError,
   DeviceId,
   type DeviceServiceState,
   type DeviceSession,
@@ -17,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { DeviceService } from "../../device/DeviceService.ts";
+import { type DeviceOpenResult, DeviceService } from "../../device/DeviceService.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as HubExecControl from "../HubExecControl.ts";
@@ -54,7 +56,14 @@ interface Harness {
   /** `<group>.<method>` and its options, without the signal, per SDK call. */
   readonly calls: Array<readonly [string, unknown]>;
   readonly lanes: Array<string>;
+  readonly opened: Array<unknown>;
   readonly closed: Array<unknown>;
+  readonly listHostCalls: Array<string>;
+  readonly touchCalls: Array<unknown>;
+  readonly logsCalls: Array<unknown>;
+  readonly installCalls: Array<unknown>;
+  readonly detailCalls: Array<unknown>;
+  listCalls: number;
   /** Other threads' claims on the device `device.open` opens, and the ones it released. */
   readonly claims: Array<DeviceSession>;
   readonly released: Array<string>;
@@ -62,6 +71,7 @@ interface Harness {
   readonly scripting: Set<string>;
   clientsBuilt: number;
   open: ReadonlyArray<DeviceSession>;
+  respond: (request: DaemonRequest) => Awaited<ReturnType<AgentDeviceDaemonTransport>>;
 }
 
 /** The real SDK client over a fake daemon, wrapped so every grouped call is recorded first. */
@@ -73,7 +83,7 @@ const recordingSdk = (harness: Harness): AgentDeviceModule => ({
       ...deps,
       transport: async (request) => {
         harness.requests.push(request);
-        return { ok: true, data: {} };
+        return harness.respond(request);
       },
     });
     const wrapped = { ...client } as Record<string, unknown>;
@@ -96,18 +106,33 @@ const recordingSdk = (harness: Harness): AgentDeviceModule => ({
 
 const withRuns = <A, E>(
   body: (input: { readonly runs: Runs; readonly harness: Harness }) => Effect.Effect<A, E>,
-  options: { readonly state?: Partial<DeviceServiceState> } = {},
+  options: {
+    readonly state?: Partial<DeviceServiceState>;
+    readonly openResult?: DeviceOpenResult;
+    readonly logsResult?: { readonly logs: string; readonly truncated?: boolean };
+    readonly installAppId?: string;
+    readonly detailResult?: DeviceDetail;
+    readonly agentBindingError?: DeviceHostUnavailableError;
+  } = {},
 ) => {
   const harness: Harness = {
     requests: [],
     calls: [],
     lanes: [],
+    opened: [],
     closed: [],
+    listHostCalls: [],
+    touchCalls: [],
+    logsCalls: [],
+    installCalls: [],
+    detailCalls: [],
+    listCalls: 0,
     claims: [],
     released: [],
     scripting: new Set(),
     clientsBuilt: 0,
     open: [session()],
+    respond: () => ({ ok: true, data: {} }),
   };
   const listed = {
     hostStatus: "ready",
@@ -119,32 +144,97 @@ const withRuns = <A, E>(
   } as unknown as DeviceServiceState;
   const devices = Layer.mock(DeviceService)({
     agentBinding: () =>
-      Effect.succeed({
-        baseUrl: "http://127.0.0.1:4310",
-        token: "token",
-        agentDeviceId: null,
-        session: "onicode-t1",
-        platform: "ios" as const,
-        hostKind: "local" as const,
-      }),
+      options.agentBindingError !== undefined
+        ? Effect.fail(options.agentBindingError)
+        : Effect.succeed({
+            baseUrl: "http://127.0.0.1:4310",
+            token: "token",
+            agentDeviceId: null,
+            session: "onicode-t1",
+            platform: "ios" as const,
+            hostKind: "local" as const,
+          }),
     sessionsForThread: () => Effect.sync(() => harness.open),
     locateSession: (input) =>
       Effect.sync(() => {
-        const found = harness.open.find((entry) => entry.deviceId === input.deviceId);
+        const found = harness.open.find(
+          (entry) =>
+            entry.deviceId === input.deviceId &&
+            (input.hostId === undefined || entry.hostId === input.hostId),
+        );
         return found === undefined ? Effect.succeedNone : Effect.succeedSome(found);
       }).pipe(Effect.flatten),
     close: (input) =>
       Effect.sync(() => {
         harness.closed.push(input);
       }),
-    list: Effect.succeed(listed),
+    list: Effect.sync(() => {
+      harness.listCalls += 1;
+      return listed;
+    }),
+    listHost: (id) =>
+      Effect.sync(() => {
+        harness.listHostCalls.push(id);
+        return listed;
+      }),
     state: Effect.succeed(listed),
     locateDevice: (input) =>
       Effect.succeed(
-        Option.fromUndefinedOr(listed.devices.find((entry) => entry.id === input.deviceId)),
+        Option.fromUndefinedOr(
+          listed.devices.find(
+            (entry) =>
+              entry.id === input.deviceId &&
+              (input.hostId === undefined || entry.hostId === input.hostId),
+          ),
+        ),
       ),
     agentReadinessIfSupported: () => Effect.succeed({} as never),
-    open: () => Effect.succeed(session()),
+    open: (input) =>
+      Effect.sync(() => {
+        harness.opened.push(input);
+        return options.openResult ?? session();
+      }),
+    detail: (input) =>
+      Effect.sync(() => {
+        harness.detailCalls.push(input);
+        return (
+          options.detailResult ?? {
+            hostId: input.hostId ?? hostId,
+            deviceId: input.deviceId,
+            settings: { appearance: "dark" },
+            foregroundApp: { id: "com.onicode.dev" },
+            readAt: "2026-01-01T00:00:00.000Z",
+          }
+        );
+      }),
+    logs: (input) =>
+      Effect.sync(() => {
+        harness.logsCalls.push(input);
+        return {
+          hostId: input.hostId ?? hostId,
+          deviceId: input.deviceId,
+          logs: options.logsResult?.logs ?? "line 1\nline 2",
+          ...(options.logsResult?.truncated ? { truncated: true } : {}),
+        };
+      }),
+    installApp: (input) =>
+      Effect.sync(() => {
+        harness.installCalls.push(input);
+        return {
+          hostId: input.hostId ?? hostId,
+          deviceId: input.deviceId,
+          path: input.path,
+          ...(options.installAppId !== undefined
+            ? { appId: options.installAppId }
+            : input.appId !== undefined
+              ? { appId: input.appId }
+              : {}),
+        };
+      }),
+    touchLease: (input) =>
+      Effect.sync(() => {
+        harness.touchCalls.push(input);
+      }),
     agentClaims: () => Effect.sync(() => harness.claims),
     releaseIdleClaim: (claim, idle) =>
       idle.pipe(
@@ -225,6 +315,8 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
   back: [],
   home: [],
   rotate: [{ orientation: "landscape-left" }],
+  uninstall: [{ app: "com.onicode.dev" }],
+  closeApp: [{ app: "com.onicode.dev" }],
 };
 
 const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } = {
@@ -245,6 +337,8 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   back: "command.back",
   home: "command.home",
   rotate: "command.orientation",
+  uninstall: "apps.uninstall",
+  closeApp: "apps.close",
 };
 
 const SCROLL_DECODE = Schema.decodeUnknownExit(
@@ -468,4 +562,351 @@ describe("deviceRuns", () => {
       { state: { hostStatus: "disabled" } },
     ),
   );
+
+  it.effect(
+    "device.open with farm options resolves the Farm host without listing all hosts and returns lease metadata",
+    () => {
+      const farmHostId = DeviceHostId.make("farm-1");
+      const leaseId = DeviceId.make("lease-abc");
+      const farmSession: DeviceOpenResult = {
+        ...session(leaseId),
+        hostId: farmHostId,
+        lease: {
+          leaseId: "lease-abc",
+          hostKind: "farm",
+          expiresAt: "2026-01-01T01:00:00.000Z",
+          farmDeviceId: "ios-sim-1",
+        },
+      };
+      return withRuns(
+        ({ runs, harness }) =>
+          Effect.gen(function* () {
+            harness.open = [farmSession];
+            const opened = (yield* run(runs, "device.open", [
+              { platform: "ios", wait: 60, baseline: "clean", model: "iPhone 16 Pro" },
+            ])) as { readonly lease?: unknown };
+            expect(harness.listCalls).toBe(0);
+            expect(harness.listHostCalls).toEqual([]);
+            expect(harness.opened).toEqual([
+              {
+                threadId: testThreadId,
+                hostId: farmHostId,
+                platform: "ios",
+                farm: { wait: 60, baseline: "clean", model: "iPhone 16 Pro" },
+              },
+            ]);
+            expect(opened.lease).toEqual(farmSession.lease);
+          }),
+        {
+          state: {
+            hosts: [
+              {
+                id: farmHostId,
+                kind: "farm",
+                label: "Lab Farm",
+                platforms: [{ platform: "ios", available: true }],
+                hubInstalled: true,
+                agentDeviceInstalled: true,
+              },
+            ],
+            devices: [
+              {
+                id: leaseId,
+                hostId: farmHostId,
+                platform: "ios",
+                name: "iPhone 16 Pro",
+                version: "18.2",
+                booted: true,
+                physical: false,
+              },
+            ],
+          },
+          openResult: farmSession,
+        },
+      );
+    },
+  );
+
+  it.effect("device.open with hostId refreshes only that host via listHost", () => {
+    const farmHostId = DeviceHostId.make("farm-1");
+    const farmDevId = DeviceId.make("dev-farm");
+    const farmSession = { ...session(farmDevId), hostId: farmHostId };
+    return withRuns(
+      ({ runs, harness }) =>
+        Effect.gen(function* () {
+          harness.open = [farmSession];
+          yield* run(runs, "device.open", [{ hostId: farmHostId, deviceId: farmDevId }]);
+          expect(harness.listCalls).toBe(0);
+          expect(harness.listHostCalls).toEqual([farmHostId]);
+        }),
+      {
+        state: {
+          hosts: [
+            {
+              id: farmHostId,
+              kind: "farm",
+              label: "Lab Farm",
+              platforms: [{ platform: "ios", available: true }],
+              hubInstalled: true,
+              agentDeviceInstalled: true,
+            },
+          ],
+          devices: [
+            {
+              id: farmDevId,
+              hostId: farmHostId,
+              platform: "ios",
+              name: "iPhone",
+              version: "18.2",
+              booted: true,
+              physical: false,
+            },
+          ],
+        },
+        openResult: farmSession,
+      },
+    );
+  });
+
+  it.effect(
+    "device.open rollback releases a freshly leased Farm session without passing shutdown: true",
+    () => {
+      const farmHostId = DeviceHostId.make("farm-1");
+      const leaseId = DeviceId.make("lease-rollback");
+      const farmSession: DeviceOpenResult = {
+        ...session(leaseId),
+        hostId: farmHostId,
+      };
+      return withRuns(
+        ({ runs, harness }) =>
+          Effect.gen(function* () {
+            harness.open = [farmSession];
+            const err = failure(
+              yield* run(runs, "device.open", [{ platform: "ios", wait: 60 }]).pipe(Effect.exit),
+            );
+            expect([err.code, err.reason]).toEqual(["unavailable", "device_unreachable"]);
+            expect(harness.closed).toEqual([
+              { threadId: testThreadId, hostId: farmHostId, deviceId: leaseId, release: true },
+            ]);
+            expect(harness.closed[0]).not.toHaveProperty("shutdown");
+          }),
+        {
+          state: {
+            hosts: [
+              {
+                id: farmHostId,
+                kind: "farm",
+                label: "Lab Farm",
+                platforms: [{ platform: "ios", available: true }],
+                hubInstalled: true,
+                agentDeviceInstalled: true,
+              },
+            ],
+            devices: [],
+          },
+          openResult: farmSession,
+          agentBindingError: new DeviceHostUnavailableError({
+            hostId: farmHostId,
+            reason: "agent-device unavailable",
+          }),
+        },
+      );
+    },
+  );
+
+  it.effect("device.close forwards release option for Farm leases", () =>
+    withRuns(({ runs, harness }) =>
+      Effect.gen(function* () {
+        yield* run(runs, "device.close", [{ release: false }]);
+        expect(harness.closed).toEqual([
+          { threadId: testThreadId, hostId, deviceId, release: false },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("device.launch forwards relaunch, url and metroPort and touches lease", () =>
+    withRuns(({ runs, harness }) =>
+      Effect.gen(function* () {
+        yield* run(runs, "device.launch", [
+          "com.onicode.dev",
+          { relaunch: true, url: "onicode-dev://home", metroPort: 8081 },
+        ]).pipe(Effect.exit);
+        expect(harness.calls[0]).toEqual([
+          "apps.open",
+          {
+            app: "com.onicode.dev",
+            relaunch: true,
+            url: "onicode-dev://home",
+            runtime: { metroPort: 8081 },
+          },
+        ]);
+        expect(harness.touchCalls).toEqual([{ hostId, deviceId }]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "device.detail, device.logs, device.install and device.screen.snapshot work end to end",
+    () =>
+      withRuns(
+        ({ runs, harness }) =>
+          Effect.gen(function* () {
+            const detail = (yield* run(runs, "device.detail", [])) as DeviceDetail;
+            expect(detail.foregroundApp).toEqual({ id: "com.onicode.dev" });
+            expect(harness.detailCalls).toEqual([{ hostId, deviceId }]);
+
+            const logs = (yield* run(runs, "device.logs", [{ lines: 50, filter: "ERROR" }])) as {
+              readonly text: string;
+              readonly truncated?: boolean;
+            };
+            expect(logs).toEqual({ text: "ERROR boom", truncated: true });
+            expect(harness.logsCalls).toEqual([{ hostId, deviceId, lines: 50, filter: "ERROR" }]);
+
+            const installed = (yield* run(runs, "device.install", [
+              "./build/app.ipa",
+              { appId: "com.onicode.dev" },
+            ])) as { readonly installed: boolean; readonly appId?: string };
+            expect(installed).toEqual({ installed: true, appId: "com.onicode.dev" });
+            expect(harness.installCalls).toEqual([
+              { hostId, deviceId, path: "/workspace/build/app.ipa", appId: "com.onicode.dev" },
+            ]);
+            expect(harness.lanes).toEqual([`device:${hostId}:${deviceId}`]);
+
+            harness.respond = () => ({
+              ok: true,
+              data: {
+                refsGeneration: 3,
+                viewport: { width: 390, height: 844 },
+                truncated: false,
+                nodes: [
+                  {
+                    index: 0,
+                    ref: "e0",
+                    type: "Application",
+                    rect: { x: 0, y: 0, width: 390, height: 844 },
+                  },
+                  {
+                    index: 1,
+                    parentIndex: 0,
+                    ref: "e1",
+                    type: "Button",
+                    label: "Sign In",
+                    identifier: "sign-in-btn",
+                    enabled: true,
+                    rect: { x: 20, y: 200, width: 120, height: 44 },
+                  },
+                ],
+              },
+            });
+            const snap = (yield* runs["device.screen.snapshot"]!(testExecContext(), {
+              root: { kind: "screen", pin: 1 },
+              args: [{ interactiveOnly: true }],
+            })) as {
+              readonly viewport?: { readonly width: number; readonly height: number };
+              readonly truncated: boolean;
+              readonly nodes: ReadonlyArray<Record<string, unknown>>;
+            };
+            expect(snap.viewport).toEqual({ width: 390, height: 844 });
+            expect(snap.truncated).toBe(false);
+            expect(snap.nodes.find((node) => node.testId === "sign-in-btn")).toMatchObject({
+              ref: "@e1-s3",
+              role: "button",
+              label: "Sign In",
+              text: "Sign In",
+              enabled: true,
+            });
+          }),
+        { logsResult: { logs: "ERROR boom", truncated: true } },
+      ),
+  );
+
+  it.effect(
+    "write commands invalidate cached screen snapshots so the next locator read captures fresh",
+    () =>
+      withRuns(({ runs, harness }) =>
+        Effect.gen(function* () {
+          const snapshotData = {
+            refsGeneration: 1,
+            viewport: { width: 400, height: 800 },
+            nodes: [
+              {
+                index: 0,
+                ref: "e0",
+                type: "Application",
+                rect: { x: 0, y: 0, width: 400, height: 800 },
+              },
+              {
+                index: 1,
+                parentIndex: 0,
+                ref: "e1",
+                type: "Button",
+                label: "Save",
+                rect: { x: 10, y: 100, width: 100, height: 40 },
+              },
+            ],
+          };
+          harness.respond = (request) => {
+            if (request.command !== "batch") return { ok: true, data: snapshotData };
+            const list = (request.flags?.["batchSteps"] ?? []) as ReadonlyArray<{
+              readonly command: string;
+            }>;
+            return {
+              ok: true,
+              data: {
+                total: list.length,
+                executed: list.length,
+                totalDurationMs: 1,
+                results: list.map((step, index) => ({
+                  step: index + 1,
+                  command: step.command,
+                  ok: true,
+                  data: step.command === "snapshot" ? snapshotData : {},
+                  durationMs: 1,
+                })),
+              },
+            };
+          };
+          const ctx = testExecContext();
+          const expr = {
+            surface: "device",
+            root: { kind: "screen", pin: 1 },
+            steps: [{ k: "role", role: "button", name: { s: "Save" } }],
+          };
+          const ops = runs as Readonly<
+            Record<string, (c: typeof ctx, a: unknown) => Effect.Effect<unknown, OniError>>
+          >;
+          // Click takes 1 initial snapshot + 1 batch (which caches pending snapshot).
+          yield* ops["device.locator.click"]!(ctx, { expr, args: [] });
+          // Immediate count reuses pending snapshot (still 1 standalone snapshot RPC).
+          expect(yield* ops["device.locator.count"]!(ctx, { expr, args: [] })).toBe(1);
+          expect(harness.requests.filter((r) => r.command === "snapshot")).toHaveLength(1);
+
+          // Another click captures fresh (#2) and caches pending, then device.command.home invalidates it.
+          yield* ops["device.locator.click"]!(ctx, { expr, args: [] });
+          expect(harness.requests.filter((r) => r.command === "snapshot")).toHaveLength(2);
+          yield* ops["device.command.home"]!(ctx, { args: [] });
+          expect(yield* ops["device.locator.count"]!(ctx, { expr, args: [] })).toBe(1);
+          expect(harness.requests.filter((r) => r.command === "snapshot")).toHaveLength(3);
+        }),
+      ),
+  );
+
+  it("device.set schema validates typed DeviceActionInput variants and rejects mistyped fields", () => {
+    const setOp = DEVICE_SURFACE.ops.find((op) => op.op === "device.set")!;
+    const decode = Schema.decodeUnknownExit(setOp.inputSchema as Schema.Codec<unknown>);
+    expect(
+      Exit.isSuccess(
+        decode({ args: [{ type: "setAppearance", value: "dark" }] }, { onExcessProperty: "error" }),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        decode(
+          { args: [{ type: "setAppearance", appearance: "dark" }] },
+          { onExcessProperty: "error" },
+        ),
+      ),
+    ).toBe(true);
+  });
 });

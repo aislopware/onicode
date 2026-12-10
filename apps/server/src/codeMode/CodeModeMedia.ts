@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes image bytes synchronously while ingesting.
+// @effect-diagnostics nodeBuiltinImport:off - hashes image bytes synchronously and hardlinks validated media into attachments.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 
 import {
   type ExecId,
@@ -34,6 +35,8 @@ const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
 const ATTACHED_TOTAL_MAX_BYTES = 80 * 1024 * 1024;
 const MEDIA_TTL_MS = 60 * 60 * 1000;
 const MEDIA_THREAD_MAX_BYTES = 256 * 1024 * 1024;
+const SWEEP_MIN_INTERVAL_MS = 60 * 1000;
+const SWEEP_EVERY_WRITES = 32;
 
 export type MediaMimeType = "image/png" | "image/jpeg" | "image/webp";
 type MediaExt = "png" | "jpeg" | "webp";
@@ -160,20 +163,47 @@ export class CodeModeMedia extends Context.Service<
   }
 >()("onicode/codeMode/CodeModeMedia") {}
 
+interface ValidatedMediaEntry {
+  readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly mimeType: MediaMimeType;
+  readonly dev: number;
+  readonly ino: number;
+  readonly mtimeMs: number;
+}
+
+const matchesValidatedStat = (
+  stat: NodeFS.Stats,
+  expected: Pick<ValidatedMediaEntry, "bytes" | "dev" | "ino" | "mtimeMs">,
+) =>
+  !stat.isSymbolicLink() &&
+  stat.isFile() &&
+  stat.size === expected.bytes &&
+  stat.dev === expected.dev &&
+  stat.ino === expected.ino &&
+  stat.mtimeMs === expected.mtimeMs;
+
 interface ExecMedia {
   readonly pinned: Set<string>;
-  readonly validatedRefs: Map<string, MediaMimeType>;
+  readonly validatedRefs: Map<string, ValidatedMediaEntry>;
   readonly attached: Array<RunCodeImage>;
   /** Counts attaches still writing, so concurrent ones see each other against the caps. */
   attaching: number;
   attachedBytes: number;
 }
 
+const errnoCode = (error: unknown): string | undefined =>
+  error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const execs = new Map<ExecId, ExecMedia>();
+  const sweepState = new Map<string, { lastAt: number; writesSince: number }>();
   const dirOf = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).media;
   const legacyDirOf = (threadId: ThreadId) =>
     legacyCodeModeThreadDirs(config.stateDir, threadId).media;
@@ -223,6 +253,74 @@ const make = Effect.gen(function* () {
       total -= file.size;
     }
   });
+
+  // Untraced: throttles per-thread directory scans across burst screenshot writes.
+  const maybeSweep = Effect.fnUntraced(function* (dir: string, now: number) {
+    const state = sweepState.get(dir);
+    if (
+      state !== undefined &&
+      now - state.lastAt < SWEEP_MIN_INTERVAL_MS &&
+      state.writesSince + 1 < SWEEP_EVERY_WRITES
+    ) {
+      state.writesSince += 1;
+      return;
+    }
+    sweepState.set(dir, { lastAt: now, writesSince: 0 });
+    yield* sweep(dir, now);
+  });
+
+  const linkOrCopyFile = (
+    srcPath: string,
+    destPath: string,
+    expected: Pick<ValidatedMediaEntry, "bytes" | "dev" | "ino" | "mtimeMs">,
+  ) =>
+    Effect.tryPromise({
+      try: async () => {
+        const verifyLinked = async () => {
+          const linkedStat = await NodeFS.promises.lstat(destPath);
+          if (!matchesValidatedStat(linkedStat, expected)) {
+            await NodeFS.promises.rm(destPath, { force: true }).catch(() => undefined);
+            return "mismatch" as const;
+          }
+          return "linked" as const;
+        };
+        try {
+          await NodeFS.promises.link(srcPath, destPath);
+          return await verifyLinked();
+        } catch (cause) {
+          const code = errnoCode(cause);
+          if (code === "EEXIST") {
+            await NodeFS.promises.rm(destPath, { force: true }).catch(() => undefined);
+            try {
+              await NodeFS.promises.link(srcPath, destPath);
+              return await verifyLinked();
+            } catch {
+              return "copy" as const;
+            }
+          }
+          if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "EMLINK") {
+            return "copy" as const;
+          }
+          throw cause;
+        }
+      },
+      catch: ioFailed,
+    }).pipe(
+      Effect.flatMap((outcome) => {
+        if (outcome === "linked") return Effect.succeed(true);
+        if (outcome === "mismatch") return Effect.succeed(false);
+        return Effect.tryPromise({
+          try: () => NodeFS.promises.lstat(srcPath),
+          catch: ioFailed,
+        }).pipe(
+          Effect.flatMap((srcStat) =>
+            matchesValidatedStat(srcStat, expected)
+              ? fs.copyFile(srcPath, destPath).pipe(Effect.mapError(ioFailed), Effect.as(true))
+              : Effect.succeed(false),
+          ),
+        );
+      }),
+    );
 
   // Untraced: called inside traced CodeModeMedia.* operations.
   const validateCodeModeImage = Effect.fnUntraced(function* (
@@ -321,11 +419,30 @@ const make = Effect.gen(function* () {
       readonly height: number;
     },
   ) {
+    const stat = yield* Effect.tryPromise({
+      try: () => NodeFS.promises.lstat(file),
+      catch: ioFailed,
+    }).pipe(Effect.option);
     const ref = makeRef(id, bytes, validated);
     const entry = execMedia(ctx.execId);
     entry.pinned.add(file);
-    entry.validatedRefs.set(`${ref.id}:${ref.sha256}`, validated.mimeType);
-    yield* sweep(dirOf(ctx.threadId), yield* Clock.currentTimeMillis);
+    if (
+      Option.isSome(stat) &&
+      !stat.value.isSymbolicLink() &&
+      stat.value.isFile() &&
+      stat.value.size === ref.bytes
+    ) {
+      entry.validatedRefs.set(`${ref.id}:${ref.sha256}`, {
+        path: file,
+        bytes: ref.bytes,
+        sha256: ref.sha256,
+        mimeType: validated.mimeType,
+        dev: stat.value.dev,
+        ino: stat.value.ino,
+        mtimeMs: stat.value.mtimeMs,
+      });
+    }
+    yield* maybeSweep(dirOf(ctx.threadId), yield* Clock.currentTimeMillis);
     return ref;
   });
 
@@ -446,37 +563,128 @@ const make = Effect.gen(function* () {
       return bytes;
     }),
     attach: Effect.fn("CodeModeMedia.attach")(function* (ctx, ref) {
-      const bytes = yield* readRef(ctx, ref);
-      const entry = execMedia(ctx.execId);
-      if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-        return yield* tooLarge("The image is larger than a message may carry.", {
-          bytes: bytes.byteLength,
+      const file = fileOf(dirOf(ctx.threadId), ref);
+      if (file === undefined) {
+        return yield* oniError("invalid_arguments", "That is not an image reference.", {
+          reason: "decode_failed",
         });
       }
-      const cachedMime = entry.validatedRefs.get(`${ref.id}:${ref.sha256}`);
-      const mimeType =
-        cachedMime !== undefined &&
-        bytes.byteLength === ref.bytes &&
-        NodeCrypto.createHash("sha256").update(bytes).digest("hex") === ref.sha256
-          ? cachedMime
-          : (yield* validateCodeModeImage(
-              bytes,
-              isMediaMimeType(ref.mimeType) ? ref.mimeType : undefined,
-            )).mimeType;
+      const entry = execMedia(ctx.execId);
+      const cacheKey = `${ref.id}:${ref.sha256}`;
+      const cached = entry.validatedRefs.get(cacheKey);
+      const readAndValidate = Effect.gen(function* () {
+        const bytes = yield* readRef(ctx, ref);
+        if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          return yield* tooLarge("The image is larger than a message may carry.", {
+            bytes: bytes.byteLength,
+          });
+        }
+        const validated = yield* validateCodeModeImage(
+          bytes,
+          isMediaMimeType(ref.mimeType) ? ref.mimeType : undefined,
+        );
+        return {
+          kind: "bytes" as const,
+          bytes,
+          mimeType: validated.mimeType,
+          sizeBytes: bytes.byteLength,
+        };
+      });
+      const resolved = yield* Effect.gen(function* () {
+        if (
+          cached !== undefined &&
+          cached.path === file &&
+          cached.bytes === ref.bytes &&
+          cached.bytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        ) {
+          const info = yield* Effect.tryPromise({
+            try: () => NodeFS.promises.lstat(cached.path),
+            catch: () => undefined,
+          }).pipe(Effect.option);
+          if (Option.isSome(info) && matchesValidatedStat(info.value, cached)) {
+            return {
+              kind: "link" as const,
+              srcPath: cached.path,
+              expected: cached,
+              mimeType: cached.mimeType,
+              sizeBytes: cached.bytes,
+            };
+          }
+          entry.validatedRefs.delete(cacheKey);
+        }
+        return yield* readAndValidate;
+      });
       if (
         entry.attached.length + entry.attaching >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
-        entry.attachedBytes + bytes.byteLength > ATTACHED_TOTAL_MAX_BYTES
+        entry.attachedBytes + resolved.sizeBytes > ATTACHED_TOTAL_MAX_BYTES
       ) {
         return yield* tooLarge("The result already carries as many images as a message may.");
       }
-      const ext = MIME_EXT[mimeType] ?? "png";
+      const ext = MIME_EXT[resolved.mimeType] ?? "png";
       const attachmentId = createAttachmentId(ctx.threadId, ext);
       if (attachmentId === null) return yield* ioFailed("no attachment id for this thread");
+      const destPath = attachmentFile(attachmentId, resolved.mimeType);
+      const baseImage: RunCodeImage = {
+        type: "image",
+        mimeType: resolved.mimeType,
+        attachmentId,
+        name: `${ref.id}.${ext}`,
+        sizeBytes: resolved.sizeBytes,
+      };
       entry.attaching += 1;
-      entry.attachedBytes += bytes.byteLength;
+      entry.attachedBytes += resolved.sizeBytes;
+      const writeEffect: Effect.Effect<RunCodeImage, OniError> =
+        resolved.kind === "link"
+          ? linkOrCopyFile(resolved.srcPath, destPath, resolved.expected).pipe(
+              Effect.flatMap((linked) => {
+                if (linked) return Effect.succeed(baseImage);
+                entry.validatedRefs.delete(cacheKey);
+                return readAndValidate.pipe(
+                  Effect.flatMap((fallback) => {
+                    const delta = fallback.sizeBytes - resolved.sizeBytes;
+                    if (entry.attachedBytes + delta > ATTACHED_TOTAL_MAX_BYTES) {
+                      return tooLarge(
+                        "The result already carries as many images as a message may.",
+                      );
+                    }
+                    const fallbackExt = MIME_EXT[fallback.mimeType] ?? "png";
+                    const fallbackAttachmentId =
+                      fallback.mimeType === resolved.mimeType
+                        ? attachmentId
+                        : createAttachmentId(ctx.threadId, fallbackExt);
+                    if (fallbackAttachmentId === null) {
+                      return ioFailed("no attachment id for this thread");
+                    }
+                    const fallbackDestPath = attachmentFile(
+                      fallbackAttachmentId,
+                      fallback.mimeType,
+                    );
+                    entry.attachedBytes += delta;
+                    return fs.writeFile(fallbackDestPath, fallback.bytes).pipe(
+                      Effect.mapError(ioFailed),
+                      Effect.tapCause(() =>
+                        Effect.sync(() => {
+                          entry.attachedBytes -= delta;
+                        }),
+                      ),
+                      Effect.as({
+                        type: "image",
+                        mimeType: fallback.mimeType,
+                        attachmentId: fallbackAttachmentId,
+                        name: `${ref.id}.${fallbackExt}`,
+                        sizeBytes: fallback.sizeBytes,
+                      } satisfies RunCodeImage),
+                    );
+                  }),
+                );
+              }),
+            )
+          : fs
+              .writeFile(destPath, resolved.bytes)
+              .pipe(Effect.mapError(ioFailed), Effect.as(baseImage));
       const written = yield* fs.makeDirectory(config.attachmentsDir, { recursive: true }).pipe(
-        Effect.andThen(fs.writeFile(attachmentFile(attachmentId, mimeType), bytes)),
         Effect.mapError(ioFailed),
+        Effect.andThen(writeEffect),
         Effect.onExit(() =>
           Effect.sync(() => {
             entry.attaching -= 1;
@@ -484,16 +692,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.tapCause(() =>
           Effect.sync(() => {
-            entry.attachedBytes -= bytes.byteLength;
+            entry.attachedBytes -= resolved.sizeBytes;
           }),
         ),
-        Effect.as({
-          type: "image",
-          mimeType,
-          attachmentId,
-          name: `${ref.id}.${ext}`,
-          sizeBytes: bytes.byteLength,
-        } satisfies RunCodeImage),
       );
       entry.attached.push(written);
       return written;
@@ -512,7 +713,9 @@ const make = Effect.gen(function* () {
     }),
     attachedPath: (image: RunCodeImage) => attachmentFile(image.attachmentId, image.mimeType),
     cleanupThread: Effect.fn("CodeModeMedia.cleanupThread")(function* (threadId: ThreadId) {
-      yield* fs.remove(dirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
+      const dir = dirOf(threadId);
+      sweepState.delete(dir);
+      yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
       yield* fs.remove(legacyDirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
     }),
   });

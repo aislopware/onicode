@@ -47,7 +47,7 @@ export const CheckedOptions = Schema.Struct({
 });
 export const ScreenshotOptions = Schema.Struct({
   fullPage: Schema.optionalKey(Schema.Boolean),
-  type: Schema.optionalKey(Schema.Literals(["png", "jpeg"])),
+  type: Schema.optionalKey(Schema.Literals(["png", "jpeg", "webp"])),
   quality: Schema.optionalKey(Schema.Int),
 });
 const SelectValues = Schema.Union([TextMatchInput, Schema.Array(TextMatchInput)]);
@@ -445,7 +445,7 @@ interface Locator {
   /** One locator per current match, as \`nth(i)\`. */
   all(): Promise<Locator[]>;
   boundingBox(): Promise<{ x: number; y: number; width: number; height: number }>;
-  screenshot(options?: { type?: "png" | "jpeg"; quality?: number }): Promise<ImageRef>;
+  screenshot(options?: { type?: "png" | "jpeg" | "webp"; quality?: number }): Promise<ImageRef>;
 }
 
 interface RoleOptions {

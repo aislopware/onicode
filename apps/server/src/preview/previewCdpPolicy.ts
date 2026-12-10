@@ -54,7 +54,10 @@ export const routePageCommand = (method: string): PageCommandRoute => {
   if (TARGET_COMMANDS.has(method)) return "target";
   if (ACKNOWLEDGED.has(method)) return "acknowledge";
   if (REFUSED.has(method)) return "refuse";
-  return FORWARDED_DOMAINS.has(method.slice(0, method.indexOf("."))) ? "forward" : "refuse";
+  const dot = method.indexOf(".");
+  return dot > 0 && dot < method.length - 1 && FORWARDED_DOMAINS.has(method.slice(0, dot))
+    ? "forward"
+    : "refuse";
 };
 
 export const PANEL_URL_REQUIRED =

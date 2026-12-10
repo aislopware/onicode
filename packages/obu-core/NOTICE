@@ -1,0 +1,8 @@
+Onicode Browser Engine (@onicode/obu-core)
+Includes browser perception, stealth injection, and site-extraction scripts ported from:
+
+oni-browser-use (https://github.com/aislopware/oni-browser-use)
+Forked from bladebro (https://github.com/dondai44423/bladebro)
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these files except in compliance with the License.
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0

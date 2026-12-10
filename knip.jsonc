@@ -81,6 +81,17 @@
         "transcribe-cpp",
       ],
     },
+    "apps/farm": {
+      "entry": [
+        "src/bin.ts!",
+        "test/aot.smoke.ts",
+        "packaging/homebrew/render.ts",
+        "vitest.oracles.config.ts",
+      ],
+      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
+      // `scripts/build-farm.ts` compiles the standalone AOT binary with this pinned Bun.
+      "ignoreDependencies": ["bun"],
+    },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [
@@ -173,6 +184,15 @@
       "entry": ["src/dom/entry.ts"],
       // Vendored Playwright internals stay whole so they diff cleanly against upstream.
       "ignoreIssues": { "src/dom/vendor/**": ["exports", "types"] },
+    },
+    "packages/obu-core": {
+      "includeEntryExports": true,
+      "entry": ["scripts/*.ts", "src/worker/main.ts!", "vitest.oracles.config.ts"],
+      "ignore": ["src/page-js/**"],
+      "ignoreIssues": {
+        "src/pageScripts.generated.ts": ["exports", "types"],
+        "vitest.oracles.config.ts": ["exports"],
+      },
     },
     "packages/issue-tracker-linear": {
       // graphqlgen reads its config; the generated operations export every selection's class.

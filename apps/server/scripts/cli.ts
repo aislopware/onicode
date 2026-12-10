@@ -112,6 +112,22 @@ const buildExeCmd = Command.make(
         );
 
       yield* pack("bundle");
+      yield* runCommand(
+        ChildProcess.make(
+          process.execPath,
+          [
+            path.join(repoRoot, "packages/obu-core/scripts/worker-bundle.ts"),
+            "--out",
+            path.join(cliAssetDir, "obu-worker.mjs"),
+          ],
+          {
+            cwd: serverDir,
+            stdout: config.verbose ? "inherit" : "ignore",
+            stderr: "inherit",
+            shell: false,
+          },
+        ),
+      );
       yield* pack("1");
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.

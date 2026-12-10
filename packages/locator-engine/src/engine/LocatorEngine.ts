@@ -1,8 +1,10 @@
 import { type ImageRef, type OniError, oniError } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import {
   type FullObservation,
@@ -27,6 +29,13 @@ const MAX_OBSERVE_WAIT_MS = 8_000;
 const REFUSAL_BACKOFF_MS: ReadonlyArray<number> = [0, 20, 100, 100, 500];
 const STALE_LIMIT = 3;
 const CANDIDATE_LIMIT = 5;
+const DIAGNOSTICS_TIMEOUT_MS = 500;
+const DIAGNOSTICS_REASONS = new Set<string>([
+  "LOCATOR_NOT_FOUND",
+  "NOT_ACTIONABLE",
+  "ASSERTION_FAILED",
+  "upstream_timeout",
+]);
 
 export type ReadKind =
   | "textContent"
@@ -472,12 +481,15 @@ export const make = LocatorEngine.of({
         );
       return yield* notFound(driver, expr);
     });
-    return yield* driver.withSurfaceLane(expr.root, loop);
+    return yield* withFailureDiagnostics(driver, expr, driver.withSurfaceLane(expr.root, loop));
   }),
 
   read: Effect.fn("LocatorEngine.read")(function* (driver, expr, kind) {
     const invalid = validateExpr(expr, expr.surface);
     if (invalid !== undefined) return yield* badLocator(expr, invalid);
+    if (kind === "allTextContents" && driver.readAll !== undefined) {
+      return yield* driver.readAll(expr, "textContent");
+    }
     const observeNow = Effect.gen(function* () {
       const observation = yield* driver.observe(expr, { waitMs: 0 });
       // Without sinceRev a driver never answers unchanged; treat one as an empty match.
@@ -573,7 +585,7 @@ export const make = LocatorEngine.of({
         },
       );
     });
-    return yield* driver.withWaitsLane(loop);
+    return yield* withFailureDiagnostics(driver, expr, driver.withWaitsLane(loop));
   }),
 
   screenshot: Effect.fn("LocatorEngine.screenshot")(function* (driver, expr) {
@@ -655,5 +667,46 @@ const readOnce = (driver: UiDriver, expr: LocatorExpr, handle: string, what: Rea
   driver
     .read(handle, what)
     .pipe(Effect.catchTags({ Refusal: () => Effect.fail(nodeUnstable(expr)) }));
+
+const attachDiagnostics = Effect.fnUntraced(function* (
+  driver: UiDriver,
+  expr: LocatorExpr,
+  error: OniError,
+) {
+  const fetchDiagnostics = driver.diagnostics;
+  if (
+    fetchDiagnostics === undefined ||
+    error.reason === undefined ||
+    !DIAGNOSTICS_REASONS.has(error.reason)
+  )
+    return yield* error;
+  const diagnostics = yield* Effect.suspend(() => fetchDiagnostics(expr.root)).pipe(
+    Effect.timeoutOption(DIAGNOSTICS_TIMEOUT_MS),
+    Effect.map(Option.getOrUndefined),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      () => Effect.undefined,
+    ),
+  );
+  if (diagnostics === undefined) return yield* error;
+  const data =
+    typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
+      ? { ...(error.data as Record<string, unknown>), diagnostics }
+      : error.data === undefined
+        ? { diagnostics }
+        : { value: error.data, diagnostics };
+  return yield* oniError(error.code, error.message, {
+    reason: error.reason,
+    ...(error.tool === undefined ? {} : { tool: error.tool }),
+    ...(error.hint === undefined ? {} : { hint: error.hint }),
+    data,
+  });
+});
+
+const withFailureDiagnostics = <A, R>(
+  driver: UiDriver,
+  expr: LocatorExpr,
+  effect: Effect.Effect<A, OniError, R>,
+) => effect.pipe(Effect.catch((error) => attachDiagnostics(driver, expr, error)));
 
 export const layer = Layer.succeed(LocatorEngine, make);

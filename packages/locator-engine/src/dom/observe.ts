@@ -26,7 +26,17 @@ export interface PageError {
 
 export type ObserveResult = Observation | PageError;
 
+export type ReadAllWhat = "textContent";
+
+export interface ReadAllRequest {
+  readonly expr: StepsExpr;
+  readonly what: ReadAllWhat;
+}
+
+export type ReadAllResult = { readonly values: ReadonlyArray<string | null> } | PageError;
+
 const MAX_WATCHED_ROOTS = 512;
+const MAX_READ_ALL_NODES = 10_000;
 const BACKSTOP_MS = 100;
 const MIN_INTERVAL_MS = 16;
 
@@ -56,6 +66,38 @@ const locate = (
   } catch (error) {
     // A CSS selector the browser cannot parse throws a SyntaxError from querySelectorAll, and
     // `contentFrame()` over an element that is no frame throws too.
+    return {
+      error: {
+        code: "BAD_LOCATOR",
+        detail: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+};
+
+export const readAll = (document: Document, request: ReadAllRequest): ReadAllResult => {
+  const invalid = validateExpr(request.expr, "browser");
+  if (invalid !== undefined) return { error: { code: "BAD_LOCATOR", detail: invalid } };
+  if (request.what !== "textContent") {
+    return {
+      error: {
+        code: "BAD_ARGUMENT",
+        detail: `unsupported readAll property: ${String(request.what)}`,
+      },
+    };
+  }
+  try {
+    return withDomView(document, (view) => {
+      const note: EvaluateNote = {};
+      const matches = evaluate(view, request.expr, null, note);
+      const count = Math.min(matches.length, MAX_READ_ALL_NODES);
+      const values: Array<string | null> = new Array(count);
+      for (let i = 0; i < count; i += 1) {
+        values[i] = matches[i]!.textContent ?? null;
+      }
+      return { values };
+    });
+  } catch (error) {
     return {
       error: {
         code: "BAD_LOCATOR",

@@ -12,7 +12,13 @@ import * as CodeModeLanes from "../CodeModeLanes.ts";
 import type * as CodeModeMedia from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import * as BrowserDriver from "./BrowserDriver.ts";
-import { KEYBOARD_INPUTS, OBU_INPUTS, PAGE_INPUTS, ROOT_INPUTS } from "./browserSurface.ts";
+import {
+  BROWSER_LOCATOR_INPUTS,
+  KEYBOARD_INPUTS,
+  OBU_INPUTS,
+  PAGE_INPUTS,
+  ROOT_INPUTS,
+} from "./browserSurface.ts";
 import * as UiRootPins from "./UiRootPins.ts";
 import {
   EXPECT_INPUTS,
@@ -127,14 +133,14 @@ export const makeRuns = Effect.gen(function* () {
     return { ...browser, scope };
   });
 
-  /** `body` with the exec's driver over the thread's `obu data` session. */
+  /** `body` with the exec's driver over the thread's OBU worker session. */
   const withDriver = <A>(
     ctx: ExecContext,
     body: (driver: BrowserDriver.BrowserDriver) => Effect.Effect<A, OniError>,
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* browserUse.dataSession(yield* browserOf(ctx));
+        const client = yield* browserUse.session(yield* browserOf(ctx));
         const driver = yield* BrowserDriver.make(ctx, client).pipe(Effect.provide(driverContext));
         return yield* body(driver);
       }),
@@ -187,34 +193,51 @@ export const makeRuns = Effect.gen(function* () {
       ),
     );
 
-  const actionRuns = Object.fromEntries(
-    entries(LOCATOR_ACTION_INPUTS).map((verb) => [
-      `browser.locator.${verb}`,
-      (ctx: ExecContext, args: unknown) => {
-        const input = args as Input<(typeof LOCATOR_ACTION_INPUTS)[typeof verb]>;
-        return withDriver(ctx, (driver) =>
-          Effect.gen(function* () {
-            const expr = yield* locator(ctx, driver, input.expr);
-            const { perform, timeout } = performArgs(verb, input.args, controlOrMeta);
-            let dialog: BrowserDriver.BrowserDialog | null = null;
-            const ui = driver.ui({
-              onDialog: (opened) => {
-                dialog = opened;
-              },
-            });
-            const readback = yield* engine.act(
-              ui,
-              expr,
-              verb,
-              perform,
-              timeout === undefined ? {} : { timeoutMs: timeout },
-            );
-            return { value: verb === "selectOption" ? readback : undefined, dialog };
-          }),
-        );
-      },
-    ]),
-  ) satisfies OpRuns;
+  const actionRuns: OpRuns = {
+    ...Object.fromEntries(
+      entries(LOCATOR_ACTION_INPUTS).map((verb) => [
+        `browser.locator.${verb}`,
+        (ctx: ExecContext, args: unknown) => {
+          const input = args as Input<(typeof LOCATOR_ACTION_INPUTS)[typeof verb]>;
+          return withDriver(ctx, (driver) =>
+            Effect.gen(function* () {
+              const expr = yield* locator(ctx, driver, input.expr);
+              const { perform, timeout } = performArgs(verb, input.args, controlOrMeta);
+              let dialog: BrowserDriver.BrowserDialog | null = null;
+              const ui = driver.ui({
+                onDialog: (opened) => {
+                  dialog = opened;
+                },
+              });
+              const readback = yield* engine.act(
+                ui,
+                expr,
+                verb,
+                perform,
+                timeout === undefined ? {} : { timeoutMs: timeout },
+              );
+              return { value: verb === "selectOption" ? readback : undefined, dialog };
+            }),
+          );
+        },
+      ]),
+    ),
+    "browser.locator.evaluate": (ctx: ExecContext, args: unknown) => {
+      const input = args as Input<typeof BROWSER_LOCATOR_INPUTS.evaluate>;
+      const [code, options] = input.args;
+      return withDriver(ctx, (driver) =>
+        Effect.gen(function* () {
+          const expr = yield* locator(ctx, driver, input.expr);
+          const evaluated = yield* driver.evaluateLocator(
+            expr,
+            code,
+            options?.timeout === undefined ? {} : { timeoutMs: options.timeout },
+          );
+          return { value: evaluated.value, dialog: evaluated.dialog };
+        }),
+      );
+    },
+  };
 
   const readRuns = Object.fromEntries(
     entries(LOCATOR_READ_INPUTS).map((verb: ReadVerb) => [
@@ -264,8 +287,8 @@ export const makeRuns = Effect.gen(function* () {
   type PageInput<K extends keyof typeof PAGE_INPUTS> = Input<(typeof PAGE_INPUTS)[K]>;
   type KeyboardInput<K extends keyof typeof KEYBOARD_INPUTS> = Input<(typeof KEYBOARD_INPUTS)[K]>;
 
-  const navigation = (kind: "reload" | "back" | "forward") => (ctx: ExecContext, args: unknown) => {
-    const input = args as PageInput<"reload">;
+  const navigation = (kind: "back" | "forward") => (ctx: ExecContext, args: unknown) => {
+    const input = args as PageInput<"goBack">;
     const options = input.args[0];
     return onPage(ctx, input.root, (driver, tab) =>
       driver.navigate(
@@ -294,7 +317,16 @@ export const makeRuns = Effect.gen(function* () {
         }),
       );
     },
-    "browser.page.reload": navigation("reload"),
+    "browser.page.reload": (ctx, args) => {
+      const input = args as PageInput<"reload">;
+      const options = input.args[0];
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.navigate(tab, "reload", {
+          ...(options?.waitUntil === undefined ? {} : { waitUntil: options.waitUntil }),
+          ...(options?.ignoreCache === undefined ? {} : { ignoreCache: options.ignoreCache }),
+        }),
+      );
+    },
     "browser.page.goBack": navigation("back"),
     "browser.page.goForward": navigation("forward"),
     "browser.page.close": (ctx, args) => {
@@ -322,18 +354,143 @@ export const makeRuns = Effect.gen(function* () {
         driver.dialogPolicy(tab, policy.accept, policy.promptText).pipe(Effect.as(null)),
       );
     },
+    "browser.page.expectDialog": (ctx, args) => {
+      const input = args as PageInput<"expectDialog">;
+      const [policy] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.expectDialog(tab, policy).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.dialogs": (ctx, args) =>
+      onPage(ctx, (args as PageInput<"dialogs">).root, (driver, tab) => driver.dialogs(tab), {
+        lane: false,
+      }),
+    "browser.page.downloads": (ctx, args) =>
+      onPage(ctx, (args as PageInput<"downloads">).root, (driver, tab) => driver.downloads(tab), {
+        lane: false,
+      }),
+    "browser.page.waitForDownload": (ctx, args) => {
+      const input = args as PageInput<"waitForDownload">;
+      const options = input.args[0];
+      return onPage(
+        ctx,
+        input.root,
+        (driver, tab) => lanes.withLane(ctx, "waits", driver.waitForDownload(tab, options ?? {})),
+        { lane: false },
+      );
+    },
+    "browser.page.waitForURL": (ctx, args) => {
+      const input = args as PageInput<"waitForURL">;
+      const [pattern, options] = input.args;
+      return onPage(
+        ctx,
+        input.root,
+        (driver, tab) =>
+          lanes.withLane(ctx, "waits", driver.waitForURL(tab, pattern, options ?? {})),
+        { lane: false },
+      );
+    },
+    "browser.page.waitForLoadState": (ctx, args) => {
+      const input = args as PageInput<"waitForLoadState">;
+      const [state, options] = input.args;
+      return onPage(
+        ctx,
+        input.root,
+        (driver, tab) =>
+          lanes.withLane(
+            ctx,
+            "waits",
+            driver.waitForLoadState(tab, state ?? undefined, options ?? {}).pipe(Effect.as(null)),
+          ),
+        { lane: false },
+      );
+    },
+    "browser.page.cookies": (ctx, args) => {
+      const input = args as PageInput<"cookies">;
+      return onPage(ctx, input.root, (driver, tab) => driver.cookies(tab, input.args[0] ?? {}), {
+        lane: false,
+      });
+    },
+    "browser.page.setCookie": (ctx, args) => {
+      const input = args as PageInput<"setCookie">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.setCookie(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.deleteCookie": (ctx, args) => {
+      const input = args as PageInput<"deleteCookie">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.deleteCookie(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.storage": (ctx, args) => {
+      const input = args as PageInput<"storage">;
+      return onPage(ctx, input.root, (driver, tab) => driver.storage(tab, input.args[0]), {
+        lane: false,
+      });
+    },
+    "browser.page.setStorage": (ctx, args) => {
+      const input = args as PageInput<"setStorage">;
+      const [kind, key, value] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.setStorage(tab, kind, key, value).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.removeStorage": (ctx, args) => {
+      const input = args as PageInput<"removeStorage">;
+      const [kind, key] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.removeStorage(tab, kind, key).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.clearStorage": (ctx, args) => {
+      const input = args as PageInput<"clearStorage">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.clearStorage(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.console": (ctx, args) => {
+      const input = args as PageInput<"console">;
+      return onPage(ctx, input.root, (driver, tab) => driver.console(tab, input.args[0] ?? {}), {
+        lane: false,
+      });
+    },
+    "browser.page.network": (ctx, args) => {
+      const input = args as PageInput<"network">;
+      return onPage(ctx, input.root, (driver, tab) => driver.network(tab, input.args[0] ?? {}), {
+        lane: false,
+      });
+    },
+    "browser.page.setViewportSize": (ctx, args) => {
+      const input = args as PageInput<"setViewportSize">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.setViewportSize(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.emulateMedia": (ctx, args) => {
+      const input = args as PageInput<"emulateMedia">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.emulateMedia(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.blockUrls": (ctx, args) => {
+      const input = args as PageInput<"blockUrls">;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.blockUrls(tab, input.args[0]).pipe(Effect.as(null)),
+      );
+    },
     "browser.page.url": (ctx, args) =>
       onPage(
         ctx,
         (args as PageInput<"url">).root,
-        (driver, tab) => driver.tab(tab).pipe(Effect.map((entry) => entry.url)),
+        (driver, tab) => driver.tabMeta(tab).pipe(Effect.map((meta) => meta.url)),
         { lane: false },
       ),
     "browser.page.title": (ctx, args) =>
       onPage(
         ctx,
         (args as PageInput<"title">).root,
-        (driver, tab) => driver.tab(tab).pipe(Effect.map((entry) => entry.title)),
+        (driver, tab) => driver.tabMeta(tab).pipe(Effect.map((meta) => meta.title)),
         { lane: false },
       ),
     "browser.page.screenshot": (ctx, args) => {
@@ -365,12 +522,17 @@ export const makeRuns = Effect.gen(function* () {
   } satisfies OpRuns;
 
   const rootRuns = {
-    "browser.newPage": (ctx, args) =>
-      withDriver(ctx, (driver) =>
+    "browser.newPage": (ctx, args) => {
+      const [url, options] = (args as Input<typeof ROOT_INPUTS.newPage>).args;
+      return withDriver(ctx, (driver) =>
         driver
-          .openTab((args as Input<typeof ROOT_INPUTS.newPage>).args[0])
+          .openTab(
+            url ?? undefined,
+            options?.waitUntil === undefined ? undefined : { waitUntil: options.waitUntil },
+          )
           .pipe(Effect.map((tab) => ({ tab }))),
-      ),
+      );
+    },
     "browser.tabs": (ctx) => withDriver(ctx, (driver) => driver.tabs),
     "browser.info": (ctx) =>
       browserOf(ctx).pipe(
@@ -416,7 +578,14 @@ export const makeRuns = Effect.gen(function* () {
     },
     "browser.obu.evaluate": (ctx, args) => {
       const input = args as ObuInput<"evaluate">;
-      return onPage(ctx, input.root, (driver, tab) => driver.obu.evaluate(tab, input.args[0]));
+      const [code, options] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.obu.evaluate(
+          tab,
+          code,
+          options?.ref === undefined ? undefined : { ref: options.ref },
+        ),
+      );
     },
   } satisfies OpRuns;
 

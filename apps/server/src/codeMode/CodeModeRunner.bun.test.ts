@@ -207,6 +207,70 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       }),
   );
 
+  it.effect(
+    "refuses call arguments whose escaped JSON length exceeds the message cap while allowing unescaped payloads of equal length",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* run(
+          `
+          const controlChunk = "\\u0000".repeat(10);
+          const escapedArray = Array.from({ length: 220_000 }, () => controlChunk);
+          let arrayCode;
+          try { await mcp.t.sink(escapedArray); } catch (e) { arrayCode = e.code; }
+
+          const escapedKeys: Record<string, number> = {};
+          const keyPrefix = "\\u0000".repeat(12);
+          for (let i = 0; i < 160_000; i++) escapedKeys[keyPrefix + i] = 1;
+          let keysCode;
+          try { await mcp.t.sink(escapedKeys); } catch (e) { keysCode = e.code; }
+
+          const plainChunk = "a".repeat(10);
+          const plainArray = Array.from({ length: 220_000 }, () => plainChunk);
+          const plainResult = await mcp.t.sink(plainArray);
+          return { arrayCode, keysCode, plainResult };
+          `,
+          {
+            gate: () => Effect.succeed(json("ok")),
+          },
+        );
+        assert.deepEqual(outcome.value, {
+          arrayCode: "result_too_large",
+          keysCode: "result_too_large",
+          plainResult: "ok",
+        });
+      }),
+  );
+
+  it.effect("preserves JSON argument validation and normalization without double encoding", () =>
+    Effect.gen(function* () {
+      const outcome = yield* run(
+        `
+        const shared = { x: 1 };
+        const dag = await mcp.t.echo({ a: shared, b: shared, drop: undefined, fn: () => {}, num: NaN, inf: Infinity, arr: [1, undefined, NaN] });
+        const fromToJson = await mcp.t.echo({ toJSON() { return { ok: true }; } });
+        const fromEmpty = await mcp.t.echo();
+        const fromFn = await mcp.t.echo(() => {});
+        const fromNull = await mcp.t.echo(null);
+        let bigIntCode, circularCode;
+        try { await mcp.t.echo({ n: 1n }); } catch (e) { bigIntCode = [e.code, e.reason]; }
+        const loop: Record<string, unknown> = {};
+        loop.self = loop;
+        try { await mcp.t.echo(loop); } catch (e) { circularCode = [e.code, e.reason]; }
+        return { dag: dag.args, fromToJson: fromToJson.args, fromEmpty: fromEmpty.args, fromFn: fromFn.args, fromNull: fromNull.args, bigIntCode, circularCode };
+        `,
+      );
+      assert.deepEqual(outcome.value, {
+        dag: { a: { x: 1 }, b: { x: 1 }, num: null, inf: null, arr: [1, null, null] },
+        fromToJson: { ok: true },
+        fromEmpty: {},
+        fromFn: {},
+        fromNull: null,
+        bigIntCode: ["invalid_arguments", "decode_failed"],
+        circularCode: ["invalid_arguments", "decode_failed"],
+      });
+    }),
+  );
+
   it.effect("runs in the checkout, importing its own files", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
