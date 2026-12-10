@@ -109,10 +109,12 @@ export const makeWorkerResolver = (host: {
   let retryAfter = 0;
   let nextId = 0;
 
-  const markWorkerStarted = () => {
+  const markWorkerStarted = (running: RunningWorker) => {
     hasStarted = true;
-    spawnFailures = 0;
-    retryAfter = 0;
+    if (worker === running) {
+      spawnFailures = 0;
+      retryAfter = 0;
+    }
   };
 
   const recordSpawnFailure = (error: unknown) => {
@@ -191,7 +193,7 @@ export const makeWorkerResolver = (host: {
       for (const waiting of asked.values()) waiting.reject(error);
       asked.clear();
     };
-    started.on("spawn", markWorkerStarted);
+    started.on("spawn", () => markWorkerStarted(running));
     started.on("error", (error: NodeJS.ErrnoException) => {
       if (started.pid === undefined) {
         if (!spawnFailed) {
@@ -218,7 +220,7 @@ export const makeWorkerResolver = (host: {
     started.stdin?.on("error", () => {});
     if (started.stdout !== null) {
       NodeReadline.createInterface({ input: started.stdout }).on("line", (line) => {
-        markWorkerStarted();
+        markWorkerStarted(running);
         const reply = JSON.parse(line) as PeerNameLookupReply;
         const waiting = asked.get(reply.id);
         asked.delete(reply.id);

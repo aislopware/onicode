@@ -66,7 +66,8 @@ const joinsPrevious = (text: string, at: number) => {
   return (
     point === 0x200c ||
     point === 0x200d ||
-    prevPoint === 0x200d ||
+    // UAX #29 GB11: ZWJ does not join a following regional indicator.
+    (prevPoint === 0x200d && !isRegionalIndicator(text, at)) ||
     // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
     point === 0x0e33 ||
     point === 0x0eb3 ||
