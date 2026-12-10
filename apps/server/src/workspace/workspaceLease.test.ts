@@ -307,12 +307,18 @@ it.effect(
         "link-alias",
       );
 
-      // 5) sameWorkspacePath matches same dev:ino across differing case, and rejects distinct dev:ino on darwin.
+      // 5) sameWorkspacePath matches same dev:ino across differing case, and rejects distinct dev:ino on darwin and case-sensitive win32.
       assert.isTrue(
         yield* sameWorkspacePath(stubFs, path, "/tmp/CaseWorktree", "/tmp/caseworktree", "darwin"),
       );
       assert.isFalse(
         yield* sameWorkspacePath(stubFs, path, "/tmp/SensWorktree", "/tmp/sensworktree", "darwin"),
+      );
+      assert.isTrue(
+        yield* sameWorkspacePath(stubFs, path, "/tmp/CaseWorktree", "/tmp/caseworktree", "win32"),
+      );
+      assert.isFalse(
+        yield* sameWorkspacePath(stubFs, path, "/tmp/SensWorktree", "/tmp/sensworktree", "win32"),
       );
     }).pipe(Effect.provide(NodePath.layerPosix)),
 );

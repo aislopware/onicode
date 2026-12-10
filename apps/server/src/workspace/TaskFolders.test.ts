@@ -775,11 +775,12 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
           const caseApi = yield* repository("CaseShop/api");
           state.workspaceRoot = caseShop;
           state.trackedFolders = tracked(caseApi);
-          const { taskFolder: caseTaskFolder } = yield* create("case-task", [{ path: caseApi }]);
+          const { taskFolder: caseTaskFolder } = yield* create("CaseTask", [{ path: caseApi }]);
           const lowerProjectPath = path.join(
             path.dirname(caseTaskFolder.projectPath),
             path.basename(caseTaskFolder.projectPath).toLowerCase(),
           );
+          assert.notEqual(lowerProjectPath, caseTaskFolder.projectPath);
           yield* taskFolders.removeWorktree({
             cwd: caseShop,
             path: lowerProjectPath,

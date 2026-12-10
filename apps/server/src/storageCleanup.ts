@@ -1823,36 +1823,35 @@ const make = Effect.gen(function* () {
             fs,
             path,
             worktreePath,
-            Effect.gen(function* () {
-              // Walked again under the lease: a repository deleted with the folder is gone for good.
-              const finalInspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
-              if (finalInspection.reason !== null) return keep(finalInspection.reason);
-              // The walk takes time, so the cheap checks run last, right before removal.
-              return yield* withWorkspaceRemovalReservation(
-                fs,
-                path,
-                [{ path: worktreePath, followLeafSymlink: true }],
-                Effect.gen(function* () {
-                  const blockedWhileMeasuring =
-                    (yield* scratchKeepReason(worktreePath, threadIds, settings)) ??
-                    (yield* blockedSinceCheck());
-                  if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
-                  if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-                  yield* fs.remove(worktreePath, { recursive: true });
-                  entries.push({
-                    ...entry,
-                    outcome: "removed",
-                    reason: sentence(removalReason),
-                    bytes: inspection.bytes,
-                  });
-                  // The stored path stays so the next turn recreates the folder, empty.
-                  yield* Effect.logInfo("storage cleanup removed scratch folder", {
-                    threadId: thread.id,
-                  });
-                }),
-                hostPlatform,
-              );
-            }),
+            withWorkspaceRemovalReservation(
+              fs,
+              path,
+              [{ path: worktreePath, followLeafSymlink: true }],
+              Effect.gen(function* () {
+                // Walked again under the lease and reservation: a repository created while waiting
+                // for an overlapping project registration must still be detected before removal.
+                const finalInspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
+                if (finalInspection.reason !== null) return keep(finalInspection.reason);
+                // The walk takes time, so the cheap checks run last, right before removal.
+                const blockedWhileMeasuring =
+                  (yield* scratchKeepReason(worktreePath, threadIds, settings)) ??
+                  (yield* blockedSinceCheck());
+                if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
+                if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
+                yield* fs.remove(worktreePath, { recursive: true });
+                entries.push({
+                  ...entry,
+                  outcome: "removed",
+                  reason: sentence(removalReason),
+                  bytes: inspection.bytes,
+                });
+                // The stored path stays so the next turn recreates the folder, empty.
+                yield* Effect.logInfo("storage cleanup removed scratch folder", {
+                  threadId: thread.id,
+                });
+              }),
+              hostPlatform,
+            ),
           );
         }
         // `projectHead` is the project checkout's commit the merge or unchanged rule passed; null

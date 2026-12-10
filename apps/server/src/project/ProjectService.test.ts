@@ -1424,7 +1424,7 @@ it.effect(
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.live(
+it.effect(
   "create and workspaceRoot update coordinate with worktree removal across descendant subdirectories",
   () =>
     Effect.gen(function* () {
