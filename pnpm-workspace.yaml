@@ -28,7 +28,7 @@ allowBuilds:
   objc-js: false
   # Its postinstall only prints a banner.
   react-native-pdf-jsi: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.36-ac4d66ac.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.37-78abcf6f.tgz": true
   sharp: true
   # Verifies the workerd binary for the push gateway's local dev server.
   workerd: true
@@ -41,7 +41,7 @@ catalog:
   "@effect/platform-node-shared": 4.2.1
   "@effect/vitest": 4.2.1
   "@electron-webauthn/macos": 1.4.0
-  "@legendapp/list": 3.9.3
+  "@legendapp/list": 3.9.4
   "@noble/hashes": 2.5.0
   "@pierre/diffs": 1.7.3
   "@pierre/highlights": 0.7.0
@@ -108,9 +108,9 @@ overrides:
   expo-paste-input: 0.2.2
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.24
-  expo-widgets: 58.0.31
+  expo-widgets: 58.0.32
   "@ff-labs/fff-node": 0.11.0
-  "@legendapp/list": 3.9.3
+  "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.3
   knip: 6.55.0
   "@react-native-menu/menu": 2.4.0
@@ -150,9 +150,8 @@ overrides:
   "@effect/vitest>vitest": "-"
   "@tanstack/oracles>vitest": "-"
   "@expo/dom-webview": 58.0.2
-  "@expo/metro-config": 58.0.25
+  "@expo/metro-config": 58.0.26
   expo-constants: 58.0.16
-  "expo-sharing>@expo/config-plugins": 58.0.13
   "expo-sharing>@expo/config-types": 58.0.3
   # Resolve below remark-math so Vite, Metro and Node use the same tokenizer.
   "remark-math>micromark-extension-math": npm:micromark-extension-llm-math@3.1.0
@@ -226,7 +225,7 @@ patchedDependencies:
   react-native-image-viewing@0.3.0: patches/react-native-image-viewing@0.3.0.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
-  "@legendapp/list@3.9.3": patches/@legendapp__list@3.9.3.patch
+  "@legendapp/list@3.9.4": patches/@legendapp__list@3.9.4.patch
   micromark-extension-gfm-table@2.1.2: patches/micromark-extension-gfm-table@2.1.2.patch
   micromark@4.0.3: patches/micromark@4.0.3.patch
   mdast-util-to-hast@13.2.2: patches/mdast-util-to-hast@13.2.2.patch
@@ -236,12 +235,12 @@ patchedDependencies:
   # iOS: announces an image read before its files exist, so a send can wait for it.
   expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
   "@effect/vitest@4.2.1": patches/@effect__vitest@4.2.1.patch
-  "@expo/metro-config@58.0.25": patches/@expo__metro-config@58.0.25.patch
+  "@expo/metro-config@58.0.26": patches/@expo__metro-config@58.0.26.patch
   expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
-  expo-widgets@58.0.31: patches/expo-widgets@58.0.31.patch
+  expo-widgets@58.0.32: patches/expo-widgets@58.0.32.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
-  "@expo/ui@58.1.0": patches/@expo__ui@58.1.0.patch
+  "@expo/ui@58.1.1": patches/@expo__ui@58.1.1.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
@@ -344,9 +343,6 @@ minimumReleaseAgeExclude:
   - "@cursor/sdk-linux-x64@1.5.5"
   - "@cursor/sdk-win32-x64@1.5.5"
   - "@cursor/sdk@1.5.5"
-  - "@sentry/expo-upload-sourcemaps@8.38.0"
-  - "@sentry/react-native@8.38.0"
-  - react-native-keyboard-controller@1.25.0
   - "@oxc-parser/binding-android-arm-eabi@0.162.0"
   - "@oxc-parser/binding-android-arm64@0.162.0"
   - "@oxc-parser/binding-darwin-arm64@0.162.0"
@@ -464,3 +460,6 @@ minimumReleaseAgeExclude:
   - electron@45.7.0
   - miniflare@5.20261208.0
   - workerd@1.20261208.1
+  - "@sentry/expo-upload-sourcemaps@8.39.0"
+  - "@sentry/react-native@8.39.0"
+  - sentry@4.8.0

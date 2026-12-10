@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 0108dc22bb1..3a79f2169b6 100644
+index af10db7..7132a14 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1363,7 +1363,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -36,7 +36,7 @@ index 0108dc22bb1..3a79f2169b6 100644
          var _a4;
          return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index d7b200a38ea..e9088307c03 100644
+index f662b79..75cd1c7 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1342,7 +1342,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -73,7 +73,7 @@ index d7b200a38ea..e9088307c03 100644
          var _a4;
          return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.web.js b/react-native.web.js
-index 5638cb8a215..819c1f6fba7 100644
+index 4089a9c..0d8ddc1 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
 @@ -1563,7 +1563,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
@@ -87,7 +87,7 @@ index 5638cb8a215..819c1f6fba7 100644
  }
  
  // src/utils/setInitialRenderState.ts
-@@ -9282,7 +9284,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9283,7 +9285,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -100,7 +100,7 @@ index 5638cb8a215..819c1f6fba7 100644
          var _a4;
          return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 51d8ce3a1b1..5e24b02bb4a 100644
+index ec2bd5d..97d667c 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
 @@ -1542,7 +1542,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
@@ -114,7 +114,7 @@ index 51d8ce3a1b1..5e24b02bb4a 100644
  }
  
  // src/utils/setInitialRenderState.ts
-@@ -9261,7 +9263,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9262,7 +9264,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -127,7 +127,7 @@ index 51d8ce3a1b1..5e24b02bb4a 100644
          var _a4;
          return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react.js b/react.js
-index 5638cb8a215..1ca52c5c9a2 100644
+index 4089a9c..9de53bf 100644
 --- a/react.js
 +++ b/react.js
 @@ -1563,7 +1563,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
@@ -192,7 +192,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7964,10 +7990,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7965,10 +7991,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -205,7 +205,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -8044,6 +8070,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8045,6 +8071,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -222,7 +222,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a5;
-@@ -8098,7 +8134,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8099,7 +8135,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -231,7 +231,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8122,7 +8158,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8123,7 +8159,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -239,8 +239,8 @@ index 5638cb8a215..1ca52c5c9a2 100644
 +    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
-     (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -9167,7 +9203,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     (!ListEmptyComponent ) && /* @__PURE__ */ React3__namespace.createElement(
+@@ -9168,7 +9204,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -254,7 +254,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9282,7 +9323,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9283,7 +9324,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -267,7 +267,7 @@ index 5638cb8a215..1ca52c5c9a2 100644
          var _a4;
          return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react.mjs b/react.mjs
-index 51d8ce3a1b1..a2145a92426 100644
+index ec2bd5d..1cbc0b2 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1542,7 +1542,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
@@ -332,7 +332,7 @@ index 51d8ce3a1b1..a2145a92426 100644
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7943,10 +7969,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7944,10 +7970,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -345,7 +345,7 @@ index 51d8ce3a1b1..a2145a92426 100644
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -8023,6 +8049,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8024,6 +8050,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -362,7 +362,7 @@ index 51d8ce3a1b1..a2145a92426 100644
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a5;
-@@ -8077,7 +8113,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8078,7 +8114,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -371,7 +371,7 @@ index 51d8ce3a1b1..a2145a92426 100644
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -8101,7 +8137,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8102,7 +8138,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -379,8 +379,8 @@ index 51d8ce3a1b1..a2145a92426 100644
 +    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
-     (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -9146,7 +9182,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     (!ListEmptyComponent ) && /* @__PURE__ */ React3.createElement(
+@@ -9147,7 +9183,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -394,7 +394,7 @@ index 51d8ce3a1b1..a2145a92426 100644
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9261,7 +9302,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9262,7 +9303,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
