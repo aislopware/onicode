@@ -8154,3 +8154,19 @@ a55e29c142	take	kept hasBranchNamed/resolveNewBranchName imports and boolean ret
 8d604cdfa0	take	adopted upstream over Onicode's partial timeBase/visit guards in epubMedia.ts: rejects timeBase=clock and simplifies begin/end/dur validation
 e36c930a58	take	clean
 d0bac93c86	take	clean
+6e99cbf276	take	fix(web): project action editor does not save over a re-added action (#52462)
+7c1af5a948	take	fix(web): a browser the panel already shows no longer floats again later (#52434)
+fcdc1d5e3f	take	adapted questionWork/destination in useComposerContextImport.ts and removed pendingThreadImportsRef in browser test
+194c4ca3c9	take	kept Onicode decode_failed/unroutable/fragmented-final-line tests and updated them to exceed MAX_CONSECUTIVE_STRAY_LINES
+ca905c2a81	take	kept both Onicode cgroup CPU pressure tests and upstream agents io.pressure test
+c385c9f189	take	preserved it.effect.each([false, true]) in CodexAdapterV2.test.ts while adding phase-less replies test
+a19402f442	take	fix(server): webhook prompts and filters read form fields named with [] (#52482)
+551bf1fead	take	resolved trivial import conflict in provider-acp-registry/adapter.ts keeping openCodeCommandOutlivesPrompt; verified Antigravity+AcpRegistry 172/172 tests
+4662c5e38b	skip	Onicode does not ship via Scoop (no Scoop install docs in README.md or docs/user/install.md)
+1cf8a1356b	take	ported cleanly (useThreadFindNavigation.ts)
+3b0adc6ce9	take	kept Onicode's PLAIN_TEXT_CONTROLS (5b679ec49af) in packages/shared/src/terminalOutput.ts: already strips ESC ( B, ESC 8, 8-bit CSI, and 7/8-bit OSC; took 2 regression test cases in packages/shared/src/notebookOutput.test.ts
+ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun in packages/client-runtime/src/state/subagentRuntime.ts: already skips delegate_task on desktop & mobile; took deriveMessagesTimelineRows regression test in MessagesTimeline.logic.test.ts with onicode.delegate_task
+6d47ef7bec	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive (no JSZip)
+7e2d295073	take	normalized hidden chip/quote literals with .normalize('NFC') in userMessagePreview and preserved macOS NFD file name test coverage
+b24897467e	take	ported cleanly (commandLabel.ts + test)
+f8635bb887	take	kept Onicode's borrowed-checkout test case in PullRequestMarkdown.browser.test.tsx

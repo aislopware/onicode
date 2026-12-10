@@ -136,6 +136,8 @@ export function webhookExpressionResolver(
 ): (expression: string) => unknown {
   let body: { parsed: unknown } | undefined;
   const parsedBody = () => (body ??= { parsed: parseBody(request) }).parsed;
+  let formParams: URLSearchParams | undefined;
+  const parsedFormBody = () => (formParams ??= parseParams(request.bodyText));
 
   return (expression) => {
     const [root, ...segments] = expression.split(".");
@@ -144,8 +146,9 @@ export function webhookExpressionResolver(
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
         if (segments.length === 0) return request.bodyText;
-        // Form field names are flat, so a dotted name is one field, as in `query`.
-        return lookup(parsedBody(), isFormBody(request) ? [segments.join(".")] : segments);
+        // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
+        if (isFormBody(request)) return parsedFormBody().get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
