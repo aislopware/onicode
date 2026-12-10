@@ -4,6 +4,11 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
+import {
+  ACP_PERMISSION_DENIED_MAX_RESUMES,
+  ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
+  acpPermissionDeniedResumePrompt,
+} from "@onicode/provider-acp/server/adapter";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,8 +25,14 @@ const ERROR_STEP_TYPE = 17;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
+// CORTEX_STEP_STATUS_ERROR: failed tool call (including permission denial).
+const ERROR_STEP_STATUS = 7;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
+const MAX_TRAILING_PERMISSION_STEPS = 16;
+const PERMISSION_DENIED_PREFIX = "permission check failed for ";
+const PERMISSION_DENIED_SUFFIX = ": user denied permission";
+const MAX_PERMISSION_DENIED_SPAN = 4_096;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -90,6 +101,20 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly permissionDeniedAbort: boolean;
+}
+
+function hasPermissionDeniedToolError(text: string): boolean {
+  let from = 0;
+  while (true) {
+    const start = text.indexOf(PERMISSION_DENIED_PREFIX, from);
+    if (start === -1) return false;
+    const afterPrefix = start + PERMISSION_DENIED_PREFIX.length;
+    const end = text.indexOf(PERMISSION_DENIED_SUFFIX, afterPrefix);
+    if (end === -1) return false;
+    if (end - afterPrefix <= MAX_PERMISSION_DENIED_SPAN) return true;
+    from = afterPrefix;
+  }
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -145,11 +170,42 @@ const lastStepAfter =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    let permissionDeniedAbort = false;
+    if (hasStatus && row.type !== ERROR_STEP_TYPE && row.type !== PLANNER_RESPONSE_STEP_TYPE) {
+      const lastPlanner = database
+        .prepare("SELECT max(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+        .get(index, PLANNER_RESPONSE_STEP_TYPE)?.idx;
+      const tailStart = typeof lastPlanner === "number" ? lastPlanner : index;
+      const trailingSteps = database
+        .prepare(
+          `SELECT substr(step_payload, 1, ?) AS head,
+             CASE WHEN length(step_payload) > ? THEN substr(step_payload, -?) ELSE NULL END AS tail
+           FROM steps
+           WHERE idx > ? AND status = ${ERROR_STEP_STATUS}
+           ORDER BY idx DESC LIMIT ?`,
+        )
+        .all(
+          MAX_ERROR_PAYLOAD_BYTES,
+          MAX_ERROR_PAYLOAD_BYTES,
+          MAX_ERROR_PAYLOAD_BYTES,
+          tailStart,
+          MAX_TRAILING_PERMISSION_STEPS,
+        );
+      const decoder = new TextDecoder();
+      permissionDeniedAbort = trailingSteps.some(
+        (entry) =>
+          (entry.head instanceof Uint8Array &&
+            hasPermissionDeniedToolError(decoder.decode(entry.head))) ||
+          (entry.tail instanceof Uint8Array &&
+            hasPermissionDeniedToolError(decoder.decode(entry.tail))),
+      );
+    }
     return {
       type: row.type,
       status: typeof row.status === "number" ? row.status : null,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      permissionDeniedAbort,
     };
   };
 
@@ -225,12 +281,34 @@ function turnFailure(
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
       readonly maxResumes?: number;
+      readonly retryDelayMs?: number | null;
     }
   | undefined {
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
       : undefined;
+  // agy aborts the turn with end_turn after a denied permission instead of letting the model reply.
+  if (
+    errorText === undefined &&
+    stopReason !== "refusal" &&
+    stopReason !== "cancelled" &&
+    stopReason !== "error" &&
+    step?.permissionDeniedAbort === true
+  ) {
+    return {
+      failure: makeProviderFailure({
+        class: "permission_error",
+        message: "Antigravity stopped this turn after a tool permission was denied.",
+        code: ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
+        retryable: false,
+      }),
+      threadDisposition: "reusable",
+      resumeWith: acpPermissionDeniedResumePrompt("policy"),
+      maxResumes: ACP_PERMISSION_DENIED_MAX_RESUMES,
+      retryDelayMs: null,
+    };
+  }
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";

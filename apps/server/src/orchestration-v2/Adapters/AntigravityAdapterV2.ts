@@ -1024,6 +1024,7 @@ export function makeAntigravityAcpAdapterFlavor(
     approvalOptions: antigravityApprovalOptions,
     approvalPresentation: antigravityApprovalPresentation,
     ownsRunCodeApproval: true,
+    abortsTurnOnPermissionDeny: true,
     claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
       claimsRead(request) || claimsOnicodePermission(request),
     // "Allow for this thread" would let every later push or script through unasked, and an
