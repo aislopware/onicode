@@ -8093,3 +8093,4 @@ d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettin
 7e4326257b	take	clean port
 79676c0743	take	clean port
 78d950acf0	take	fix(web): web terminal WASM rebuild accepts a relative Zig path (#52348)
+06d197ab25	take	fix(web): terminal WASM rebuild reuses a linked Ghostty worktree (#52349)
