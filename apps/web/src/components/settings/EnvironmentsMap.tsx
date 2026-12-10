@@ -82,6 +82,7 @@ import {
   fleetStackPartial,
   fleetStacks,
   fleetTwoWayLinks,
+  resolveOutgoingOffReason,
   type FleetArrow,
   type FleetColumn,
   type FleetDirection,
@@ -263,6 +264,8 @@ function useFleetGraph() {
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
+    const offReason =
+      connected && !offersLinks ? resolveOutgoingOffReason(environment.serverConfig, m) : null;
     return {
       environmentId: environment.environmentId,
       label: environment.label,
@@ -285,7 +288,9 @@ function useFleetGraph() {
       offersLinkThrough: offersLinkThrough(environment.serverConfig),
       outgoing:
         list === undefined
-          ? { state: connected && !offersLinks ? "off" : "unknown" }
+          ? offReason !== null
+            ? { state: "off", reason: offReason }
+            : { state: "unknown" }
           : list._tag === "Success"
             ? { state: "loaded", links: list.value.links }
             : list._tag === "Failure"
@@ -1118,7 +1123,15 @@ function environmentStatusText(
     case "error":
       return gt`Links could not be loaded`;
     case "off":
-      return gt`Linked environments is off`;
+      switch (node.outgoingOffReason?.kind) {
+        case "policy":
+          return gt`Disabled by policy`;
+        case "legacy-labs":
+          return gt`Linked environments is off`;
+        case "unsupported":
+        default:
+          return gt`Linked environments unavailable`;
+      }
     case "unknown":
       return gt`Links not readable from here`;
     case "loaded":

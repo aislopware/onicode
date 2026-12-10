@@ -2,6 +2,7 @@ import type {
   ConnectionRouteKind,
   EnvironmentConnectionPhase,
 } from "@onicode/client-runtime/connection";
+import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { linkBackOffer } from "@onicode/client-runtime/link-batch";
 import { peerLinkHealth, type PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
 import {
@@ -9,12 +10,42 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type PeerLinkSummary,
+  type ServerConfig,
 } from "@onicode/contracts";
 import type * as DateTime from "effect/DateTime";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { normalizeSearchText } from "~/lib/utils";
 
 export const FLEET_CLIENT_NODE_ID = "client";
+
+export type FleetOutgoingOffReason =
+  | { readonly kind: "policy"; readonly message: string }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "legacy-labs" };
+
+/** Why a connected environment does not offer linked environments, or null when enabled or unknown. */
+export function resolveOutgoingOffReason(
+  config:
+    | (Pick<ServerConfig, "environment"> &
+        Partial<Pick<ServerConfig, "managedPolicy" | "settings">>)
+    | null
+    | undefined,
+  resolve?: MessageResolver,
+): FleetOutgoingOffReason | null {
+  if (!config) return null;
+  const policyDenial = managedCapabilityDenial(config.managedPolicy, "linkedEnvironments", resolve);
+  if (policyDenial !== undefined) {
+    return { kind: "policy", message: policyDenial };
+  }
+  if (config.environment.capabilities.peerLinks !== true) {
+    return { kind: "unsupported" };
+  }
+  if (config.settings?.linkedEnvironmentsEnabled === false) {
+    return { kind: "legacy-labs" };
+  }
+  return null;
+}
 
 /** What this client knows of the links an environment holds to others. */
 export type FleetOutgoingLinks =
@@ -22,7 +53,7 @@ export type FleetOutgoingLinks =
   | { readonly state: "loading" }
   | { readonly state: "error"; readonly message: string }
   /** Connected, but linked environments is off or unsupported there. */
-  | { readonly state: "off" }
+  | { readonly state: "off"; readonly reason?: FleetOutgoingOffReason }
   /** Not connected, or not allowed to read: it may hold links this client cannot see. */
   | { readonly state: "unknown" };
 
@@ -86,6 +117,7 @@ export type FleetNode =
       readonly routeCount: number;
       readonly outgoing: FleetOutgoingLinks["state"];
       readonly outgoingError: string | null;
+      readonly outgoingOffReason: FleetOutgoingOffReason | null;
       readonly linking: FleetLinking;
       /** The client can mint a pairing code there itself, so linking to it asks for none. */
       readonly mintable: boolean;
@@ -191,6 +223,8 @@ export function buildFleetGraph(input: {
       routeCount: environment.routes.length,
       outgoing: environment.outgoing.state,
       outgoingError: environment.outgoing.state === "error" ? environment.outgoing.message : null,
+      outgoingOffReason:
+        environment.outgoing.state === "off" ? (environment.outgoing.reason ?? null) : null,
       linking: linking(environment),
       mintable:
         environment.phase === "connected" &&

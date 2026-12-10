@@ -60,6 +60,11 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
+  "8c98e3bc48894bde": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt keine verknüpften Umgebungen."
+  ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
@@ -17976,6 +17981,8 @@
   "61f6d6b3d5470ca7": "Aus",
   "f72516a40690ca9b": "Verknüpfungen werden geladen…",
   "d3f32dede5097df3": "Verknüpfungen konnten nicht geladen werden",
+  "7ca1a1e2fc0fd299": "Durch Richtlinie deaktiviert",
+  "ace01fdee2b450c6": "Verknüpfte Umgebungen nicht verfügbar",
   "f35cf967407cad8c": "Verknüpfte Umgebungen sind aus",
   "106b99257587dee9": "Verknüpfungen von hier nicht lesbar",
   "0a3b4afb481a9c50": [
@@ -18099,11 +18106,16 @@
   "e39e295ef3422539": "Adressen",
   "cad025754d337625": "Verknüpft",
   "1348ec7fbac528d1": "Zuletzt erreicht",
+  "6292e065e598b63c": [
+    ["label"],
+    " unterstützt keine verknüpften Umgebungen. Aktualisiere Onicode dort."
+  ],
   "d9a46f4bf2c1570d": [
     "Um von ",
     ["label"],
     " aus zu verknüpfen, schalte dort in den Labs-Einstellungen „Verknüpfte Umgebungen“ ein."
   ],
+  "4c4a6b436fa16f34": ["Verknüpfte Umgebungen sind auf ", ["label"], " nicht verfügbar."],
   "c1bca9ffd214ed5b": ["Diese App darf die Verknüpfungen von ", ["label"], " nicht lesen."],
   "33eebd6e0005965c": [
     "Verknüpfungen von ",

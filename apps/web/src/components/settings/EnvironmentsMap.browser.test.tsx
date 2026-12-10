@@ -117,4 +117,69 @@ describe("EnvironmentsMap", () => {
       host: "https://vm.example.ts.net",
     });
   });
+
+  it.each([
+    {
+      name: "managed policy denial",
+      reason: {
+        kind: "policy" as const,
+        message: "Example Corp's policy does not allow linked environments.",
+      },
+      expected: "Example Corp's policy does not allow linked environments.",
+      mentionsLabs: false,
+    },
+    {
+      name: "older server missing peerLinks capability",
+      reason: { kind: "unsupported" as const },
+      expected: "hub does not support linked environments. Update Onicode on it.",
+      mentionsLabs: false,
+    },
+    {
+      name: "legacy server with Linked environments turned off in Labs",
+      reason: { kind: "legacy-labs" as const },
+      expected: "To link from hub, turn on Linked environments in its Labs settings.",
+      mentionsLabs: true,
+    },
+    {
+      name: "off without a specific reason",
+      reason: undefined,
+      expected: "Linked environments is unavailable on hub.",
+      mentionsLabs: false,
+    },
+  ])(
+    "explains why outgoing links are off for $name",
+    async ({ reason, expected, mentionsLabs }) => {
+      const graph = buildFleetGraph({
+        clientLabel: "This browser",
+        environments: [
+          {
+            ...hub,
+            offersLinks: false,
+            outgoing: reason ? { state: "off", reason } : { state: "off" },
+          },
+        ],
+        now: linkedAt,
+      });
+      await using _screen = await render(
+        <FleetDetails
+          graph={graph}
+          stacks={fleetStacks(graph, new Set())}
+          environments={[]}
+          selection={{ kind: "node", id: fleetEnvironmentNodeId(hub.environmentId) }}
+          found={null}
+          onSelect={() => {}}
+          onLinkFrom={() => {}}
+          onLinkBack={() => {}}
+          onToggleStack={() => {}}
+          renderSavedEnvironment={() => null}
+          onAddEnvironment={() => {}}
+        />,
+      );
+
+      await expect.element(page.getByText(expected, { exact: true })).toBeVisible();
+      if (!mentionsLabs) {
+        await expect.element(page.getByText(/Labs settings/)).not.toBeInTheDocument();
+      }
+    },
+  );
 });

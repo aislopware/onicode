@@ -57,6 +57,7 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
+  "8c98e3bc48894bde": ["A política de ", ["organization"], " não permite ambientes vinculados."],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
   "6df173423afc9e8e": "Antes de o cache expirar (beta)",
@@ -17957,6 +17958,8 @@
   "61f6d6b3d5470ca7": "Desligado",
   "f72516a40690ca9b": "Carregando vínculos…",
   "d3f32dede5097df3": "Não foi possível carregar os vínculos",
+  "7ca1a1e2fc0fd299": "Desativado por política",
+  "ace01fdee2b450c6": "Ambientes vinculados indisponíveis",
   "f35cf967407cad8c": "Ambientes vinculados está desativado",
   "106b99257587dee9": "Vínculos não legíveis daqui",
   "0a3b4afb481a9c50": [
@@ -18080,11 +18083,13 @@
   "e39e295ef3422539": "Endereços",
   "cad025754d337625": "Vinculado",
   "1348ec7fbac528d1": "Último contato",
+  "6292e065e598b63c": [["label"], " não suporta ambientes vinculados. Atualize o Onicode nele."],
   "d9a46f4bf2c1570d": [
     "Para vincular a partir de ",
     ["label"],
     ", ative Ambientes vinculados nos ajustes de Labs dessa máquina."
   ],
+  "4c4a6b436fa16f34": ["Ambientes vinculados não está disponível em ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Este app não tem permissão para ler os vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["Não foi possível carregar os vínculos de ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Carregando ambientes vinculados…",

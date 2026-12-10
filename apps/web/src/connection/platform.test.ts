@@ -1,6 +1,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
@@ -20,7 +21,9 @@ import {
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
+  primaryRegistrationToRetainAfterTopologyRead,
   provisionDesktopSshEnvironment,
+  readPrimaryEnvironmentTargetResult,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
@@ -332,6 +335,23 @@ describe("desktop SSH pairing", () => {
 
 describe("desktop-local bearer cache", () => {
   const registration = {} as never;
+
+  it("retains the cached primary registration when reading local environment bootstraps fails", () => {
+    const primary = {
+      signature: "primary|http://127.0.0.1:3773/|ws://127.0.0.1:3773/",
+      registration,
+    };
+    const previous = new Map([[PRIMARY_LOCAL_ENVIRONMENT_ID, primary]]);
+    const failedRead = readPrimaryEnvironmentTargetResult(() => {
+      throw new Error("Could not read local environment bootstraps from desktop IPC.");
+    });
+
+    expect(failedRead._tag).toBe("Failure");
+    expect(primaryRegistrationToRetainAfterTopologyRead(previous, failedRead)).toBe(primary);
+    expect(
+      primaryRegistrationToRetainAfterTopologyRead(previous, { _tag: "Success", target: null }),
+    ).toBeUndefined();
+  });
 
   it("retains only unexpired secondaries after a topology read failure", () => {
     const valid = {

@@ -47,6 +47,7 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",

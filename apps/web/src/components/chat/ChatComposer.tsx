@@ -3454,23 +3454,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
-  const resolveFolderTarget = (trustSavedLoopback = true) =>
-    folderDropTarget({
-      trustSavedLoopback,
-      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
-      environmentId,
-      primaryEnvironmentId,
-      hostEnvironmentId: readHostEnvironmentId(),
-      connection: readPreparedConnection(environmentId),
-      primaryRunsInWsl:
+  const resolveFolderTarget = (trustSavedLoopback = true) => {
+    let primaryRunsInWsl: boolean | null = false;
+    try {
+      primaryRunsInWsl =
         window.desktopBridge
           ?.getLocalEnvironmentBootstraps()
           .some(
             (bootstrap) =>
               bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID &&
               typeof bootstrap.runningDistro === "string",
-          ) === true,
+          ) === true;
+    } catch {
+      primaryRunsInWsl = null;
+    }
+    return folderDropTarget({
+      trustSavedLoopback,
+      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
+      environmentId,
+      primaryEnvironmentId,
+      hostEnvironmentId: readHostEnvironmentId(),
+      connection: readPreparedConnection(environmentId),
+      primaryRunsInWsl,
     });
+  };
 
   const resolveBackendPath = async (
     path: string,

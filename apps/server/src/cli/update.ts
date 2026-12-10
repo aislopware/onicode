@@ -30,6 +30,7 @@ import {
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
+  resolveExistingRealPath,
   resolveLauncherPath,
   windowsShimTarget,
   writePosixLauncher,
@@ -157,19 +158,27 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     );
 
   if (platform === "win32") {
-    // A shim written through the physical home still belongs to a home named through a junction.
-    const realVersionsDir = yield* fs
-      .realPath(versionsDir)
-      .pipe(Effect.orElseSucceed(() => versionsDir));
-    const ownsTarget = (candidate: string) =>
-      launcherOwnsVersionsDir(path, versionsDir, candidate) ||
-      launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+    // A shim and the Onicode home may name the same directory through different junctions.
+    const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
+    const ownsTarget = Effect.fnUntraced(function* (candidate: string) {
+      if (
+        launcherOwnsVersionsDir(path, versionsDir, candidate) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, candidate)
+      ) {
+        return true;
+      }
+      const realCandidate = yield* resolveExistingRealPath(candidate);
+      return (
+        launcherOwnsVersionsDir(path, versionsDir, realCandidate) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, realCandidate)
+      );
+    });
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
-      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
       yield* remember(shimPath);
       yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
         Effect.mapError(
@@ -206,7 +215,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
 });
 
 /** Windows executables see their own path, so locate the installer shims by matching their target. */
-const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
+export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
   versionsDir?: string,
 ) {
@@ -234,6 +243,9 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   }
   const shims: Array<string> = [];
   const seen = new Set<string>();
+  const executableName = path.basename(executablePath).toLowerCase();
+  const resolvedExecutable = path.resolve(executablePath).toLowerCase();
+  const realExecutable = (yield* resolveExistingRealPath(executablePath)).toLowerCase();
   for (const { shimPath, parseTarget } of candidates) {
     const key = path.resolve(shimPath).toLowerCase();
     if (seen.has(key)) continue;
@@ -242,7 +254,9 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
     const target = parseTarget(contents.value);
     if (
       target !== undefined &&
-      path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
+      path.basename(target).toLowerCase() === executableName &&
+      (path.resolve(target).toLowerCase() === resolvedExecutable ||
+        (yield* resolveExistingRealPath(target)).toLowerCase() === realExecutable)
     ) {
       seen.add(key);
       shims.push(shimPath);
@@ -250,10 +264,6 @@ const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   }
   return shims;
 });
-
-/** The first of {@link findWindowsShims}: the shim a user most likely ran. */
-export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
-  findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
 
 const updateFlags = {
   ...projectLocationFlags,

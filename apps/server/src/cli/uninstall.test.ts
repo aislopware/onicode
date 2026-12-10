@@ -321,6 +321,45 @@ it.layer(NodeServices.layer)("onicode uninstall launcher", (it) => {
         );
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "finds a Windows shim through a junction and skips an edited wrapper earlier on PATH",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-" }),
+        );
+        const physicalHome = path.join(root, "physical");
+        const linkedHome = path.join(root, "linked");
+        const versionsDir = path.join(physicalHome, "runtime", "versions");
+        const exe = path.join(versionsDir, "1.0.0", "onicode.exe");
+        yield* fs.makeDirectory(path.dirname(exe), { recursive: true });
+        yield* fs.writeFileString(exe, "");
+        yield* fs.symlink(physicalHome, linkedHome);
+
+        const wrapperDir = path.join(root, "wrapper-bin");
+        const wrapper = path.join(wrapperDir, "onicode.cmd");
+        yield* fs.makeDirectory(wrapperDir);
+        yield* fs.writeFileString(wrapper, `@echo off\r\nset ONICODE_WRAPPER=1\r\n"${exe}" %*`);
+
+        const linkedTarget = path.join(linkedHome, "runtime", "versions", "1.0.0", "onicode.exe");
+        const shimDir = path.join(root, "shim-bin");
+        const shim = path.join(shimDir, "onicode.cmd");
+        yield* fs.makeDirectory(shimDir);
+        yield* fs.writeFileString(shim, `@echo off\r\n"${linkedTarget}" %*`);
+
+        assert.equal(
+          yield* findOwnedLauncher({ launchedAs: exe, versionsDir }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              PATH: `${wrapperDir};${shimDir}`,
+            }),
+          ),
+          shim,
+        );
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
 });
 
 it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(

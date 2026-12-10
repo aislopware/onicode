@@ -41,6 +41,17 @@ describe("folderDropTarget", () => {
       { wslBackendId: "primary" },
     ],
     [
+      "the bundled primary when bootstrap lookup fails",
+      {
+        ...thinClient,
+        localEnvironmentDisabled: false,
+        primaryEnvironmentId: environmentId,
+        primaryRunsInWsl: null,
+        connection: null,
+      },
+      "remote",
+    ],
+    [
       "a saved loopback server",
       { ...thinClient, connection: savedServer("http://127.0.0.1:3773") },
       "local",
