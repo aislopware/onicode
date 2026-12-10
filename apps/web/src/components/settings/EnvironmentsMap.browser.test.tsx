@@ -1,7 +1,7 @@
 import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
 import { PrimaryConnectionTarget } from "@onicode/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
-import { Option } from "effect";
+import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

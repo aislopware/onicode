@@ -600,16 +600,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("unpacks code mode's parser binding", () =>
+  it.effect("unpacks code mode's parser binding on POSIX and Windows", () =>
     Effect.gen(function* () {
       const files = [
         "node_modules/@oxc-parser/binding-darwin-arm64/parser.darwin-arm64.node",
         "node_modules/@oxc-parser/binding-linux-x64-gnu/parser.linux-x64-gnu.node",
+        "node_modules/@oxc-parser/binding-win32-x64-msvc/parser.win32-x64-msvc.node",
       ];
-      for (const platform of ["mac", "linux"] as const) {
+      for (const platform of ["mac", "linux", "win"] as const) {
         const config = yield* createBuildConfig(
           platform,
-          platform === "mac" ? "zip" : "AppImage",
+          platform === "mac" ? "zip" : platform === "linux" ? "AppImage" : "nsis",
           "1.2.3",
           false,
           false,

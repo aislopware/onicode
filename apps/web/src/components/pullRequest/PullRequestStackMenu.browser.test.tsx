@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
 vi.mock(import("~/state/use-atom-command"), async () => {
   const { PullRequestOperationError } = await import("@onicode/contracts");
-  const { Cause } = await import("effect");
+  const Cause = await import("effect/Cause");
   const { AsyncResult } = await import("effect/reactivity");
   return {
     useAtomCommand: (() => async (call: { readonly input: unknown }) => {

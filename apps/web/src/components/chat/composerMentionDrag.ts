@@ -1,6 +1,7 @@
 import { PullRequestContextMetadata } from "@onicode/contracts";
 import { serializeComposerFileLink } from "@onicode/shared/composerTrigger";
-import { Option, Schema } from "effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-onicode-composer-mention";
 

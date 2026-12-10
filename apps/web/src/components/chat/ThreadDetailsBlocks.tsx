@@ -17,6 +17,7 @@ import { createPortal } from "react-dom";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { usePortalContainer } from "../ui/portal-container";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
@@ -47,6 +48,7 @@ export function ThreadDetailsBlocks(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const portalContainer = usePortalContainer();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -208,7 +210,7 @@ export function ThreadDetailsBlocks(props: {
             </div>
           ) : null}
         </DragOverlay>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </DndContext>
   );

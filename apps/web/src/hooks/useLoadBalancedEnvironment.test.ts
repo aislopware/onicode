@@ -8,7 +8,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock(import("../state/server"), async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
-  const { Cause } = await import("effect");
+  const Cause = await import("effect/Cause");
   const hostResources = Atom.family((environmentId: string) =>
     Atom.keepAlive(
       Atom.make(() => {

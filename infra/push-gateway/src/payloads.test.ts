@@ -181,4 +181,37 @@ describe("push payloads at the contract's limits", () => {
       PUSH_ACTIVITY_MAX_ROWS,
     );
   });
+
+  // PushMessage must remain a closed, bounded contract so untrusted environments cannot smuggle
+  // arbitrary APNs/FCM payload fields through the gateway.
+  it("contains no open Record, Unknown, or Any pass-through fields in PushMessage AST", () => {
+    const visited = new Set<unknown>();
+    const violations: Array<string> = [];
+    const walk = (node: unknown, path: string): void => {
+      if (!node || typeof node !== "object" || visited.has(node)) return;
+      visited.add(node);
+      const ast = node as Record<string, unknown>;
+      const tag = typeof ast._tag === "string" ? ast._tag : undefined;
+      if (tag === "UnknownKeyword" || tag === "AnyKeyword") {
+        violations.push(`${path}: ${tag}`);
+      }
+      if (
+        tag === "Objects" &&
+        Array.isArray(ast.indexSignatures) &&
+        ast.indexSignatures.length > 0
+      ) {
+        violations.push(`${path}: open index signature`);
+      }
+      for (const [key, value] of Object.entries(ast)) {
+        if (key === "annotations") continue;
+        if (Array.isArray(value)) {
+          value.forEach((item, index) => walk(item, `${path}.${key}[${index}]`));
+        } else if (value && typeof value === "object") {
+          walk(value, `${path}.${key}`);
+        }
+      }
+    };
+    walk(PushMessage.ast, "PushMessage");
+    expect(violations).toEqual([]);
+  });
 });

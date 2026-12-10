@@ -11,7 +11,7 @@ import {
   type ResolvedKeybindingsConfig,
   type TerminalSummary,
 } from "@onicode/contracts";
-import { Cause } from "effect";
+import * as Cause from "effect/Cause";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";

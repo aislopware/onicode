@@ -17,7 +17,7 @@ import {
   restoreTrailingTokenSpace,
 } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 import { collectComposerModelMentions } from "./composerModelMentions.ts";
 import { resolveUserMessagePresentation } from "./userMessage.ts";

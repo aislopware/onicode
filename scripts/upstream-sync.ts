@@ -394,6 +394,21 @@ const port = (sha: string) => {
     }
   }
   console.log(report.join("\n"));
+  const residueLines = gitText(["diff", "HEAD"])
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("+") &&
+        !line.startsWith("+++") &&
+        /(?:^|[^A-Za-z0-9])[Tt]3(?:[^0-9]|$)|pingdotgg|telemetry/.test(line),
+    );
+  if (residueLines.length > 0) {
+    console.log(
+      `\nWARNING: ${residueLines.length} added line(s) contain upstream residue (t3/pingdotgg/telemetry):`,
+    );
+    for (const line of residueLines.slice(0, 20)) console.log(`  ${line}`);
+    if (residueLines.length > 20) console.log(`  ... (${residueLines.length - 20} more)`);
+  }
   const [subject = "", author = "", ...coAuthors] = gitText([
     "log",
     "-1",
