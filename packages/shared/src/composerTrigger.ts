@@ -95,9 +95,22 @@ export function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
+const TRAILING_LINE_REFERENCE_CHAR = /^[^\p{L}\p{N}_/\\]$/u;
+const LINE_REFERENCE_NUMBERS = /^\d+(?:-\d+)?$/;
+
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 export function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\p{L}\p{N}_/\\]*$/u.test(query);
+  const chars = [...query];
+  while (chars.length > 0 && TRAILING_LINE_REFERENCE_CHAR.test(chars.at(-1)!)) {
+    chars.pop();
+  }
+  const trimmed = chars.join("");
+  const colonIndex = trimmed.lastIndexOf(":");
+  return (
+    colonIndex > 0 &&
+    trimmed[colonIndex - 1] !== ":" &&
+    LINE_REFERENCE_NUMBERS.test(trimmed.slice(colonIndex + 1))
+  );
 }
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
