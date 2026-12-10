@@ -248,9 +248,13 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["Use/review", "https://example.com/review", "Use /review "])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each([
+    "Use/review",
+    "https://example.com/review",
+    "Use /review ",
+    "@app/_components/table.tsx:266-271???",
+  ])("does not trigger for %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
   it.each([
