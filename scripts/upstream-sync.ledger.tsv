@@ -8252,3 +8252,4 @@ bf1adc825c	take	resolved test conflict preserving Onicode path-trigger and curre
 86bf736fd9	take	clean port
 ed2fccbf22	take	omitted @muse-code/sdk@1.4.6 patch and lockfile edits (Onicode is on @muse-code/sdk@1.4.28 and wired onProcessSpawn through public spawnFn in provider-muse/sdk.ts); kept ClaudeAdapterV2 setMaxListeners(20) and provider-muse nextScope
 9911db7b8f	take	clean port
+89ac19476b	skip	scripts/smoke-desktop-app.ts removed with T3 release pipeline (see ledger 357fb754fa)
