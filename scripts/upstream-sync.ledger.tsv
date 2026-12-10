@@ -8047,3 +8047,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 8b316f9f3c	take	direct 2 GiB file attachments on desktop and Tailscale; adapted layerWsRpc 6th param after unlockTransport, Relay-free http/routes, Cloudflare tunnel test, and desktop-only docs
 4b11b4d981	take	review comment cards apply theme diff colors and themeType
 f4d575a3e9	take	remapped cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts}: reconnect trickling update downloads
+c752475dc7	take	fade thread rows in and out of Working instead of sliding
