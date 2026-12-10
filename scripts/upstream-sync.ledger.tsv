@@ -8325,3 +8325,4 @@ e7252f0dc8	take	Ported; preserved collectComposerContextReferences import and fu
 33111972ff	take	Ported cleanly
 2d7f46d880	take	Ported; preserved Onicode emulatorExited and endsDevices/routesStreams test fixture fields
 fde543c058	take	Ported cleanly
+fd722a4463	take	adapted TestArchive in FilePreviewPanel.test.ts and resolved numberingLevel order in extendedDocumentPreview.ts
