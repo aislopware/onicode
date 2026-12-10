@@ -3693,6 +3693,11 @@ describe("OrchestratorMcpService provider resolution", () => {
               expected: "a".repeat(80),
             },
             {
+              // Segmenter splits the Myanmar vowel sign ာ off its letter, so the letter goes too.
+              prompt: `${"a".repeat(76)}\u1000\u102c and more work.`,
+              expected: `${"a".repeat(76)}...`,
+            },
+            {
               title: "Auth review",
               prompt: "Review the auth flow\nmore",
               expected: "Auth review",
@@ -4387,6 +4392,33 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(
           listed.tasks.map((summary) => [summary.webhookUrl, summary.webhookSignature]),
           [[undefined, "none"]],
+        );
+      }),
+    );
+
+    it.effect("lists tasks without their prompts unless one task is named", () =>
+      Effect.gen(function* () {
+        const upserted = yield* Ref.make(0);
+        const named = task({});
+        const other = task({ id: ScheduledTaskId.make("scheduled-task:other") });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([named, other], null, upserted)),
+        );
+        const listed = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
+        assert.deepEqual(
+          listed.tasks.map((summary) => [summary.scheduledTaskId, summary.prompt]),
+          [
+            [named.id, undefined],
+            [other.id, undefined],
+          ],
+        );
+        const one = yield* mcp.listScheduledTasks(supervisedClient, {
+          projectId,
+          scheduledTaskId: named.id,
+        });
+        assert.deepEqual(
+          one.tasks.map((summary) => [summary.scheduledTaskId, summary.prompt]),
+          [[named.id, named.prompt]],
         );
       }),
     );

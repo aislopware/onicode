@@ -8092,3 +8092,35 @@ d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettin
 68ef84a78f	take	kept new TestArchive() (zero JSZip) in FilePreviewPanel.test.ts
 7e4326257b	take	clean port
 79676c0743	take	clean port
+78d950acf0	take	fix(web): web terminal WASM rebuild accepts a relative Zig path (#52348)
+06d197ab25	take	fix(web): terminal WASM rebuild reuses a linked Ghostty worktree (#52349)
+c099901fd4	take	kept @onicode/client-runtime/composer-prompt-history import in chatViewSend.ts
+e48c159fa0	take	fix(shared): thread titles with | or $ no longer break their links (#52333)
+583dc10c6a	take	fix(web): the diff shortcut no longer opens Diff in a folder with no diff (#52359)
+a7ea286f74	take	updated 73 matching + 5 Unicode-ellipsis keys in web zh.json and 20 matching keys in mobile zh.json; omitted removed T3 Connect / absent keys
+187fa2c77a	take	preserved controls.canDismiss and --color-sheet-solid
+b58d5486ab	take	take; resolved trivial import conflict in useComposerStash.browser.test.tsx preserving PROVIDER_SEND_TURN_MAX_ATTACHMENTS and useEffect
+02606fa6e1	take	fix(server): keep a finished delegate's process while a resumed native subagent runs (#52368)
+9175e8537e	take	fix(web): message search results across paragraphs open find on a match (#52366)
+a595c82583	take	--note rebranded --t3-font-semibold/font-t3-* to --oni-font-semibold/font-oni-* and kept font-oni-extrabold
+bbec3102ff	take	fix(web): Copy path on a workflow definition works over plain http (#52360)
+b8a1d09798	take	applied { optedOut: true } to ImportSelectionList Select none button
+81fb207778	take	added missing scheduledTaskId input+filter (from skipped 0035cb55bb), made prompt optional and omitted unless scheduledTaskId given, updated agentContextBudget.json
+11da3d7c5b	take	applied renamed-repo URL link lookup while preserving Onicode readStart/checksPassed/headSha/seedClientWatch
+278266b660	take	fix(web): find skips the footnotes label only screen readers get (#52381)
+c5d8c12372	skip	--note removed hosted T3 Connect pairing flow in apps/web/src/routes/__root.tsx (not present in Onicode)
+e65a054f6a	take	preserved addOpenCodeTokens and sanitizeOpenCodeTokens in stepTokenUsage and session.step.ended/failed
+da702423d2	take	fix(web): map the October 2006 DFXP namespace for EPUB captions (#52377)
+18735811e1	take	fix(web): notebooks and RTF files inside archives open as text (#52374)
+a3e783441c	take	fix(web): provider environment variables keep a half-typed value when another tab removes one above it (#52378)
+6843ab39b0	take	fix(web): an old MCP editor no longer overwrites a replacement server with the same name (#52388)
+9979fb07f9	take	fix(shared): Codex citations to web URLs keep their query and fragment (#52384)
+8553ca9006	take	kept Onicode pullRequestMarkdown.ts (openFence.indent + listItems stack already handles both cases in O(1)); took pullRequestMarkdown.test.ts cases and markdownChunks.ts line-start offset fix
+ede83afeb8	take	fix(server): webhook prompts read form fields whose names contain dots (#52387)
+e1971db017	take	fix(web): Environments map search finds machines when accents are omitted (#52392)
+0357238b18	take	resolved trivial import conflict in TextGeneratorsSettings.tsx keeping formatEnvironmentQueryError and ~/icons
+a7eb885986	take	preserved Onicode projectOverrideWrites/groupProjectOverrideWrites per-key override patching in planScopedSettingsClear and planProjectOverridesClear
+7faf301dc6	take	fix(server): dev database seeding keeps visible forks of archived threads (#52391)
+c4b6bcde50	take	fix(server): Open with reports an editor launcher whose interpreter is missing (#52399)
+d49cf3f0d2	take	fix(server): an offline trace collector no longer pauses local browser traces (#52390)
+576546aa76	take	kept Onicode graphemeFloor(detail, 77) in OrchestratorMcpService.ts (already handles Myanmar dependent vowel signs); took regression test in OrchestratorMcpService.test.ts
