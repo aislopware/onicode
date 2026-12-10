@@ -1585,53 +1585,48 @@ export const layer = Layer.effect(
                 }),
               );
 
-          // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-          const result =
-            active.threadId === null
-              ? yield* Effect.exit(
-                  restore(
-                    resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy),
-                  ).pipe(
-                    Effect.flatMap((workspaceStrategy) =>
-                      interruptible(
-                        threadLaunch.launch({
-                          commandId,
-                          projectId: active.projectId,
-                          title: active.title,
-                          titleRenamed: true,
-                          modelSelection: active.modelSelection,
-                          runtimeMode: active.runtimeMode,
-                          interactionMode: active.interactionMode,
-                          workspaceStrategy,
-                          initialMessage: {
-                            messageId,
-                            scheduledTaskId: active.id,
-                            text: prompt,
-                            attachments: [],
-                          },
-                          createdBy: active.createdBy,
-                          creationSource: active.creationSource,
-                        }),
-                      ),
-                    ),
-                    Effect.map((launched) => launched.threadId),
-                    Effect.tap((threadId) =>
-                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                    ),
-                  ),
-                )
-              : yield* Effect.exit(
-                  // The stored selection only seeds fresh threads. A bound run
-                  // follows the thread's current provider, so it passes none.
-                  interruptible(
-                    sendBound(ThreadId.make(active.threadId), active.projectId, 2),
-                  ).pipe(Effect.as(ThreadId.make(active.threadId))),
+          // Capture failures and defects so dispatch errors reach markCompleted;
+          // re-raise pure interrupts below so they route through releaseStuckRun.
+          const result = yield* Effect.exit(
+            Effect.gen(function* () {
+              if (active.threadId === null) {
+                const workspaceStrategy = yield* restore(
+                  resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy),
                 );
+                const launched = yield* interruptible(
+                  threadLaunch.launch({
+                    commandId,
+                    projectId: active.projectId,
+                    title: active.title,
+                    titleRenamed: true,
+                    modelSelection: active.modelSelection,
+                    runtimeMode: active.runtimeMode,
+                    interactionMode: active.interactionMode,
+                    workspaceStrategy,
+                    initialMessage: {
+                      messageId,
+                      scheduledTaskId: active.id,
+                      text: prompt,
+                      attachments: [],
+                    },
+                    createdBy: active.createdBy,
+                    creationSource: active.creationSource,
+                  }),
+                );
+                if (threadMode !== "new_thread") yield* bindThread(active, launched.threadId);
+                return launched.threadId;
+              }
+              // The stored selection only seeds fresh threads. A bound run
+              // follows the thread's current provider, so it passes none.
+              yield* interruptible(sendBound(ThreadId.make(active.threadId), active.projectId, 2));
+              return ThreadId.make(active.threadId);
+            }),
+          );
 
           // Pure interrupts (e.g. shutdown or pre-launch disconnect) route to releaseStuckRun
           // instead of recording a failed run or dropping pending webhook deliveries.
           if (Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)) {
-            return yield* Effect.failCause(result.cause);
+            return yield* Effect.interrupt;
           }
 
           const runSucceeded = result._tag === "Success";
