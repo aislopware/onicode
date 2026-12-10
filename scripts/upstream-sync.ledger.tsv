@@ -8180,3 +8180,4 @@ d337baa72b	take	preserved Onicode's bracketed FILE_LINK_LABEL_CHAR pattern in FI
 cc8599f901	take	kept Onicode's graphemeFloor/graphemeCeil boundedRedactedText in packages/provider-core/src/server/failure.ts (windowed O(1) Intl.Segmenter shared across head/tail truncation); took regression test in failure.test.ts
 f91f1dc379	take	ported cleanly (readAloudHighlight.ts)
 27103653ce	take	clean port
+238be88a4f	take	clean port
