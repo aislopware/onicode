@@ -57,21 +57,21 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "registration",
         Effect.fn("environment.push.registration")(function* (args) {
-          yield* guard(args.endpoint.name);
+          yield* guard(args.endpoint.identifier);
           return push.registrationInfo;
         }),
       )
       .handle(
         "devices",
         Effect.fn("environment.push.devices")(function* (args) {
-          const session = yield* guard(args.endpoint.name);
+          const session = yield* guard(args.endpoint.identifier);
           return { devices: yield* push.listDevices(caller(session)).pipe(mapErrors) };
         }),
       )
       .handle(
         "registerDevice",
         Effect.fn("environment.push.registerDevice")(function* (args) {
-          const session = yield* guard(args.endpoint.name);
+          const session = yield* guard(args.endpoint.identifier);
           yield* push
             .registerDevice({
               caller: caller(session),
@@ -84,7 +84,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "registerLiveActivity",
         Effect.fn("environment.push.registerLiveActivity")(function* (args) {
-          const session = yield* guard(args.endpoint.name);
+          const session = yield* guard(args.endpoint.identifier);
           yield* push
             .registerLiveActivity({
               caller: caller(session),
@@ -97,7 +97,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "unregisterDevice",
         Effect.fn("environment.push.unregisterDevice")(function* (args) {
-          const session = yield* guard(args.endpoint.name);
+          const session = yield* guard(args.endpoint.identifier);
           yield* push
             .unregisterDevice({ deviceId: args.params.deviceId, caller: caller(session) })
             .pipe(mapErrors);
@@ -106,7 +106,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "sendTest",
         Effect.fn("environment.push.sendTest")(function* (args) {
-          const session = yield* guard(args.endpoint.name);
+          const session = yield* guard(args.endpoint.identifier);
           return yield* push
             .sendTest({ deviceId: args.params.deviceId, caller: caller(session) })
             .pipe(mapErrors);

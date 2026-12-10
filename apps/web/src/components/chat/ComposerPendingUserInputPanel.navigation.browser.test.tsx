@@ -24,11 +24,7 @@ import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import {
-  storedPendingAnswerText,
-  usePendingThreadRequests,
-  usePendingUserInputDraft,
-} from "./usePendingThreadRequests";
+import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -217,40 +213,6 @@ it("drops an answer sent after leaving once the user moved to another question",
   await vi.waitFor(() => expect(requests.activePendingQuestionIndex).toBe(1));
   await act(() => Promise.resolve());
   expect(requests.activePendingQuestionIndex).toBe(1);
-});
-
-it("puts dictation for a question that closed meanwhile into the thread draft", async () => {
-  const environmentId = EnvironmentId.make("late-dictation-environment");
-  const projection = questionProjection(threadRef.threadId, ["first"]);
-  const pendingUserInput = { ...prompt, requestId: RuntimeRequestId.make("first") };
-  const answer = storedPendingAnswerText({
-    environmentId,
-    threadId: threadRef.threadId,
-    pendingUserInput,
-    questionId: "question-0",
-  });
-  answer.commit("While it was open");
-  expect(answer.read()).toBe("While it was open");
-
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadRef.threadId,
-  )(projection.runtimeRequests);
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadRef.threadId,
-  )([{ id: RuntimeRequestId.make("first"), status: "resolved" }]);
-  expect(answer.settled()).toBe(true);
-  // A later projection that no longer lists the request, such as a deleted thread's, keeps it settled.
-  makeThreadRequestsResolvedAnnouncer(environmentId, threadRef.threadId)([]);
-  expect(answer.settled()).toBe(true);
-  answer.commit("After it closed");
-  expect(
-    useComposerDraftStore
-      .getState()
-      .getComposerDraft({ environmentId, threadId: threadRef.threadId })?.prompt,
-  ).toBe("After it closed");
-  expect(answer.read()).toBe("");
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {

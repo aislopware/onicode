@@ -8025,3 +8025,15 @@ af6798a459	take	clean port
 3a227f1ec9	take	clean port
 5067180ad7	take	adapted: provided connectedEnvironments and useEnvironmentsWithScope in scopedSettings.test.ts mocks for Onicode profile sync
 0864af3d4d	take	clean
+68e0c120fd	take	clean
+4c4cf7e073	take	clean (kept Onicode Command import without unused Argument)
+a551d201be	take	adapted: omitted removed browserSession/connectDevice/traceRelayRequest handlers and also updated Onicode apps/server/src/push/http.ts
+247dbcafd1	take	adapted: preserved useSidebarProjectScope React Compiler memo guard and useProjectIconFallbacksByKey in Sidebar.tsx, preserved archived-copy scopedProjectKey check and tooltip/contrast in DraftHeroHeadline.tsx, preserved fallbackProjects with defer in SettingsScopeNotice/SettingsScopeSentence, and used SortableThreadRow.type in Sidebar.browser.test.tsx
+edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLateAnswerToThreadDraft: createPendingUserInputVoicePersistentDraft restores questionIndex on open(), stops writing/cancels once resolved, blocks submit while another question/citation records, and supports citation voice drafts; kept VoiceInputPersistentDraft.retired, mayRefocusAfterDictation, resolveDictationDraftTarget, and captureQuestionAnswerSend/settledRequestsByThread
+547a04bfef	take	omitted removed mobile-nitro/NewChatEnvironmentScreen.tsx; preserved explicit workspace selection alongside keepWorktreeBase in apps/mobile/src/state/use-composer-drafts.ts
+241d005b0c	take	clean
+591c753776	take	clean conflict resolution in worktreeRemoval.ts (replaced in-process rm with child-process removeContentsExceptGit + removeEmptyDirectory)
+5852a6b85b	take	resolved import conflict in auth/http.ts (Cause only, omitting unused Clock/DateTime)
+133707cec7	take	preserved has-focus-visible:outline-ring-inset alongside isolate in SidebarThreadHeader.tsx
+4c0196b895	take	preserved #968 Code Mode instruction imports in packages/provider-pi/src/server/mcpExtensionSource.ts
+689f274589	take	omitted removed mobile-nitro/UsageLimits.tsx; adapted UsageLimitsPooled.tsx to Onicode #1012 sections (attaching ExternalUsageInfo once per driver) and ~/icons; regenerated Onicode i18n hash 0875eb0eff8fdd89 across 11 web locales

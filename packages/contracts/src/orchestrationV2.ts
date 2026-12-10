@@ -758,8 +758,12 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
 
 // A command token (one nested `/segment` at most) or a skill token as the composer reads one, not
 // prose that starts with a path ("/Users/me/app"), an amount ("$25k") or a variable ("$HOME").
-const LEADING_COMMAND =
-  /^\s*(?:\/[A-Za-z][\w:.-]*(?:\/[\w:.-]+)?|\p{Sc}(?![A-Z0-9_]+(?:\s|$))(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])[a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/u;
+const LEADING_SKILL_TRAILING_END = String.raw`\s|$|(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]`;
+const LEADING_SKILL_TRAILING_BOUNDARY = String.raw`(?=${LEADING_SKILL_TRAILING_END}|[.,;:!?…)\]}"'’”»]+(?=${LEADING_SKILL_TRAILING_END}))`;
+const LEADING_COMMAND = new RegExp(
+  String.raw`^\s*(?:\/[A-Za-z][\w:.-]*(?:\/[\w:.-]+)?(?=\s|$)|\p{Sc}(?![A-Z0-9_]+(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*${LEADING_SKILL_TRAILING_BOUNDARY})`,
+  "u",
+);
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
