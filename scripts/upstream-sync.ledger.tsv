@@ -8057,3 +8057,4 @@ ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, env
 ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, environmentCatalog import, installCrashReporting, onicode-client.db, and OniNativeControls
 0ee1426499	take	clean take
 e85c435113	take	re-measured agentContextBudget.json against Onicode baseline (mcpToolListJsonBytes 83572 -> 83501, -71B)
+8e85b3e2ad	take	clean take; verified Sidebar.browser.test.tsx React Compiler memo guard
