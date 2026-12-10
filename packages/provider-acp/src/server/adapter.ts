@@ -9238,7 +9238,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (text !== undefined) {
                 if (text.length > 0) {
                   context.deniedPermissionInPrompt = null;
-                  context.cancelledPermissionInPrompt = null;
                 }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
@@ -9261,7 +9260,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (text !== undefined) {
                 if (text.length > 0) {
                   context.deniedPermissionInPrompt = null;
-                  context.cancelledPermissionInPrompt = null;
                 }
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
@@ -9279,7 +9277,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 .join("\n");
               if (update.sessionUpdate !== "user_message" && text.length > 0) {
                 context.deniedPermissionInPrompt = null;
-                context.cancelledPermissionInPrompt = null;
               }
               yield* replaceText(
                 context,
@@ -10775,7 +10772,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     params.sessionId === (yield* Ref.get(activeSessionId))
                   ) {
                     if (decision === "cancel") {
-                      context.cancelledPermissionInPrompt = requestPromptSequence;
+                      context.cancelledPermissionInPrompt = Math.max(
+                        requestPromptSequence,
+                        context.promptSequence,
+                      );
                     } else if (decision === "decline" && response.outcome.outcome === "selected") {
                       context.deniedPermissionInPrompt = {
                         promptSequence: requestPromptSequence,
@@ -12512,7 +12512,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 const cancelledPermission =
                   flavor.abortsTurnOnPermissionDeny === true &&
-                  context.cancelledPermissionInPrompt === context.promptSequence;
+                  context.cancelledPermissionInPrompt !== null &&
+                  context.promptSequence <= context.cancelledPermissionInPrompt;
                 if (cancelledPermission) {
                   context.cancelledPermissionInPrompt = null;
                   context.deniedPermissionInPrompt = null;
@@ -12539,6 +12540,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.permissionDenyResumes < ACP_PERMISSION_DENIED_MAX_RESUMES
                   ) {
                     const attempt = context.permissionDenyResumes + 1;
+                    const resumeSequence = context.promptSequence;
                     context.permissionDenyResumes = attempt;
                     context.promptSettled = false;
                     context.backgroundFinalizeGeneration += 1;
@@ -12555,8 +12557,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       const ready = yield* runRuntimeCallbackAtGeneration(
                         callbackGeneration,
                         Effect.sync(() => {
-                          if (context.finalized || context.interrupted) return false;
-                          context.outcomeResumeFiber = undefined;
+                          if (
+                            context.finalized ||
+                            context.interrupted ||
+                            context.promptSequence !== resumeSequence
+                          ) {
+                            if (context.promptSequence === resumeSequence) {
+                              context.outcomeResumeFiber = undefined;
+                            }
+                            return false;
+                          }
                           return true;
                         }),
                       );
@@ -12574,12 +12584,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           },
                         },
                         false,
+                        resumeSequence,
                       ).pipe(
                         Effect.catchCause(() =>
                           runRuntimeCallbackAtGeneration(
                             callbackGeneration,
                             Effect.gen(function* () {
-                              if (context.finalized || context.interrupted) return;
+                              if (
+                                context.finalized ||
+                                context.interrupted ||
+                                context.promptSequence !== resumeSequence
+                              ) {
+                                return;
+                              }
+                              context.outcomeResumeFiber = undefined;
                               yield* requireRuntimeRestart;
                               yield* terminalizeOpenForegroundTools(context, "failed");
                               yield* finalizeTurn(context, "failed", failure, {
@@ -13709,10 +13727,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ? undefined
                             : yield* settle.checkPromptOutcome(result);
                         const cancelledPermission =
-                          context.cancelledPermissionInPrompt === sequence;
+                          context.cancelledPermissionInPrompt !== null &&
+                          sequence <= context.cancelledPermissionInPrompt;
                         if (
                           context.cancelledPermissionInPrompt !== null &&
-                          context.cancelledPermissionInPrompt <= sequence
+                          (cancelledPermission || sequence >= context.cancelledPermissionInPrompt)
                         ) {
                           context.cancelledPermissionInPrompt = null;
                         }
@@ -13813,9 +13832,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               settle.generation,
                               Effect.sync(() => {
                                 if (context.finalized || context.interrupted || superseded()) {
+                                  if (!superseded()) {
+                                    context.outcomeResumeFiber = undefined;
+                                  }
                                   return false;
                                 }
-                                context.outcomeResumeFiber = undefined;
                                 return true;
                               }),
                             );
@@ -13833,6 +13854,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 },
                               },
                               false,
+                              sequence,
                             ).pipe(
                               Effect.catchCause(() =>
                                 runRuntimeCallbackAtGeneration(
@@ -13840,6 +13862,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   Effect.gen(function* () {
                                     if (context.finalized || context.interrupted || superseded())
                                       return;
+                                    context.outcomeResumeFiber = undefined;
                                     yield* requireRuntimeRestart;
                                     yield* terminalizeOpenForegroundTools(context, "failed");
                                     yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
@@ -14658,6 +14681,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          expectedPromptSequence?: number,
         ) {
           const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
             turnInput.message.text,
@@ -14696,6 +14720,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     driver,
                     detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                   });
+                }
+                if (
+                  expectedPromptSequence !== undefined &&
+                  context.promptSequence !== expectedPromptSequence
+                ) {
+                  return { _tag: "Superseded" as const };
                 }
                 if (context.steerNowSettlementGate !== null) {
                   return {
@@ -14738,6 +14768,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.gen(function* () {
                     if (context.finalized || context.interrupted) {
                       return { _tag: "Stopped" as const };
+                    }
+                    if (
+                      expectedPromptSequence !== undefined &&
+                      context.promptSequence !== expectedPromptSequence
+                    ) {
+                      return { _tag: "Superseded" as const };
                     }
                     if (context.steerNowSettlementGate !== null) {
                       return {
@@ -15019,12 +15055,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Effect.ensuring(Deferred.succeed(steerSettled, undefined)),
                       Effect.forkIn(sessionScope),
                     );
-                    yield* cancelOutcomeResume(context);
+                    if (trackSteer) {
+                      yield* cancelOutcomeResume(context);
+                    } else {
+                      context.outcomeResumeFiber = undefined;
+                    }
                     yield* Deferred.succeed(released, undefined);
                     return { _tag: "Steered" as const };
                   }),
                 );
                 const steeredOutcome = Option.getOrUndefined(steered);
+                if (steeredOutcome?._tag === "Superseded") {
+                  return { _tag: "Superseded" as const };
+                }
                 if (steeredOutcome === undefined || steeredOutcome._tag === "Stopped") {
                   return { _tag: "Done" as const, fiber: undefined };
                 }
@@ -15113,6 +15156,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return { _tag: "Done" as const, fiber };
               }),
             );
+            if (attempt._tag === "Superseded") {
+              return;
+            }
             if (attempt._tag === "RetryGate") {
               yield* Effect.raceFirst(
                 Deferred.await(attempt.gate),
@@ -16713,6 +16759,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
+                      yield* cancelOutcomeResume(context);
                       for (const gate of context.pendingSteerRetryGates.values()) {
                         yield* Deferred.succeed(gate, undefined);
                       }

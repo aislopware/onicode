@@ -10002,8 +10002,12 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
         let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
         let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
         let outgoingResponse: ((requestId: string) => Effect.Effect<void>) | undefined;
-        let mode: "abort-on-deny" | "reply-after-deny" | "cancel" | "cancel-status-6" =
-          "abort-on-deny";
+        let mode:
+          | "abort-on-deny"
+          | "reply-after-deny"
+          | "cancel"
+          | "cancel-status-6"
+          | "cancel-with-buffered-thought" = "abort-on-deny";
         const promptTexts: Array<string> = [];
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
@@ -10078,6 +10082,12 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
                         yield* outgoingResponse(requestId);
                       }
                       if (decision.outcome.outcome === "cancelled") {
+                        if (mode === "cancel-with-buffered-thought") {
+                          yield* send({
+                            sessionUpdate: "agent_thought_chunk",
+                            content: { type: "text", text: "buffered reasoning before abort" },
+                          });
+                        }
                         if (mode === "cancel-status-6") {
                           appendNativeStep(132, 6, "cancelled by user");
                         } else {
@@ -10214,6 +10224,222 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
           "cancelled",
         );
         assert.lengthOf(promptTexts, 5);
+
+        mode = "cancel-with-buffered-thought";
+        const turn5 = yield* runOne(5, "cancel");
+        const terminal5 = turn5.at(-1);
+        assert.equal(
+          terminal5?.type === "turn.terminal" ? terminal5.status : undefined,
+          "cancelled",
+        );
+        assert.lengthOf(promptTexts, 6);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps an approval-card Cancel effective when an in-flight steer already superseded the owning prompt",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversationsDir, { recursive: true });
+        let stepIdx = 0;
+        const appendNativeStep = (stepType: number, status: number, payload: string) => {
+          const db = new NodeSqlite.DatabaseSync(path.join(conversationsDir, "mock-session-1.db"));
+          try {
+            db.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)").run(
+              stepIdx++,
+              stepType,
+              status,
+              Buffer.from(payload),
+            );
+          } finally {
+            db.close();
+          }
+        };
+        const instanceId = ProviderInstanceId.make("antigravity-perm-cancel-steer");
+        const threadId = ThreadId.make("thread-antigravity-perm-cancel-steer");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let outgoingResponse: ((requestId: string) => Effect.Effect<void>) | undefined;
+        const prompt1Entered = yield* Deferred.make<void>();
+        const steerDispatched = yield* Deferred.make<void>();
+        const cancelSettled = yield* Deferred.make<void>();
+        const promptTexts: Array<string> = [];
+
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          profileDirectory,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ONICODE_ACP_ANTIGRAVITY: "1" },
+              },
+              onOutgoingResponse: (requestId) =>
+                input.onOutgoingResponse?.(requestId) ?? Effect.void,
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  outgoingResponse = input.onOutgoingResponse;
+                }),
+              ),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n");
+                    const index = promptTexts.push(text);
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (index === 1) {
+                      yield* Deferred.succeed(prompt1Entered, undefined);
+                      yield* Deferred.await(steerDispatched);
+                      appendNativeStep(15, 3, "calling run_command");
+                      const requestId = "perm-steer-cancel";
+                      const decision = yield* requestPermission!(
+                        {
+                          sessionId: "mock-session-1",
+                          toolCall: {
+                            toolCallId: "call_steer_cancel",
+                            kind: "execute",
+                            title: "Run rm -rf /tmp/x",
+                            rawInput: { CommandLine: "rm -rf /tmp/x" },
+                          },
+                          options: [
+                            { optionId: "allow", name: "Allow", kind: "allow_once" },
+                            { optionId: "reject", name: "Deny", kind: "reject_once" },
+                          ],
+                        },
+                        { requestId, method: "session/request_permission" },
+                      );
+                      if (outgoingResponse !== undefined) {
+                        yield* outgoingResponse(requestId);
+                      }
+                      assert.equal(decision.outcome.outcome, "cancelled");
+                      appendNativeStep(
+                        132,
+                        7,
+                        'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
+                      );
+                      yield* Deferred.succeed(cancelSettled, undefined);
+                      return { stopReason: "end_turn" as const };
+                    }
+                    yield* Deferred.succeed(steerDispatched, undefined);
+                    yield* Deferred.await(cancelSettled);
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-cancel-steer"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          modelSelection,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+        });
+        yield* session.startTurn(turnInput);
+        yield* Deferred.await(prompt1Entered);
+        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const providerTurnId = yield* Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (event.type === "provider_turn.updated") {
+              return event.providerTurn.id;
+            }
+          }
+        });
+        yield* session.steerTurn!({
+          threadId,
+          runId: turnInput.runId,
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-steer-before-cancel"),
+            text: "focus on the tests too",
+            attachments: [],
+          },
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          seen.push(event);
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.status === "waiting"
+          ) {
+            yield* session
+              .respondToRuntimeRequest({
+                requestId: event.turnItem.requestId,
+                decision: "cancel",
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+          }
+          if (event.type === "turn.terminal") break;
+        }
+
+        const terminal = seen.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "cancelled");
+        assert.lengthOf(
+          promptTexts,
+          2,
+          "must not resume after Cancel even when superseded by steer",
+        );
       }).pipe(Effect.provide(layerSession)),
   );
 });
