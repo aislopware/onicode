@@ -180,3 +180,59 @@ it("scopes compact overlay mousedown preventDefault to buttons so scrollbar drag
   await act(() => sidebarContent!.dispatchEvent(scrollMouseDown));
   expect(scrollMouseDown.defaultPrevented).toBe(false);
 });
+
+it("clears search on Escape when focus is on the clear button without closing Settings", async () => {
+  setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(640, 800);
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+
+  let documentEscapes = 0;
+  const countEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape") documentEscapes += 1;
+  };
+  document.addEventListener("keydown", countEscape);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
+  };
+
+  const searchButton = page.getByRole("button", { name: "Search settings" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await searchButton.click();
+  await search.fill("theme");
+  await userEvent.keyboard("{Tab}");
+  const clearButton = page.getByRole("button", { name: "Clear settings search" });
+  await expect.element(clearButton).toHaveFocus();
+
+  // First Escape clears the query and returns focus to the input instead of closing Settings.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  // Second Escape closes the compact overlay and restores focus to the trigger button.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(searchButton).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  // On desktop, Escape on the clear button also clears search first, then lets the next Escape close Settings.
+  await page.viewport(1280, 800);
+  await search.fill("theme");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(clearButton).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  await userEvent.keyboard("{Escape}");
+  expect(documentEscapes).toBe(1);
+});

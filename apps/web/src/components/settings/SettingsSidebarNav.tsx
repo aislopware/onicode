@@ -260,8 +260,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (!compactSearchOpen || isSearching || !window.matchMedia("(width < 48rem)").matches) return;
+    if (event.key !== "Escape" || isImeKeyDown(event.nativeEvent)) return;
+    if (isSearching) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearSearch();
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (!compactSearchOpen || !window.matchMedia("(width < 48rem)").matches) return;
     event.preventDefault();
     event.stopPropagation();
     flushSync(() => setCompactSearchOpen(false));

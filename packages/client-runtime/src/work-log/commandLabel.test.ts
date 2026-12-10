@@ -228,16 +228,34 @@ describe("commandProgramName", () => {
     ["nice --adjustment=10 cargo test", "cargo"],
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
+    ["nice >out -n 10 git status", "git"],
+    ["nice > out -n 10 git status", "git"],
+    ["nice -n >out 10 git status", "git"],
+    ["nice -n 10 >out git status", "git"],
+    ["nice >out -- git status", "git"],
+    ["nohup >out -- git status", "git"],
+    ["timeout >out -s KILL 30 npm test", "npm"],
+    ["timeout -s >out KILL 30 npm test", "npm"],
+    ["bundle >out exec rspec", "rspec"],
+    ["arch >out -arm64 git status", "git"],
+    ["script >out -q /dev/null git status", "git"],
+    ["script -q '>out' git status", "git"],
+    ['script /dev/null -q -c "git status"', "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["nice -n 10", "nice -n invalid cargo"])(
-    "keeps nice as the program without a valid wrapped command: %s",
-    (command) => {
-      expect(commandProgramName(command)).toBe("nice");
-    },
-  );
+  it.each([
+    ["nice -n 10", "nice"],
+    ["nice -n invalid cargo", "nice"],
+    ["nice '>out' -n 10 git status", "nice"],
+    ["nohup >out -x", "nohup"],
+    ["script >out /dev/null git status", "script"],
+    ["script /dev/null -q git status", "script"],
+    ["script >out /dev/null -q git status", "script"],
+  ])("keeps the wrapper as the program without a valid wrapped command: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it.each([
     ["! git diff --quiet", "git"],

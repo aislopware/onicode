@@ -18,3 +18,15 @@ it("keeps upsampled audio within the range the server accepts", () => {
   const output = new PcmResampler(8_000).push(Float32Array.of(0.9, 1.0004, -1.2, 0));
   expect(output.every((sample) => sample >= -1 && sample <= 1)).toBe(true);
 });
+
+it.each([
+  0,
+  -8_000,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  Number.MIN_VALUE,
+  1e-13,
+])("rejects invalid sample rate %s", (sampleRate) => {
+  expect(() => new PcmResampler(sampleRate)).toThrow("Invalid microphone sample rate.");
+});
