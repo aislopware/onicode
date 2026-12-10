@@ -8225,3 +8225,4 @@ c1932304d2	take	omitted 5 removed mobile-nitro files; kept Onicode's SPEECH_ANSW
 190e501089	take	preserved props.projectIconFallbacks and transition-[opacity,filter] in SidebarThreadRow.tsx
 2122362672	take	clean port
 0ea34c112e	take	clean port
+98deaf295c	take	clean port
