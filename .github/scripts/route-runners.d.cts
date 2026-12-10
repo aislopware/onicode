@@ -1,6 +1,6 @@
 type RunsOn = string | ReadonlyArray<string>;
 
-export const OFFICE: ReadonlyArray<string>;
+export const GCE: ReadonlyArray<string>;
 export const HOSTED: string;
 export const MAC: ReadonlyArray<string>;
 export const MAC_HOSTED: string;
@@ -8,7 +8,8 @@ export const MAC_HOSTED: string;
 export function plan(options: {
   jobs: ReadonlyArray<string>;
   idle: number;
-  override: "office" | "hosted" | undefined;
+  idleShards?: ReadonlyArray<number>;
+  override: "gce" | "hosted" | undefined;
 }): Record<string, RunsOn>;
 
 export function overrideFor(options: {
@@ -20,7 +21,8 @@ export function overrideFor(options: {
       labels?: ReadonlyArray<{ name: string }>;
     };
   };
-}): "office" | "hosted" | undefined;
+  paused?: boolean;
+}): "gce" | "hosted" | undefined;
 
 export function macRunsOn(options: {
   repository: string | undefined;
@@ -29,3 +31,46 @@ export function macRunsOn(options: {
   heartbeat: string | undefined;
   now: number;
 }): RunsOn;
+
+export function parseRunnerVms(
+  raw: string | undefined,
+): ReadonlyArray<{ project: string; zone: string; instance: string }>;
+
+export function idleGceRunners(
+  token: string | undefined,
+  fetchImpl?: typeof fetch,
+): Promise<{ total: number; idleShards: ReadonlyArray<number> } | null>;
+
+export function syncAndWakeGceVms(
+  options: {
+    vms: ReadonlyArray<{ project: string; zone: string; instance: string }>;
+    neededJobs: number;
+    githubIdle: number;
+    githubIdleShards?: ReadonlyArray<number>;
+    wifProvider: string | undefined;
+    wifSa: string | undefined;
+    oidcUrl: string | undefined;
+    oidcToken: string | undefined;
+    nowMs?: number;
+  },
+  fetchImpl?: typeof fetch,
+): Promise<{
+  checked: boolean;
+  readyVms: number;
+  started: number;
+  staging: number;
+  effectiveIdle: number;
+  effectiveShards: ReadonlyArray<number>;
+  allowedShards: Set<number>;
+}>;
+
+export function waitForGceRunners(options: {
+  token: string | undefined;
+  initialIdle: number;
+  initialShards?: ReadonlyArray<number>;
+  targetIdle: number;
+  minWaitMs?: number;
+  waitMs?: number;
+  pollMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{ total: number; idleShards: ReadonlyArray<number> }>;

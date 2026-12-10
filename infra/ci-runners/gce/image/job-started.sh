@@ -1,7 +1,7 @@
 #!/bin/bash
-# office-1 runs only code a maintainer pushed: never a fork's pull request, never another repository.
+# GCE runners execute only code a maintainer pushed: never a fork's PR, never another repository.
 set -u
-fail() { echo "::error::office-linux refuses this job: $*"; exit 1; }
+fail() { echo "::error::gce-linux refuses this job: $*"; exit 1; }
 [ "$GITHUB_REPOSITORY" = aislopware/onicode ] || fail "repository $GITHUB_REPOSITORY"
 case "$GITHUB_EVENT_NAME" in
   push|workflow_dispatch|schedule|merge_group) ;;
@@ -11,8 +11,8 @@ case "$GITHUB_EVENT_NAME" in
   *) fail "event $GITHUB_EVENT_NAME" ;;
 esac
 
-# Checkout leaves untracked files here (`clean: false` on self-hosted runners) because deleting and
-# reinstalling node_modules for every job saturated office-1's SATA disk. Everything else goes.
+# Checkout leaves untracked files here (`clean: false` on self-hosted runners) so node_modules
+# stays warm across runs. Everything else is removed.
 if [ -d "$GITHUB_WORKSPACE/.git" ]; then
   git -C "$GITHUB_WORKSPACE" clean -ffdxq -e node_modules || fail "could not clean the workspace"
 fi

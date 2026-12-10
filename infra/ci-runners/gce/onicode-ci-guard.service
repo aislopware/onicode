@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep the Onicode CI runners' network away from the LAN, tailnet and host
+Description=Keep Onicode CI containers off the VPC, GCE metadata server, and host
 Before=docker.service
 After=network-pre.target
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=Auto-stop idle Onicode GCE runner VM
+
+[Service]
+Type=oneshot
+ExecStart=/opt/onicode-ci/idle-shutdown.sh

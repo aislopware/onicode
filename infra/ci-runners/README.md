@@ -1,59 +1,62 @@
 # Self-hosted CI runners
 
-Two machines take CI jobs beside GitHub's hosted runners: office-1 (Linux) and a maintainer's
-MacBook (macOS and iOS). Both run only code a maintainer pushed: the repository is public, and a
-fork's pull request always goes to a hosted runner. Each runner's job-started hook refuses
-anything else.
+Two self-hosted pools take CI jobs beside GitHub's hosted runners: scale-to-zero GCE Spot VMs
+(Linux x64) and a maintainer's MacBook (macOS and iOS). Both run only code a maintainer pushed:
+the repository is public, and a fork's pull request always goes to a hosted runner. Each runner's
+job-started hook refuses anything else.
 
-## office-1: Linux (`office-linux`)
+## GCE: Linux (`gce-linux`)
 
-Two runners (`office-1-ci-1` and `-2`, runner group `office-linux`, which admits only this
-repository) take the server test shards, which are CPU-bound and gain most from a runner's own test
-cache. Each is a container from [`image/`](office-1/image) with its own volume for the runner's
-registration, `_work` and tool caches (pnpm store, Playwright, vitest and the server test task
-cache). Nothing they cache counts against the repository's 10 GB of Actions cache.
+Six runners (`gce-ci-1` through `-6`, runner group `gce-linux`, which admits only this repository)
+take the six `Test Server` shards, which are CPU-bound and gain most from warm local caches. Each
+runner carries a shard-affinity label (`gce-shard-1`..`gce-shard-6`) so `test_server-N` hits the
+same warm task/vitest cache on every run instead of thrashing across shards. They run on two
+`c3d-highcpu-16` Spot VMs across two US regions (`onicode-ci-1` in `us-central1-a` for `1..3`,
+`onicode-ci-2` in `us-east1-b` for `4..6` — staying within the default 24 vCPU/region C3D and 32
+vCPU global quotas while doubling free Hyperdisk Balanced IOPS to 6,000 IOPS / 280 MB/s).
 
-The runners' volumes sit on office-1's slow SATA disk. With four runners taking every kind of job,
-the disk stalled at 100%: lint, build and the web and app tests, which read `node_modules` hard,
-ran up to twice as long as on hosted runners, and Electron scenario shards timed out. So only the
-server shards come here, a runner keeps `node_modules` between jobs (checkout's `clean` is off on
-self-hosted runners and the job-started hook cleans everything else), and the slice caps the
-runners' disk bandwidth and IOPS.
+Each runner is a container from [`gce/image/`](gce/image) with its own persistent volume for the
+runner registration, `_work`, `node_modules`, pnpm store, Playwright Chromium, vitest and task
+caches. Nothing they cache counts against the repository's 10 GB of Actions cache, and keeping
+caches local avoids GCE network egress.
 
-office-1 also runs other people's services, so the runners are boxed in:
+### Scale-to-zero, budget guard, and isolation
 
-- [`onicode-ci.slice`](office-1/onicode-ci.slice) caps both together at 8 CPUs, 12 GB with no swap,
-  and a share of the disk, and gives them the lowest CPU and disk weight on the host. Each
-  container also stops at 4 CPUs and 10 GB.
-- [`guard.nft`](office-1/guard.nft) lets their network (`onicode-ci`, bridge `br-onicode-ci`)
-  reach the internet and nothing else: no LAN, tailnet, other docker network or the host itself.
-  They get no docker socket.
+- **Auto-stop on idle ([`idle-shutdown.sh`](gce/idle-shutdown.sh)):** `onicode-ci-idle.timer` runs
+  every minute. After 15 minutes with no `Runner.Worker` process and no runner job log activity
+  (including a 15-second pre-poweroff re-check so newly dispatched jobs are not interrupted), the VM
+  powers off cleanly (`TERMINATED` = $0/hr compute while preserving the 80 GB Hyperdisk Balanced
+  volume). A boot-time guard ([`budget-check.sh`](gce/budget-check.sh), `Before=docker.service`) enforces a hard monthly runtime cap (`MAX_MONTHLY_HOURS=260` per VM)
+  before runner containers start, alongside GCP billing budgets (gross credit guard at ~90 USD and
+  net tripwire at ~4 USD). If a Spot VM is preempted mid-shard, use **Re-run all jobs** (not
+  _Re-run failed jobs_) so `changes` wakes the VM or routes to hosted.
+- **On-demand wake and hosted fallback ([`route-runners.cjs`](../../.github/scripts/route-runners.cjs)):**
+  When `Test Server` runs, the `changes` job queries `gce-linux` runners via `OFFICE_RUNNERS_TOKEN`
+  (read-only org PAT). If enough runners are already online and idle, jobs route immediately with
+  zero GCP calls. Otherwise it authenticates via GitHub OIDC Workload Identity Federation
+  (`GCE_WIF_PROVIDER` / `GCE_WIF_SA`, scoped exclusively to `compute.instances.get` and
+  `compute.instances.start`), wakes only the VMs needed, waits up to 60 s for runners to come
+  online, and routes any remainder to hosted `ubuntu-26.04`. Setting repository variable
+  `GCE_RUNNERS_PAUSED=true` pauses GCE routing immediately. A PR labelled `ci:gce` or `ci:hosted`
+  forces one side.
+- **Isolation:** Each VM runs with `--no-service-account --no-scopes`, IAP-only SSH firewall
+  (`35.235.240.0/20` on TCP 22), and [`guard.nft`](gce/guard.nft) (`Requires=onicode-ci-guard.service`
+  on `docker.service` so Docker fails closed) blocking container traffic to the VPC, GCE metadata
+  server (`169.254.169.254`), other Docker networks, and the host. Containers use Docker's embedded
+  DNS via host `systemd-resolved` (so RFC 6761 `localhost.` resolves locally while direct container
+  traffic to `169.254.169.254` stays blocked), mount `/tmp` on `tmpfs` (4 GB) so SQLite/git
+  `fsync`-heavy server tests stay off network-attached Hyperdisk latency, get no Docker socket, and
+  are capped at 6 vCPUs / 10 GB RAM each.
 
-[`.github/scripts/route-runners.cjs`](../../.github/scripts/route-runners.cjs) gives the server
-shards to idle office runners and the rest to hosted runners: GitHub never moves a queued job from
-one label to another, so it asks first. It reads runner status with the read-only token in the
-`OFFICE_RUNNERS_TOKEN` secret (a fine-grained token of the org's self-hosted runners; it is in
-Bitwarden as "GitHub PAT - onicode-ci-runner-status"). Without it, or when office-1 is down,
-everything runs hosted. A pull request labelled `ci:office` or `ci:hosted` sends all the server
-shards to one side.
-
-Setup, as `ubuntu` on office-1 (the slice and guard units go to `/etc/systemd/system`, `guard.nft`
-to `/etc/onicode-ci`):
+Setup on a fresh VM (`onicode-ci-1` for `1 3`, `onicode-ci-2` for `4 6`):
 
 ```sh
-cd /srv/onicode-ci/image && docker build -t onicode-ci-runner:latest .
-docker network create --subnet 10.214.0.0/24 -o com.docker.network.bridge.name=br-onicode-ci \
-  -o com.docker.network.bridge.enable_icc=false onicode-ci
-sudo systemctl enable --now onicode-ci-guard.service
-# From a machine with org admin on gh; registers new runners, then (re)starts both.
+gcloud --configuration=onicode-ci compute scp --recurse --tunnel-through-iap \
+  --zone=us-central1-a infra/ci-runners/gce onicode-ci-1:/tmp/gce
 gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token \
-  | ssh office-1 /srv/onicode-ci/runners.sh up 1 2
+  | gcloud --configuration=onicode-ci compute ssh --tunnel-through-iap \
+      --zone=us-central1-a onicode-ci-1 -- 'sudo /tmp/gce/provision-vm.sh 1 3 && rm -rf /tmp/gce'
 ```
-
-`runners.sh up` recreates the containers and keeps their volumes; `runners.sh down 1 2` stops them.
-A rebuilt image reaches a runner only when its container is recreated, and its volume keeps the
-runner's own self-updates. Deleting a volume unregisters nothing: remove the runner in the org's
-settings too.
 
 ## MacBook: macOS and iOS (`onicode-mac`)
 

@@ -1,4 +1,4 @@
-# GitHub Actions runner for aislopware/onicode on office-1. Ubuntu 26.04 like the hosted ubuntu-26.04 image.
+# GitHub Actions runner for aislopware/onicode on GCE. Ubuntu 26.04 like the hosted ubuntu-26.04 image.
 FROM ubuntu:26.04
 ARG RUNNER_VERSION=2.338.2
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
@@ -20,6 +20,7 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
 ENV PATH=/home/runner/.cargo/bin:/home/runner/.local/bin:$PATH
 USER root
 RUN (/home/runner/bin/installdependencies.sh || true) && rm -rf /var/lib/apt/lists/*
-COPY --chmod=755 job-started.sh job-completed.sh entrypoint.sh /opt/onicode-ci/
+COPY job-started.sh job-completed.sh entrypoint.sh /opt/onicode-ci/
+RUN chmod 755 /opt/onicode-ci/*.sh
 USER runner
 ENTRYPOINT ["/opt/onicode-ci/entrypoint.sh"]

@@ -34,6 +34,9 @@ jobs:
     name: Changes
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       runners: ${{ steps.route.outputs.runners }}
       typecheck: ${{ steps.detect.outputs.typecheck }}
@@ -66,12 +69,16 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache. Jobs
-      # that read node_modules hard ran slower on office-1's disk than on hosted runners.
+      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache.
+      # Stops at 6 GCE runners (2 scale-to-zero Spot VMs) and falls back to hosted ubuntu-26.04.
       - name: Route jobs to runners
         id: route
         env:
           OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
+          GCE_WIF_PROVIDER: ${{ vars.GCE_WIF_PROVIDER }}
+          GCE_WIF_SA: ${{ vars.GCE_WIF_SA }}
+          GCE_RUNNER_VMS: ${{ vars.GCE_RUNNER_VMS }}
+          GCE_RUNNERS_PAUSED: ${{ vars.GCE_RUNNERS_PAUSED }}
           MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           OUTPUTS: ${{ toJSON(steps.detect.outputs) }}
         run: |
@@ -121,23 +128,40 @@ jobs:
         run: vp run --filter @onicode/desktop ensure:electron
 
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
-
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @onicode/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter onicode generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @onicode/issue-tracker-linear generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
-      - name: Check
-        run: vp check
+      # All checks below are read-only, so run them concurrently on the 4-vCPU runner.
+      - name: Run lint, unused-code, GraphQL, and i18n checks
+        run: |
+          set -u
+          dir="$RUNNER_TEMP/lint-checks"
+          mkdir -p "$dir"
+          run_bg() {
+            local name="$1"; shift
+            (
+              "$@" > "$dir/$name.log" 2>&1
+              echo "$?" > "$dir/$name.status"
+            ) < /dev/null &
+          }
+          run_bg knip vp run knip:check
+          run_bg i18n vp run i18n:check
+          run_bg graphql bash -euo pipefail -c '
+            vp run --filter @onicode/source-control-github generate --check
+            vp run --filter onicode generate --check
+            vp run --filter @onicode/issue-tracker-linear generate --check
+          '
+          run_bg check vp check
+          wait
+          failed=0
+          for name in knip graphql i18n check; do
+            status=$(cat "$dir/$name.status" 2>/dev/null || echo 1)
+            echo "::group::$name (exit $status)"
+            cat "$dir/$name.log" 2>/dev/null || true
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Lint check $name failed (exit $status)"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   build:
     name: Build and Typecheck
@@ -271,7 +295,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [mobile, apps, packages]
+        group: [mobile_1, mobile_2, client, apps, providers, packages]
     steps:
       # `changes` lists the affected packages, or nothing when all of them are. A group
       # none of them belongs to stops here.
@@ -281,28 +305,67 @@ jobs:
           GROUP: ${{ matrix.group }}
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
-          mobile=(@onicode/mobile)
-          apps=(@onicode/desktop @onicode/client-runtime @onicode/oxlint-plugin-onicode @onicode/scripts)
-          elsewhere=("${mobile[@]}" "${apps[@]}" onicode @onicode/monorepo @onicode/web)
-          declare -n named="$GROUP"
-          in_list() { local item; for item in "${@:2}"; do [[ "$item" == "$1" ]] && return 0; done; return 1; }
+          is_provider() {
+            case "$1" in
+              @onicode/provider-*|@onicode/secret-provider-*|effect-*) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          is_group_member() {
+            local grp="$1" pkg="$2"
+            case "$grp" in
+              mobile_1|mobile_2) [[ "$pkg" == @onicode/mobile ]] ;;
+              client) [[ "$pkg" == @onicode/client-runtime ]] ;;
+              apps) [[ "$pkg" == @onicode/desktop || "$pkg" == @onicode/oxlint-plugin-onicode || "$pkg" == @onicode/scripts ]] ;;
+              providers) is_provider "$pkg" ;;
+              packages)
+                ! is_provider "$pkg" && case "$pkg" in
+                  @onicode/mobile|@onicode/client-runtime|@onicode/desktop|@onicode/oxlint-plugin-onicode|@onicode/scripts|onicode|@onicode/monorepo|@onicode/web) return 1 ;;
+                  *) return 0 ;;
+                esac ;;
+              *) return 1 ;;
+            esac
+          }
           filters=()
+          needs_desktop=false
           if [[ -z "$TEST_PACKAGES" ]]; then
-            if [[ "$GROUP" == packages ]]; then
-              for package in "${elsewhere[@]}"; do filters+=(--filter "!$package"); done
-            else
-              for package in "${named[@]}"; do filters+=(--filter "$package"); done
-            fi
+            case "$GROUP" in
+              mobile_1|mobile_2) filters=(--filter @onicode/mobile) ;;
+              client) filters=(--filter @onicode/client-runtime) ;;
+              apps)
+                filters=(--filter @onicode/desktop --filter @onicode/oxlint-plugin-onicode --filter @onicode/scripts)
+                needs_desktop=true ;;
+              providers)
+                filters=(--filter "@onicode/provider-*" --filter "@onicode/secret-provider-*" --filter "effect-*") ;;
+              packages)
+                filters=(
+                  --filter "!@onicode/mobile"
+                  --filter "!@onicode/client-runtime"
+                  --filter "!@onicode/desktop"
+                  --filter "!@onicode/oxlint-plugin-onicode"
+                  --filter "!@onicode/scripts"
+                  --filter "!@onicode/provider-*"
+                  --filter "!@onicode/secret-provider-*"
+                  --filter "!effect-*"
+                  --filter "!onicode"
+                  --filter "!@onicode/monorepo"
+                  --filter "!@onicode/web"
+                ) ;;
+            esac
           else
             for package in $TEST_PACKAGES; do
-              if [[ "$GROUP" == packages ]]; then
-                in_list "$package" "${elsewhere[@]}" || filters+=(--filter "$package")
-              elif in_list "$package" "${named[@]}"; then
+              if is_group_member "$GROUP" "$package"; then
                 filters+=(--filter "$package")
+                [[ "$package" == @onicode/desktop ]] && needs_desktop=true
               fi
             done
           fi
+          mobile_shard=""
+          [[ "$GROUP" == mobile_1 ]] && mobile_shard="1/2"
+          [[ "$GROUP" == mobile_2 ]] && mobile_shard="2/2"
           echo "filters=${filters[*]}" | tee -a "$GITHUB_OUTPUT"
+          echo "needs_desktop=$needs_desktop" | tee -a "$GITHUB_OUTPUT"
+          echo "mobile_shard=$mobile_shard" | tee -a "$GITHUB_OUTPUT"
 
       - name: Checkout
         if: steps.select.outputs.filters != ''
@@ -319,7 +382,7 @@ jobs:
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
-        if: steps.select.outputs.filters != '' && matrix.group == 'apps'
+        if: steps.select.outputs.needs_desktop == 'true'
         uses: ./.github/actions/apt-install-start
         with:
           packages: libsecret-1-dev pkg-config
@@ -332,18 +395,18 @@ jobs:
       # downloads from GitHub. The key changes only with the Electron version.
       # Only @onicode/desktop's tests touch the runtime.
       - name: Cache Electron download
-        if: steps.select.outputs.filters != '' && matrix.group == 'apps'
+        if: steps.select.outputs.needs_desktop == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
-        if: steps.select.outputs.filters != '' && matrix.group == 'apps'
+        if: steps.select.outputs.needs_desktop == 'true'
         run: vp run --filter @onicode/desktop ensure:electron
 
       - name: Finish installing browser secret helper build libraries
-        if: steps.select.outputs.filters != '' && matrix.group == 'apps'
+        if: steps.select.outputs.needs_desktop == 'true'
         timeout-minutes: 10
         uses: ./.github/actions/apt-install-finish
 
@@ -352,15 +415,20 @@ jobs:
         if: steps.select.outputs.filters != ''
         env:
           FILTERS: ${{ steps.select.outputs.filters }}
-          SELECT_MOBILE: ${{ github.event_name == 'pull_request' && needs.changes.outputs.select_tests == 'true' && matrix.group == 'mobile' }}
+          MOBILE_SHARD: ${{ steps.select.outputs.mobile_shard }}
+          SELECT_MOBILE: ${{ github.event_name == 'pull_request' && needs.changes.outputs.select_tests == 'true' && startsWith(matrix.group, 'mobile_') }}
           ONICODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/onicode-client-wire-benchmark.md
           ONICODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
           read -ra filters <<< "$FILTERS"
           run_tests() {
-            if [[ "$SELECT_MOBILE" == true ]]; then
-              (cd apps/mobile && node ../../.github/scripts/changed-tests.cjs HEAD^1 -- --project unit --project react)
+            if [[ -n "$MOBILE_SHARD" ]]; then
+              if [[ "$SELECT_MOBILE" == true ]]; then
+                (cd apps/mobile && node ../../.github/scripts/changed-tests.cjs HEAD^1 -- --project unit --project react --shard "$MOBILE_SHARD")
+              else
+                (cd apps/mobile && vp test run --passWithNoTests --project unit --project react --shard "$MOBILE_SHARD")
+              fi
             else
               vp run --parallel --concurrency-limit 4 "${filters[@]}" test
             fi

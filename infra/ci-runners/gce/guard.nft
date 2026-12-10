@@ -1,4 +1,5 @@
-# CI containers reach the internet only: no LAN, tailnet, other docker networks, or this host.
+# CI containers reach the public internet only: no VPC, GCE metadata server (169.254.169.254),
+# other docker networks, or this host.
 table inet onicode_ci_guard
 delete table inet onicode_ci_guard
 table inet onicode_ci_guard {
