@@ -8,6 +8,7 @@ export const MAC_HOSTED: string;
 export function plan(options: {
   jobs: ReadonlyArray<string>;
   idle: number;
+  idleShards?: ReadonlyArray<number>;
   override: "gce" | "hosted" | undefined;
 }): Record<string, RunsOn>;
 
@@ -38,13 +39,14 @@ export function parseRunnerVms(
 export function idleGceRunners(
   token: string | undefined,
   fetchImpl?: typeof fetch,
-): Promise<number | null>;
+): Promise<{ total: number; idleShards: ReadonlyArray<number> } | null>;
 
 export function syncAndWakeGceVms(
   options: {
     vms: ReadonlyArray<{ project: string; zone: string; instance: string }>;
     neededJobs: number;
     githubIdle: number;
+    githubIdleShards?: ReadonlyArray<number>;
     wifProvider: string | undefined;
     wifSa: string | undefined;
     oidcUrl: string | undefined;
@@ -58,14 +60,17 @@ export function syncAndWakeGceVms(
   started: number;
   staging: number;
   effectiveIdle: number;
+  effectiveShards: ReadonlyArray<number>;
+  allowedShards: Set<number>;
 }>;
 
 export function waitForGceRunners(options: {
   token: string | undefined;
   initialIdle: number;
+  initialShards?: ReadonlyArray<number>;
   targetIdle: number;
   minWaitMs?: number;
   waitMs?: number;
   pollMs?: number;
   fetchImpl?: typeof fetch;
-}): Promise<number>;
+}): Promise<{ total: number; idleShards: ReadonlyArray<number> }>;

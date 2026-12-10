@@ -15,7 +15,7 @@ for n in $(seq "$first" "$last"); do
       docker volume inspect "$name" >/dev/null 2>&1 || docker volume create "$name" >/dev/null
       if ! docker run --rm -v "$name:/home/runner" --entrypoint test onicode-ci-runner:latest -f /home/runner/.runner; then
         [ -n "$token" ] || read -r token
-        docker run --rm -v "$name:/home/runner" -e RUNNER_NAME="gce-ci-$n" -e RUNNER_TOKEN="$token" \
+        docker run --rm -v "$name:/home/runner" -e RUNNER_NAME="gce-ci-$n" -e RUNNER_SHARD="$n" -e RUNNER_TOKEN="$token" \
           -e REGISTER_ONLY=1 --network onicode-ci --dns-search=. onicode-ci-runner:latest
       fi
       docker rm -f "$name" >/dev/null 2>&1 || true
@@ -24,7 +24,7 @@ for n in $(seq "$first" "$last"); do
         --stop-timeout 20 --network onicode-ci --dns-search=. \
         --cpus 6 --memory 10g --memory-swap 10g --pids-limit 8192 --shm-size 2g \
         --ulimit nofile=65536:65536 --log-opt max-size=10m --log-opt max-file=2 \
-        -e RUNNER_NAME="gce-ci-$n" -v "$name:/home/runner" onicode-ci-runner:latest >/dev/null
+        -e RUNNER_NAME="gce-ci-$n" -e RUNNER_SHARD="$n" -v "$name:/home/runner" onicode-ci-runner:latest >/dev/null
       echo "$name started" ;;
     down) docker stop -t 20 "$name" >/dev/null && echo "$name stopped" ;;
     *) echo "Unknown command: $cmd (expected up or down)" >&2; exit 2 ;;

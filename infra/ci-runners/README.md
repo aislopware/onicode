@@ -8,10 +8,12 @@ job-started hook refuses anything else.
 ## GCE: Linux (`gce-linux`)
 
 Six runners (`gce-ci-1` through `-6`, runner group `gce-linux`, which admits only this repository)
-take the six `Test Server` shards, which are CPU-bound and gain most from warm local caches. They
-run on two `c3d-highcpu-16` Spot VMs across two US regions (`onicode-ci-1` in `us-central1-a` for
-`1..3`, `onicode-ci-2` in `us-east1-b` for `4..6` — staying within the default 24 vCPU/region C3D
-and 32 vCPU global quotas while doubling free Hyperdisk Balanced IOPS to 6,000 IOPS / 280 MB/s).
+take the six `Test Server` shards, which are CPU-bound and gain most from warm local caches. Each
+runner carries a shard-affinity label (`gce-shard-1`..`gce-shard-6`) so `test_server-N` hits the
+same warm task/vitest cache on every run instead of thrashing across shards. They run on two
+`c3d-highcpu-16` Spot VMs across two US regions (`onicode-ci-1` in `us-central1-a` for `1..3`,
+`onicode-ci-2` in `us-east1-b` for `4..6` — staying within the default 24 vCPU/region C3D and 32
+vCPU global quotas while doubling free Hyperdisk Balanced IOPS to 6,000 IOPS / 280 MB/s).
 
 Each runner is a container from [`gce/image/`](gce/image) with its own persistent volume for the
 runner registration, `_work`, `node_modules`, pnpm store, Playwright Chromium, vitest and task

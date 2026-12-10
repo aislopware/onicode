@@ -1,6 +1,6 @@
-// Routes Linux jobs to idle GCE Spot runners (waking stopped VMs via WIF) or hosted ubuntu-26.04,
-// and --mac jobs to the MacBook while its heartbeat is fresh or hosted macos-26. GitHub never moves
-// a queued job to another label, so this checks real GCE VM state and wakes stopped VMs first.
+// Routes Linux jobs to idle GCE Spot runners (waking stopped VMs via WIF, with per-shard cache
+// affinity) or hosted ubuntu-26.04, and --mac jobs to the MacBook or hosted macos-26. GitHub never
+// moves a queued job to another label, so this checks real GCE VM state and wakes stopped VMs first.
 // Usage: node route-runners.cjs <job>... [--mac <job>...] -> writes `runners` JSON output.
 const fs = require("node:fs");
 
@@ -15,14 +15,56 @@ const GCE_WAKE_WAIT_MS = 60_000;
 const GCE_POLL_INTERVAL_MS = 5_000;
 const GCE_BOOTING_GRACE_MS = 90_000;
 
-/** GCE runners for the first `idle` jobs; `override` ("gce" or "hosted") routes them all. */
-function plan({ jobs, idle, override }) {
-  return Object.fromEntries(
-    jobs.map((job, index) => {
-      const selfHosted = override === "gce" || (override !== "hosted" && index < idle);
-      return [job, selfHosted ? GCE : HOSTED];
-    }),
-  );
+function gceShardRunsOn(shard) {
+  return [...GCE, `gce-shard-${shard}`];
+}
+
+function shardOfJob(job) {
+  const match = /^test_server-(\d+)$/.exec(job);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Assigns GCE runners to `jobs` with shard affinity (`gce-shard-N`) when available so each server
+ * shard hits its own warm local task/vitest cache; falls back to any idle GCE runner, then hosted.
+ */
+function plan({ jobs, idle, idleShards = [], override }) {
+  if (override === "hosted") {
+    return Object.fromEntries(jobs.map((job) => [job, HOSTED]));
+  }
+  if (override === "gce") {
+    return Object.fromEntries(
+      jobs.map((job) => {
+        const shard = shardOfJob(job);
+        return [job, shard !== null ? gceShardRunsOn(shard) : GCE];
+      }),
+    );
+  }
+  const availableShards = new Set(idleShards);
+  let remaining = idle;
+  const assigned = new Map();
+
+  // Pass 1: exact shard affinity for maximum cache hits.
+  for (const job of jobs) {
+    if (remaining <= 0) break;
+    const shard = shardOfJob(job);
+    if (shard !== null && availableShards.has(shard)) {
+      assigned.set(job, gceShardRunsOn(shard));
+      availableShards.delete(shard);
+      remaining -= 1;
+    }
+  }
+  // Pass 2: any remaining idle GCE runners, then hosted fallback.
+  for (const job of jobs) {
+    if (assigned.has(job)) continue;
+    if (remaining > 0) {
+      assigned.set(job, GCE);
+      remaining -= 1;
+    } else {
+      assigned.set(job, HOSTED);
+    }
+  }
+  return Object.fromEntries(jobs.map((job) => [job, assigned.get(job)]));
 }
 
 /** GCE runners execute only code a maintainer pushed; their job-started hook refuses anything else too. */
@@ -69,7 +111,7 @@ function parseRunnerVms(raw) {
     .filter(Boolean);
 }
 
-/** Returns idle `gce-linux` runner count, or `null` when GitHub runner status cannot be read. */
+/** Returns idle `gce-linux` count and shard numbers, or `null` when runner status cannot be read. */
 async function idleGceRunners(token, fetchImpl = fetch) {
   // GITHUB_TOKEN cannot list an organization's runners; this read-only token can.
   if (!token) {
@@ -86,12 +128,20 @@ async function idleGceRunners(token, fetchImpl = fetch) {
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { runners } = await response.json();
-    return runners.filter(
+    const idleRunners = runners.filter(
       (runner) =>
         runner.status === "online" &&
         !runner.busy &&
         runner.labels.some((label) => label.name === "gce-linux"),
-    ).length;
+    );
+    const idleShards = [];
+    for (const runner of idleRunners) {
+      for (const label of runner.labels) {
+        const match = /^gce-shard-(\d+)$/.exec(label.name);
+        if (match) idleShards.push(Number(match[1]));
+      }
+    }
+    return { total: idleRunners.length, idleShards };
   } catch (error) {
     console.log(`::warning::Could not read GCE runners (${error.message}); using hosted runners.`);
     return null;
@@ -143,49 +193,81 @@ async function getGcpAccessToken({ wifProvider, wifSa, oidcUrl, oidcToken }, fet
   return accessToken;
 }
 
+function shardsForVmIndex(index) {
+  const start = index * RUNNERS_PER_GCE_VM + 1;
+  return Array.from({ length: RUNNERS_PER_GCE_VM }, (_, offset) => start + offset);
+}
+
 /**
  * Checks real GCE VM states and wakes stopped VMs as needed. GitHub keeps reporting recently
  * stopped/preempted runners as `online` for several minutes, so GCE state is the source of truth.
  */
 async function syncAndWakeGceVms(
-  { vms, neededJobs, githubIdle, wifProvider, wifSa, oidcUrl, oidcToken, nowMs = Date.now() },
+  {
+    vms,
+    neededJobs,
+    githubIdle,
+    githubIdleShards = [],
+    wifProvider,
+    wifSa,
+    oidcUrl,
+    oidcToken,
+    nowMs = Date.now(),
+  },
   fetchImpl = fetch,
 ) {
   if (vms.length === 0 || neededJobs <= 0 || !wifProvider || !wifSa || !oidcUrl || !oidcToken) {
-    return { checked: false, readyVms: 0, started: 0, staging: 0, effectiveIdle: githubIdle };
+    return {
+      checked: false,
+      readyVms: 0,
+      started: 0,
+      staging: 0,
+      effectiveIdle: githubIdle,
+      effectiveShards: githubIdleShards,
+      allowedShards: new Set(githubIdleShards),
+    };
   }
   try {
     const token = await getGcpAccessToken({ wifProvider, wifSa, oidcUrl, oidcToken }, fetchImpl);
     const headers = { authorization: `Bearer ${token}` };
     const statuses = await Promise.all(
-      vms.map(async (vm) => {
+      vms.map(async (vm, index) => {
         const base = `https://compute.googleapis.com/compute/v1/projects/${vm.project}/zones/${vm.zone}/instances/${vm.instance}`;
         const res = await fetchImpl(base, { headers, signal: AbortSignal.timeout(10_000) });
-        if (!res.ok) return { vm, status: "UNKNOWN", lastStartMs: 0 };
+        if (!res.ok) return { vm, index, status: "UNKNOWN", lastStartMs: 0 };
         const data = await res.json();
         const lastStartMs = data.lastStartTimestamp ? Date.parse(data.lastStartTimestamp) : 0;
-        return { vm, base, status: data.status, lastStartMs };
+        return { vm, index, base, status: data.status, lastStartMs };
       }),
     );
 
     let readyVms = 0;
     let staging = 0;
     const stopped = [];
+    const readyShards = new Set();
+    const allowedShards = new Set();
     for (const item of statuses) {
+      const vmShards = shardsForVmIndex(item.index);
       const recentlyBooted =
         item.status === "RUNNING" &&
         Number.isFinite(item.lastStartMs) &&
         nowMs - item.lastStartMs < GCE_BOOTING_GRACE_MS;
       if (item.status === "PROVISIONING" || item.status === "STAGING" || recentlyBooted) {
         staging += 1;
+        for (const s of vmShards) allowedShards.add(s);
       } else if (item.status === "RUNNING") {
         readyVms += 1;
+        for (const s of vmShards) {
+          readyShards.add(s);
+          allowedShards.add(s);
+        }
       } else if (item.status === "TERMINATED" || item.status === "STOPPED") {
         stopped.push(item);
       }
     }
 
     // Clamp stale GitHub `online` counts against VMs that are actually running right now.
+    const effectiveShards = githubIdleShards.filter((s) => readyShards.has(s));
     const effectiveIdle = Math.min(githubIdle, readyVms * RUNNERS_PER_GCE_VM);
     const shortfall = Math.max(0, neededJobs - effectiveIdle);
     const vmsToStart = Math.max(0, Math.ceil(shortfall / RUNNERS_PER_GCE_VM) - staging);
@@ -201,6 +283,7 @@ async function syncAndWakeGceVms(
         });
         if (res.ok) {
           started += 1;
+          for (const s of shardsForVmIndex(item.index)) allowedShards.add(s);
           console.log(`Started GCE runner VM ${item.vm.instance} (${item.vm.zone})`);
         } else {
           console.log(
@@ -209,18 +292,35 @@ async function syncAndWakeGceVms(
         }
       }),
     );
-    return { checked: true, readyVms, started, staging, effectiveIdle };
+    return {
+      checked: true,
+      readyVms,
+      started,
+      staging,
+      effectiveIdle,
+      effectiveShards,
+      allowedShards,
+    };
   } catch (error) {
     console.log(
       `::warning::Could not query/wake GCE runner VMs (${error.message}); using hosted fallback.`,
     );
-    return { checked: false, readyVms: 0, started: 0, staging: 0, effectiveIdle: 0 };
+    return {
+      checked: false,
+      readyVms: 0,
+      started: 0,
+      staging: 0,
+      effectiveIdle: 0,
+      effectiveShards: [],
+      allowedShards: new Set(),
+    };
   }
 }
 
 async function waitForGceRunners({
   token,
   initialIdle,
+  initialShards = [],
   targetIdle,
   minWaitMs = 0,
   waitMs = GCE_WAKE_WAIT_MS,
@@ -228,14 +328,18 @@ async function waitForGceRunners({
   fetchImpl = fetch,
 }) {
   let idle = initialIdle;
+  let idleShards = initialShards;
   const start = Date.now();
   const deadline = start + waitMs;
   while ((idle < targetIdle || Date.now() - start < minWaitMs) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollMs));
     const current = await idleGceRunners(token, fetchImpl);
-    if (current !== null) idle = current;
+    if (current !== null) {
+      idle = current.total;
+      idleShards = current.idleShards;
+    }
   }
-  return idle;
+  return { total: idle, idleShards };
 }
 
 async function main(args) {
@@ -251,16 +355,18 @@ async function main(args) {
   });
 
   let idle = 0;
+  let idleShards = [];
   let wokeVms = 0;
   if (jobs.length > 0 && override !== "hosted") {
     const token = process.env.OFFICE_RUNNERS_TOKEN;
-    const githubIdle = await idleGceRunners(token);
+    const github = await idleGceRunners(token);
     const vms = parseRunnerVms(process.env.GCE_RUNNER_VMS);
-    if (githubIdle !== null) {
+    if (github !== null) {
       const gce = await syncAndWakeGceVms({
         vms,
         neededJobs: jobs.length,
-        githubIdle,
+        githubIdle: github.total,
+        githubIdleShards: github.idleShards,
         wifProvider: process.env.GCE_WIF_PROVIDER,
         wifSa: process.env.GCE_WIF_SA,
         oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
@@ -268,19 +374,22 @@ async function main(args) {
       });
       wokeVms = gce.started;
       idle = gce.effectiveIdle;
+      idleShards = gce.effectiveShards;
       if (gce.started > 0 || gce.staging > 0) {
         const capacity = (gce.readyVms + gce.started + gce.staging) * RUNNERS_PER_GCE_VM;
         const targetIdle = Math.min(jobs.length, capacity);
         // If GitHub showed stale `online` runners from a recently stopped VM, wait at least 30s
         // for the freshly started VM to boot before trusting the GitHub runner count.
-        const staleGhosts = githubIdle > gce.effectiveIdle;
+        const staleGhosts = github.total > gce.effectiveIdle;
         const polled = await waitForGceRunners({
           token,
           initialIdle: staleGhosts ? 0 : idle,
+          initialShards: staleGhosts ? [] : idleShards,
           targetIdle,
           minWaitMs: staleGhosts && gce.started > 0 ? 30_000 : 0,
         });
-        idle = Math.min(polled, capacity);
+        idle = Math.min(polled.total, capacity);
+        idleShards = polled.idleShards.filter((s) => gce.allowedShards.has(s));
       }
     } else if (override === "gce") {
       const gce = await syncAndWakeGceVms({
@@ -304,7 +413,7 @@ async function main(args) {
     now: Math.floor(Date.now() / 1000),
   });
   const runners = {
-    ...plan({ jobs, idle, override }),
+    ...plan({ jobs, idle, idleShards, override }),
     ...Object.fromEntries(macJobs.map((job) => [job, mac])),
   };
   const all = [...jobs, ...macJobs];

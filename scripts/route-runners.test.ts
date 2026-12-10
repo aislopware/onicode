@@ -45,6 +45,32 @@ describe("route-runners", () => {
     });
   });
 
+  it("pins test_server shards to matching idle gce-shard labels and falls back cleanly", () => {
+    expect(
+      plan({
+        jobs: ["test_server-1", "test_server-2", "test_server-3", "test_server-4"],
+        idle: 3,
+        idleShards: [2, 4],
+        override: undefined,
+      }),
+    ).toEqual({
+      "test_server-1": GCE,
+      "test_server-2": [...GCE, "gce-shard-2"],
+      "test_server-3": HOSTED,
+      "test_server-4": [...GCE, "gce-shard-4"],
+    });
+    expect(
+      plan({
+        jobs: ["test_server-1", "test_server-2"],
+        idle: 0,
+        override: "gce",
+      }),
+    ).toEqual({
+      "test_server-1": [...GCE, "gce-shard-1"],
+      "test_server-2": [...GCE, "gce-shard-2"],
+    });
+  });
+
   it.each([
     ["a fork's pull request", "pull_request", pullRequest("someone/onicode", ["ci:gce"]), "hosted"],
     ["a pull request whose fork was deleted", "pull_request", pullRequest(null), "hosted"],
@@ -90,9 +116,21 @@ describe("route-runners", () => {
       if (calls === 1) return jsonResponse({}, 503);
       return jsonResponse({
         runners: [
-          { status: "online", busy: false, labels: [{ name: "gce-linux" }] },
-          { status: "online", busy: false, labels: [{ name: "gce-linux" }] },
-          { status: "online", busy: false, labels: [{ name: "gce-linux" }] },
+          {
+            status: "online",
+            busy: false,
+            labels: [{ name: "gce-linux" }, { name: "gce-shard-1" }],
+          },
+          {
+            status: "online",
+            busy: false,
+            labels: [{ name: "gce-linux" }, { name: "gce-shard-2" }],
+          },
+          {
+            status: "online",
+            busy: false,
+            labels: [{ name: "gce-linux" }, { name: "gce-shard-3" }],
+          },
         ],
       });
     }) as typeof fetch;
@@ -106,7 +144,7 @@ describe("route-runners", () => {
         pollMs: 5,
         fetchImpl: flakyFetch,
       }),
-    ).toBe(3);
+    ).toEqual({ total: 3, idleShards: [1, 2, 3] });
   });
 
   it("wakes TERMINATED VMs even when GitHub still reports stale online runners", async () => {
@@ -139,6 +177,7 @@ describe("route-runners", () => {
         ],
         neededJobs: 6,
         githubIdle: 6,
+        githubIdleShards: [1, 2, 3, 4, 5, 6],
         wifProvider: "projects/1/locations/global/workloadIdentityPools/p/providers/g",
         wifSa: "sa@p.iam.gserviceaccount.com",
         oidcUrl: "https://oidc.local/token?x=1",
@@ -154,6 +193,8 @@ describe("route-runners", () => {
       started: 1,
       staging: 1,
       effectiveIdle: 0,
+      effectiveShards: [],
+      allowedShards: new Set([1, 2, 3, 4, 5, 6]),
     });
     expect(startedUrls).toHaveLength(1);
     expect(startedUrls[0]).toContain("/instances/vm-1/start");
