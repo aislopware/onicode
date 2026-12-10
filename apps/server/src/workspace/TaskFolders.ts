@@ -1,4 +1,5 @@
 import {
+  type GitCommandError,
   isRuntimeModeAbove,
   linkOriginIsFenced,
   managedPolicyDeniedMessage,
@@ -19,6 +20,7 @@ import {
   type WorktreeLayoutCommandKind,
   ONICODE_PROJECT_FILE_NAME,
 } from "@onicode/contracts";
+import { isSameOrInsideProjectPath, isWslSharePath } from "@onicode/shared/path";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -226,16 +228,16 @@ export class TaskFolders extends Context.Service<
       ) => Effect.Effect<{ readonly keep: string | null; readonly force: boolean }>;
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
-     * Removes the task folder `path` is the root or the project folder of, for good. False when
-     * it is neither, and a failure naming what could not be removed.
+     * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
+     * or project folder. Refuses while a registered project's folder lies inside what would go.
      */
-    readonly removeIfTaskFolder: (input: {
+    readonly removeWorktree: (input: {
       /** Resolves a relative `path`, as Git does. */
       readonly cwd: string;
       readonly path: string;
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
-    }) => Effect.Effect<boolean, TaskFolderError>;
+    }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /** Renames the branch in every checkout to one name free in all of them. */
     readonly renameBranch: (input: {
       readonly root: string;
@@ -1762,18 +1764,90 @@ const make = Effect.gen(function* () {
     return yield* removeLocked(taskFolder, input);
   });
 
-  const removeIfTaskFolder: TaskFolders["Service"]["removeIfTaskFolder"] = Effect.fn(
-    "TaskFolders.removeIfTaskFolder",
+  // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
+  const withRealPath = (value: string) =>
+    isWslSharePath(value)
+      ? Effect.succeed([value])
+      : fileSystem.realPath(value).pipe(
+          Effect.map((real) => [value, real]),
+          Effect.orElseSucceed(() => [value]),
+        );
+
+  const removedPathForms = (entry: {
+    readonly path: string;
+    readonly followLeafSymlink: boolean;
+  }) =>
+    entry.followLeafSymlink || isWslSharePath(entry.path)
+      ? withRealPath(entry.path)
+      : fileSystem.readLink(entry.path).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((isLink) => {
+            if (!isLink) return withRealPath(entry.path);
+            // Cleanup only unlinks plain symlinks, so their referent is never deleted.
+            return fileSystem.realPath(path.dirname(entry.path)).pipe(
+              Effect.map((realParent) => [
+                entry.path,
+                path.join(realParent, path.basename(entry.path)),
+              ]),
+              Effect.orElseSucceed(() => [entry.path]),
+            );
+          }),
+        );
+
+  const assertUnusedByProjects = Effect.fnUntraced(function* (
+    paths: ReadonlyArray<{ readonly path: string; readonly followLeafSymlink: boolean }>,
+  ) {
+    // A project added through a symbolic link into the worktree only matches once resolved.
+    const removedPaths = (yield* Effect.forEach(paths, removedPathForms)).flat().map(unicodeForm);
+    const shells = yield* projects
+      .listShells()
+      .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
+    for (const project of shells) {
+      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
+      const inside = removedPaths.some((removedPath) =>
+        projectPaths.some((projectPath) =>
+          isSameOrInsideProjectPath(removedPath, unicodeForm(projectPath)),
+        ),
+      );
+      if (inside) {
+        return yield* new TaskFolderError({
+          operation: "remove",
+          detail: `The worktree is still used by the project "${project.title}".`,
+        });
+      }
+    }
+  });
+
+  const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
+    "TaskFolders.removeWorktree",
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    if (found === null) return false;
     // A symlink alias of the folder or its project checkout names the same folder.
-    const [canonicalTarget, root, projectPath] = yield* Effect.forEach(
-      [target, found.root, found.projectPath],
-      (candidate) => canonicalize(fileSystem, path, candidate),
-    );
-    if (canonicalTarget !== root && canonicalTarget !== projectPath) return false;
+    const matchedTaskFolder =
+      found === null
+        ? null
+        : yield* Effect.forEach([target, found.root, found.projectPath], (candidate) =>
+            canonicalize(fileSystem, path, candidate),
+          ).pipe(
+            Effect.map(([canonicalTarget, root, projectPath]) =>
+              canonicalTarget === root || canonicalTarget === projectPath ? found : null,
+            ),
+          );
+    if (matchedTaskFolder === null) {
+      // Under the lease a turn start in it takes, as for a whole task folder.
+      return yield* withWorkspaceLease(
+        fileSystem,
+        path,
+        target,
+        assertUnusedByProjects([{ path: target, followLeafSymlink: true }]).pipe(
+          Effect.andThen(
+            git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force }),
+          ),
+        ),
+      );
+    }
     // Every checkout goes, so every lease on one is held, as storage cleanup does: a repository
     // being added holds the project's, a turn start or Git action its own checkout's.
     const checkoutsOf = (folder: TaskFolder) => [
@@ -1781,7 +1855,7 @@ const make = Effect.gen(function* () {
       folder.projectPath,
       ...folder.repositories.map((repository) => repository.worktreePath).toSorted(),
     ];
-    let leased = found;
+    let leased = matchedTaskFolder;
     let removal: TaskFolderRemoval | undefined;
     while (removal === undefined) {
       const expected = checkoutsOf(leased).join("\0");
@@ -1791,11 +1865,19 @@ const make = Effect.gen(function* () {
         checkoutsOf(leased),
         Effect.gen(function* () {
           // Read again under the leases: a repository being added has landed or been refused.
-          const taskFolder = yield* store.findContaining(found.root);
-          if (taskFolder === null || taskFolder.root !== found.root)
+          const taskFolder = yield* store.findContaining(matchedTaskFolder.root);
+          if (taskFolder === null || taskFolder.root !== matchedTaskFolder.root)
             return { removed: [], kept: [] } satisfies TaskFolderRemoval;
           // A checkout added before the leases were taken needs its own lease first.
           if (checkoutsOf(taskFolder).join("\0") !== expected) return taskFolder;
+          yield* assertUnusedByProjects([
+            { path: taskFolder.root, followLeafSymlink: false },
+            { path: taskFolder.projectPath, followLeafSymlink: taskFolder.projectIsWorktree },
+            ...taskFolder.repositories.map((entry) => ({
+              path: entry.worktreePath,
+              followLeafSymlink: true,
+            })),
+          ]);
           return yield* removeLocked(taskFolder, {
             force: input.force,
             forget: true,
@@ -1813,7 +1895,6 @@ const make = Effect.gen(function* () {
         detail: `Kept ${kept.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}.`,
       });
     }
-    return true;
   });
 
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
@@ -2018,7 +2099,7 @@ const make = Effect.gen(function* () {
     addRepository,
     find: store.findContaining,
     remove,
-    removeIfTaskFolder,
+    removeWorktree,
     renameBranch,
     restore,
     layoutCommands,

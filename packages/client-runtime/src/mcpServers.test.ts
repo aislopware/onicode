@@ -1,4 +1,9 @@
-import { ProviderDriverKind, type AgentMcpServer, type McpServerConfig } from "@onicode/contracts";
+import {
+  ProviderDriverKind,
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type McpServerConfig,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -221,6 +226,30 @@ describe("MCP server form", () => {
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: withoutOAuth })).toBe(false);
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: wrongPort })).toBe(false);
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: matchingWithExtra })).toBe(true);
+  });
+
+  it("recognizes the numbered name an import picks for a long or reserved name", () => {
+    const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
+    const saved: McpServerConfig = { enabled: true, transport };
+    for (const [name, taken] of [
+      ["a".repeat(60), new Set(["a".repeat(48)])],
+      ["onicode", new Set(["onicode-2"])],
+    ] as const) {
+      const server: AgentMcpServer = {
+        name,
+        transport,
+        valuesToEnter: [],
+        dropped: [],
+        sources: [],
+      };
+      const imported = suggestMcpServerName(name, taken);
+      expect(isAgentMcpServerInOnicode(server, { [imported]: saved })).toBe(true);
+      expect(
+        isAgentMcpServerInOnicode(server, {
+          [imported]: { ...saved, transport: { ...transport, url: "https://other.example/mcp" } },
+        }),
+      ).toBe(false);
+    }
   });
 
   it("reports a muted note when a signed-out server's sign-in prompts are dismissed", () => {

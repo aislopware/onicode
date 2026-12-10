@@ -8012,3 +8012,16 @@ f0a7b208fa	take	adapted: kept Onicode secret-card pendingRequestCount, conflict 
 d4e44a8aca	take	clean port
 2efab11680	take	clean port
 7a25b52485	take	adapted: kept Onicode runtimeDir makeDirectory before writing installRecordPath
+b401b1b776	take	clean port (resolved import conflict)
+f489b3d255	take	clean port
+eb5c42494f	take	clean port
+869f86749c	take	clean port
+a12a97b466	take	clean port
+8429b8d370	take	adapted: kept Onicode single-underscore mcpServerNameBase; remapped toolsSettings.logic -> packages/client-runtime/src/mcpServers.{ts,test.ts} (shared web+mobile)
+ce8e2f9900	take	clean port
+ebfda207d7	take	adapted: kept Onicode canonicalize, withWorkspaceLease/withWorkspaceLeases, and pre-removal refreshLocalStatus alongside upstream linked-project-folder guard
+af6798a459	take	clean port
+6750f93a65	take	clean port
+3a227f1ec9	take	clean port
+5067180ad7	take	adapted: provided connectedEnvironments and useEnvironmentsWithScope in scopedSettings.test.ts mocks for Onicode profile sync
+0864af3d4d	take	clean

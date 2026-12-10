@@ -90,10 +90,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -223,7 +221,6 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -3443,8 +3440,7 @@ it.effect(
               Effect.sync(() => seen.push(options.projectCommands)).pipe(
                 Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
               ),
-            removeIfTaskFolder: (input) =>
-              Effect.sync(() => seen.push(input.projectCommands)).pipe(Effect.as(true)),
+            removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),
@@ -3674,21 +3670,20 @@ it.effect("a git action that fails partway still refreshes the repository status
 );
 
 it.effect(
-  "removing a worktree by a relative path holds the lease of the checkout Git removes",
+  "removing a worktree by a relative path delegates to TaskFolders and refreshes the resolved checkout",
   () =>
     Effect.gen(function* () {
-      const path = yield* Path.Path;
       const removing = yield* Deferred.make<void>();
       const proceed = yield* Deferred.make<void>();
       const refreshed = yield* Deferred.make<string>();
       const exits = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
-        Layer.mock(TaskFolders.TaskFolders)({ removeIfTaskFolder: () => Effect.succeed(false) }),
-        Layer.mock(GitWorkflowService.GitWorkflowService)({
+        Layer.mock(TaskFolders.TaskFolders)({
           removeWorktree: () =>
             Deferred.succeed(removing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
         }),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({}),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshStatus: () => Effect.succeed({} as never),
           refreshLocalStatus: (cwd) =>
@@ -3733,18 +3728,7 @@ it.effect(
         headers: Headers.empty,
       });
       yield* Deferred.await(removing);
-      // GitWorkflowService leases a checkout by its path, which Git resolved against the cwd.
-      const calls: string[] = [];
-      // A synchronous realPath leaves the action waiting on the lease by the next assertion.
-      const gitAction = yield* withWorkspaceLease(
-        FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) }),
-        yield* Path.Path,
-        path.resolve("/repo", "worktrees/feature"),
-        Effect.sync(() => calls.push("git action")),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      assert.deepEqual(calls, []);
       yield* Deferred.succeed(proceed, undefined);
-      yield* Fiber.join(gitAction);
       assert.isTrue(Exit.isSuccess(yield* Queue.take(exits)));
       assert.equal(yield* Deferred.await(refreshed), "/repo/worktrees/feature");
     }).pipe(

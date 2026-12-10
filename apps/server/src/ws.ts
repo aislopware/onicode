@@ -298,7 +298,7 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { canonicalize, withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import { canonicalize } from "./workspace/workspaceLease.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
@@ -5212,33 +5212,25 @@ export const layerWsRpc = (
             path.resolve(input.cwd, input.path),
           );
           // A thread's worktree may be a task folder: its repositories' worktrees go with it.
-          const removed = yield* taskFolders
-            .removeIfTaskFolder({
+          yield* taskFolders
+            .removeWorktree({
               cwd: input.cwd,
               path: input.path,
               force: input.force === true,
               projectCommands,
             })
             .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new GitCommandError({
-                    operation: "TaskFolders.remove",
-                    command: "git worktree remove",
-                    cwd: input.cwd,
-                    detail: cause.detail,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "TaskFolderError"
+                  ? new GitCommandError({
+                      operation: "TaskFolders.remove",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: cause.detail,
+                    })
+                  : cause,
               ),
             );
-          if (!removed) {
-            // Under the lease a turn start in it takes, as for a whole task folder.
-            yield* withWorkspaceLease(
-              fileSystem,
-              path,
-              checkout,
-              gitWorkflow.removeWorktree(input),
-            );
-          }
           // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
           // second refresh would queue behind this one and reread an unchanged repository.
           // Subscribers of the removed checkout learn it is no longer a repository.

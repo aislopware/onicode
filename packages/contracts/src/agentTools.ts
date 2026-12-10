@@ -405,25 +405,43 @@ export type AgentMcpServer = typeof AgentMcpServer.Type;
 export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
 export type AgentMcpServers = typeof AgentMcpServers.Type;
 
+// The pattern allows single underscores between parts only.
+const trimServerNameEnd = (text: string) => {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === "-" || text[end - 1] === "_")) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+};
+
+const mcpServerNameBase = (name: string) =>
+  trimServerNameEnd(
+    trimServerNameEnd(
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/_+/g, "_")
+        .replace(/^[^a-z]+/, ""),
+    ).slice(0, MCP_SERVER_NAME_MAX_CHARS),
+  ) || "server";
+
+const numberedMcpServerName = (base: string, suffix: number) =>
+  `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
+
 /** A name Onicode accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
-  // The pattern allows single underscores between parts only.
-  const trimEnd = (text: string) => text.replace(/[-_]+$/, "");
-  const base =
-    trimEnd(
-      trimEnd(
-        name
-          .toLowerCase()
-          .replace(/[^a-z0-9_-]+/g, "-")
-          .replace(/_+/g, "_")
-          .replace(/^[^a-z]+/, ""),
-      ).slice(0, MCP_SERVER_NAME_MAX_CHARS),
-    ) || "server";
+  const base = mcpServerNameBase(name);
   const free = (candidate: string) =>
     !taken.has(candidate) && !RESERVED_MCP_SERVER_NAMES.has(candidate);
   if (free(base)) return base;
   for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
+    const candidate = numberedMcpServerName(base, suffix);
     if (free(candidate)) return candidate;
   }
+}
+
+/** Whether `suggestMcpServerName` can pick `candidate` for a server an agent named `name`. */
+export function isSuggestedMcpServerName(name: string, candidate: string): boolean {
+  if (RESERVED_MCP_SERVER_NAMES.has(candidate)) return false;
+  const base = mcpServerNameBase(name);
+  const suffix = Number(/-(\d+)$/.exec(candidate)?.[1]);
+  return candidate === base || (suffix >= 2 && candidate === numberedMcpServerName(base, suffix));
 }

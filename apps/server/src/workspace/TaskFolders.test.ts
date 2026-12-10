@@ -640,6 +640,90 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
+it.live("keeps a worktree while another project's folder lies inside it", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = (target: string) =>
+        taskFolders.removeWorktree({
+          cwd: api,
+          path: target,
+          force: true,
+          projectCommands: "permitted",
+        });
+
+      // A project added through a symbolic link into a plain worktree.
+      const plain = path.join(tmp, "plain");
+      yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
+      const link = path.join(tmp, "link");
+      yield* fileSystem.symlink(plain, link);
+      state.otherProjectRoots = [link];
+      assert.include((yield* remove(plain).pipe(Effect.flip)).message, "still used");
+      assert.isTrue(yield* fileSystem.exists(plain));
+
+      // Removing a task folder's project folder takes its repositories' worktrees with it.
+      const { taskFolder } = yield* create("feature", [{ path: api }]);
+      state.otherProjectRoots = [taskFolder.repositories[0]!.worktreePath];
+      assert.include(
+        (yield* remove(taskFolder.projectPath).pipe(Effect.flip)).message,
+        "still used",
+      );
+      assert.isTrue(yield* fileSystem.exists(taskFolder.root));
+
+      state.otherProjectRoots = [];
+      yield* remove(plain);
+      yield* remove(taskFolder.projectPath);
+      assert.isFalse(yield* fileSystem.exists(plain));
+      assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+
+      // A symlinked non-Git projectPath is only unlinked, so the registered source project stays intact.
+      const nonGit = path.join(tmp, "non-git-workspace");
+      const sibling = yield* repository("sibling-repo");
+      yield* fileSystem.makeDirectory(nonGit, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(nonGit, "onicode.json"),
+        JSON.stringify({
+          worktreeLayout: {
+            create: `mkdir -p "$(dirname "$ONICODE_WORKTREE_PROJECT_PATH")" && ln -s "$ONICODE_PROJECT_ROOT" "$ONICODE_WORKTREE_PROJECT_PATH" && git -C "${sibling}" worktree add -q -b "$ONICODE_WORKTREE_BRANCH" "$ONICODE_WORKTREE_ROOT/sibling-repo"`,
+          },
+        }),
+      );
+      state.workspaceRoot = nonGit;
+      state.trackedFolders = tracked(sibling);
+      yield* approveLayoutCommands;
+      const { taskFolder: linkedFolder } = yield* create("symlinked-project");
+      assert.isFalse(linkedFolder.projectIsWorktree);
+
+      // Still refuses when another project is registered directly at the symlink entry itself.
+      state.otherProjectRoots = [linkedFolder.projectPath];
+      assert.include((yield* remove(linkedFolder.root).pipe(Effect.flip)).message, "still used");
+      state.otherProjectRoots = [];
+
+      yield* remove(linkedFolder.root);
+      assert.isFalse(yield* fileSystem.exists(linkedFolder.root));
+      assert.isTrue(yield* fileSystem.exists(nonGit));
+
+      if (HostProcess.Platform.defaultValue() === "darwin") {
+        const cafeNfc = path.join(tmp, "caf\u00e9-plain");
+        const cafeNfdSub = path.join(tmp, "cafe\u0301-plain", "sub");
+        yield* run(api, "worktree", "add", "-q", "-b", "cafe-plain", cafeNfc);
+        yield* fileSystem.makeDirectory(cafeNfdSub, { recursive: true });
+        state.otherProjectRoots = [cafeNfdSub];
+        assert.include((yield* remove(cafeNfc).pipe(Effect.flip)).message, "still used");
+        assert.isTrue(yield* fileSystem.exists(cafeNfc));
+        state.otherProjectRoots = [];
+        yield* remove(cafeNfc);
+        assert.isFalse(yield* fileSystem.exists(cafeNfc));
+      }
+    }),
+  ),
+);
+
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -685,14 +769,12 @@ it.live("leaves a project's layout commands out for a request that may not run t
           run(checkout.repositoryPath, "worktree", "add", "-q", checkout.worktreePath, "feature"),
       });
       assert.equal(yield* worktreeCount(api), 2);
-      assert.isTrue(
-        yield* taskFolders.removeIfTaskFolder({
-          cwd: shop,
-          path: taskFolder.root,
-          force: true,
-          projectCommands: "request-not-permitted",
-        }),
-      );
+      yield* taskFolders.removeWorktree({
+        cwd: shop,
+        path: taskFolder.root,
+        force: true,
+        projectCommands: "request-not-permitted",
+      });
       assert.equal(yield* fileSystem.readFileString(ran), "create\n");
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
     }),
@@ -1294,7 +1376,7 @@ it.live("removing a task folder waits for a repository being added to it", () =>
       const removalRead = yield* Deferred.make<void>();
       state.afterFindContaining = Deferred.succeed(removalRead, undefined).pipe(Effect.asVoid);
       const remove = yield* taskFolders
-        .removeIfTaskFolder({
+        .removeWorktree({
           cwd: tmp,
           path: "feature-alias",
           force: true,
@@ -1304,7 +1386,7 @@ it.live("removing a task folder waits for a repository being added to it", () =>
       yield* Deferred.await(removalRead);
       yield* Deferred.succeed(proceed, undefined);
       yield* Fiber.join(add);
-      assert.isTrue(yield* Fiber.join(remove));
+      yield* Fiber.join(remove);
 
       // The added worktree went with the folder, and no record of either outlived them.
       assert.isNull(yield* taskFolders.find(root));
@@ -1340,7 +1422,7 @@ it.live("removing a task folder waits for a turn in one of its worktrees", () =>
           : Effect.void,
       );
       const remove = yield* taskFolders
-        .removeIfTaskFolder({
+        .removeWorktree({
           cwd: path.dirname(root),
           path: path.basename(root),
           force: true,
@@ -1358,7 +1440,7 @@ it.live("removing a task folder waits for a turn in one of its worktrees", () =>
       ).pipe(Effect.forkChild({ startImmediately: true }));
       assert.deepEqual(calls, []);
       yield* Deferred.succeed(proceed, undefined);
-      assert.isTrue(yield* Fiber.join(remove));
+      yield* Fiber.join(remove);
       yield* Fiber.join(turn);
       assert.isFalse(yield* fileSystem.exists(root));
       assert.equal(yield* worktreeCount(api), 1);
@@ -1645,14 +1727,12 @@ it.live("removes and restores a thread folder without layout commands nobody app
       assert.equal(yield* run(kept!.worktree.path, "symbolic-ref", "--short", "HEAD"), "kept");
 
       // The folder goes, its checkouts with it, and the project's teardown stays unrun.
-      assert.isTrue(
-        yield* taskFolders.removeIfTaskFolder({
-          cwd: project,
-          path: gone!.worktree.path,
-          force: true,
-          projectCommands: "permitted",
-        }),
-      );
+      yield* taskFolders.removeWorktree({
+        cwd: project,
+        path: gone!.worktree.path,
+        force: true,
+        projectCommands: "permitted",
+      });
       assert.isFalse(yield* ran("remove-1"));
       assert.isFalse(yield* ran("remove-2"));
       assert.isFalse(yield* fileSystem.exists(gone!.worktree.path));
