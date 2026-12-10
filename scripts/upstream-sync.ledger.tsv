@@ -8203,3 +8203,4 @@ f6a887d202	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.tes
 5ded2b0570	skip	T3 GitHub nightly GitHubProvider/allowPrerelease updater removed in Onicode (single-channel better-update GenericProvider)
 6dc3b556c4	take	kept fflate zipFixture (0 JSZip) and Onicode audio test in AttachmentFilePreview.browser.test.tsx
 ec48caeb71	take	preserved savingRef and pre-flight scope validation in persist while tracking savedSettings in runWrites
+86af6b7430	take	applied cleanly
