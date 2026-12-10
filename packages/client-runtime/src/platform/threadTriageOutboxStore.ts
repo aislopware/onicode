@@ -17,6 +17,8 @@ export const PendingThreadTriage = Schema.Struct({
   queuedAt: Schema.DateTimeUtcFromString,
   /** The thread as the user saw it; if it shows otherwise on reconnect, the change is dropped. */
   seen: Schema.String,
+  /** Snapshot sequence the thread came from; an older live snapshot waits instead of discarding. */
+  seenSequence: Schema.optionalKey(Schema.Number),
 });
 export type PendingThreadTriage = typeof PendingThreadTriage.Type;
 export type PendingThreadTriages = ReadonlyArray<PendingThreadTriage>;

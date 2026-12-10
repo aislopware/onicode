@@ -88,6 +88,9 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]));
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
+  // Code spans can cross soft line breaks within a non-blank chunk; if an earlier line left an
+  // unmatched backtick, treat raw HTML on a later line as potentially exposed.
+  let chunkHasUnmatchedBacktick = false;
   for (const line of text.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
     const mayUnderline = afterContentLine;
@@ -113,11 +116,21 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       insightIndent = null;
       afterBlankLine = false;
     } else if (BLANK_LINE_PATTERN.test(line)) {
+      chunkHasUnmatchedBacktick = false;
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
-      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
-        return null;
+      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      if (UNCLOSED_HTML_PATTERN.test(line)) {
+        if (chunkHasUnmatchedBacktick || UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
+          return null;
+      }
+      if (opener !== undefined) {
+        chunkHasUnmatchedBacktick = false;
+      } else if (!chunkHasUnmatchedBacktick && line.includes("`")) {
+        // Autolinks and raw HTML tags can consume a backtick before code-span matching runs.
+        chunkHasUnmatchedBacktick = line.includes("<") || stripCodeSpans(line).includes("`");
+      }
       afterContentLine = opener === undefined;
       if (
         afterBlankLine &&
@@ -131,7 +144,6 @@ export function splitMarkdownBlocks(text: string): string[] | null {
         blockStart = lineStart;
       }
       afterBlankLine = false;
-      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
       if (insightIndent === null) insightIndent = insightOpener ?? null;
       // The renderer skips an opener that isn't a quote's first line and may open this one instead.
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
