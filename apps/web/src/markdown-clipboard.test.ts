@@ -43,6 +43,7 @@ class FakeText {
 class FakeElement {
   readonly nodeType = ELEMENT_NODE;
   checked = false;
+  nextSibling: FakeElement | FakeText | null = null;
   readonly childNodes: Array<FakeElement | FakeText> = [];
   parentNode: FakeElement | null = null;
   readonly classList = {
@@ -68,7 +69,12 @@ class FakeElement {
   }
 
   append(...children: Array<FakeElement | FakeText>): this {
-    for (const child of children) child.parentNode = this;
+    const previous = this.childNodes.at(-1);
+    if (previous instanceof FakeElement) previous.nextSibling = children[0] ?? null;
+    children.forEach((child, index) => {
+      child.parentNode = this;
+      if (child instanceof FakeElement) child.nextSibling = children[index + 1] ?? null;
+    });
     this.childNodes.push(...children);
     return this;
   }
@@ -378,6 +384,20 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
       "https://de.wikipedia.org/wiki/Straße",
     );
+  });
+
+  it("keeps a copied bare URL separate from a following wildcard", () => {
+    const url = "https://example.com/api/";
+    const anchor = new FakeElement("A", [], { href: url }).append(new FakeText(url));
+    const container = new FakeElement("DIV").append(
+      new FakeText("CORS allows "),
+      anchor,
+      new FakeText("* only"),
+    );
+
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(elementsOf(paragraph)[0]?.properties.href).toBe(url);
+    expect(textOf(paragraph)).toBe(`CORS allows ${url}* only`);
   });
 
   it.each([
