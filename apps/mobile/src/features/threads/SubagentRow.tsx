@@ -115,9 +115,23 @@ function SubagentMetadata(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
 }) {
-  const { environmentId, subagent } = props;
-  const messages = useMessages();
-  // A task in a linked environment runs a provider instance of that environment.
+  return (
+    <View className="min-w-0 flex-row items-center gap-1.5">
+      <SubagentMetadataSegments {...props} />
+    </View>
+  );
+}
+
+/**
+ * The provider instance a subagent runs on. A task in a linked environment runs a provider
+ * instance of that environment, and its own driver is only a "remote" label.
+ */
+export function useSubagentProvider(
+  environmentId: EnvironmentId,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver"> & {
+    readonly currentProviderInstanceId?: SubagentRowSubagent["providerInstanceId"];
+  },
+) {
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
   const providers = (config?.providers ?? []).map((candidate) => {
     const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
@@ -133,6 +147,58 @@ function SubagentMetadata(props: {
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
   });
+  const providerInstanceId = subagent.currentProviderInstanceId ?? subagent.providerInstanceId;
+  const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
+  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
+  // A remote task's own driver is only a "remote" label.
+  // A task switched to a provider this list lacks gets no driver, not the spawn-time one.
+  const driver =
+    provider?.driver ??
+    (subagent.remoteChild === undefined && providerInstanceId === subagent.providerInstanceId
+      ? subagent.driver
+      : undefined);
+  return { provider, showBadge, driver };
+}
+
+export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
+
+/** The provider's icon, then its name and the given labels as one truncating line. */
+export function SubagentProviderSegment(props: {
+  readonly provider: SubagentProvider;
+  readonly labels: ReadonlyArray<string>;
+}) {
+  const { provider, showBadge, driver } = props.provider;
+  const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
+  return (
+    <View className="min-w-0 shrink flex-row items-center gap-1.5">
+      {showBadge && provider ? (
+        <ProviderInstanceIcon
+          provider={provider.driver}
+          iconUrl={provider.iconUrl}
+          size={12}
+          displayName={resolveProviderInstanceDisplayName(provider)}
+          accentColor={provider.accentColor}
+          showBadge
+        />
+      ) : driver === undefined ? (
+        <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
+      ) : (
+        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
+      )}
+      <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
+        {[...(name === null ? [] : [name]), ...props.labels].join(" · ")}
+      </Text>
+    </View>
+  );
+}
+
+/** Provider, model and workspace, as segments of a metadata line the caller lays out. */
+export function SubagentMetadataSegments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
+}) {
+  const { environmentId, subagent } = props;
+  const messages = useMessages();
   const parent = useQuietThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
   const childRef =
     subagent.childThreadId !== null
@@ -142,18 +208,13 @@ function SubagentMetadata(props: {
         : null;
   const child = useQuietThreadShell(childRef)?.source;
   const current = currentSubagentModel(subagent, child);
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === current.providerInstanceId,
-  );
-  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
-  // A remote task's own driver is only a "remote" label.
-  // A task switched to a provider this list lacks gets no driver, not the spawn-time one.
-  const driver =
-    provider?.driver ??
-    (subagent.remoteChild === undefined &&
-    current.providerInstanceId === subagent.providerInstanceId
-      ? subagent.driver
-      : undefined);
+  const subagentProvider = useSubagentProvider(environmentId, {
+    providerInstanceId: subagent.providerInstanceId,
+    remoteChild: subagent.remoteChild,
+    driver: subagent.driver,
+    currentProviderInstanceId: current.providerInstanceId,
+  });
+  const { provider } = subagentProvider;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
@@ -176,26 +237,11 @@ function SubagentMetadata(props: {
   const branchLabel = messages(msg({ context: "field label" })`Branch`);
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
-    <View className="min-w-0 flex-row items-center gap-1.5">
-      {showBadge ? (
-        <ProviderInstanceIcon
-          provider={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
-      ) : (
-        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
-      <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-        {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
-        {modelLabel}
-        {effort ? ` · ${effort}` : ""}
-      </Text>
+    <>
+      <SubagentProviderSegment
+        provider={subagentProvider}
+        labels={[modelLabel, ...(effort ? [effort] : [])]}
+      />
       {workspace.map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.
         <View
@@ -215,6 +261,6 @@ function SubagentMetadata(props: {
           </Text>
         </View>
       ))}
-    </View>
+    </>
   );
 }
