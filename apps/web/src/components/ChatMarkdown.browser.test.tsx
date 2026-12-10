@@ -141,7 +141,11 @@ vi.mock(import("../assets/assetUrls"), async (original) => {
       revision?: string | null,
     ) => {
       if (mediaAssetUrl.resolve && resource?._tag === "media-file") {
-        return { _tag: "Success" as const, url: mediaAssetUrl.resolve(resource.path) };
+        return {
+          _tag: "Success" as const,
+          url: mediaAssetUrl.resolve(resource.path),
+          expiresAt: Number.POSITIVE_INFINITY,
+        };
       }
       return actual.useAssetUrlState(environmentId, resource, revision);
     },
