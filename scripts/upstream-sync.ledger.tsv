@@ -8115,3 +8115,4 @@ da702423d2	take	fix(web): map the October 2006 DFXP namespace for EPUB captions 
 a3e783441c	take	fix(web): provider environment variables keep a half-typed value when another tab removes one above it (#52378)
 6843ab39b0	take	fix(web): an old MCP editor no longer overwrites a replacement server with the same name (#52388)
 9979fb07f9	take	fix(shared): Codex citations to web URLs keep their query and fragment (#52384)
+8553ca9006	take	kept Onicode pullRequestMarkdown.ts (openFence.indent + listItems stack already handles both cases in O(1)); took pullRequestMarkdown.test.ts cases and markdownChunks.ts line-start offset fix
