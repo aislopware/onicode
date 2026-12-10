@@ -9,9 +9,9 @@ import {
   ProjectId,
 } from "@onicode/contracts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@onicode/shared/path";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -507,7 +507,7 @@ const projectAddCommand = Command.make("add", {
             const name = (path.basename(resolved) || resolved).trim() || "folder";
             return {
               path: resolved,
-              name: name.slice(0, splitsSurrogatePair(name, 128) ? 127 : 128).trim(),
+              name: name.slice(0, graphemeFloor(name, 128)).trim() || "folder",
             };
           })
           .filter(
