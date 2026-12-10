@@ -585,7 +585,7 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
     return handlers.handle(
       "descriptor",
       Effect.fn("environment.metadata.descriptor")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
         const descriptor = yield* serverEnvironment.getDescriptor;
         return (yield* tailnet.signInEnabled())
           ? { ...descriptor, capabilities: { ...descriptor.capabilities, tailnetSignIn: true } }
