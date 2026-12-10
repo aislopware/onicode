@@ -8308,3 +8308,4 @@ f5aeb1efa5	take	Ported cleanly with Onicode branding
 27b40c6879	take	Ported cleanly; kept regression comment in LocalDeviceHost.test.ts
 f7441453d5	take	Ported cleanly
 09f80c858b	take	Ported cleanly
+580b3c3971	take	Ported; remapped cloud/bootService.{ts,test.ts} to service/bootService.{ts,test.ts}
