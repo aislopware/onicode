@@ -8355,3 +8355,4 @@ e873b7535d	take	fix(web): the Diff shortcut no longer reopens Diff after the las
 87e4a10b84	take	fix(web): going back after a failed pull request checkout offers the checkout again (#52924)
 6cd4f631cc	take	fix(web): a stale Expo host editor no longer brings back a removed host (#52919)
 b46d2687dd	take	fix(web): Edit from here keeps a sent message's diff comments (#52920)
+645bb86932	take	fix(server): content search during index warmup no longer loads huge files into memory (#52888)
