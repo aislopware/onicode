@@ -280,6 +280,53 @@ describe("Workbook relationship targets", () => {
 });
 
 describe("Worksheet bounding", () => {
+  it.each([
+    ["Transitional", "", ' xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'],
+    ["Strict", "x:", ' xmlns:x="http://purl.oclc.org/ooxml/spreadsheetml/main"'],
+    ["un-namespaced", "", ""],
+  ])("omits shared and inline phonetic runs in %s XML", async (_, p, namespace) => {
+    const run = `<${p}rPh sb="0"\r\n eb="2"><${p}t>カンジ🐈</${p}t></${p}rPh>`;
+    const emptyRun = `<${p}rPh sb="0" eb="2"/>`;
+    const markup = `<${p}t xml:space="preserve"> 漢😀 </${p}t><!-- <rPh/> --><${p}t><![CDATA[<rPh><t>literal</t></rPh>]]>&lt;rPh&gt;字</${p}t>`;
+    const controls = `<other:rPh><other:t>foreign</other:t></other:rPh><${p}phoneticPr fontId="0"/>`;
+    const strings = (content: string) =>
+      `<${p}sst${namespace} xmlns:other="urn:other"><${p}si>${content}</${p}si><${p}si><${p}t>次</${p}t></${p}si></${p}sst>`;
+    const sheet = (content: string) =>
+      `<${p}worksheet${namespace} xmlns:other="urn:other"><${p}sheetData><${p}row r="1"><${p}c r="A1" t="s"><${p}v>0</${p}v></${p}c><${p}c r="B1" t="inlineStr"><${p}is>${content}</${p}is></${p}c></${p}row></${p}sheetData></${p}worksheet>`;
+    const target = "worksheets/sheet1.xml";
+    const path = `xl/${target}`;
+    const original = markup + run + emptyRun + run + controls;
+    const result = await prepareOffice(
+      workbookFile(target, path, "", "Internal", "xl/workbook.xml", {
+        [path]: sheet(original),
+        "xl/sharedStrings.xml": strings(original),
+      }),
+      "xlsx",
+    );
+    const zip = zipEntries(result.bytes);
+    expect(result.truncated).toBe(false);
+    expect(zip.text("xl/sharedStrings.xml")).toBe(strings(markup + controls));
+    expect(zip.text(path)).toBe(sheet(markup + controls));
+  });
+
+  it("counts displayed text against the shared and inline string limits", async () => {
+    const visible = "字".repeat(4094) + "😀";
+    const text = `<t>${visible}</t><rPh sb="0" eb="2"><t>読み</t></rPh>`;
+    const sheet = `<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is>${text}</is></c></row></sheetData></worksheet>`;
+    const target = "worksheets/sheet1.xml";
+    const path = `xl/${target}`;
+    const result = await prepareOffice(
+      workbookFile(target, path, "", "Internal", "xl/workbook.xml", {
+        [path]: sheet,
+        "xl/sharedStrings.xml": `<sst><si>${text}</si></sst>`,
+      }),
+      "xlsx",
+    );
+    const zip = zipEntries(result.bytes);
+    expect(result.truncated).toBe(false);
+    expect(zip.text(path)).toBe(sheet.replace(text, `<t>${visible}</t>`));
+  });
+
   it("preserves form control and OLE anchors when bounding a worksheet", async () => {
     const transitional = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     const strict = "http://purl.oclc.org/ooxml/spreadsheetml/main";

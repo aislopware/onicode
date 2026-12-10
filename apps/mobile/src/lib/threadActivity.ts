@@ -2624,6 +2624,7 @@ function appendPresentedFeedEntry(
       failedRun,
       windowsHost,
       resolve,
+      locale,
     );
     cached = { liveRunId, activeTail, failedRun, windowsHost, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
@@ -2643,6 +2644,7 @@ function appendActivityGroupRows(
   failedRun: boolean,
   windowsHost: boolean,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
   let groupAnchorId: string | null = null;
@@ -2680,6 +2682,7 @@ function appendActivityGroupRows(
       activeTail && isTrailingRun,
       windowsHost,
       resolve,
+      locale,
     );
     const images = workEntriesViewedImages(groupableRun.map((activity) => activity.workEntry));
     if (images.length > 0) {
@@ -2723,6 +2726,7 @@ function appendToolGroupRows(
   activeTail: boolean,
   windowsHost: boolean,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
   const latestActiveActivity = activities.findLast(
@@ -2741,6 +2745,7 @@ function appendToolGroupRows(
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
+    locale,
   );
   const latestThought =
     live && !expanded

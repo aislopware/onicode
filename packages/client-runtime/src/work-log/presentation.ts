@@ -897,6 +897,7 @@ function summarizedSteps(
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: M = mFallback,
+  locale?: string,
 ): {
   summary: string;
   hasFailure: boolean;
@@ -995,8 +996,15 @@ export function summarizeToolGroup(
       ),
     );
   }
+  // German capitalizes nouns mid-sentence, so only the non-noun starts in the German
+  // catalog's summary labels are lowercased; keep this list in step with that catalog.
+  const isGerman = /^de(?:-|$)/i.test(locale ?? "");
+  const lowercaseGermanLead =
+    /^(?:An|Auf|Ausstehende|Beobachtet|Deine|Eingereihte|Geplante|Hat|Keine|Nach|Offene|Synchronisierte|Verknüpfte?|Versuchte?|Set up)\b/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
+    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
+      ? label
+      : label.charAt(0).toLowerCase() + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve);
   // Approvals and integration calls stay out of the labels but still fail the group.
