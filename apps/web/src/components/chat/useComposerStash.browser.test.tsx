@@ -526,7 +526,7 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
     <ToastProvider timeout={0}>
       <RestoreHarness
         input={{
-          ...queuedEditInput(target, promptRef),
+          ...stashInput(target, promptRef),
           composerThreadContexts: [foreignThread],
           importContextRecords,
         }}
