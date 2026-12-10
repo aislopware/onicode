@@ -40,10 +40,11 @@ export function idleGceRunners(
   fetchImpl?: typeof fetch,
 ): Promise<number | null>;
 
-export function wakeGceVms(
+export function syncAndWakeGceVms(
   options: {
     vms: ReadonlyArray<{ project: string; zone: string; instance: string }>;
-    vmsToStart: number;
+    neededJobs: number;
+    githubIdle: number;
     wifProvider: string | undefined;
     wifSa: string | undefined;
     oidcUrl: string | undefined;
@@ -51,12 +52,19 @@ export function wakeGceVms(
     nowMs?: number;
   },
   fetchImpl?: typeof fetch,
-): Promise<{ started: number; staging: number }>;
+): Promise<{
+  checked: boolean;
+  readyVms: number;
+  started: number;
+  staging: number;
+  effectiveIdle: number;
+}>;
 
 export function waitForGceRunners(options: {
   token: string | undefined;
   initialIdle: number;
   targetIdle: number;
+  minWaitMs?: number;
   waitMs?: number;
   pollMs?: number;
   fetchImpl?: typeof fetch;

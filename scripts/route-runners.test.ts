@@ -10,8 +10,8 @@ import {
   overrideFor,
   parseRunnerVms,
   plan,
+  syncAndWakeGceVms,
   waitForGceRunners,
-  wakeGceVms,
 } from "../.github/scripts/route-runners.cjs";
 
 const repository = "aislopware/onicode";
@@ -109,7 +109,7 @@ describe("route-runners", () => {
     ).toBe(3);
   });
 
-  it("treats recently booted RUNNING VMs as staging and wakes only needed stopped VMs", async () => {
+  it("wakes TERMINATED VMs even when GitHub still reports stale online runners", async () => {
     const startedUrls: string[] = [];
     const nowMs = Date.parse("2026-12-10T08:10:00Z");
     const mockFetch = (async (input: string | URL, init?: RequestInit) => {
@@ -119,10 +119,10 @@ describe("route-runners", () => {
         return jsonResponse({ access_token: "fed-tok" });
       if (url.includes(":generateAccessToken")) return jsonResponse({ accessToken: "gcp-tok" });
       if (url.endsWith("/instances/vm-1")) {
-        return jsonResponse({ status: "RUNNING", lastStartTimestamp: "2026-12-10T08:09:30Z" });
+        return jsonResponse({ status: "TERMINATED" });
       }
       if (url.endsWith("/instances/vm-2")) {
-        return jsonResponse({ status: "TERMINATED" });
+        return jsonResponse({ status: "RUNNING", lastStartTimestamp: "2026-12-10T08:09:30Z" });
       }
       if (url.endsWith("/start") && init?.method === "POST") {
         startedUrls.push(url);
@@ -131,13 +131,14 @@ describe("route-runners", () => {
       return jsonResponse({}, 404);
     }) as typeof fetch;
 
-    const result = await wakeGceVms(
+    const result = await syncAndWakeGceVms(
       {
         vms: [
           { project: "p", zone: "us-central1-a", instance: "vm-1" },
           { project: "p", zone: "us-east1-b", instance: "vm-2" },
         ],
-        vmsToStart: 2,
+        neededJobs: 6,
+        githubIdle: 6,
         wifProvider: "projects/1/locations/global/workloadIdentityPools/p/providers/g",
         wifSa: "sa@p.iam.gserviceaccount.com",
         oidcUrl: "https://oidc.local/token?x=1",
@@ -147,9 +148,15 @@ describe("route-runners", () => {
       mockFetch,
     );
 
-    expect(result).toEqual({ started: 1, staging: 1 });
+    expect(result).toEqual({
+      checked: true,
+      readyVms: 0,
+      started: 1,
+      staging: 1,
+      effectiveIdle: 0,
+    });
     expect(startedUrls).toHaveLength(1);
-    expect(startedUrls[0]).toContain("/instances/vm-2/start");
+    expect(startedUrls[0]).toContain("/instances/vm-1/start");
   });
 
   it.each([

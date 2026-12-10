@@ -1,6 +1,6 @@
 // Routes Linux jobs to idle GCE Spot runners (waking stopped VMs via WIF) or hosted ubuntu-26.04,
 // and --mac jobs to the MacBook while its heartbeat is fresh or hosted macos-26. GitHub never moves
-// a queued job to another label, so this checks and wakes first.
+// a queued job to another label, so this checks real GCE VM state and wakes stopped VMs first.
 // Usage: node route-runners.cjs <job>... [--mac <job>...] -> writes `runners` JSON output.
 const fs = require("node:fs");
 
@@ -143,12 +143,16 @@ async function getGcpAccessToken({ wifProvider, wifSa, oidcUrl, oidcToken }, fet
   return accessToken;
 }
 
-async function wakeGceVms(
-  { vms, vmsToStart, wifProvider, wifSa, oidcUrl, oidcToken, nowMs = Date.now() },
+/**
+ * Checks real GCE VM states and wakes stopped VMs as needed. GitHub keeps reporting recently
+ * stopped/preempted runners as `online` for several minutes, so GCE state is the source of truth.
+ */
+async function syncAndWakeGceVms(
+  { vms, neededJobs, githubIdle, wifProvider, wifSa, oidcUrl, oidcToken, nowMs = Date.now() },
   fetchImpl = fetch,
 ) {
-  if (vms.length === 0 || vmsToStart <= 0 || !wifProvider || !wifSa || !oidcUrl || !oidcToken) {
-    return { started: 0, staging: 0 };
+  if (vms.length === 0 || neededJobs <= 0 || !wifProvider || !wifSa || !oidcUrl || !oidcToken) {
+    return { checked: false, readyVms: 0, started: 0, staging: 0, effectiveIdle: githubIdle };
   }
   try {
     const token = await getGcpAccessToken({ wifProvider, wifSa, oidcUrl, oidcToken }, fetchImpl);
@@ -164,6 +168,7 @@ async function wakeGceVms(
       }),
     );
 
+    let readyVms = 0;
     let staging = 0;
     const stopped = [];
     for (const item of statuses) {
@@ -173,12 +178,19 @@ async function wakeGceVms(
         nowMs - item.lastStartMs < GCE_BOOTING_GRACE_MS;
       if (item.status === "PROVISIONING" || item.status === "STAGING" || recentlyBooted) {
         staging += 1;
+      } else if (item.status === "RUNNING") {
+        readyVms += 1;
       } else if (item.status === "TERMINATED" || item.status === "STOPPED") {
         stopped.push(item);
       }
     }
 
-    const toStart = stopped.slice(0, Math.max(0, vmsToStart - staging));
+    // Clamp stale GitHub `online` counts against VMs that are actually running right now.
+    const effectiveIdle = Math.min(githubIdle, readyVms * RUNNERS_PER_GCE_VM);
+    const shortfall = Math.max(0, neededJobs - effectiveIdle);
+    const vmsToStart = Math.max(0, Math.ceil(shortfall / RUNNERS_PER_GCE_VM) - staging);
+    const toStart = stopped.slice(0, vmsToStart);
+
     let started = 0;
     await Promise.all(
       toStart.map(async (item) => {
@@ -197,12 +209,12 @@ async function wakeGceVms(
         }
       }),
     );
-    return { started, staging };
+    return { checked: true, readyVms, started, staging, effectiveIdle };
   } catch (error) {
     console.log(
-      `::warning::Could not wake GCE runner VMs (${error.message}); using hosted fallback.`,
+      `::warning::Could not query/wake GCE runner VMs (${error.message}); using hosted fallback.`,
     );
-    return { started: 0, staging: 0 };
+    return { checked: false, readyVms: 0, started: 0, staging: 0, effectiveIdle: 0 };
   }
 }
 
@@ -210,13 +222,15 @@ async function waitForGceRunners({
   token,
   initialIdle,
   targetIdle,
+  minWaitMs = 0,
   waitMs = GCE_WAKE_WAIT_MS,
   pollMs = GCE_POLL_INTERVAL_MS,
   fetchImpl = fetch,
 }) {
   let idle = initialIdle;
-  const deadline = Date.now() + waitMs;
-  while (idle < targetIdle && Date.now() < deadline) {
+  const start = Date.now();
+  const deadline = start + waitMs;
+  while ((idle < targetIdle || Date.now() - start < minWaitMs) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollMs));
     const current = await idleGceRunners(token, fetchImpl);
     if (current !== null) idle = current;
@@ -240,38 +254,45 @@ async function main(args) {
   let wokeVms = 0;
   if (jobs.length > 0 && override !== "hosted") {
     const token = process.env.OFFICE_RUNNERS_TOKEN;
-    const initial = await idleGceRunners(token);
-    if (initial !== null) {
-      idle = initial;
-      if (idle < jobs.length) {
-        const vms = parseRunnerVms(process.env.GCE_RUNNER_VMS);
-        const vmsToStart = Math.ceil((jobs.length - idle) / RUNNERS_PER_GCE_VM);
-        const { started, staging } = await wakeGceVms({
-          vms,
-          vmsToStart,
-          wifProvider: process.env.GCE_WIF_PROVIDER,
-          wifSa: process.env.GCE_WIF_SA,
-          oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
-          oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-        });
-        wokeVms = started;
-        if (started > 0 || staging > 0) {
-          const targetIdle = Math.min(jobs.length, idle + (started + staging) * RUNNERS_PER_GCE_VM);
-          idle = await waitForGceRunners({ token, initialIdle: idle, targetIdle });
-        }
-      }
-    } else if (override === "gce") {
-      // Explicit ci:gce label without runner-read token: still wake VMs without polling.
-      const vms = parseRunnerVms(process.env.GCE_RUNNER_VMS);
-      const { started } = await wakeGceVms({
+    const githubIdle = await idleGceRunners(token);
+    const vms = parseRunnerVms(process.env.GCE_RUNNER_VMS);
+    if (githubIdle !== null) {
+      const gce = await syncAndWakeGceVms({
         vms,
-        vmsToStart: Math.ceil(jobs.length / RUNNERS_PER_GCE_VM),
+        neededJobs: jobs.length,
+        githubIdle,
         wifProvider: process.env.GCE_WIF_PROVIDER,
         wifSa: process.env.GCE_WIF_SA,
         oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
         oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
       });
-      wokeVms = started;
+      wokeVms = gce.started;
+      idle = gce.effectiveIdle;
+      if (gce.started > 0 || gce.staging > 0) {
+        const capacity = (gce.readyVms + gce.started + gce.staging) * RUNNERS_PER_GCE_VM;
+        const targetIdle = Math.min(jobs.length, capacity);
+        // If GitHub showed stale `online` runners from a recently stopped VM, wait at least 30s
+        // for the freshly started VM to boot before trusting the GitHub runner count.
+        const staleGhosts = githubIdle > gce.effectiveIdle;
+        const polled = await waitForGceRunners({
+          token,
+          initialIdle: staleGhosts ? 0 : idle,
+          targetIdle,
+          minWaitMs: staleGhosts && gce.started > 0 ? 30_000 : 0,
+        });
+        idle = Math.min(polled, capacity);
+      }
+    } else if (override === "gce") {
+      const gce = await syncAndWakeGceVms({
+        vms,
+        neededJobs: jobs.length,
+        githubIdle: 0,
+        wifProvider: process.env.GCE_WIF_PROVIDER,
+        wifSa: process.env.GCE_WIF_SA,
+        oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+        oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+      });
+      wokeVms = gce.started;
     }
   }
 
@@ -315,7 +336,7 @@ module.exports = {
   macRunsOn,
   parseRunnerVms,
   idleGceRunners,
-  wakeGceVms,
+  syncAndWakeGceVms,
   waitForGceRunners,
   GCE,
   HOSTED,
