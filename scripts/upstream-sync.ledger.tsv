@@ -8199,3 +8199,4 @@ cfd39ab7a6	take	preserved Onicode ThreadDetailsIssueRows imports and oniFile set
 961e1a52ca	take	preserved Onicode imports in ChatView.browser.test.tsx
 b2b3ad7ae9	take	clean port
 0b85ee3f94	take	preserved Onicode useQuietThreadShell, remoteChild, currentSubagentModel provider switching, and environmentId clock skew props in SubagentRow/ThreadAgentsSheet/ThreadWorkflowGroup; merged 11 mobile i18n catalogs
+f6a887d202	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
