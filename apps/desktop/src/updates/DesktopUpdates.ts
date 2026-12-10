@@ -394,6 +394,8 @@ export const make = Effect.gen(function* () {
   const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
   // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
   const stateMutex = yield* Semaphore.make(1);
+  // Serialize install-record file I/O against waiter reads without nesting with stateMutex.
+  const installRecordMutex = yield* Semaphore.make(1);
 
   const emitState = Ref.get(updateStateRef).pipe(
     Effect.flatMap((state) => electronWindow.sendMain(IpcChannels.UPDATE_STATE_CHANNEL, state)),
@@ -776,31 +778,41 @@ export const make = Effect.gen(function* () {
     .remove(updateInProgressMarkerPath, { force: true })
     .pipe(Effect.ignore);
   const writeInstallRecord = (targetVersion: string) =>
-    DateTime.now.pipe(
-      Effect.flatMap((now) =>
-        encodeInstallRecord({
-          fromVersion: environment.appVersion,
-          targetVersion,
-          startedAt: DateTime.toEpochMillis(now),
-        }),
-      ),
-      Effect.flatMap((text) =>
-        fileSystem
-          .makeDirectory(runtimeDir, { recursive: true })
-          .pipe(
-            Effect.andThen(fileSystem.writeFileString(installRecordPath, text)),
-            Effect.andThen(Ref.update(installRecordGenerationRef, (generation) => generation + 1)),
+    installRecordMutex
+      .withPermits(1)(
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            encodeInstallRecord({
+              fromVersion: environment.appVersion,
+              targetVersion,
+              startedAt: DateTime.toEpochMillis(now),
+            }),
           ),
-      ),
-      Effect.catch((error) =>
-        logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
-      ),
-    );
+          Effect.flatMap((text) =>
+            fileSystem
+              .makeDirectory(runtimeDir, { recursive: true })
+              .pipe(
+                Effect.andThen(fileSystem.writeFileString(installRecordPath, text)),
+                Effect.andThen(
+                  Ref.update(installRecordGenerationRef, (generation) => generation + 1),
+                ),
+              ),
+          ),
+        ),
+      )
+      .pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
+        ),
+      );
   const removeInstallRecord = fileSystem
     .remove(installRecordPath, { force: true })
     .pipe(Effect.ignore);
 
-  const readNotAppliedInstall = Effect.gen(function* () {
+  // Caller must hold installRecordMutex.
+  const readNotAppliedInstallLocked = Effect.fn("desktop.updates.readNotAppliedInstall")(function* (
+    cleanupStale: boolean,
+  ) {
     const record = yield* fileSystem
       .readFileString(installRecordPath)
       .pipe(Effect.flatMap(decodeInstallRecord), Effect.option);
@@ -808,7 +820,7 @@ export const make = Effect.gen(function* () {
       Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
     );
     if (Option.isNone(record) || Option.isNone(version)) {
-      yield* removeInstallRecord;
+      if (cleanupStale) yield* removeInstallRecord;
       return { version, pendingMs: 0 };
     }
     const { startedAt } = record.value;
@@ -852,8 +864,13 @@ export const make = Effect.gen(function* () {
       if (sleepMs > 0) {
         yield* Effect.sleep(Duration.millis(sleepMs));
       }
-      const generation = yield* Ref.get(installRecordGenerationRef);
-      const { version, pendingMs } = yield* readNotAppliedInstall;
+      const { generation, version, pendingMs } = yield* installRecordMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const result = yield* readNotAppliedInstallLocked(false);
+          const generation = yield* Ref.get(installRecordGenerationRef);
+          return { ...result, generation };
+        }),
+      );
       const outcome = yield* stateMutex.withPermits(1)(
         Effect.gen(function* () {
           // A concurrent local install wrote or removed the record; re-read instead of publishing stale state.
@@ -900,10 +917,13 @@ export const make = Effect.gen(function* () {
 
   const clearPendingInstallRecord = Effect.fn("desktop.updates.clearPendingInstallRecord")(
     function* (publishState: boolean) {
-      yield* removeInstallRecord;
+      yield* installRecordMutex.withPermits(1)(
+        removeInstallRecord.pipe(
+          Effect.andThen(Ref.update(installRecordGenerationRef, (generation) => generation + 1)),
+        ),
+      );
       const changed = yield* stateMutex.withPermits(1)(
         Effect.gen(function* () {
-          yield* Ref.update(installRecordGenerationRef, (generation) => generation + 1);
           yield* Ref.set(pendingInstallVersionRef, Option.none());
           if (!publishState) return false;
           const current = yield* Ref.get(updateStateRef);
@@ -1470,7 +1490,9 @@ export const make = Effect.gen(function* () {
       const appUpdateYmlConfig = yield* readAppUpdateYml;
       yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
 
-      const notAppliedInstall = yield* readNotAppliedInstall;
+      const notAppliedInstall = yield* installRecordMutex.withPermits(1)(
+        readNotAppliedInstallLocked(true),
+      );
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);
