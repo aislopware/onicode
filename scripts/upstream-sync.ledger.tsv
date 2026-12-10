@@ -8123,3 +8123,4 @@ a7eb885986	take	preserved Onicode projectOverrideWrites/groupProjectOverrideWrit
 7faf301dc6	take	fix(server): dev database seeding keeps visible forks of archived threads (#52391)
 c4b6bcde50	take	fix(server): Open with reports an editor launcher whose interpreter is missing (#52399)
 d49cf3f0d2	take	fix(server): an offline trace collector no longer pauses local browser traces (#52390)
+576546aa76	take	kept Onicode graphemeFloor(detail, 77) in OrchestratorMcpService.ts (already handles Myanmar dependent vowel signs); took regression test in OrchestratorMcpService.test.ts
