@@ -41,18 +41,27 @@ it("updates TerminalFontPreview on live custom-theme CSS edits and data-theme-id
   applyThemeCss(
     ":root { --terminal-background: rgb(18, 52, 86); --terminal-foreground: rgb(238, 240, 242); }",
   );
-  expect(fixture.appliedThemes).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(fixture.appliedThemes).toHaveLength(1);
+  });
   expect(fixture.appliedThemes[0]?.background).toEqual({ r: 18, g: 52, b: 86 });
   expect(fixture.appliedThemes[0]?.foreground).toEqual({ r: 238, g: 240, b: 242 });
 
   fixture.appliedThemes.length = 0;
+  applyThemeCss(":root { --terminal-background: rgb(10, 20, 30); }");
   document.documentElement.dataset.themeId = "custom-preview";
   await vi.waitFor(() => {
     expect(fixture.appliedThemes).toHaveLength(1);
   });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(fixture.appliedThemes).toHaveLength(1);
+  expect(fixture.appliedThemes[0]?.background).toEqual({ r: 10, g: 20, b: 30 });
 
   await screen.unmount();
   fixture.appliedThemes.length = 0;
   applyThemeCss(":root { --terminal-background: rgb(4, 5, 6); }");
+  await Promise.resolve();
+  await Promise.resolve();
   expect(fixture.appliedThemes).toEqual([]);
 });

@@ -217,7 +217,7 @@ describe("RemoteOpenTargets", () => {
   );
 
   it.effect(
-    "does not advertise mDNS when sshd listens only on container/VM bridges, link-local IPv6, or a Tailscale adapter",
+    "does not advertise mDNS when sshd listens only on container/VM bridges, link-local addresses, VPN tunnels, or Tailscale adapters",
     () =>
       Effect.gen(function* () {
         const noTailscale = { exitCode: 1, stdout: "" };
@@ -226,6 +226,9 @@ describe("RemoteOpenTargets", () => {
           "br-3f2a1b4c5d6e:0": [ipv4("172.18.0.1")],
           virbr0: [ipv4("192.168.122.1")],
           tailscale0: [ipv4("100.64.1.2")],
+          utun4: [ipv4("100.64.1.9")],
+          wg0: [ipv4("10.8.0.1")],
+          en5: [ipv4("169.254.1.2")],
           eth0: [ipv6("fe80::1"), ipv6("febf::2"), ipv4(LAN_ADDRESS)],
         };
         const targets = yield* resolveTargets({
@@ -237,6 +240,9 @@ describe("RemoteOpenTargets", () => {
               "172.18.0.1",
               "192.168.122.1",
               "100.64.1.2",
+              "100.64.1.9",
+              "10.8.0.1",
+              "169.254.1.2",
               "fe80::1",
               "febf::2",
             ]),
@@ -248,6 +254,38 @@ describe("RemoteOpenTargets", () => {
         });
         expect(targets).toEqual([]);
       }),
+  );
+
+  it.effect("advertises only the tailnet target when sshd binds only Tailscale IPv4 or IPv6", () =>
+    Effect.gen(function* () {
+      const ipv4OnlyTargets = yield* resolveTargets({
+        sshd: { ipv4: false, ipv6: false, tailnet: true },
+        tailscale: TAILSCALE_UP,
+        hostname: "bb-1",
+        username: "oni-user",
+        interfaces: {
+          tailscale0: [ipv4("100.64.1.2")],
+          eth0: [ipv4(LAN_ADDRESS)],
+        },
+      });
+      expect(ipv4OnlyTargets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "oni-user" },
+      ]);
+
+      const ipv6OnlyTargets = yield* resolveTargets({
+        sshd: { ipv4: false, ipv6: false, listeningHosts: new Set(["fd7a:115c:a1e0::1"]) },
+        tailscale: TAILSCALE_UP,
+        hostname: "bb-1",
+        username: "oni-user",
+        interfaces: {
+          utun4: [ipv6("fd7a:115c:a1e0::1")],
+          eth0: [ipv4(LAN_ADDRESS)],
+        },
+      });
+      expect(ipv6OnlyTargets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "oni-user" },
+      ]);
+    }),
   );
 
   it.effect(
