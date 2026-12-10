@@ -8229,7 +8229,7 @@ c1932304d2	take	omitted 5 removed mobile-nitro files; kept Onicode's SPEECH_ANSW
 dc589771d0	take	clean port
 755a820b2f	take	clean port
 5ebac101a6	take	clean port
-785bcc431d	take	clean port
+785bcc431d	take	kept Onicode's @onicode/shared/String graphemeFloor over WorktreeSetupTracker cutGraphemes (preserves >32-unit combining-mark clusters without fallback splitting)
 ae184b7f27	take	clean port
 bbd550c77e	take	clean port
 d065b190e8	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts

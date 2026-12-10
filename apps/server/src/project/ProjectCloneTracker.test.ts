@@ -141,25 +141,38 @@ describe("ProjectCloneTracker", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("clamps a long failure without splitting an emoji", () => {
-    const detail = `${"a".repeat(997)}👍🏽b`;
-    const harness = makeHarness({
-      clone: () =>
-        Effect.fail(
-          new SourceControlRepositoryError({
-            operation: "cloneRepository",
-            provider: SourceControlProviderKind.make("unknown"),
-            detail,
-          }),
-        ),
-    });
-    return Effect.gen(function* () {
-      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-      yield* tracker.start(startInput, harness.hooks);
-      yield* Effect.yieldNow;
-      expect((yield* tracker.get(projectId))?.error).toBe(`${"a".repeat(997)}…`);
-    }).pipe(Effect.provide(harness.layer));
-  });
+  it.effect(
+    "clamps a long failure without splitting an emoji or long combining-mark cluster",
+    () => {
+      const emojiDetail = `${"a".repeat(997)}👍🏽b`;
+      const combiningDetail = `${"a".repeat(960)}x${"\u0301".repeat(40)}`;
+      const makeTrackerLayer = (detail: string) =>
+        makeHarness({
+          clone: () =>
+            Effect.fail(
+              new SourceControlRepositoryError({
+                operation: "cloneRepository",
+                provider: SourceControlProviderKind.make("unknown"),
+                detail,
+              }),
+            ),
+        });
+      return Effect.gen(function* () {
+        for (const [detail, expected] of [
+          [emojiDetail, `${"a".repeat(997)}…`],
+          [combiningDetail, `${"a".repeat(960)}…`],
+        ] as const) {
+          const harness = makeTrackerLayer(detail);
+          yield* Effect.gen(function* () {
+            const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+            yield* tracker.start(startInput, harness.hooks);
+            yield* Effect.yieldNow;
+            expect((yield* tracker.get(projectId))?.error).toBe(expected);
+          }).pipe(Effect.provide(harness.layer));
+        }
+      });
+    },
+  );
 
   it.effect("cancel interrupts the clone and removes the partial checkout", () => {
     const harness = makeHarness({ clone: () => Effect.never });
