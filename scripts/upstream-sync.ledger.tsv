@@ -8028,3 +8028,4 @@ af6798a459	take	clean port
 68e0c120fd	take	clean
 4c4cf7e073	take	clean (kept Onicode Command import without unused Argument)
 a551d201be	take	adapted: omitted removed browserSession/connectDevice/traceRelayRequest handlers and also updated Onicode apps/server/src/push/http.ts
+247dbcafd1	take	adapted: preserved useSidebarProjectScope React Compiler memo guard and useProjectIconFallbacksByKey in Sidebar.tsx, preserved archived-copy scopedProjectKey check and tooltip/contrast in DraftHeroHeadline.tsx, preserved fallbackProjects with defer in SettingsScopeNotice/SettingsScopeSentence, and used SortableThreadRow.type in Sidebar.browser.test.tsx
