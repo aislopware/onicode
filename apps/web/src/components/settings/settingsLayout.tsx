@@ -372,7 +372,10 @@ export function SettingsRow({
     : primaryCanWrite;
   const primaryManagedPolicy = useManagedPolicy(primaryEnvironmentId);
   // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  const lockablePaths = [
+    ...settingKeys.map((key) => (settingField ? `${key}.${settingField}` : key)),
+    ...managedPaths,
+  ];
   const managedBy =
     lockablePaths.length === 0
       ? undefined

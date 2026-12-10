@@ -133,51 +133,137 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
 
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
+  const activeReplays = new Map<EnvironmentId, symbol>();
+  const rerunNeeded = new Set<EnvironmentId>();
+  const waitingUnsubscribe = new Map<EnvironmentId, () => void>();
+  const clearWaiting = (environmentId: EnvironmentId) => {
+    waitingUnsubscribe.get(environmentId)?.();
+    waitingUnsubscribe.delete(environmentId);
+  };
+  const waitForSnapshotSequence = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    minSequence: number,
+  ) => {
+    clearWaiting(environmentId);
+    const snapshotAtom = input.sourceSnapshotAtom(environmentId);
+    const unsubscribe = registry.subscribe(snapshotAtom, (snapshot) => {
+      if (snapshot === null || snapshot.snapshotSequence < minSequence) return;
+      clearWaiting(environmentId);
+      if (registry.get(input.shellStatusAtom(environmentId)) !== "live") return;
+      if (activeReplays.has(environmentId)) {
+        rerunNeeded.add(environmentId);
+      } else {
+        registry.refresh(syncAtom(environmentId));
+      }
+    });
+    waitingUnsubscribe.set(environmentId, unsubscribe);
+  };
   // The live shell is the server's state: it wins over a change made against an older one.
   const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ) {
-    const entries = yield* read(registry);
-    replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
-    for (const entry of entries) {
-      if (entry.environmentId !== environmentId) continue;
-      const find = (rows: OrchestrationV2ThreadFamily | null) =>
-        rows?.threads.find((candidate) => candidate.id === entry.threadId);
-      const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
-      const target = { environmentId, input: { threadId: entry.threadId } };
-      const family =
-        find(shell()) === undefined && shell()?.olderSettled !== undefined
-          ? yield* Effect.exit(input.readFamily.run(registry, target))
-          : undefined;
-      if (family?._tag === "Failure") continue;
-      // Read again: this or another tab may have cancelled or replaced it while an earlier
-      // change was being sent.
-      const stored = yield* read(registry);
-      if (!stored.some((current) => current.commandId === entry.commandId)) continue;
-      // A shell past the host's read may have changed or removed the row: replay with a new read.
-      if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence)
-        return void registry.refresh(syncAtom(environmentId));
-      // The shell may have trimmed the row while storage was read; the host may still have it.
-      if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined)
-        return void registry.refresh(syncAtom(environmentId));
-      const thread = find(family?.value ?? shell());
-      if (
-        thread !== undefined &&
-        matchesSeenState(thread, entry) &&
-        input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
-      ) {
-        const sent = yield* Effect.exit(input.send(registry, entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
+    const token = Symbol();
+    clearWaiting(environmentId);
+    activeReplays.set(environmentId, token);
+    const skipped = new Set<CommandId>();
+    let pendingWaitSequence: number | undefined;
+    yield* Effect.gen(function* () {
+      while (true) {
+        pendingWaitSequence = undefined;
+        const entries = yield* read(registry);
+        replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
+        for (const entry of entries) {
+          if (entry.environmentId !== environmentId || skipped.has(entry.commandId)) continue;
+          const find = (rows: OrchestrationV2ThreadFamily | null) =>
+            rows?.threads.find((candidate) => candidate.id === entry.threadId);
+          const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
+          const target = { environmentId, input: { threadId: entry.threadId } };
+          const family =
+            find(shell()) === undefined && shell()?.olderSettled !== undefined
+              ? yield* Effect.exit(input.readFamily.run(registry, target))
+              : undefined;
+          if (family?._tag === "Failure") {
+            skipped.add(entry.commandId);
+            continue;
+          }
+          // Read again: this or another tab may have cancelled or replaced it while an earlier
+          // change was being sent.
+          const stored = yield* read(registry);
+          if (!stored.some((current) => current.commandId === entry.commandId)) continue;
+          // A shell past the host's read may have changed or removed the row: replay with a new read.
+          if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+            rerunNeeded.add(environmentId);
+            break;
+          }
+          // The shell may have trimmed the row while storage was read; the host may still have it.
+          if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined) {
+            rerunNeeded.add(environmentId);
+            break;
+          }
+          const source = family?.value ?? shell();
+          const thread = find(source);
+          const laggingSnapshot =
+            entry.seenSequence !== undefined &&
+            (source === null || source.snapshotSequence < entry.seenSequence);
+          if (
+            thread !== undefined &&
+            matchesSeenState(thread, entry) &&
+            input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
+          ) {
+            const sent = yield* Effect.exit(input.send(registry, entry));
+            if (Exit.isFailure(sent) && isTransient(sent.cause)) {
+              skipped.add(entry.commandId);
+              continue;
+            }
+          } else if (
+            laggingSnapshot &&
+            (thread === undefined || !matchesSeenState(thread, entry))
+          ) {
+            pendingWaitSequence =
+              pendingWaitSequence === undefined
+                ? entry.seenSequence
+                : Math.min(pendingWaitSequence, entry.seenSequence);
+            continue;
+          }
+          yield* forget(registry, entry.commandId);
+        }
+        if (rerunNeeded.delete(environmentId)) continue;
+        if (
+          pendingWaitSequence !== undefined &&
+          (registry.get(input.sourceSnapshotAtom(environmentId))?.snapshotSequence ?? -Infinity) >=
+            pendingWaitSequence
+        ) {
+          continue;
+        }
+        if (activeReplays.get(environmentId) === token) {
+          activeReplays.delete(environmentId);
+        }
+        if (pendingWaitSequence !== undefined) {
+          waitForSnapshotSequence(registry, environmentId, pendingWaitSequence);
+        }
+        break;
       }
-      yield* forget(registry, entry.commandId);
-    }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (activeReplays.get(environmentId) === token) {
+            activeReplays.delete(environmentId);
+            rerunNeeded.delete(environmentId);
+          }
+        }),
+      ),
+    );
   });
   // Rebuilt on each shell status, which stops a replay when the shell is no longer synchronized
   // and so keeps one replay per environment. Any other status only loads what is stored.
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
     input.runtime.atom((get) => {
-      get.addFinalizer(() => replayed.delete(environmentId));
+      get.addFinalizer(() => {
+        clearWaiting(environmentId);
+        replayed.delete(environmentId);
+      });
       if (get(input.shellStatusAtom(environmentId)) === "live") {
         replayed.set(environmentId, new Set());
         return replay(get.registry, environmentId);
@@ -195,7 +281,13 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             const toRefresh = new Set<EnvironmentId>();
             for (const { environmentId, commandId } of entries) {
               const seen = replayed.get(environmentId);
-              if (seen && !seen.has(commandId)) toRefresh.add(environmentId);
+              if (seen && !seen.has(commandId)) {
+                if (activeReplays.has(environmentId)) {
+                  rerunNeeded.add(environmentId);
+                } else {
+                  toRefresh.add(environmentId);
+                }
+              }
             }
             for (const environmentId of toRefresh) {
               get.registry.refresh(syncAtom(environmentId));
@@ -256,6 +348,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     thread: OrchestrationV2ThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
+    seenSequence: number,
   ) {
     const random = yield* SecureRandom.SecureRandom;
     const commandId = CommandId.make(yield* random.uuidV4());
@@ -274,6 +367,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
               action,
               queuedAt,
               seen: seenState(thread),
+              seenSequence,
             },
           ];
     });
@@ -309,7 +403,14 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
               ) {
                 return Effect.fail(unavailable);
               }
-              return queue(registry, environmentId, thread, action, queuedAt).pipe(
+              return queue(
+                registry,
+                environmentId,
+                thread,
+                action,
+                queuedAt,
+                snapshot.snapshotSequence,
+              ).pipe(
                 provideAtomRuntime(registry, input.runtime),
                 Effect.exit,
                 Effect.flatMap((queued) =>

@@ -11452,6 +11452,7 @@
   "d7bf7c4fdd617190": "Checking your MCP servers…",
   "de648614af077307": "No MCP servers yet. Add one here, or from the servers your agents use below.",
   "dd2e77252c30ab9d": "No MCP servers configured on this environment.",
+  "ef9d2fa913e924e7": "This MCP server no longer exists.",
   "0dba4d3b48f689c8": "Queue",
   "956651298f452ba0": "Your message waits and runs after the current turn finishes.",
   "e36ec1053d6d6d48": "Steer",

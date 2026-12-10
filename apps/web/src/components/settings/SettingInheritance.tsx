@@ -676,7 +676,9 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key: layerKey, value }) => [layerKey, value]),
-          settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
+          settings: keys.map((settingKey) =>
+            pickSettingField(settingValueForLayer(target.settings, settingKey), field),
+          ),
         },
       },
     ];

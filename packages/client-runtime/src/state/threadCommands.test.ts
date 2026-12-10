@@ -846,5 +846,259 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect("drains a second cross-tab entry without interrupting an in-flight replay send", () =>
+    Effect.gen(function* () {
+      const secondThreadId = ThreadId.make("thread-2");
+      const twoThreadsSnapshot: OrchestrationV2ShellSnapshot = {
+        ...SNAPSHOT,
+        threads: [
+          SNAPSHOT.threads[0]!,
+          {
+            ...SNAPSHOT.threads[0]!,
+            id: secondThreadId,
+            title: "Second thread",
+            lineage: {
+              rootThreadId: secondThreadId,
+              parentThreadId: null,
+              relationshipToParent: null,
+            },
+          },
+        ],
+      };
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const pulls = yield* Queue.unbounded<void>();
+      const live = yield* makeHarness({
+        storage,
+        changes: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+        ),
+      });
+      live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), twoThreadsSnapshot);
+      const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+      yield* Queue.take(pulls);
+
+      const offline = yield* makeHarness({ connected: false, storage });
+      offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), twoThreadsSnapshot);
+
+      yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+      const [firstEntry] = yield* queued(offline);
+
+      yield* changed;
+      const firstRequest = yield* Queue.take(live.requests);
+      expect(firstRequest.command).toMatchObject({
+        type: "thread.settle",
+        threadId: THREAD_ID,
+        commandId: firstEntry!.commandId,
+      });
+
+      // While the first send is still in flight, another tab queues a second thread's settle.
+      yield* Effect.exit(
+        offline.commands.settle.run(offline.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: secondThreadId },
+        }),
+      );
+      const entriesAfterSecond = yield* queued(offline);
+      const secondEntry = entriesAfterSecond.find((entry) => entry.threadId === secondThreadId);
+      expect(secondEntry).toBeDefined();
+
+      yield* changed;
+      // Completing the first send must NOT resend the first command; the next request must be the second thread.
+      yield* Deferred.succeed(firstRequest.reply, { sequence: 2 });
+      const secondRequest = yield* Queue.take(live.requests);
+      expect(secondRequest.command).toMatchObject({
+        type: "thread.settle",
+        threadId: secondThreadId,
+        commandId: secondEntry!.commandId,
+      });
+      yield* Deferred.succeed(secondRequest.reply, { sequence: 3 });
+      yield* nothingPending(live);
+      expect(yield* queued(live)).toEqual([]);
+      yield* expectNothingSent(live);
+    }),
+  );
+
+  it.effect(
+    "does not discard a newer offline entry on a lagging live tab and replays once the snapshot catches up",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const laggingSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-1"),
+              itemCount: 2,
+            },
+          ],
+        };
+        const newerSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 5,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed",
+              latestRunId: RunId.make("run-2"),
+              itemCount: 4,
+            },
+          ],
+        };
+
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+        });
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), laggingSnapshot);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        const [entry] = yield* queued(offline);
+        expect(entry).toBeDefined();
+
+        yield* changed;
+        // Lagging live tab must neither send against the old snapshot nor delete the newer entry.
+        yield* expectNothingSent(live);
+        expect(yield* queued(live)).toHaveLength(1);
+
+        // Once the live tab catches up to the entry's snapshot sequence, it replays automatically.
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
+        const request = yield* Queue.take(live.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.settle",
+          threadId: THREAD_ID,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 6 });
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "keeps active replay tracking intact after a stale family read retries within the same pass",
+    () =>
+      Effect.gen(function* () {
+        const secondThreadId = ThreadId.make("thread-2");
+        const secondThread = {
+          ...SNAPSHOT.threads[0]!,
+          id: secondThreadId,
+          title: "Second thread",
+          lineage: {
+            rootThreadId: secondThreadId,
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+        };
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        let familyCalls = 0;
+        const firstFamilyReply = yield* Deferred.make<OrchestrationV2ThreadFamily, Error>();
+        const familyStarted = yield* Deferred.make<void>();
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+          family: () => {
+            familyCalls++;
+            if (familyCalls === 1) {
+              return Deferred.succeed(familyStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(firstFamilyReply)),
+              );
+            }
+            return Effect.succeed({
+              snapshotSequence: 3,
+              threads: [SNAPSHOT.threads[0]!],
+            });
+          },
+        });
+        // Live tab trimmed THREAD_ID into olderSettled; offline tab still has both threads.
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [secondThread],
+          olderSettled: {
+            before: "2026-09-12T00:00:00.000Z",
+            asOfSequence: 2,
+            counts: [{ projectId: ProjectId.make("project"), count: 1 }],
+          },
+        });
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [SNAPSHOT.threads[0]!, secondThread],
+        });
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        const [firstEntry] = yield* queued(offline);
+
+        yield* changed;
+        yield* Deferred.await(familyStarted);
+        // Shell advances while readFamily is in flight, forcing an in-loop retry on replay.
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 3,
+          threads: [secondThread],
+          olderSettled: {
+            before: "2026-09-12T00:00:00.000Z",
+            asOfSequence: 3,
+            counts: [{ projectId: ProjectId.make("project"), count: 1 }],
+          },
+        });
+        yield* Deferred.succeed(firstFamilyReply, {
+          snapshotSequence: 2,
+          threads: [SNAPSHOT.threads[0]!],
+        });
+
+        const firstRequest = yield* Queue.take(live.requests);
+        expect(firstRequest.command).toMatchObject({
+          type: "thread.settle",
+          threadId: THREAD_ID,
+          commandId: firstEntry!.commandId,
+        });
+
+        // A second cross-tab entry arriving now must NOT interrupt the retried first send.
+        yield* Effect.exit(
+          offline.commands.settle.run(offline.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: secondThreadId },
+          }),
+        );
+        const secondEntry = (yield* queued(offline)).find(
+          (entry) => entry.threadId === secondThreadId,
+        );
+        expect(secondEntry).toBeDefined();
+
+        yield* changed;
+        yield* Deferred.succeed(firstRequest.reply, { sequence: 4 });
+        const secondRequest = yield* Queue.take(live.requests);
+        expect(secondRequest.command).toMatchObject({
+          type: "thread.settle",
+          threadId: secondThreadId,
+          commandId: secondEntry!.commandId,
+        });
+        yield* Deferred.succeed(secondRequest.reply, { sequence: 5 });
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+        yield* expectNothingSent(live);
+      }),
+  );
+
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
 });

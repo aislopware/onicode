@@ -70,6 +70,19 @@ describe("splitMarkdownBlocks", () => {
     "Hi <center>x\n\nb</center> c",
     "See \\\\`a` <details>x `b`\n\nbody</details>",
     "See \\``a` <details>x `b`\n\nbody</details>",
+    "See `foo\nbar` <details>x `baz`\n\nbody</details>",
+    "See ``foo\nbar <details>x `baz`\n\nbody</details>",
+    "> See `foo\n> bar` <details>x `baz`\n\nbody</details>",
+    "1. `p1\n2. `p2\nbar` <details>x `baz`\n\nbody</details>",
+    "See `foo\n2. bar` <details>x `baz`\n\nbody</details>",
+    "See `foo\n# Heading `bar` <details>x `baz`\n\nbody</details>",
+    "# Heading `a\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
+    "Heading `a\n===\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
+    "> `a\n> > `foo\n> > 2. bar` <details>x `baz`\n\nbody</details>",
+    "# Heading\n    `a\nSee `foo\nbar` <details>x `baz`\n\nbody</details>",
+    "> `foo\n★ Insight ───\n───\nbar` <details>x `baz`\n\nbody</details>",
+    "See <http://example.com/`> and `foo\nbar` <details>x `baz`\n\nbody</details>",
+    'See <span title="`"> and `foo\nbar` <details>x `baz`\n\nbody</details>',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -108,6 +121,9 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+    expect(
+      splitMarkdownBlocks("Updated `foo.ts` to render\na `<details>` tag.\n\nNext paragraph."),
+    ).toEqual(["Updated `foo.ts` to render\na `<details>` tag.\n\n", "Next paragraph."]);
   });
 
   it.each([

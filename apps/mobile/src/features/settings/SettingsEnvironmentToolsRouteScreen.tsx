@@ -196,6 +196,7 @@ function EnvironmentToolEditBody({
         <McpServerEditForm
           environmentId={environmentId}
           configs={configs}
+          settingsLoaded={settings !== null}
           editName={serverName}
           editConfig={editConfig}
           importServer={importServer}
@@ -736,6 +737,7 @@ function initialDraft(
 function McpServerEditForm({
   environmentId,
   configs,
+  settingsLoaded,
   editName,
   editConfig,
   importServer,
@@ -743,6 +745,7 @@ function McpServerEditForm({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly settingsLoaded: boolean;
   readonly editName: string | undefined;
   readonly editConfig: McpServerConfig | undefined;
   readonly importServer: AgentMcpServer | undefined;
@@ -755,6 +758,21 @@ function McpServerEditForm({
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const isEdit = editName !== undefined && editConfig !== undefined;
   const readOnly = readOnlyReason !== undefined;
+  // Another client or an agent can remove the server while this is open, and saving would add it
+  // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
+  const [removed, setRemoved] = useState(false);
+  const [removedBySelf, setRemovedBySelf] = useState(false);
+  const removedNow =
+    !removed && isEdit && settingsLoaded && mcpServerEntry(configs, editName) === undefined;
+  if (removedNow) {
+    setRemoved(true);
+  }
+  const serverRemoved = removed || removedNow;
+  const removedRef = useRef(serverRemoved);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- keeps the native Dialog.confirm callback aware if the server is removed while the alert is open
+  useEffect(() => {
+    removedRef.current = serverRemoved;
+  }, [serverRemoved]);
   const [draft, setDraft] = useState<McpServerDraft>(() =>
     initialDraft(configs, editName, editConfig, importServer),
   );
@@ -781,7 +799,7 @@ function McpServerEditForm({
     }));
 
   const handleSave = async () => {
-    if (readOnly || busyRef.current) return;
+    if (readOnly || serverRemoved || busyRef.current) return;
     setAttempted(true);
     if (draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
@@ -821,7 +839,7 @@ function McpServerEditForm({
   };
 
   const handleRemove = () => {
-    if (!isEdit || readOnly || busyRef.current) return;
+    if (!isEdit || readOnly || serverRemoved || busyRef.current) return;
     Dialog.confirm({
       title: gt`Remove ${{ server: editName }}?`,
       message:
@@ -831,7 +849,7 @@ function McpServerEditForm({
       confirmText: gt`Remove`,
       destructive: true,
       onConfirm: () => {
-        if (busyRef.current) return;
+        if (busyRef.current || removedRef.current) return;
         void (async () => {
           busyRef.current = true;
           setBusy("remove");
@@ -848,11 +866,13 @@ function McpServerEditForm({
                   input: { patch: { mcpServers: { [editName]: null } } },
                 });
           busyRef.current = false;
-          setBusy(null);
           if (result._tag === "Failure") {
+            setBusy(null);
             setFailure(formatEnvironmentQueryError(result.cause, m));
             return;
           }
+          setRemovedBySelf(true);
+          setBusy(null);
           if (navigation.isFocused()) navigation.goBack();
         })();
       },
@@ -1132,6 +1152,12 @@ function McpServerEditForm({
         </Text>
       ) : null}
 
+      {serverRemoved && !removedBySelf && busy !== "remove" ? (
+        <Text accessibilityRole="alert" className="px-2 text-sm text-danger-foreground">
+          <T>This MCP server no longer exists.</T>
+        </Text>
+      ) : null}
+
       {failure !== null ? (
         <Text selectable accessibilityRole="alert" className="px-2 text-sm text-danger-foreground">
           {failure}
@@ -1143,7 +1169,7 @@ function McpServerEditForm({
           label={isEdit ? gt`Save` : gt`Add server`}
           tone="primary"
           loading={busy === "save"}
-          disabled={readOnly || busy !== null}
+          disabled={readOnly || serverRemoved || busy !== null}
           onPress={() => void handleSave()}
           fullWidth
         />
@@ -1152,7 +1178,7 @@ function McpServerEditForm({
             label={gt`Remove server`}
             tone="danger"
             loading={busy === "remove"}
-            disabled={readOnly || busy !== null}
+            disabled={readOnly || serverRemoved || busy !== null}
             onPress={handleRemove}
             fullWidth
           />

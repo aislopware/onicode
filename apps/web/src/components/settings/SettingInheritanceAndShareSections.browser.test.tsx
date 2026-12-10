@@ -17,9 +17,11 @@ import { render } from "../../../test/render";
 import { TieredInstructionsEditors } from "../InstructionsEditor";
 import { ShareSectionsDialog } from "../ShareSectionsDialog";
 import { SettingInheritance } from "./SettingInheritance";
+import { SettingsRow } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
 const laptopEnvId = EnvironmentId.make("env-laptop");
+const desktopEnvId = EnvironmentId.make("env-desktop");
 const profileId = ProfileId.make("prof-sync");
 const trueAtom = Atom.make(true);
 const presentationAtom = Atom.make({
@@ -31,6 +33,9 @@ const presentationAtom = Atom.make({
 
 const mockProviders = vi.hoisted(() => ({
   byEnvironment: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+  primaryManagedPolicy: undefined as
+    | { readonly organization: string; readonly lockedSettings: readonly string[] }
+    | undefined,
 }));
 
 const mockInstructions = vi.hoisted(() => ({
@@ -43,6 +48,27 @@ const mockInstructions = vi.hoisted(() => ({
 
 vi.mock("../../state/environments", () => ({
   useEnvironmentProviders: () => mockProviders.byEnvironment,
+  usePrimaryEnvironmentId: () => laptopEnvId,
+  usePrimaryEnvironment: () => ({ environmentId: laptopEnvId, label: "MacBook Pro" }),
+}));
+
+vi.mock("../../state/session", () => ({
+  environmentSession: {
+    initialConfigValueAtom: () => Atom.make(null),
+  },
+  useEnvironmentScope: () => true,
+  useEnvironmentsWithScope: (
+    environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  ) => new Set(environments.map((environment) => environment.environmentId)),
+}));
+
+vi.mock("../../state/managedPolicy", () => ({
+  useManagedPolicy: () => mockProviders.primaryManagedPolicy,
+}));
+
+vi.mock("./useScopedSettings", () => ({
+  useClearScopedSettings: () => vi.fn(),
+  useClearProjectOverrides: () => vi.fn(),
 }));
 
 vi.mock("../../state/presentation", () => ({
@@ -105,10 +131,11 @@ vi.mock("../../state/profileSync", () => ({
 function makeEnvironment(
   settings: ServerSettings,
   managedPolicy?: { readonly organization: string; readonly lockedSettings: readonly string[] },
+  options?: { readonly environmentId?: EnvironmentId; readonly label?: string },
 ) {
   return {
-    environmentId: laptopEnvId,
-    label: "MacBook Pro",
+    environmentId: options?.environmentId ?? laptopEnvId,
+    label: options?.label ?? "MacBook Pro",
     displayUrl: "http://127.0.0.1:3773",
     serverConfig: {
       profileId,
@@ -122,11 +149,14 @@ function makeEnvironment(
   };
 }
 
-function makeTarget(settings: ServerSettings): ScopedSettingsTarget {
+function makeTarget(
+  settings: ServerSettings,
+  options?: { readonly environmentId?: EnvironmentId; readonly label?: string },
+): ScopedSettingsTarget {
   return {
-    environmentId: laptopEnvId,
+    environmentId: options?.environmentId ?? laptopEnvId,
     projectId: null,
-    label: "MacBook Pro",
+    label: options?.label ?? "MacBook Pro",
     settings,
     sources: {
       defaultModelSelection: "environment",
@@ -286,6 +316,157 @@ describe("SettingInheritance with Profile Sync", () => {
 
     await expect.element(page.getByRole("button", { name: "This machine" })).toBeVisible();
     await expect.element(page.getByText(/Managed policy \(Acme\)/)).not.toBeInTheDocument();
+  });
+
+  it("groups multi-environment SettingInheritance by the selected setting field rather than sibling fields", async () => {
+    const laptopSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "repo_conventions",
+        customInstructions: "",
+        followChangeRequestTemplates: true,
+      },
+    };
+    const desktopSameField: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "conventional_commits",
+        customInstructions: "Keep commits short.",
+        followChangeRequestTemplates: true,
+      },
+    };
+    const desktopDifferentField: ServerSettings = {
+      ...desktopSameField,
+      sourceControlWritingStyle: {
+        ...desktopSameField.sourceControlWritingStyle,
+        followChangeRequestTemplates: false,
+      },
+    };
+
+    const laptopEnv = makeEnvironment(laptopSettings, undefined, {
+      environmentId: laptopEnvId,
+      label: "MacBook Pro",
+    });
+    const desktopSameEnv = makeEnvironment(desktopSameField, undefined, {
+      environmentId: desktopEnvId,
+      label: "Mac Studio",
+    });
+    await using screen = await render(
+      <SettingInheritance
+        state="default"
+        summary="Built-in default"
+        targets={[
+          makeTarget(laptopSettings, { environmentId: laptopEnvId, label: "MacBook Pro" }),
+          makeTarget(desktopSameField, { environmentId: desktopEnvId, label: "Mac Studio" }),
+        ]}
+        environments={[laptopEnv, desktopSameEnv]}
+        keys={["sourceControlWritingStyle"]}
+        field="followChangeRequestTemplates"
+      />,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /Built-in default\. Show where this value comes from/,
+      }),
+    );
+
+    await expect.element(page.getByText("Same on all machines")).toBeVisible();
+
+    const desktopDiffEnv = makeEnvironment(desktopDifferentField, undefined, {
+      environmentId: desktopEnvId,
+      label: "Mac Studio",
+    });
+    await screen.rerender(
+      <SettingInheritance
+        state="mixed"
+        summary="Mixed across selected environments"
+        targets={[
+          makeTarget(laptopSettings, { environmentId: laptopEnvId, label: "MacBook Pro" }),
+          makeTarget(desktopDifferentField, { environmentId: desktopEnvId, label: "Mac Studio" }),
+        ]}
+        environments={[laptopEnv, desktopDiffEnv]}
+        keys={["sourceControlWritingStyle"]}
+        field="followChangeRequestTemplates"
+      />,
+    );
+
+    await expect.element(page.getByText("Same on all machines")).not.toBeInTheDocument();
+    await expect.element(page.getByText("MacBook Pro")).toBeVisible();
+    await expect.element(page.getByText("Mac Studio")).toBeVisible();
+  });
+
+  it("scopes SettingsRow managed-policy lock checks to settingField without blocking sibling subfields", async () => {
+    using _resetPolicy = {
+      [Symbol.dispose]() {
+        mockProviders.primaryManagedPolicy = undefined;
+      },
+    };
+    const onToggle = vi.fn();
+    mockProviders.primaryManagedPolicy = {
+      organization: "Acme",
+      lockedSettings: ["sourceControlWritingStyle.mode"],
+    };
+    await using screen = await render(
+      <SettingsRow
+        serverScoped
+        title="Follow pull request templates"
+        settingKeys={["sourceControlWritingStyle"]}
+        settingField="followChangeRequestTemplates"
+        control={
+          <button type="button" onClick={onToggle}>
+            Toggle templates
+          </button>
+        }
+      />,
+    );
+
+    const toggleButton = screen.getByRole("button", { name: "Toggle templates" });
+    expect(toggleButton.element().closest("[inert]")).toBeNull();
+    await userEvent.click(toggleButton);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    mockProviders.primaryManagedPolicy = {
+      organization: "Acme",
+      lockedSettings: ["sourceControlWritingStyle.followChangeRequestTemplates"],
+    };
+    await screen.rerender(
+      <SettingsRow
+        serverScoped
+        title="Follow pull request templates"
+        settingKeys={["sourceControlWritingStyle"]}
+        settingField="followChangeRequestTemplates"
+        control={
+          <button type="button" onClick={onToggle}>
+            Toggle templates
+          </button>
+        }
+      />,
+    );
+
+    expect(screen.container.querySelector("[inert] button")?.textContent).toBe("Toggle templates");
+
+    mockProviders.primaryManagedPolicy = {
+      organization: "Acme",
+      lockedSettings: ["sourceControlWritingStyle"],
+    };
+    await screen.rerender(
+      <SettingsRow
+        serverScoped
+        title="Follow pull request templates"
+        settingKeys={["sourceControlWritingStyle"]}
+        settingField="followChangeRequestTemplates"
+        control={
+          <button type="button" onClick={onToggle}>
+            Toggle templates
+          </button>
+        }
+      />,
+    );
+
+    expect(screen.container.querySelector("[inert] button")?.textContent).toBe("Toggle templates");
   });
 });
 
