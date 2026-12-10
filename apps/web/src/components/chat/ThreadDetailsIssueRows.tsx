@@ -9,6 +9,7 @@ import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useQuietThreadShell } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { useLinkedIssueSummary } from "~/state/issues";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -267,4 +268,9 @@ export function ThreadDetailsIssueRows({
       ) : null}
     </>
   );
+}
+
+export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const links = useQuietThreadShell(threadRef)?.issues ?? [];
+  return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
 }

@@ -8193,3 +8193,4 @@ b561e3565f	take	preserved Onicode extra test cases in composer-logic.test.ts and
 e036e0ae76	take	clean port
 5074e01102	take	adapted cold-start deferred-link test to Onicode makeColdStart harness
 26ee73bd3d	take	clean port
+cfd39ab7a6	take	preserved Onicode ThreadDetailsIssueRows imports and oniFile setup in ThreadDetailsPanel.browser.test.tsx
