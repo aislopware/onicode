@@ -1940,6 +1940,35 @@ function codexThreadRuntimeParams(input: {
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const nativeOff = new Set(codexNativeMcpServersOff(input.nativeMcpServers, mcpSession));
+  const mcpServerConfig: Record<string, Schema.Json> = {
+    ...(oniServer === undefined
+      ? {}
+      : {
+          [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
+            ...oniServer,
+            // Onicode's own card decides each script; Codex asking first would double it.
+            tools: { run_code: { approval_mode: "approve" } },
+            // Every tool here is a direct call. Nested in Codex's Code Mode, a blocking wait
+            // gets polled again; deferred behind tool search, the model can't see it.
+            omit_tools_from: ["code_mode", "deferred"],
+          },
+        }),
+    ...Object.fromEntries(
+      McpProviderSession.stdioMcpServers(mcpSession).map(([name, server]) => [
+        `mcp_servers.${name}`,
+        {
+          command: server.command,
+          args: [...server.args],
+          env: {
+            ...server.env,
+            ...(input.threadId === null ? {} : { [PortScanner.AGENT_THREAD_ENV]: input.threadId }),
+          },
+          // Turning a stdio server on is the consent; a prompt per call would make it unusable.
+          default_tools_approval_mode: "approve",
+        },
+      ]),
+    ),
+  };
   // Codex's copy keeps each plugin skill's declared name, which Settings may switch off by slug.
   const disabledSkills = [
     ...new Set([...tools.disabledSkills, ...disabledPluginSkillNames(tools)]),
@@ -1960,37 +1989,18 @@ function codexThreadRuntimeParams(input: {
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
               (input.nativeMcpServers?.stdio ?? [])
-                .filter((name) => !nativeOff.has(name))
+                // Codex can apply overlapping parent and child overrides in either order.
+                .filter(
+                  (name) =>
+                    !nativeOff.has(name) && !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`),
+                )
                 .map((name) => [
                   `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
                   input.threadId,
                 ]),
             ),
           }),
-      ...(oniServer === undefined
-        ? {}
-        : {
-            [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
-              ...oniServer,
-              // Onicode's own card decides each script; Codex asking first would double it.
-              tools: { run_code: { approval_mode: "approve" } },
-              // Every tool here is a direct call. Nested in Codex's Code Mode, a blocking wait
-              // gets polled again; deferred behind tool search, the model can't see it.
-              omit_tools_from: ["code_mode", "deferred"],
-            },
-          }),
-      ...Object.fromEntries(
-        McpProviderSession.stdioMcpServers(mcpSession).map(([name, server]) => [
-          `mcp_servers.${name}`,
-          {
-            command: server.command,
-            args: [...server.args],
-            env: { ...server.env },
-            // Turning a stdio server on is the consent; a prompt per call would make it unusable.
-            default_tools_approval_mode: "approve",
-          },
-        ]),
-      ),
+      ...mcpServerConfig,
       // Onicode is the only MCP path; the thread's config outranks config.toml.
       ...Object.fromEntries([...nativeOff].map((name) => [`mcp_servers.${name}.enabled`, false])),
       // Thread config is Codex's session-flags layer, which its skill rules

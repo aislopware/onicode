@@ -3260,7 +3260,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer secret-codex-token",
         browserToolsAvailable: true,
-        computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
+        computerMcpServer: {
+          command: "cua-driver",
+          args: ["mcp"],
+          env: { CUA: "1", ONICODE_THREAD_ID: "stale" },
+        },
         capabilities: new Set(["code-mode"]),
       });
       const requests: Array<unknown> = [];
@@ -3293,6 +3297,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   config: {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
+                      computer: { command: "node" },
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
@@ -3333,7 +3338,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "mcp_servers.computer": {
               command: "cua-driver",
               args: ["mcp"],
-              env: { CUA: "1" },
+              env: { CUA: "1", ONICODE_THREAD_ID: `thread-${scenario}` },
               default_tools_approval_mode: "approve",
             },
           },
