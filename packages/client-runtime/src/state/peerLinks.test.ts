@@ -186,7 +186,6 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
 const config = (linkPairingForLink: boolean) =>
   ({
     environment: { capabilities: { peerLinks: true, linkPairingForLink } },
-    settings: { linkedEnvironmentsEnabled: true },
   }) as unknown as ServerConfig;
 
 describe("linkThroughRoutes", () => {

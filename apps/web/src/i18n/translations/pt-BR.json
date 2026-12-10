@@ -10,7 +10,6 @@
   "8b495b5405da14c3": [["size"], " TB"],
   "5cce84148c3a4d1a": [["size"], " PB"],
   "58340a699c9ec941": "Chat paralelo",
-  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -9512,6 +9511,18 @@
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Processo do terminal em execução",
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
+  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " issue vinculada"],
+        "other": [["count"], " issues vinculadas"]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9701,6 +9712,7 @@
   "6fe02f72ebeedc56": "Configurar",
   "1a1f6c37865a03ce": "Build",
   "b4126ac8b7bff51c": "Depurar",
+  "a58c31c2faf929f3": "Script não encontrado.",
   "d24bd290598ff8dc": "Esta conexão não pode alterar as ações do projeto.",
   "23aec268bfdb8bfa": "O nome é obrigatório.",
   "ac6056a72d92d747": "O comando é obrigatório.",
@@ -11009,7 +11021,6 @@
   "1b701d046029f013": "Não foi possível abrir o arquivo no navegador",
   "e302f2ff8b95e12b": "Falha ao copiar o caminho relativo",
   "62464c2e857ca14f": "Falha ao copiar o caminho completo",
-  "b0f0eb1ac68d5dc8": "API da área de transferência indisponível.",
   "c0da2587fc795ced": "Pré-visualizar mídia",
   "ca22903258f8a238": "Abrir no navegador integrado",
   "46377bad527326ed": "Baixar",
@@ -11584,7 +11595,6 @@
   "0e88ab9f5175886c": [["item"], " solto em ", ["target"], "."],
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "3ed9c97f8d57c3ee": "Detalhes da thread",
-  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -12738,7 +12748,6 @@
   "63e94a56d1d6fda2": "Esta conexão não pode alterar os atalhos de teclado.",
   "0b4734029bbd1829": "O script foi excluído, mas o atalho de teclado não pôde ser removido porque a permissão mudou.",
   "547d15c444d601ac": "O script foi salvo, mas esta conexão não pode mais alterar atalhos de teclado.",
-  "a58c31c2faf929f3": "Script não encontrado.",
   "ba23dd67ab86b83e": ["Ação \"", ["name"], "\" excluída"],
   "a2a2f8a1295648e2": "Desconhecida",
   "5fb57d41f6b19fc6": "Não foi possível excluir a ação",
@@ -14270,6 +14279,7 @@
   "fd70fd2901ce4695": "Anexar ao chat",
   "f5c8b08a9b00899b": "Não foi possível copiar o caminho da captura de tela",
   "a46a40ee11ab130e": "Não foi possível copiar o caminho da gravação",
+  "b0f0eb1ac68d5dc8": "API da área de transferência indisponível.",
   "409b7b3fddc75973": "Não foi possível parar a gravação",
   "cb25da6e6a0ee47f": "Não foi possível iniciar a gravação",
   "51c6114e19228270": "Não foi possível fazer a captura de tela",
@@ -15485,6 +15495,7 @@
   "4a0fe16bbac8d9cf": "Adicionar uma reação",
   "0a1e46afca4b6be6": "Marcar como não resolvida",
   "fa70d2a49fb3a393": "Resolver",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
   "704006c1c712ddb9": "Descartar este comentário",
   "7df673527a70fc21": [
     [
@@ -18478,7 +18489,6 @@
   "6601877529f4e924": "Linhas de pasta em duas linhas",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
-  "1c1929d5704758d3": "Ambientes vinculados",
   "c7db92800b6b1f4c": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta Onicode deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Quantas execuções ignoradas cada workflow mantém no histórico. Execuções ignoradas mais antigas são excluídas; execuções que fizeram algo são sempre mantidas.",
@@ -18489,16 +18499,6 @@
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "830cf538cac08412": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Onicode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
-  "bff0033ea41eb38e": [
-    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Conexões"
-    },
-    ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
-  ],
   "3836976622328d61": "O que os agentes daqui podem fazer lá",
   "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
   "3aea27773d2ebc38": "Outro endereço…",
@@ -21341,16 +21341,6 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "dia",
-        "other": "dias"
-      }
-    ]
-  ],
   "4982cc81f15d2b83": [
     [
       "count",
@@ -21760,6 +21750,16 @@
   "06488e13efb35ebc": "Local dos worktrees",
   "95e2dbc011342486": ["Diminuir ", ["label"]],
   "d3f2820b22c3cd5c": [["label"], " em dias"],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Logs rotacionados",
@@ -22976,7 +22976,6 @@
   "87826b0c9c56666e": "ocultar chamadas de ferramentas comandos edições pesquisas registro de trabalho atividade chat silencioso zen só respostas finais",
   "c5fe746ec731243f": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador fala anunciar ler em voz alta mensagens atividade etapas",
   "6a6e92b79568d715": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
-  "5100b41c18d510a4": "beta vincular outra máquina vps par agentes trabalham lá delegar",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
@@ -23124,6 +23123,7 @@
   "1f0691bd4fff8c78": "Acesso público",
   "b41c2d5530c61acb": "tailscale funnel internet público webhook url github chatgpt claude nuvem agentes mcp oauth",
   "c9830652a255727f": "conexões servidor backend local remoto acesso administrativo permissões escopo links de pareamento código qr clientes autorizados sessões revogar endpoint",
+  "1c1929d5704758d3": "Ambientes vinculados",
   "7a08bf5ecf7df3eb": "vincular par outra máquina vps agentes trabalham lá transferir código de pareamento",
   "4d1d7856dc592ff8": "adicionar parear backend host código ssh configuração agente túnel salvo tailscale tailnet dispositivos",
   "deb81e706f396d93": "máquina modelo especificações processador cpu núcleos memória ram disco armazenamento espaço volume livre disponível uso sistema operacional tempo ativo",
@@ -23308,17 +23308,6 @@
   "615d2fdc0a93bb24": "Despertou",
   "3289313a9cc92802": "Pronta",
   "915c92ecde05b381": "Pendente",
-  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " issue vinculada"],
-        "other": [["count"], " issues vinculadas"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Fixadas",
   "3c63a2b469ed60dc": [
     [

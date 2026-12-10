@@ -35,16 +35,12 @@ const settle = Effect.fn("scenario.settle")(
   Effect.provide(NodeCrypto.layer),
 );
 
-/** Turns the Linked environments beta on for both servers and links the first to the second. */
+/** Links the first server to the second. */
 const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
   primaryOrigin: string,
   secondOrigin: string,
 ) {
   const primary = yield* rpcClient(ONICODE_HOME, primaryOrigin);
-  const second = yield* rpcClient(SECOND_HOME, secondOrigin);
-  for (const client of [primary, second]) {
-    yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-  }
   const pairing = yield* makeState(SECOND_HOME).cli(["auth", "pairing", "create", "--json"]);
   const { credential } = yield* decodePairing(pairing.stdout);
   const link = yield* primary["peerLinks.link"]({
@@ -55,21 +51,14 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
   return link.environmentId;
 }, Effect.scoped);
 
-/** The primary server outlives the test, so the link and the beta go back to how they were. */
+/** The primary server outlives the test, so remove the link when done. */
 const unlinkEnvironment = Effect.fn("scenario.unlinkEnvironment")(function* (
   primaryOrigin: string,
   environmentId: EnvironmentId | undefined,
 ) {
+  if (environmentId === undefined) return;
   const primary = yield* rpcClient(ONICODE_HOME, primaryOrigin);
-  yield* (
-    environmentId === undefined ? Effect.void : primary["peerLinks.unlink"]({ environmentId })
-  ).pipe(
-    Effect.ensuring(
-      primary["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: false } }).pipe(
-        Effect.ignore,
-      ),
-    ),
-  );
+  yield* primary["peerLinks.unlink"]({ environmentId });
 }, Effect.scoped);
 
 test(

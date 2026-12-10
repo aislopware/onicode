@@ -80,11 +80,7 @@ export const make = Effect.gen(function* () {
     const off = yield* Stream.fromEffect(settings.getSettings).pipe(
       Stream.catch(() => Stream.empty),
       Stream.concat(changes),
-      Stream.filter(
-        (values) =>
-          (scope.publicRequest === true && !values.publicAgentsEnabled) ||
-          (scope.client?.linked === true && !values.linkedEnvironmentsEnabled),
-      ),
+      Stream.filter((values) => scope.publicRequest === true && !values.publicAgentsEnabled),
       Stream.runHead,
     );
     if (Option.isNone(off)) return yield* Effect.never;

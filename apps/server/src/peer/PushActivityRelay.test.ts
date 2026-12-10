@@ -64,12 +64,14 @@ it.effect("shows agents on a linked environment's card only through the link's o
       expect(covered).toEqual(request.deviceIds);
       expect(yield* Ref.get(box.relayed)).toEqual([request]);
 
-      // The box's Linked environments beta gates what links send it.
-      yield* box.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      // Revoking the link's session stops what the linked environment sends it.
+      const [session] = yield* box.linkedSessions;
+      expect(session).toBeDefined();
+      yield* box.auth.revokeSession(session!.sessionId);
       const refused = yield* a.relay
         .report(EnvironmentId.make("environment-box"), request)
         .pipe(Effect.flip);
-      expect(refused.reason).toBe("EnvironmentHttpForbiddenError");
+      expect(refused.reason).toBe("EnvironmentHttpUnauthorizedError");
       expect(yield* Ref.get(box.relayed)).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

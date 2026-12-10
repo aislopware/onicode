@@ -185,7 +185,7 @@ Effect.fn(function* () {
 });
 ```
 
-- **Linked environments:** Enable Settings → Labs → Linked environments. The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`onicode auth pairing create --json` on the remote, `onicode environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
+- **Linked environments:** The run stays on this server; only the thread runs remotely, bounded by the link's paired access. For a machine per run, create and link it in a `step` (`onicode auth pairing create --json` on the remote, `onicode environment link <url> --pairing-code <code> --access <access>` here), return its id, and delete it in `onEnd`.
 
 ## Other workflows
 

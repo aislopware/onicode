@@ -12632,8 +12632,6 @@
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
-  "1c1929d5704758d3": "Länkade miljöer",
-  "c7bf5f50c9f01bd4": "Låt agenter på en dator arbeta på dina andra datorer, och deras på den. Aktivera det på varje dator. När det är av startar inget nytt via en länk; pågående uppgifter slutförs.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "053874d81eaeaa89": "Användningsgränser",
@@ -12844,6 +12842,8 @@
   "9689e15f797be904": "parkoppla",
   "e1bd85c4f298dc02": "lägg till miljö",
   "b7fb5519c4fee282": "fjärr",
+  "90e1ef609e516583": "länkade miljöer",
+  "a9030c9eba6d00fd": "länka dator",
   "37c7efdf4a83cfcc": "offentlig åtkomst",
   "ef570b89695cb2de": "offentliga agenter",
   "8f4f415db08b1dee": "offentliga webhooks",
@@ -13023,8 +13023,6 @@
   "d8869422c5aa73ba": "enkelt sidofält",
   "389e6062b31e2e28": "gruppera per projekt",
   "d9de4536f5f3e2f0": "projektmappar",
-  "90e1ef609e516583": "länkade miljöer",
-  "a9030c9eba6d00fd": "länka dator",
   "ff10e831e3611536": "snabb utcheckning av worktree",
   "1760c55a7a195c2c": "klonings-cache",
   "d4f8c09b90b099fd": "uppdateringar",
@@ -13764,17 +13762,16 @@
       "v": "v"
     }
   ],
-  "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
-  "00dc6c25d399e444": "Kunde inte stoppa agenten",
-  "6de8e51516a62beb": ["Stoppar arbetsflödet ", ["label"]],
-  "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
-  "c601a451642efad7": ["Stoppar agenten ", ["label"]],
-  "30fce0881e60f363": ["Stoppa agenten ", ["label"]],
-  "2cbc00fbd0a5f4eb": "Stoppa arbetsflödet?",
-  "db2eeccf47a34fa3": "Stoppa agenten?",
-  "70bba14fec24ad1c": ["Alla agenter som körs i ", ["label"], " stoppas."],
-  "fac83bd7643624dd": ["Stoppa ", ["label"], "?"],
-  "dbdf2bf688ab29ef": "Stoppa",
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
@@ -14168,6 +14165,9 @@
   "4e7c2a355bae7758": ["Subagent till ", ["title"]],
   "41205c2f80ac7c09": "Kunde inte återuppta tråden",
   "d775066d1e25943a": "Kunde inte återställa utkastet",
+  "db2eeccf47a34fa3": "Stoppa agenten?",
+  "fac83bd7643624dd": ["Stoppa ", ["label"], "?"],
+  "dbdf2bf688ab29ef": "Stoppa",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Äldre",
   "d034ec1ac1e1d7ae": "Dold",
@@ -14652,6 +14652,14 @@
   "e83195b8efce45d6": "Sidochatten är inte längre tillgänglig.",
   "9f2c6d51d49ab51c": "Kunde inte ange sidochattens behörighetsläge.",
   "ca4a81232e0343af": "Kunde inte skicka sidochattens meddelande.",
+  "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
+  "00dc6c25d399e444": "Kunde inte stoppa agenten",
+  "6de8e51516a62beb": ["Stoppar arbetsflödet ", ["label"]],
+  "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
+  "c601a451642efad7": ["Stoppar agenten ", ["label"]],
+  "30fce0881e60f363": ["Stoppa agenten ", ["label"]],
+  "2cbc00fbd0a5f4eb": "Stoppa arbetsflödet?",
+  "70bba14fec24ad1c": ["Alla agenter som körs i ", ["label"], " stoppas."],
   "f79d0bbc0cdc88f6": "Styr om",
   "792314c0dd369e1b": "Omstyrningen skickas till agenten nu",
   "270bc6ec122a3a2f": "Styr om väntar på att agenten läser den när det pågående kommandot är klart",
@@ -15698,15 +15706,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " körs"],
-        "other": [["count"], " körs"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

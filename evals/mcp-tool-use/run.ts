@@ -570,8 +570,6 @@ export const McpToolUseCase = Schema.Struct({
      * tools, such as its native subagents.
      */
     harness: Schema.optional(Schema.Literals(["claude", "claude-code", "codex"])),
-    /** The Linked environments beta is on, so Onicode lists its link tools. */
-    linkedEnvironments: Schema.optional(Schema.Boolean),
     /**
      * Onicode lists run_code with its index and Read answers the typings it names from this
      * checkout. `--code-mode always` (the default) sets it on every case, as Onicode runs. A mocked
@@ -931,8 +929,6 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // Onicode does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
-// The Linked environments beta starts off, and Onicode lists its tools only while it is on.
-const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
 const PANEL_DRIVER = new Set(["preview-driver"]);
 const CODE_MODE = new Set(["code-mode"]);
 // Onicode lists PR and CI tools only to a thread whose project is on a forge it reads.
@@ -953,7 +949,6 @@ const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleOnicode = (options: {
   readonly subagent?: boolean;
-  readonly links?: boolean;
   readonly forge?: boolean;
   readonly browserDriver?: BrowserDriverTarget | undefined;
   readonly arm?: Arm;
@@ -962,7 +957,6 @@ const visibleOnicode = (options: {
   ...oniTools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
       !(
@@ -1098,7 +1092,6 @@ export const buildBase = (
     readonly model: Model;
     readonly keepUserInstructions: boolean;
     readonly subagent?: boolean;
-    readonly links?: boolean;
     readonly forge?: boolean;
     /** A native subagent starts from its task: Onicode appends nothing to its system prompt. */
     readonly nativeSubagent?: boolean;
@@ -1222,7 +1215,6 @@ const buildCodexBase = (
     readonly keepUserInstructions: boolean;
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
-    readonly links?: boolean;
     readonly forge?: boolean;
     /** false: the thread has no agent device access, so Onicode's text leaves devices out. */
     readonly deviceAccess?: boolean;
@@ -5529,7 +5521,7 @@ const OP_INPUT_DECODERS = new Map(
   ]),
 );
 /**
- * Whether Onicode hides an op from this thread: its direct tool's per-thread gates (links, forge,
+ * Whether Onicode hides an op from this thread: its direct tool's per-thread gates (forge,
  * subagent), as the direct tools list shows them, then `isOpWithheld` on the thread's
  * capabilities. No eval thread gets `computer`.
  */
@@ -5540,7 +5532,6 @@ export const withheldOp = (
   const { setup } = sample.testCase;
   const name = `${ONICODE_PREFIX}${meta.tool}`;
   if (
-    (setup.linkedEnvironments !== true && hiddenWhileLinksOff.has(name)) ||
     (setup.forge === false && hiddenWithoutForge.has(name)) ||
     (setup.role === "delegated-child" && hiddenFromSubagents.has(name)) ||
     // The native baseline has the provider's memory instead of Onicode's.
@@ -5552,8 +5543,6 @@ export const withheldOp = (
 const threadGateHint = ({ testCase: { setup } }: Sample, meta: { readonly tool: string }) => {
   const name = `${ONICODE_PREFIX}${meta.tool}`;
   if (setup.forge === false && hiddenWithoutForge.has(name)) return THREAD_GATE_HINTS.forge;
-  if (setup.linkedEnvironments !== true && hiddenWhileLinksOff.has(name))
-    return THREAD_GATE_HINTS.links;
   return undefined;
 };
 const sampleCapabilities = ({ testCase: { setup } }: Sample) => {
@@ -6524,7 +6513,6 @@ const main = Effect.gen(function* () {
     role: McpToolUseCase["setup"]["role"],
     deviceAccess: boolean,
     browserAccess: boolean,
-    links: boolean,
     forge: boolean,
     browserDriver?: BrowserDriverTarget,
     codeMode = false,
@@ -6537,7 +6525,6 @@ const main = Effect.gen(function* () {
               keepUserInstructions,
               effort: flags.effort,
               subagent: role === "delegated-child",
-              links,
               forge,
               deviceAccess,
               browserAccess,
@@ -6553,7 +6540,6 @@ const main = Effect.gen(function* () {
               keepUserInstructions,
               subagent: role === "delegated-child",
               nativeSubagent: role === "native-subagent",
-              links,
               forge,
               deviceAccess,
               browserAccess,
@@ -6570,15 +6556,14 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${setup.world?.browserDriver ?? ""}:${setup.codeMode === true}`;
-  const base = yield* buildFor("top", true, true, false, true);
-  const bases = new Map<string, Base>([["top:true:true:false:true::false", base]]);
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.browserDriver ?? ""}:${setup.codeMode === true}`;
+  const base = yield* buildFor("top", true, true, true);
+  const bases = new Map<string, Base>([["top:true:true:true::false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, forge] = key.split(":") as [
+    const [role = "top", device, browser, forge] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
-      string,
       string,
       string,
       string,
@@ -6589,7 +6574,6 @@ const main = Effect.gen(function* () {
         role,
         device === "true",
         browser === "true",
-        links === "true",
         forge === "true",
         testCase.setup.world?.browserDriver,
         testCase.setup.codeMode === true,

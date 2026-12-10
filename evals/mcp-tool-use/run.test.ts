@@ -930,17 +930,8 @@ it("rebuilds the template from this checkout and sends a child Onicode's task pr
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-it("lists link tools only while a case turns the beta on, and sends chips and output instructions as Onicode does", () => {
-  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const on = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    links: true,
-  });
-  assert.notInclude(
-    off.onicode.map((tool) => tool.name),
-    "mcp__onicode__oni_environment_link",
-  );
+it("lists link tools by default, and sends chips and output instructions as Onicode does", () => {
+  const on = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   assert.include(
     on.onicode.map((tool) => tool.name),
     "mcp__onicode__oni_environment_link",
@@ -948,7 +939,7 @@ it("lists link tools only while a case turns the beta on, and sends chips and ou
 
   const testCase: McpToolUseCase = {
     ...childCase,
-    setup: { role: "top", linkedEnvironments: true },
+    setup: { role: "top" },
     prompt: "Continue [Deploy](oni-context://v1/thread/thread_deploy)",
     promptContext: {
       records: [
@@ -986,8 +977,7 @@ it("hides a script's op wherever Onicode hides it from the thread", () => {
     );
   assert.isFalse(hidden({ role: "top" }, "oni.pullRequests.create"));
   assert.isTrue(hidden({ role: "top", forge: false }, "oni.pullRequests.create"));
-  assert.isTrue(hidden({ role: "top" }, "oni.environment.links"));
-  assert.isFalse(hidden({ role: "top", linkedEnvironments: true }, "oni.environment.links"));
+  assert.isFalse(hidden({ role: "top" }, "oni.environment.links"));
   assert.isTrue(hidden({ role: "delegated-child" }, "oni.pullRequests.watch"));
   assert.isFalse(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.open"));
   assert.isTrue(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.act"));

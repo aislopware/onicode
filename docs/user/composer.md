@@ -432,7 +432,7 @@ project's files. They are ranked by [fzf](https://github.com/junegunn/fzf)
 when it is installed. Choose one to mention that folder by its full path.
 
 Another thread can be context too. Type `@` followed by part of its title to pick one from
-the same server, or from a machine it links to while the Linked environments beta is on; those
+the same server, or from a machine it links to; those
 show the machine's name. On desktop you can also drag a thread out of the sidebar and
 drop it on the composer; a multi-selection drops together. On any client, **Copy thread** copies a
 link to the thread that pastes into a composer as its chip. The chip shows the thread's

@@ -191,33 +191,51 @@ describe("linkedEnvironmentNames", () => {
 });
 
 describe("linkNamesQuery", () => {
-  const config = (capabilities: Record<string, boolean>, linkedEnvironmentsEnabled: boolean) =>
+  const config = (
+    capabilities: Record<string, boolean>,
+    options: { readonly policyDisabled?: boolean; readonly legacyDisabled?: boolean } = {},
+  ) =>
     ({
       environment: { capabilities },
-      settings: { linkedEnvironmentsEnabled },
+      ...(options.policyDisabled
+        ? {
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          }
+        : {}),
+      ...(options.legacyDisabled ? { settings: { linkedEnvironmentsEnabled: false } } : {}),
     }) as unknown as ServerConfig;
   it.each([
     {
       name: "a server that serves link names",
       capabilities: { peerLinks: true, linkThreadStream: true },
-      enabled: true,
+      options: {},
       expected: "names",
     },
     {
       name: "a server from before link names",
       capabilities: { peerLinks: true },
-      enabled: true,
+      options: {},
       expected: "list",
     },
     {
-      name: "a server with links off",
+      name: "a server with links off by policy",
       capabilities: { peerLinks: true, linkThreadStream: true },
-      enabled: false,
+      options: { policyDisabled: true },
       expected: null,
     },
-    { name: "a server without links", capabilities: {}, enabled: true, expected: null },
-  ])("reads $name with $expected", ({ capabilities, enabled, expected }) => {
-    expect(linkNamesQuery(config(capabilities, enabled))).toBe(expected);
+    {
+      name: "an older server with linkedEnvironmentsEnabled off",
+      capabilities: { peerLinks: true, linkThreadStream: true },
+      options: { legacyDisabled: true },
+      expected: null,
+    },
+    { name: "a server without links", capabilities: {}, options: {}, expected: null },
+  ])("reads $name with $expected", ({ capabilities, options, expected }) => {
+    expect(linkNamesQuery(config(capabilities, options))).toBe(expected);
   });
 });
 

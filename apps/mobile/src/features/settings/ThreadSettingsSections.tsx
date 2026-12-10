@@ -80,13 +80,6 @@ export function SettingsLabsRouteScreen() {
           description={gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.`}
         />
         <MachineBetaSection
-          title={gt`Linked environments`}
-          icon="link"
-          capability="peerLinks"
-          setting="linkedEnvironmentsEnabled"
-          description={gt`Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.`}
-        />
-        <MachineBetaSection
           title={gt`Fast worktree checkout`}
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
@@ -329,10 +322,7 @@ export function ConfirmationSettingsSection() {
   );
 }
 
-type MachineBetaSetting =
-  | "linkedEnvironmentsEnabled"
-  | "fastWorktreeCheckout"
-  | "threadGroupsEnabled";
+type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -344,7 +334,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability: "peerLinks" | "fastWorktreeCheckout" | "threadGroups";
+  readonly capability: "fastWorktreeCheckout" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

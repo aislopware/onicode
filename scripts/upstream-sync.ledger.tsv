@@ -8278,3 +8278,31 @@ f86a1ae9ed	take	clean port; replaced new JSZip() with new TestArchive() in FileP
 ccc8d3503f	take	kept both Onicode HTML/heading cases and upstream bold/italic chip punctuation cases in wordsHast.test.ts
 aae46274e1	take	fix(shared): count Kubernetes zz_generated Go files as generated in diffs (#52760)
 2ed531de9f	take	kept both Onicode deferred-filtering tests and upstream Shift+Home/End test in CommandPalette.browser.test.tsx
+8aa8d8cf14	take	fix(client-runtime): label commands after time -- in work log (#52766)
+c9137a69a4	take	fix(server): webhook placeholders, filters and dedupe keys keep JSON integers above 2^53 exact (#52785)
+75a3c00484	take	fix(web): hiding a model no longer changes an existing thread's model (#52773)
+62c55cc20a	skip	apps/mobile-nitro does not exist in Onicode
+1aead9a528	take	fix(shared): keep a file link chip wrapped in German and Danish quotes (#52783)
+0671ec55e7	take	fix(web): EPUB chapter picker marks the current chapter when its contents link has an anchor (#52763)
+e0dea7c65b	take	fix(server): oni_queue keeps flags, joined emoji, and combining marks whole at the text limit (#52782)
+9d40db8118	take	fix(web): the first click after Select All in a read-only source preview clears it (#52775)
+7eb91c3ad8	take	feat: linked environments are always on, out of Labs (#52140)
+7d06017bc6	take	fix(web): citation comment box stays visible when its quote scrolls out of view (#52780)
+13df0d6ae9	take	adapted TestArchive in FilePreviewPanel.test.ts
+160f4b961f	take	preserved Onicode listIds/listEnds & TestArchive
+d53bde7b1d	take	preserved isImeKeyDown guard
+c0f6b79d5a	take	adapted TestArchive in FilePreviewPanel.test.ts
+d32cf83a4d	take	clean
+a0f8f8090d	take	clean
+6b11bc9a54	take	wire-safe relaxation TrimmedNonEmptyString->NonBlankString
+45ece4f324	take	clean
+3a40544ee3	take	adapted fflate zipFixture/zipEntries in officeArchive.test.ts
+c5da0c1221	take	Ported; kept removed hostedPairing absent in useThreadActionMenu.ts and onicode/no-unreasoned-state-sync in Sidebar.tsx
+5693969761	take	Ported; used Onicode shared isImeKeyDown helper in ThreadWorkspaceDialog.tsx
+b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETTY_HOSTNAME escape test
+3564dca404	take	Ported; added setFrameCap to Onicode-only apps/mobile/src/features/browser/preview-stream.browser.test.ts mock
+46339565c5	take	Ported; remapped cloud/pinnedRuntime.ts to service/pinnedRuntime.ts with Onicode branding
+55b977f806	take	Ported cleanly; kept onicode/no-unreasoned-state-sync
+88d1bb56a7	skip	kept Onicode's markdownHeadingPiece + revealLinkedHeading: faster O(text) scan without per-chunk wordsHast parsing, supports cross-chunk duplicate headings (oracle-tested), and FilePreviewPanel.browser.test.tsx already covers unmounted heading links
+f5aeb1efa5	take	Ported cleanly with Onicode branding
+27b40c6879	take	Ported cleanly; kept regression comment in LocalDeviceHost.test.ts

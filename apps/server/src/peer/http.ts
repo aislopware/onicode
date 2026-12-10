@@ -3,6 +3,7 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
+  managedCapabilityDenial,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -59,13 +60,10 @@ export const layer = HttpApiBuilder.group(
         "pushActivity",
         Effect.fn("environment.peerLink.pushActivity")(function* (args) {
           const caller = yield* linkCaller;
-          const enabled = yield* settings.getSettings.pipe(
-            Effect.map((current) => current.linkedEnvironmentsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-          if (!caller.peerLink || !enabled) {
+          const disabled = managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments");
+          if (!caller.peerLink || disabled !== undefined) {
             return yield* new EnvironmentHttpForbiddenError({
-              message: "Only a linked environment's session is accepted here.",
+              message: disabled ?? "Only a linked environment's session is accepted here.",
             });
           }
           const covered = yield* push

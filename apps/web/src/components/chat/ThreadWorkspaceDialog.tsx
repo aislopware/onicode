@@ -9,6 +9,7 @@ import { FolderXIcon, SearchIcon } from "~/icons";
 import { useRef, useState } from "react";
 
 import { m } from "../../i18n/messages";
+import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import {
@@ -184,13 +185,26 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               <InputGroupAddon>
                 <SearchIcon aria-hidden="true" />
               </InputGroupAddon>
+              {/* Native search inputs clear on Escape even during IME composition. */}
               <InputGroupInput
                 ref={searchInputRef}
-                type="search"
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
                 aria-label={searchLabel}
                 placeholder={searchLabel}
                 value={search}
                 onValueChange={setSearch}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || event.defaultPrevented) return;
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  const composing = isImeKeyDown(event.nativeEvent);
+                  if (!composing && !search && !event.repeat) return;
+                  event.stopPropagation();
+                  if (composing) return;
+                  event.preventDefault();
+                  setSearch("");
+                }}
                 disabled={pending}
               />
             </InputGroup>

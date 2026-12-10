@@ -23,7 +23,7 @@ interface Call {
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (
   answers: Record<string, ReadonlyArray<unknown>>,
-  enabled = true,
+  disabled?: string,
   maxRuntimeMode?: RuntimeMode,
 ) => {
   const calls: Array<Call> = [];
@@ -45,7 +45,7 @@ const peer = (
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
     Layer.mock(ServerSettings.ServerSettingsService)({
       managedPolicy:
         maxRuntimeMode === undefined
@@ -129,7 +129,7 @@ it.effect("starts a thread there by the project's folder, with the step's key as
         ],
         oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
       },
-      true,
+      undefined,
       "auto",
     );
     yield* Effect.provide(
@@ -172,16 +172,16 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("does not start anything while linked environments is off", () =>
+it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, false);
+    const there = peer({}, "Example Corp turned linked environments off.");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
       ),
       there.layer,
     ).pipe(Effect.flip);
-    assert.match(error.reason, /Linked environments is off/);
+    assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
 );

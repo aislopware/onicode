@@ -12,7 +12,10 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
+import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -237,6 +240,184 @@ describe("instance-scoped model selection", () => {
     });
 
     expect(state.selectedModel).toBe("gpt-6.2-sol");
+  });
+
+  it("keeps a started thread's saved model after the user hides it", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const stored = createModelSelection(instanceId, "gpt-6.1-sol", [
+      { id: "effort", value: "xhigh" },
+    ]);
+    const codex = provider({
+      provider: driver,
+      instanceId,
+      models: ["gpt-6.1-sol", "gpt-6-astra"],
+    });
+    const providers = [
+      {
+        ...codex,
+        models: codex.models.map((model) => ({
+          ...model,
+          isDefault: model.slug === "gpt-6-astra",
+        })),
+      },
+    ];
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["gpt-6.1-sol"], modelOrder: [] },
+      },
+    };
+    const state = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings,
+    });
+
+    expect(state.selectedModel).toBe("gpt-6.1-sol");
+    expect(state.modelOptions?.[instanceId]).toEqual(stored.options);
+    // ChatComposer builds the picker's options this way; the trigger label reads them.
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const pickerLabel = resolveModelPickerSelectedModel({
+      driverKind: driver,
+      model: state.selectedModel,
+      options: getAppModelOptionsForInstance(settings, entry, state.selectedModel, {
+        keepHiddenSelection: true,
+      }),
+    });
+    expect(pickerLabel?.slug).toBe("gpt-6.1-sol");
+    // A thread that has not picked the hidden model does not see it.
+    expect(
+      getAppModelOptionsForInstance(settings, entry, "gpt-6-astra", {
+        keepHiddenSelection: true,
+      }).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra"]);
+
+    // Editing options on the started thread writes an explicit draft for the same model; keep it.
+    const editedDraftState = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: {
+        activeProvider: instanceId,
+        modelSelectionExplicit: true,
+        modelSelectionByProvider: {
+          [instanceId]: createModelSelection(instanceId, "gpt-6.1-sol", [
+            { id: "effort", value: "medium" },
+          ]),
+        },
+      },
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings,
+    });
+    expect(editedDraftState.selectedModel).toBe("gpt-6.1-sol");
+
+    // An explicit draft for a different hidden model must still fall back to the default.
+    const otherHiddenSettings: UnifiedSettings = {
+      ...settings,
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["gpt-6.1-sol", "gpt-6.0-old"], modelOrder: [] },
+      },
+    };
+    const otherHiddenDraftState = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: {
+        activeProvider: instanceId,
+        modelSelectionExplicit: true,
+        modelSelectionByProvider: {
+          [instanceId]: createModelSelection(instanceId, "gpt-6.0-old", []),
+        },
+      },
+      providers: [
+        {
+          ...codex,
+          models: [
+            ...providers[0]!.models,
+            { slug: "gpt-6.0-old", name: "gpt-6.0-old", isCustom: false, capabilities: null },
+          ],
+        },
+      ],
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings: otherHiddenSettings,
+    });
+    expect(otherHiddenDraftState.selectedModel).toBe("gpt-6-astra");
+
+    // If a runtime catalog refresh omits the hidden model, the started thread still keeps it.
+    const refreshedProviders = [
+      {
+        ...codex,
+        models: providers[0]!.models.filter((model) => model.slug !== "gpt-6.1-sol"),
+      },
+    ];
+    const refreshedState = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers: refreshedProviders,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings,
+    });
+    expect(refreshedState.selectedModel).toBe("gpt-6.1-sol");
+    const refreshedEntry = deriveProviderInstanceEntries(refreshedProviders)[0]!;
+    expect(
+      getAppModelOptionsForInstance(settings, refreshedEntry, "gpt-6.1-sol", {
+        keepHiddenSelection: true,
+      }).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
+
+    // A started thread storing a model alias keeps the hidden catalog model it resolves to.
+    const aliasedProviders = [
+      {
+        ...codex,
+        models: [
+          {
+            slug: "gpt-6-astra",
+            name: "gpt-6-astra",
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+          {
+            slug: "gpt-6.1-sol",
+            name: "gpt-6.1-sol",
+            aliases: ["6.1"],
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+    ];
+    const aliasedState = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers: aliasedProviders,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: createModelSelection(instanceId, "6.1"),
+      projectModelSelection: null,
+      settings,
+    });
+    expect(aliasedState.selectedModel).toBe("gpt-6.1-sol");
+    expect(
+      getAppModelOptionsForInstance(
+        settings,
+        deriveProviderInstanceEntries(aliasedProviders)[0]!,
+        "6.1",
+        { keepHiddenSelection: true },
+      ).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {

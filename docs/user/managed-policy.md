@@ -74,7 +74,7 @@ Administrative Templates > Onicode. Set **Organization** whenever you set any ot
 Locks and provider fields go in the two JSON policies, as the same objects a policy file would hold.
 Machines pick up a change at the next Group Policy refresh; run `gpupdate /target:computer /force`
 to apply it now, then restart Onicode.
-Setting **Allow webhook tasks** or **Allow importing browser cookies** to **Disabled** turns that
+Setting **Allow webhook tasks**, **Allow importing browser cookies**, or **Allow linked environments** to **Disabled** turns that
 feature off. Setting any other Onicode policy to
 **Disabled** restricts nothing, the same as **Not Configured**.
 
@@ -136,12 +136,6 @@ with its default.
   brings back the user's own value.
 
 A few settings need care:
-
-- Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. Onicode stops
-  reading, waiting on, or interrupting threads through those links and stops checking whether linked
-  machines are reachable. You can still unlink and revoke access. Saved links work again after
-  removing the policy and restarting Onicode if the links are still valid and linked environments are
-  enabled.
 
 - A default cannot add an entry, such as a provider instance, because users could never remove it.
   Lock the entry instead, or set provider fields with [`providers.instances`](#providers).
@@ -272,6 +266,11 @@ so restart Onicode after that.
   `onicode.json` declares, whether or not a user approved them. Such a project gets no new worktree
   threads; existing thread folders are restored as plain checkouts and removed without the
   project's `remove` command.
+- `linkedEnvironments: false`: disables [linked environments](./remote-access.md#link-another-environment),
+  including existing links. Onicode stops reading, waiting on, or interrupting threads through them
+  and stops checking whether linked machines are reachable. Users can still unlink and revoke
+  access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working
+  and mean the same.
 
 ### Synced machines
 

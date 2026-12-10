@@ -12556,8 +12556,6 @@
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
-  "1c1929d5704758d3": "Linked environments",
-  "c7bf5f50c9f01bd4": "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "053874d81eaeaa89": "Usage limits",
@@ -12767,6 +12765,8 @@
   "9689e15f797be904": "pair",
   "e1bd85c4f298dc02": "add environment",
   "b7fb5519c4fee282": "remote",
+  "90e1ef609e516583": "linked environments",
+  "a9030c9eba6d00fd": "link machine",
   "37c7efdf4a83cfcc": "public access",
   "ef570b89695cb2de": "public agents",
   "8f4f415db08b1dee": "public webhooks",
@@ -12946,8 +12946,6 @@
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",
   "d9de4536f5f3e2f0": "project folders",
-  "90e1ef609e516583": "linked environments",
-  "a9030c9eba6d00fd": "link machine",
   "ff10e831e3611536": "fast worktree checkout",
   "1760c55a7a195c2c": "clone cache",
   "d4f8c09b90b099fd": "updates",
@@ -13682,17 +13680,16 @@
       "v": "v"
     }
   ],
-  "82da957e7e4f0b27": "Could not stop workflow",
-  "00dc6c25d399e444": "Could not stop agent",
-  "6de8e51516a62beb": ["Stopping workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Stop workflow ", ["label"]],
-  "c601a451642efad7": ["Stopping agent ", ["label"]],
-  "30fce0881e60f363": ["Stop agent ", ["label"]],
-  "2cbc00fbd0a5f4eb": "Stop workflow?",
-  "db2eeccf47a34fa3": "Stop agent?",
-  "70bba14fec24ad1c": ["Every running agent in ", ["label"], " stops."],
-  "fac83bd7643624dd": ["Stop ", ["label"], "?"],
-  "dbdf2bf688ab29ef": "Stop",
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Provider-managed agent. Its work appears in the transcript.",
   "80c7d5ba3fa1bc47": "Opens this agent's thread",
   "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
@@ -14086,6 +14083,9 @@
   "4e7c2a355bae7758": ["Subagent of ", ["title"]],
   "41205c2f80ac7c09": "Could not resume thread",
   "d775066d1e25943a": "Could not restore draft",
+  "db2eeccf47a34fa3": "Stop agent?",
+  "fac83bd7643624dd": ["Stop ", ["label"], "?"],
+  "dbdf2bf688ab29ef": "Stop",
   "aaefb2f83f151149": "Default",
   "0487e070e5500e83": "Legacy",
   "d034ec1ac1e1d7ae": "Hidden",
@@ -14570,6 +14570,14 @@
   "e83195b8efce45d6": "The side chat is no longer available.",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
   "ca4a81232e0343af": "Could not send the side chat message.",
+  "82da957e7e4f0b27": "Could not stop workflow",
+  "00dc6c25d399e444": "Could not stop agent",
+  "6de8e51516a62beb": ["Stopping workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Stop workflow ", ["label"]],
+  "c601a451642efad7": ["Stopping agent ", ["label"]],
+  "30fce0881e60f363": ["Stop agent ", ["label"]],
+  "2cbc00fbd0a5f4eb": "Stop workflow?",
+  "70bba14fec24ad1c": ["Every running agent in ", ["label"], " stops."],
   "f79d0bbc0cdc88f6": "Steer",
   "792314c0dd369e1b": "Steer being sent to the agent now",
   "270bc6ec122a3a2f": "Steer waiting for the agent to read it after the running command finishes",
@@ -15641,15 +15649,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

@@ -117,7 +117,7 @@ const makeLayerRoutes = (
   ).pipe(
     Layer.provideMerge(
       McpOAuth.layer.pipe(
-        Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(layerApprovalCodeGate(gate)),
       ),
     ),

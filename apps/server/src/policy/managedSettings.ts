@@ -28,6 +28,8 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  // Retired setting kept on ServerSettings only for lagging clients; managed via limits.linkedEnvironments.
+  "linkedEnvironmentsEnabled",
 ]);
 
 /**

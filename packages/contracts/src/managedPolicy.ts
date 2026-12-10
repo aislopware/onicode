@@ -94,6 +94,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   sync: Schema.optionalKey(ManagedSyncPolicy),
+  /** `false` turns links to other environments off, existing ones included; they can still be unlinked. */
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -108,6 +110,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   sync: Schema.optionalKey(ManagedSyncPolicy),
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -221,6 +224,7 @@ const CAPABILITY_LABELS = {
   profileSync: "cross-environment profile sync",
   profileSyncRelay: "offline profile sync relays",
   profileSyncSkillAutoAccept: "automatic updates for synced skills",
+  linkedEnvironments: "linked environments",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */

@@ -74,11 +74,46 @@ export function deniedBy(
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
+/** Links were once a setting; a policy that locked it off still switches them off. */
+const withRetiredLinksSetting = (
+  path: string,
+  document: ManagedPolicyDocument,
+): Effect.Effect<ManagedPolicyDocument, ManagedPolicyFileError> => {
+  const retired = document.settings?.linkedEnvironmentsEnabled;
+  if (retired === undefined) return Effect.succeed(document);
+  if (typeof retired.value !== "boolean") {
+    return Effect.fail(
+      new ManagedPolicyFileError({
+        path,
+        reason: "Policy setting linkedEnvironmentsEnabled must be a boolean.",
+      }),
+    );
+  }
+  if (retired.locked && retired.value === false && document.limits?.linkedEnvironments === true) {
+    return Effect.fail(
+      new ManagedPolicyFileError({
+        path,
+        reason:
+          "Policy conflicts: settings.linkedEnvironmentsEnabled locks links off while limits.linkedEnvironments allows them.",
+      }),
+    );
+  }
+  const { linkedEnvironmentsEnabled: _retired, ...settings } = document.settings ?? {};
+  return Effect.succeed({
+    ...document,
+    settings,
+    ...(retired.locked && retired.value === false
+      ? { limits: { ...document.limits, linkedEnvironments: false } }
+      : {}),
+  });
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
-  document: ManagedPolicyDocument | undefined,
+  input: ManagedPolicyDocument | undefined,
 ) {
+  const document = input === undefined ? undefined : yield* withRetiredLinksSetting(path, input);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
@@ -136,6 +171,7 @@ function summarizeLimits(
     previewTunnel,
     worktreeLayoutCommands,
     sync,
+    linkedEnvironments,
     providers,
     updates,
   } = document.limits ?? {};
@@ -147,6 +183,7 @@ function summarizeLimits(
     ...(previewTunnel === undefined ? {} : { previewTunnel }),
     ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
     ...(sync === undefined ? {} : { sync }),
+    ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
       : {

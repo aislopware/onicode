@@ -126,7 +126,7 @@ const encodeJsonString = (path: string): string => JSON.stringify(path);
 export const THREAD_GATE_HINTS = {
   forge:
     "The project has no remote on a forge Onicode supports, such as GitHub or GitLab; one added with `git remote add` counts within a minute. Use a forge CLI (e.g. `gh`) for pull requests on another repository.",
-  links: "Linked environments are off: Settings → Labs → Linked environments.",
+  links: "Linked environments are disabled by your organization's policy.",
 };
 
 export class CodeModeInterpreter extends Context.Service<

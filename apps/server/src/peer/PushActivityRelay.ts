@@ -46,7 +46,7 @@ const make = Effect.gen(function* () {
   const report: PushActivityRelay["Service"]["report"] = Effect.fn("PushActivityRelay.report")(
     function* (hub, request) {
       const fail = (reason: string) => new PushActivityRelayError({ environmentId: hub, reason });
-      if (!(yield* links.enabled)) return yield* fail("linked environments is off");
+      if (links.disabled !== undefined) return yield* fail(links.disabled);
       const peer = yield* links.resolve(hub).pipe(Effect.mapError((error) => fail(error.reason)));
       if (peer.capabilities.linkPushActivity !== true) return yield* fail("version");
       const api = yield* HttpApiClient.make(PeerLinkApi, { baseUrl: peer.url }).pipe(

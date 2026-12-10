@@ -1,4 +1,5 @@
 import { T, useGT } from "gt-react-native";
+import { Fragment, useState } from "react";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId } from "@onicode/contracts";
@@ -9,6 +10,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 
 import { SettingsScreen } from "./components/SettingsScreen";
 import { HostPressureMachines } from "../home/HostPressureBanner";
+import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
+import { LinkSeveralEnvironmentsAction } from "../connection/LinkSeveralEnvironments";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -32,6 +35,7 @@ export function SettingsEnvironmentsRouteScreen() {
   } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const [linkSeveralFor, setLinkSeveralFor] = useState<EnvironmentId | null>(null);
   const localEnvironments = SHOWCASE_ENABLED
     ? applyShowcaseLocalEnvironmentDisplayUrls(connectedEnvironments)
     : connectedEnvironments;
@@ -134,6 +138,28 @@ export function SettingsEnvironmentsRouteScreen() {
             />
           </View>
         ) : null}
+
+        {connectedEnvironments.map((environment) => {
+          const connected = environment.connectionState === "connected";
+          const linkingSeveral = linkSeveralFor === environment.environmentId;
+          if (!connected && !linkingSeveral) return null;
+          return (
+            <Fragment key={environment.environmentId}>
+              {connected ? (
+                <LinkedEnvironmentsSection
+                  environmentId={environment.environmentId}
+                  environmentLabel={environment.environmentLabel}
+                />
+              ) : null}
+              <LinkSeveralEnvironmentsAction
+                environmentId={environment.environmentId}
+                environmentLabel={environment.environmentLabel}
+                open={linkingSeveral}
+                onOpenChange={(open) => setLinkSeveralFor(open ? environment.environmentId : null)}
+              />
+            </Fragment>
+          );
+        })}
 
         <PullRequestRoutingSettings />
       </ScrollView>
