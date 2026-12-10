@@ -85,7 +85,7 @@ const NoteFields = {
 
 /** Names the propose call as the reader has it: a flat tool, or code mode's op. */
 export const memorySaveDescription = (propose: string) =>
-  `Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Never save secrets, credentials or one-off task state. A rule the user states for every later thread is an instruction: propose it with ${propose} instead.`;
+  `Save a note for later threads: anything the user asks to remember, reusable workflow preferences or corrections, or repo/tool facts not in code or docs. Use \`scope: "global"\` when it applies to every repo. Never save secrets or one-off task state. Use ${propose} only when asked to edit saved instructions.`;
 
 const MemorySaveTool = Tool.make("oni_memory_save", {
   ...shared,

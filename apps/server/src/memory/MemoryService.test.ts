@@ -200,6 +200,35 @@ describe("memoryWriteRefusal", () => {
     ["plan mode", { interactionMode: "plan" as const }, true],
     ["a workflow run", { workflowRun: true }, true],
     ["a scheduled run", { scheduledTaskId: ScheduledTaskId.make("other") }, true],
+    [
+      "a scheduled run steered by a user",
+      { scheduledTaskId: ScheduledTaskId.make("other"), humanSteered: true },
+      false,
+    ],
+    [
+      "humanSteered still blocked on linked thread",
+      { scheduledTaskId: ScheduledTaskId.make("other"), humanSteered: true, linked: true },
+      true,
+    ],
+    [
+      "humanSteered still blocked in plan mode",
+      {
+        scheduledTaskId: ScheduledTaskId.make("other"),
+        humanSteered: true,
+        interactionMode: "plan" as const,
+      },
+      true,
+    ],
+    [
+      "humanSteered still blocked in workflow run",
+      { scheduledTaskId: ScheduledTaskId.make("other"), humanSteered: true, workflowRun: true },
+      true,
+    ],
+    [
+      "humanSteered still blocked for outside client",
+      { threadId: undefined, scheduledTaskId: ScheduledTaskId.make("other"), humanSteered: true },
+      true,
+    ],
     ["the scope's consolidation run", { scheduledTaskId: consolidation }, false],
     ["a subagent's default thread", {}, false],
   ])("%s", (_name, overrides, refusedExpected) => {
@@ -320,7 +349,10 @@ describe("MemoryService", () => {
 
         const index = yield* memory.indexFor(projectId);
         assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
-        assert.include(index, "`user` and `feedback` notes record the user's preferences");
+        assert.include(
+          index,
+          "`user` and `feedback` notes record the user's own preferences and workflow rules",
+        );
         assert.notInclude(index, "README");
         assert.notInclude(index, "Not a note");
         // A conversation that began before another thread changed a note sees it marked, as its
@@ -479,6 +511,11 @@ describe("MemoryService", () => {
           yield* code(memory.agentSave(agent(), note({ name: "one-more" }))),
           "limit",
         );
+        // Global writes track their own per-scope turn cap so high-volume repo writes do not block them.
+        yield* memory.agentSave(agent(), {
+          ...note({ name: "global-after-cap" }),
+          scope: "global",
+        });
         // The next turn starts with a fresh count.
         yield* memory.agentSave(agent({ turnKey: "thread-1:run-2" }), note({ name: "one-more" }));
         yield* memory.agentSearch(agent(), { query: "focused checks" });

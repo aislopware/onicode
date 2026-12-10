@@ -256,7 +256,7 @@ const PluginsReadTool = Tool.make("oni_plugins_read", {
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
-    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads; what you infer from their corrections is a memory note instead. `project`: yours unless `projectId` (required on a linked `environmentId`, which needs a full-access caller outside plan mode). Waits for the answer.",
+    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline on a card; nothing changes before. Use only when asked to edit saved instructions; save 'remember this', preferences, workflow rules and corrections as memory notes with `oni_memory_save` instead. `project`: yours unless `projectId` (required on a linked `environmentId`, full-access outside plan mode). Waits for the answer.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     scope: Schema.Literals(["environment", "project"]),

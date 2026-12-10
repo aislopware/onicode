@@ -1,4 +1,9 @@
-import { type MemoryError, type MemoryScopeId, OrchestratorMcpFailure } from "@onicode/contracts";
+import {
+  type MemoryError,
+  type MemoryScopeId,
+  type OrchestrationV2ConversationMessage,
+  OrchestratorMcpFailure,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -12,6 +17,18 @@ import { unavailable } from "../../threadAccess.ts";
 import { MemoryToolkit } from "./tools.ts";
 
 const DEFAULT_LIMIT = 10;
+
+const isDirectUserMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+  message.role === "user" &&
+  message.createdBy === "user" &&
+  (message.creationSource === "web" || message.creationSource === "mobile") &&
+  message.scheduledTaskId === undefined &&
+  message.notification === undefined &&
+  message.delegatedCompletion === undefined &&
+  message.senderThreadId === undefined &&
+  message.linkedSender === undefined &&
+  message.idleCompaction === undefined &&
+  message.workflowScript !== true;
 
 const failure = (error: MemoryError) =>
   new OrchestratorMcpFailure({
@@ -54,6 +71,17 @@ const memoryAgent = Effect.gen(function* () {
     runId === null
       ? undefined
       : yield* projections.getRunMessage(threadId, runId).pipe(Effect.mapError(unavailable));
+  const mayBeUnattended =
+    prompt?.scheduledTaskId !== undefined || prompt?.creationSource === "server";
+  const humanSteered =
+    !mayBeUnattended || runId === null
+      ? false
+      : (yield* projections
+          .getThreadRecords(threadId, ["messages"], {
+            messageRunIds: [runId],
+            messageRoles: ["user"],
+          })
+          .pipe(Effect.mapError(unavailable))).messages.some(isDirectUserMessage);
   return {
     threadId,
     projectId: shell.projectId,
@@ -63,6 +91,7 @@ const memoryAgent = Effect.gen(function* () {
       scope.client?.linked === true ||
       (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true),
     ...(prompt?.scheduledTaskId === undefined ? {} : { scheduledTaskId: prompt.scheduledTaskId }),
+    ...(humanSteered ? { humanSteered: true } : {}),
     workflowRun: shell.workflowRun !== undefined,
     turnKey: `${threadId}:${runId ?? "idle"}`,
     ...(execId === undefined ? {} : { execId }),

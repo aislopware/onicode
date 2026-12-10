@@ -38,6 +38,8 @@ export interface MemoryAgent {
   readonly linked: boolean;
   /** The scheduled task whose prompt started the running turn. */
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  /** A direct local user message steered this run, lifting the unattended-scheduled-run write gate. */
+  readonly humanSteered?: boolean | undefined;
   readonly workflowRun: boolean;
   /** One running turn, for the per-turn write cap. */
   readonly turnKey?: string | undefined;

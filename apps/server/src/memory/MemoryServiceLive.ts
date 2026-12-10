@@ -124,7 +124,11 @@ export const memoryWriteRefusal = (
   if (agent.workflowRun) {
     return "Workflow runs cannot change memory: nobody reviews what they would save.";
   }
-  if (agent.scheduledTaskId !== undefined && agent.scheduledTaskId !== consolidationTaskId) {
+  if (
+    agent.scheduledTaskId !== undefined &&
+    agent.humanSteered !== true &&
+    agent.scheduledTaskId !== consolidationTaskId
+  ) {
     if (consolidationTaskIds.includes(agent.scheduledTaskId)) {
       return scope === GLOBAL_SCOPE
         ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
@@ -805,7 +809,7 @@ export const make = Effect.gen(function* () {
           (tidyRun.turnKey === undefined ||
             agent.turnKey === undefined ||
             agent.turnKey === tidyRun.turnKey);
-        if (isActiveTidyTurn && tidyRun.scope !== scope) {
+        if (isActiveTidyTurn && agent.humanSteered !== true && tidyRun.scope !== scope) {
           return yield* refused(
             scope === GLOBAL_SCOPE
               ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
@@ -814,18 +818,21 @@ export const make = Effect.gen(function* () {
         }
         const turnKey = agent.turnKey;
         if (turnKey === undefined) return yield* change;
+        const writeKey = `${turnKey}:${scope}`;
         const isConsolidationRun =
           (consolidation !== undefined && agent.scheduledTaskId === consolidation) ||
           (isActiveTidyTurn && tidyRun.scope === scope);
         const cap = isConsolidationRun ? CONSOLIDATION_WRITES_PER_TURN : WRITES_PER_TURN;
-        if ((turnWrites.get(turnKey) ?? 0) >= cap) {
+        if ((turnWrites.get(writeKey) ?? 0) >= cap) {
           return yield* new MemoryError({
             code: "limit",
             message: `This turn already changed ${cap} notes. Finish the turn; save more in a later one.`,
           });
         }
-        countWrite(turnKey, 1);
-        return yield* change.pipe(Effect.onError(() => Effect.sync(() => countWrite(turnKey, -1))));
+        countWrite(writeKey, 1);
+        return yield* change.pipe(
+          Effect.onError(() => Effect.sync(() => countWrite(writeKey, -1))),
+        );
       }),
     );
 

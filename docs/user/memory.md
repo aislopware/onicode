@@ -75,8 +75,8 @@ change its schedule there, and it uses your provider subscription like any other
 
 - Agents cannot save secrets. A note that looks like a key, token, or password is refused; the
   agent is asked to save where the secret lives instead.
-- Saves are refused in plan mode, in workflow runs and scheduled tasks (other than the nightly
-  tidy), in threads started from a [linked environment](./remote-access.md), and from
+- Saves are refused in plan mode, in workflow runs and unattended scheduled tasks (other than the
+  nightly tidy), in threads started from a [linked environment](./remote-access.md), and from
   [outside agents](./outside-agents.md). Outside agents can still read and search notes under
   **All projects**.
 - A turn can save at most 20 notes, and a repository holds at most 2,000.
