@@ -43,6 +43,11 @@ import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
+const SPEECH_SAMPLE_RATE = 16_000;
+// Bound PCM retained for in-stream Auto->CPU replay so long sessions cannot grow memory
+// unboundedly or replay more audio than fits inside the 2-minute stream response timeout.
+export const MAX_STREAM_CPU_RECOVERY_BYTES =
+  SPEECH_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * 60;
 
 export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
   "SpeechInvalidAudioError",
@@ -717,6 +722,15 @@ const make = Effect.gen(function* () {
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
+    // Retain up to MAX_STREAM_CPU_RECOVERY_BYTES while Auto-placed GPU can still recover on CPU.
+    const received: Float32Array[] = [];
+    let receivedBytes = 0;
+    let replayable = false;
+    const clearReplayBuffer = () => {
+      replayable = false;
+      received.length = 0;
+      receivedBytes = 0;
+    };
     yield* Effect.acquireRelease(
       Effect.suspend(() => {
         if (closing || activeOperation) return Effect.fail(new SpeechBusyError({ operation }));
@@ -735,6 +749,7 @@ const make = Effect.gen(function* () {
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         closed = true;
+        clearReplayBuffer();
         if (!finished) {
           const dispose = Effect.promise(async () => {
             const pending = loading;
@@ -795,14 +810,15 @@ const make = Effect.gen(function* () {
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    // Audio already fed is kept so a CPU restart can replay it; the limit caps it at one recording.
-    const received: Float32Array[] = [];
+    replayable = canRetryOnCpu(settings.speechAcceleration, streamModel);
     let retriedOnCpu = false;
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
-      if (closed || signal.aborted || retriedOnCpu) throw cause;
+      if (closed || signal.aborted || retriedOnCpu || !replayable) throw cause;
       if (!canRetryOnCpu(settings.speechAcceleration, streamModel)) throw cause;
       retriedOnCpu = true;
+      const replay = received.splice(0);
+      clearReplayBuffer();
       forgetModel(streamModel);
       await streamModel.dispose();
       if (closed || signal.aborted) throw cause;
@@ -811,7 +827,7 @@ const make = Effect.gen(function* () {
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
-      for (const chunk of received) {
+      for (const chunk of replay) {
         if (closed || signal.aborted) throw new Error("Speech stream is closed.");
         update = await streamModel.feed(chunk);
       }
@@ -848,7 +864,14 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes);
-          received.push(pcm);
+          if (replayable) {
+            if (receivedBytes + pcm.byteLength <= MAX_STREAM_CPU_RECOVERY_BYTES) {
+              received.push(pcm);
+              receivedBytes += pcm.byteLength;
+            } else {
+              clearReplayBuffer();
+            }
+          }
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -881,6 +904,7 @@ const make = Effect.gen(function* () {
           throw cause;
         }
         finished = true;
+        clearReplayBuffer();
         return finalizeTranscript(
           correct(text),
           options,

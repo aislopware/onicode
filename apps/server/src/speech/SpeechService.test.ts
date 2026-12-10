@@ -9,7 +9,10 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@onicode/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_STREAM_MAX_CHUNK_BYTES,
+} from "@onicode/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -697,5 +700,87 @@ it.effect.each([true])(
       );
       yield* speech.selectModel("fallback-model");
       expect(cpu.dispose).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "bounds live-stream CPU recovery replay buffer and skips late CPU replay once exceeded",
+  () =>
+    Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      const chunk = new Uint8Array(SPEECH_STREAM_MAX_CHUNK_BYTES);
+      const chunksToCap = Math.floor(
+        SpeechService.MAX_STREAM_CPU_RECOVERY_BYTES / SPEECH_STREAM_MAX_CHUNK_BYTES,
+      );
+
+      // Failing on the exact cap-crossing chunk skips CPU replay (never replays a truncated tail).
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+        for (let i = 0; i < chunksToCap; i++) {
+          yield* stream.feed(chunk);
+        }
+        const loadsBeforeFailure = loadNative.mock.calls.length;
+        native.feed.mockRejectedValueOnce(new Error("cap-crossing GPU failure"));
+        expect(Result.isFailure(yield* Effect.result(stream.feed(chunk)))).toBe(true);
+        expect(loadNative).toHaveBeenCalledTimes(loadsBeforeFailure);
+      }).pipe(Effect.scoped);
+
+      // Failing on finish after exceeding the cap also skips CPU replay.
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+        for (let i = 0; i <= chunksToCap; i++) {
+          yield* stream.feed(chunk);
+        }
+        const loadsBeforeFailure = loadNative.mock.calls.length;
+        native.finish.mockRejectedValueOnce(new Error("late GPU finish failure"));
+        expect(Result.isFailure(yield* Effect.result(stream.finish))).toBe(true);
+        expect(loadNative).toHaveBeenCalledTimes(loadsBeforeFailure);
+      }).pipe(Effect.scoped);
+
+      // A CPU-initial stream continues past the cap without reloading or buffering for CPU retry.
+      yield* speech.updateAcceleration("cpu");
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+        for (let i = 0; i <= chunksToCap; i++) {
+          yield* stream.feed(chunk);
+        }
+        expect(yield* stream.finish).toBe("hello");
+      }).pipe(Effect.scoped);
+      yield* speech.updateAcceleration("auto");
+
+      // Within the cap (inclusive), Auto->CPU recovery still replays the full stream cleanly.
+      const cpu = {
+        ...native,
+        backend: "CPU",
+        begin: vi.fn(async (_options?: unknown) => {}),
+        feed: vi.fn(async (_pcm: Float32Array) => ({
+          revision: 1,
+          text: { committed: "", tentative: "" },
+        })),
+        finish: vi.fn(async () => "recovered"),
+        dispose: vi.fn(),
+      };
+      const gpu = {
+        ...native,
+        backend: "Vulkan0",
+        begin: vi.fn(async (_options?: unknown) => {}),
+        feed: vi.fn(async (_pcm: Float32Array) => ({
+          revision: 1,
+          text: { committed: "", tentative: "" },
+        })),
+        finish: vi.fn(async () => {
+          throw new Error("GPU finish failed");
+        }),
+        dispose: vi.fn(),
+      };
+      loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
+      yield* Effect.gen(function* () {
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+        for (let i = 0; i < chunksToCap; i++) {
+          yield* stream.feed(chunk);
+        }
+        expect(yield* stream.finish).toBe("recovered");
+        expect(cpu.feed).toHaveBeenCalledTimes(chunksToCap);
+      }).pipe(Effect.scoped);
     }).pipe(Effect.provide(layer)),
 );

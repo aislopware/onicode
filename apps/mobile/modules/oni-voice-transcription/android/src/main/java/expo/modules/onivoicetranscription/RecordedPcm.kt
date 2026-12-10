@@ -15,6 +15,25 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 
+internal const val MIN_DECODE_TIMEOUT_MILLIS = 30_000L
+internal const val MAX_DECODE_DURATION_MILLIS = 12L * 60L * 60L * 1000L
+
+internal fun decodeTimeoutMillis(format: MediaFormat): Long {
+  val durationMicros = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+    try {
+      format.getLong(MediaFormat.KEY_DURATION)
+    } catch (_: ClassCastException) {
+      0L
+    } catch (_: NullPointerException) {
+      0L
+    }
+  } else {
+    0L
+  }
+  val durationMillis = (durationMicros / 1000L).coerceIn(0L, MAX_DECODE_DURATION_MILLIS)
+  return MIN_DECODE_TIMEOUT_MILLIS + durationMillis
+}
+
 internal suspend fun <T> withRecordedPcm(
   context: Context,
   uri: String,
@@ -49,12 +68,7 @@ private suspend fun decodeRecording(context: Context, uri: Uri, output: File) {
     extractor.selectTrack(track)
     val format = extractor.getTrackFormat(track)
     // Decoding runs far faster than real time, so a long recording earns its own length on top.
-    val durationMillis = if (format.containsKey(MediaFormat.KEY_DURATION)) {
-      format.getLong(MediaFormat.KEY_DURATION) / 1000
-    } else {
-      0L
-    }
-    withTimeout(30000 + durationMillis) { decodeTrack(extractor, format, output) }
+    withTimeout(decodeTimeoutMillis(format)) { decodeTrack(extractor, format, output) }
   }
 }
 

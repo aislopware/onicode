@@ -3,10 +3,12 @@ import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@onicode/contracts";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -279,5 +281,79 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("scales cloud transcription timeout with audio length above the two-minute floor", () =>
+  Effect.gen(function* () {
+    let started = Promise.withResolvers<void>();
+    let reply = Promise.withResolvers<Response>();
+    const upstream = vi.fn<typeof fetch>(async (_input, init) => {
+      started.resolve();
+      return await new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+        void reply.promise.then(resolve, reject);
+      });
+    });
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("speech-key"));
+
+    // A 6-minute recording (16 kHz mono Float32 PCM) gets a 6-minute timeout, not 2 minutes.
+    const sixMinutesPcm = new Uint8Array(16_000 * Float32Array.BYTES_PER_ELEMENT * 6 * 60);
+    const longFiber = yield* service
+      .transcribe("openai", sixMinutesPcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
+    yield* Effect.promise(() => started.promise);
+    yield* TestClock.adjust("5 minutes");
+    expect(longFiber.pollUnsafe()).toBeUndefined();
+    reply.resolve(Response.json({ text: "six minutes done" }));
+    expect(yield* Fiber.join(longFiber)).toBe("six minutes done");
+
+    // A 6-minute recording still times out once its full scaled budget elapses.
+    started = Promise.withResolvers<void>();
+    reply = Promise.withResolvers<Response>();
+    const timedOutLongFiber = yield* service
+      .transcribe("openai", sixMinutesPcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
+    yield* Effect.promise(() => started.promise);
+    yield* TestClock.adjust("6 minutes");
+    expect(yield* Fiber.join(timedOutLongFiber)).toMatchObject({
+      provider: "openai",
+      reason: "unavailable",
+    });
+
+    // Short recordings keep the 2-minute baseline timeout.
+    started = Promise.withResolvers<void>();
+    reply = Promise.withResolvers<Response>();
+    const shortPcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+    const shortFiber = yield* service
+      .transcribe("openai", shortPcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
+    yield* Effect.promise(() => started.promise);
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* Fiber.join(shortFiber)).toMatchObject({
+      provider: "openai",
+      reason: "unavailable",
+    });
   }),
 );
