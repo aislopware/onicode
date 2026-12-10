@@ -1401,5 +1401,131 @@ describe("settle and snooze while the environment is offline", () => {
       }),
   );
 
+  it.effect(
+    "retries a stale family response when a mounted row has a newer sequence and wakes after a failed family refresh",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const threadRow = {
+          ...SNAPSHOT.threads[0]!,
+          status: "completed" as const,
+          latestRunId: RunId.make("run-1"),
+          itemCount: 2,
+        };
+        const pinnedRow = { ...threadRow, pinnedAt: NOW, pinOrderKey: "a" };
+        const liveMountedSeq7: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 7,
+          threads: [threadRow],
+        };
+        const liveMountedSeq10Pinned: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 7,
+          threads: [pinnedRow],
+        };
+        const liveMountedSeq10Unchanged: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [threadRow],
+        };
+        const offlineAt10: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [threadRow],
+        };
+
+        // Case 1: failed lagging mounted-family refresh registers a wakeup when the mounted row reaches seenSequence.
+        let familyCalls = 0;
+        const live1 = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+          rowSequence: (snapshot, threadId) =>
+            threadId !== THREAD_ID
+              ? undefined
+              : snapshot === liveMountedSeq7
+                ? 7
+                : snapshot === liveMountedSeq10Unchanged
+                  ? 10
+                  : undefined,
+          family: () => {
+            familyCalls++;
+            return Effect.fail(
+              new OrchestrationV2GetShellSnapshotError({ message: "refresh failed" }),
+            );
+          },
+        });
+        live1.registry.set(live1.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq7);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), offlineAt10);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        const [entry1] = yield* queued(offline);
+
+        yield* changed;
+        expect(familyCalls).toBe(1);
+        yield* expectNothingSent(live1);
+        expect(yield* queued(live1)).toHaveLength(1);
+
+        // Once the mounted row advances to seq 10, the registered wakeup replays without needing readFamily.
+        live1.registry.set(live1.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq10Unchanged);
+        const req1 = yield* Queue.take(live1.requests);
+        expect(req1.command).toMatchObject({
+          type: "thread.settle",
+          threadId: THREAD_ID,
+          commandId: entry1!.commandId,
+        });
+        yield* Deferred.succeed(req1.reply, { sequence: 11 });
+        yield* nothingPending(live1);
+        expect(yield* queued(live1)).toEqual([]);
+
+        // Case 2: a family response older than a newer mounted row is rejected in favor of retrying.
+        const familyStarted = yield* Deferred.make<void>();
+        const familyReply = yield* Deferred.make<
+          OrchestrationV2ThreadFamily,
+          OrchestrationV2GetShellSnapshotError
+        >();
+        const changes2 = yield* Queue.unbounded<void>();
+        const pulls2 = yield* Queue.unbounded<void>();
+        const live2 = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls2, undefined).pipe(Effect.andThen(Queue.take(changes2))),
+          ),
+          rowSequence: (snapshot, threadId) =>
+            threadId !== THREAD_ID
+              ? undefined
+              : snapshot === liveMountedSeq7
+                ? 7
+                : snapshot === liveMountedSeq10Pinned
+                  ? 10
+                  : undefined,
+          family: () =>
+            Deferred.succeed(familyStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(familyReply)),
+            ),
+        });
+        live2.registry.set(live2.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq7);
+        const changed2 = Queue.offer(changes2, undefined).pipe(Effect.andThen(Queue.take(pulls2)));
+        yield* Queue.take(pulls2);
+
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        yield* changed2;
+        yield* Deferred.await(familyStarted);
+        // While readFamily is in flight, the mounted row advances to seq 10 with a pin while shell stays at seq 7.
+        live2.registry.set(live2.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq10Pinned);
+        // Stale readFamily returns seq 8 without the pin — must NOT send settle; retry reads mounted seq 10 and drops it.
+        yield* Deferred.succeed(familyReply, { snapshotSequence: 8, threads: [threadRow] });
+        yield* nothingPending(live2);
+        expect(yield* queued(live2)).toEqual([]);
+        yield* expectNothingSent(live2);
+      }),
+  );
+
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
 });

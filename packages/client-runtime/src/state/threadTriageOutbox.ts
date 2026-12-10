@@ -155,13 +155,19 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const waitForSnapshotSequence = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-    waitingTargets: ReadonlyMap<ThreadId, number>,
+    waitingTargets: ReadonlyMap<
+      ThreadId,
+      { readonly minSequence: number; readonly requireRow: boolean }
+    >,
   ) => {
     clearWaiting(environmentId);
     const snapshotAtom = input.sourceSnapshotAtom(environmentId);
     const ready = (snapshot: OrchestrationV2ShellSnapshot | null) => {
       if (snapshot === null) return false;
-      for (const [threadId, minSequence] of waitingTargets) {
+      for (const [threadId, { minSequence, requireRow }] of waitingTargets) {
+        if (requireRow && !snapshot.threads.some((candidate) => candidate.id === threadId)) {
+          continue;
+        }
         if ((snapshotSequenceForThread(snapshot, threadId) ?? -Infinity) >= minSequence)
           return true;
       }
@@ -191,7 +197,22 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     yield* Effect.gen(function* () {
       while (true) {
         let retrySamePass = false;
-        const waitingTargets = new Map<ThreadId, number>();
+        const waitingTargets = new Map<
+          ThreadId,
+          { readonly minSequence: number; readonly requireRow: boolean }
+        >();
+        const recordWait = (threadId: ThreadId, minSequence: number, requireRow: boolean) => {
+          const existing = waitingTargets.get(threadId);
+          waitingTargets.set(
+            threadId,
+            existing === undefined
+              ? { minSequence, requireRow }
+              : {
+                  minSequence: Math.min(existing.minSequence, minSequence),
+                  requireRow: existing.requireRow && requireRow,
+                },
+          );
+        };
         const entries = yield* read(registry);
         replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
         for (const entry of entries) {
@@ -214,6 +235,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
               : undefined;
           if (family?._tag === "Failure") {
             skipped.add(entry.commandId);
+            if (laggingMountedFamily && entry.seenSequence !== undefined) {
+              recordWait(entry.threadId, entry.seenSequence, true);
+            }
             continue;
           }
           // Read again: this or another tab may have cancelled or replaced it while an earlier
@@ -221,8 +245,15 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           const stored = yield* read(registry);
           if (!stored.some((current) => current.commandId === entry.commandId)) continue;
           const shellSnapshot = shell();
-          // A shell past the host's read may have changed or removed the row: replay with a new read.
-          if (family && (shellSnapshot?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+          const currentSequence =
+            shellSnapshot === null
+              ? 0
+              : Math.max(
+                  shellSnapshot.snapshotSequence,
+                  input.rowSequence?.(shellSnapshot, entry.threadId) ?? 0,
+                );
+          // A shell or mounted row past the host's read may have changed or removed the row.
+          if (family && currentSequence > family.value.snapshotSequence) {
             retrySamePass = true;
             break;
           }
@@ -244,13 +275,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             entry.seenSequence !== undefined &&
             (sourceSequence === undefined || sourceSequence < entry.seenSequence)
           ) {
-            const existingMin = waitingTargets.get(entry.threadId);
-            waitingTargets.set(
-              entry.threadId,
-              existingMin === undefined
-                ? entry.seenSequence
-                : Math.min(existingMin, entry.seenSequence),
-            );
+            recordWait(entry.threadId, entry.seenSequence, false);
             continue;
           }
           const thread = find(source);
@@ -277,7 +302,8 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           waitingTargets.size > 0 &&
           latestShell !== null &&
           [...waitingTargets.entries()].some(
-            ([threadId, minSequence]) =>
+            ([threadId, { minSequence, requireRow }]) =>
+              !requireRow &&
               (snapshotSequenceForThread(latestShell, threadId) ?? -Infinity) >= minSequence,
           )
         ) {
