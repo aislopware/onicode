@@ -15637,12 +15637,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly dying: ReadonlyArray<DyingNativeSubagent>;
       readonly childThreadIds: Set<ThreadId>;
       readonly now: DateTime.Utc;
+      readonly cleanup?: true;
     }) {
       const allocateEventId = () =>
         idAllocator.allocate.event({
           threadId: input.command.threadId,
           commandId: input.command.commandId,
         });
+      const cleanup = input.cleanup === undefined ? {} : { cleanup: input.cleanup };
       const dying = [...input.dying];
       const { childThreadIds } = input;
       for (const { projection, subagent } of dying) {
@@ -15651,6 +15653,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           subagentId: subagent.subagentId,
           status: "interrupted",
           now: input.now,
+          ...cleanup,
           emitted: yield* Ref.get(input.events),
           allocateEventId,
         }).pipe(mapDispatchError(input.command));
@@ -15681,6 +15684,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection: child,
           status: "interrupted",
           now: input.now,
+          ...cleanup,
           emitted: yield* Ref.get(input.events),
           allocateEventId,
         }).pipe(mapDispatchError(input.command));
@@ -17587,6 +17591,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })),
         childThreadIds: new Set(),
         now,
+        cleanup: true,
       });
     }
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });

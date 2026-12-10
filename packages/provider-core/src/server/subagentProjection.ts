@@ -484,6 +484,7 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
     readonly completedAt?: DateTime.Utc;
     readonly result?: string | null;
     readonly now: DateTime.Utc;
+    readonly cleanup?: true;
     readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly allocateEventId: () => Effect.Effect<EventId, E>;
   }) {
@@ -499,6 +500,7 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
       ...(subagent.runId === null ? {} : { runId: subagent.runId }),
       nodeId: subagentId,
       providerInstanceId: subagent.providerInstanceId,
+      ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
       occurredAt: now,
     };
     const events: Array<OrchestrationV2DomainEvent> = [];
@@ -566,6 +568,7 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
   readonly status: "completed" | "failed" | "interrupted" | "cancelled";
   readonly completedAt?: DateTime.Utc;
   readonly now: DateTime.Utc;
+  readonly cleanup?: true;
   readonly emitted: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly allocateEventId: () => Effect.Effect<EventId, E>;
 }) {
@@ -576,6 +579,7 @@ export const endRunlessRootTurns = Effect.fn("subagentProjection.endRunlessRootT
   const scope = {
     threadId: input.threadId,
     providerInstanceId: input.providerInstanceId,
+    ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
     occurredAt: now,
   };
   const events: Array<OrchestrationV2DomainEvent> = [];

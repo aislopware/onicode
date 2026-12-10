@@ -2712,3 +2712,362 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
     }).pipe(Effect.provide(layerLive));
   }),
 );
+
+it.effect(
+  "thread.stop cleaning up stale native subagents on an idle settled thread preserves updatedAt",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const parentThreadId = ThreadId.make("thread:stale-native-stop-parent");
+      const childThreadId = ThreadId.make("thread:stale-native-stop-child");
+      const grandchildThreadId = ThreadId.make("thread:stale-native-stop-grandchild");
+      yield* createWatchingThread(parentThreadId, 90);
+      yield* send(parentThreadId, "owner", "start_immediately");
+      yield* delegate(parentThreadId, "stale-native-fixture");
+      for (const [id, title] of [
+        [childThreadId, "Stale native child"],
+        [grandchildThreadId, "Stale native grandchild"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${id}`),
+          threadId: id,
+          projectId: ProjectId.make("project:thread-stop"),
+          title,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(parentThreadId);
+      const run = before.runs[0]!;
+      const original = before.subagents[0]!;
+      const originalItem = before.turnItems.find(
+        (item) => item.type === "subagent" && item.subagentId === original.id,
+      )!;
+      const now = yield* DateTime.now;
+
+      // Mark the owner run and subagent turn item completed, leaving only a stale active
+      // provider_native subagent record (plus its node, runless child turn/item, and grandchild).
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:run-completed"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:item-completed"),
+        type: "turn-item.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        nodeId: original.id,
+        occurredAt: now,
+        payload: { ...originalItem, status: "completed", completedAt: now, updatedAt: now },
+      });
+      const staleNative = {
+        ...original,
+        childThreadId,
+        origin: "provider_native" as const,
+        driver: CLAUDE_PROVIDER,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      };
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:subagent"),
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        nodeId: staleNative.id,
+        occurredAt: now,
+        payload: staleNative,
+      });
+      const childRoot = {
+        ...before.nodes.find((node) => node.id === run.rootNodeId)!,
+        id: NodeId.make("node:stale-native-child-root"),
+        threadId: childThreadId,
+        runId: null,
+        parentNodeId: null,
+        status: "running" as const,
+        countsForRun: false,
+        completedAt: null,
+      };
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:child-root"),
+        type: "node.updated",
+        threadId: childThreadId,
+        nodeId: childRoot.id,
+        occurredAt: now,
+        payload: childRoot,
+      });
+      const childItemId = TurnItemId.make("turn-item:stale-native-child-cmd");
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:child-item"),
+        type: "turn-item.updated",
+        threadId: childThreadId,
+        nodeId: childRoot.id,
+        occurredAt: now,
+        payload: {
+          id: childItemId,
+          threadId: childThreadId,
+          runId: null,
+          nodeId: childRoot.id,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "command_execution",
+          status: "running",
+          title: "sleep 60",
+          input: "sleep 60",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      });
+      const childTurnId = ProviderTurnId.make("turn:stale-native-child");
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:child-turn"),
+        type: "provider-turn.updated",
+        threadId: childThreadId,
+        nodeId: childRoot.id,
+        occurredAt: now,
+        payload: {
+          id: childTurnId,
+          providerThreadId: ProviderThreadId.make("provider-thread:stale-native-child"),
+          nodeId: childRoot.id,
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const nestedSubagent = {
+        ...staleNative,
+        id: NodeId.make("node:stale-native-nested"),
+        threadId: childThreadId,
+        runId: null,
+        parentNodeId: childRoot.id,
+        childThreadId: grandchildThreadId,
+      };
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:nested-subagent"),
+        type: "subagent.updated",
+        threadId: childThreadId,
+        nodeId: nestedSubagent.id,
+        occurredAt: now,
+        payload: nestedSubagent,
+      });
+      const grandchildRoot = {
+        ...childRoot,
+        id: NodeId.make("node:stale-native-grandchild-root"),
+        threadId: grandchildThreadId,
+      };
+      yield* projections.apply({
+        id: EventId.make("event:stale-native:grandchild-root"),
+        type: "node.updated",
+        threadId: grandchildThreadId,
+        nodeId: grandchildRoot.id,
+        occurredAt: now,
+        payload: grandchildRoot,
+      });
+
+      for (const id of [parentThreadId, childThreadId, grandchildThreadId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`settle:${id}`),
+          threadId: id,
+        });
+      }
+
+      const parentBeforeStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      const childBeforeStop = yield* orchestrator.getThreadProjection(childThreadId);
+      const grandchildBeforeStop = yield* orchestrator.getThreadProjection(grandchildThreadId);
+      assert.isNotNull(parentBeforeStop.thread.settledAt);
+      assert.isNotNull(childBeforeStop.thread.settledAt);
+      assert.isNotNull(grandchildBeforeStop.thread.settledAt);
+      const parentAfterSeq = yield* eventStore.latestSequence({ threadId: parentThreadId });
+      const childAfterSeq = yield* eventStore.latestSequence({ threadId: childThreadId });
+      const grandchildAfterSeq = yield* eventStore.latestSequence({ threadId: grandchildThreadId });
+
+      yield* TestClock.adjust("1 day");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:stale-native-parent"),
+        threadId: parentThreadId,
+      });
+
+      const parentAfterStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      const childAfterStop = yield* orchestrator.getThreadProjection(childThreadId);
+      const grandchildAfterStop = yield* orchestrator.getThreadProjection(grandchildThreadId);
+      assert.equal(
+        parentAfterStop.subagents.find((entry) => entry.id === staleNative.id)?.status,
+        "interrupted",
+      );
+      assert.equal(
+        childAfterStop.nodes.find((node) => node.id === childRoot.id)?.status,
+        "interrupted",
+      );
+      assert.equal(
+        childAfterStop.turnItems.find((item) => item.id === childItemId)?.status,
+        "interrupted",
+      );
+      assert.equal(
+        childAfterStop.providerTurns.find((turn) => turn.id === childTurnId)?.status,
+        "interrupted",
+      );
+      assert.equal(
+        childAfterStop.subagents.find((entry) => entry.id === nestedSubagent.id)?.status,
+        "interrupted",
+      );
+      assert.equal(
+        grandchildAfterStop.nodes.find((node) => node.id === grandchildRoot.id)?.status,
+        "interrupted",
+      );
+
+      for (const [id, afterSequence, beforeStop, afterStop] of [
+        [parentThreadId, parentAfterSeq, parentBeforeStop, parentAfterStop],
+        [childThreadId, childAfterSeq, childBeforeStop, childAfterStop],
+        [grandchildThreadId, grandchildAfterSeq, grandchildBeforeStop, grandchildAfterStop],
+      ] as const) {
+        const written = yield* eventStore
+          .read({ threadId: id, afterSequence })
+          .pipe(Stream.runCollect);
+        assert.isAbove(written.length, 0);
+        assert.isTrue(written.every(({ event }) => event.cleanup === true));
+        assert.deepEqual(afterStop.thread.settledAt, beforeStop.thread.settledAt);
+        assert.deepEqual(afterStop.thread.updatedAt, beforeStop.thread.updatedAt);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(id))?.updatedAt,
+          beforeStop.thread.updatedAt,
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "thread.stop interrupting a live native subagent advances updatedAt without marking cleanup",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const parentThreadId = ThreadId.make("thread:live-native-stop-parent");
+      yield* createWatchingThread(parentThreadId, 91);
+      yield* send(parentThreadId, "owner", "start_immediately");
+      yield* delegate(parentThreadId, "live-native-fixture");
+      const before = yield* orchestrator.getThreadProjection(parentThreadId);
+      const run = before.runs[0]!;
+      const original = before.subagents[0]!;
+      const originalItem = before.turnItems.find(
+        (item) => item.type === "subagent" && item.subagentId === original.id,
+      )!;
+      assert.equal(originalItem.type, "subagent");
+      if (originalItem.type !== "subagent") return;
+      const now = yield* DateTime.now;
+      const liveNative = {
+        ...original,
+        childThreadId: null,
+        origin: "provider_native" as const,
+        driver: CLAUDE_PROVIDER,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      };
+      const providerThread = before.providerThreads.find(
+        (thread) => thread.id === run.providerThreadId,
+      )!;
+      yield* projections.apply({
+        id: EventId.make("event:live-native:provider-turn"),
+        type: "provider-turn.updated",
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("turn:live-native"),
+          providerThreadId: providerThread.id,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId!,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:live-native:run-completed"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:live-native:subagent"),
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        nodeId: liveNative.id,
+        occurredAt: now,
+        payload: liveNative,
+      });
+      yield* projections.apply({
+        id: EventId.make("event:live-native:item"),
+        type: "turn-item.updated",
+        threadId: parentThreadId,
+        runId: run.id,
+        nodeId: liveNative.id,
+        occurredAt: now,
+        payload: {
+          ...originalItem,
+          origin: "provider_native",
+          childThreadId: null,
+          status: "running",
+          completedAt: null,
+          updatedAt: now,
+        },
+      });
+      const beforeStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      const afterSeq = yield* eventStore.latestSequence({ threadId: parentThreadId });
+
+      yield* TestClock.adjust("1 day");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:live-native-parent"),
+        threadId: parentThreadId,
+      });
+
+      const afterStop = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.equal(
+        afterStop.subagents.find((entry) => entry.id === liveNative.id)?.status,
+        "interrupted",
+      );
+      const written = yield* eventStore
+        .read({ threadId: parentThreadId, afterSequence: afterSeq })
+        .pipe(Stream.runCollect);
+      const subagentUpdate = written.find(
+        ({ event }) => event.type === "subagent.updated" && event.payload.id === liveNative.id,
+      );
+      assert.isDefined(subagentUpdate);
+      assert.isUndefined(subagentUpdate?.event.cleanup);
+      assert.isAbove(
+        DateTime.toEpochMillis(afterStop.thread.updatedAt),
+        DateTime.toEpochMillis(beforeStop.thread.updatedAt),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
