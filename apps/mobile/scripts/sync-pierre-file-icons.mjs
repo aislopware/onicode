@@ -148,6 +148,9 @@ for (const [token, symbolId] of Object.entries(customIcons)) {
 
 const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].sort();
 const generatedSource = `import type { ImageSourcePropType } from "react-native";\n\nexport const MARKDOWN_FILE_ICON_SOURCES = {\n${tokens
-  .map((token) => `  ${token}: require("../../assets/file-icons/pierre_${token}.png"),`)
+  .map(
+    (token) =>
+      `  ${/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(token) ? token : JSON.stringify(token)}: require("../../assets/file-icons/pierre_${token}.png"),`,
+  )
   .join("\n")}\n} as const satisfies Readonly<Record<string, ImageSourcePropType>>;\n`;
 NodeFS.writeFileSync(generatedModulePath, generatedSource);

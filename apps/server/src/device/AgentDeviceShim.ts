@@ -12,7 +12,7 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.21.47's flags that take a value, so the launcher can find the command past them. */
+/** agent-device 0.21.48's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
   "--android-device-allowlist",
@@ -45,6 +45,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--device",
   "--device-baseline",
   "--device-mode",
+  "--device-needs",
   "--device-orientation",
   "--dsym",
   "--duration-ms",
