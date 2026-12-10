@@ -141,7 +141,7 @@ export function WizardPanel({
 }) {
   return (
     <div data-slot="dialog-panel" className="flex min-h-0 min-w-0 flex-col bg-muted">
-      <ScrollArea>
+      <ScrollArea observeContent>
         <div className={cn("space-y-4 px-6 py-5", className)}>
           <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
         </div>

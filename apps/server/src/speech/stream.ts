@@ -6,6 +6,7 @@ import {
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
 } from "@onicode/contracts";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,14 +37,19 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
-  const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
+  const write = (
+    chunk: string | Socket.CloseEvent,
+    timeout: Duration.Input = SPEECH_ANSWER_TIMEOUT,
+  ) => writer.write(chunk).pipe(Effect.timeout(timeout));
+  const send = (event: SpeechStreamEvent, timeout?: Duration.Input) =>
+    write(JSON.stringify(event), timeout);
   let stream: SpeechService.SpeechStream | undefined;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
     if (ended) return;
     ended = true;
-    yield* send({ type: "error", message });
-    yield* writer.write(new Socket.CloseEvent(1008, "Speech stream ended"));
+    yield* send({ type: "error", message }, SPEECH_SOCKET_IDLE_TIMEOUT);
+    yield* write(new Socket.CloseEvent(1008, "Speech stream ended"), SPEECH_SOCKET_IDLE_TIMEOUT);
   });
   const receive = (data: string | Uint8Array) => {
     if (ended) return Effect.void;
@@ -64,7 +70,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         const text = yield* stream.finish.pipe(Effect.timeout(SPEECH_ANSWER_TIMEOUT));
         ended = true;
         yield* send({ type: "finished", text });
-        yield* writer.write(new Socket.CloseEvent(1000));
+        yield* write(new Socket.CloseEvent(1000), SPEECH_SOCKET_IDLE_TIMEOUT);
       } else {
         if (data.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
           return yield* fail("Speech audio chunk is too large.");
@@ -119,14 +125,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(read, idle).pipe(
-    Effect.timeoutOrElse({
-      duration: "10 minutes",
-      // The socket read loop is already interrupted here; its writer can no longer send.
-      orElse: () => Effect.void,
-    }),
-    Effect.ignore,
-  );
+  yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(

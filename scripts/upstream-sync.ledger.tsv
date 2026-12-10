@@ -8214,3 +8214,17 @@ dd76ed4f66	take	applied cleanly
 0351010386	take	preserved useSidebarProjectScope hook in Sidebar.tsx for React Compiler memoization and kept Onicode dock-badge test in ThreadNotificationCoordinator.badge.browser.test.ts
 34f2cfa9b3	take	kept Onicode's shellOptionValues (already handles zsh --emulate and multi-value bundles cleanly); took upstream zsh --emulate regression tests
 77dec7d02d	take	applied cleanly
+dea2bb3933	take	clean port
+26e288b621	take	preserved Onicode text-ui on SettingsRow title while adding min-w-0
+822a2fa7a0	take	clean port
+7eab58cf6c	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
+1f9b035f96	take	clean port
+7164a088bf	take	clean port
+c1932304d2	take	omitted 5 removed mobile-nitro files; kept Onicode's SPEECH_ANSWER_TIMEOUT and SPEECH_SOCKET_FIRST_AUDIO_TIMEOUT over upstream's SPEECH_SOCKET_STALLED_PERIODS in apps/server/src/speech/stream.ts (explicit error frames + start/finish stall coverage + first-audio grace window, while taking 10m cap removal and stalled-frame test); preserved PROBE_RETRY in AppleSpeech.ts and 1 GiB oversized content-length test in http.test.ts; removed obsolete i18n key 83d4b58f3b272668 across 22 web/mobile catalogs
+4e7ec549e4	take	preserved Onicode WizardPanel bg-muted and space-y-4 classes while adding observeContent
+190e501089	take	preserved props.projectIconFallbacks and transition-[opacity,filter] in SidebarThreadRow.tsx
+2122362672	take	clean port
+0ea34c112e	take	clean port
+98deaf295c	take	clean port
+dc589771d0	take	clean port
+755a820b2f	take	clean port
