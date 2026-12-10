@@ -8119,3 +8119,4 @@ a3e783441c	take	fix(web): provider environment variables keep a half-typed value
 ede83afeb8	take	fix(server): webhook prompts read form fields whose names contain dots (#52387)
 e1971db017	take	fix(web): Environments map search finds machines when accents are omitted (#52392)
 0357238b18	take	resolved trivial import conflict in TextGeneratorsSettings.tsx keeping formatEnvironmentQueryError and ~/icons
+a7eb885986	take	preserved Onicode projectOverrideWrites/groupProjectOverrideWrites per-key override patching in planScopedSettingsClear and planProjectOverridesClear
