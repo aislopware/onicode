@@ -8032,3 +8032,4 @@ a551d201be	take	adapted: omitted removed browserSession/connectDevice/traceRelay
 edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLateAnswerToThreadDraft: createPendingUserInputVoicePersistentDraft restores questionIndex on open(), stops writing/cancels once resolved, blocks submit while another question/citation records, and supports citation voice drafts; kept VoiceInputPersistentDraft.retired, mayRefocusAfterDictation, resolveDictationDraftTarget, and captureQuestionAnswerSend/settledRequestsByThread
 547a04bfef	take	omitted removed mobile-nitro/NewChatEnvironmentScreen.tsx; preserved explicit workspace selection alongside keepWorktreeBase in apps/mobile/src/state/use-composer-drafts.ts
 241d005b0c	take	clean
+591c753776	take	clean conflict resolution in worktreeRemoval.ts (replaced in-process rm with child-process removeContentsExceptGit + removeEmptyDirectory)
