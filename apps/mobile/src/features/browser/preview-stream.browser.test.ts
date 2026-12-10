@@ -19,6 +19,7 @@ vi.mock(import("@onicode/client-runtime/preview/server-browser-stream"), async (
     mocks.handlers.push(handlers);
     return {
       send: (input) => mocks.sent.push(input) > 0,
+      setFrameCap: () => true,
       setPaused: () => undefined,
       stop: () => undefined,
     };
