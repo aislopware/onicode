@@ -508,14 +508,13 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ? { ...projected, diffStr: truncateDetail(diffStr) }
         : projected;
     }
-    case "subagent": {
-      const prompt = truncateDetail(item.prompt) ?? "";
-      const progress = truncateDetail(item.progress);
-      const result = item.result === null ? null : (truncateDetail(item.result) ?? null);
-      return prompt === item.prompt && progress === item.progress && result === item.result
-        ? item
-        : { ...item, prompt, progress, result };
-    }
+    case "subagent":
+      return {
+        ...item,
+        prompt: truncateDetail(item.prompt) ?? "",
+        progress: truncateDetail(item.progress),
+        result: item.result === null ? null : (truncateDetail(item.result) ?? null),
+      };
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);

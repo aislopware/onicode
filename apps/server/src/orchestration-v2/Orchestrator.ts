@@ -4088,7 +4088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
       runStatuses: ["preparing", "starting", "running", "waiting"],
-      includeLatestRun: true,
+      includeLatestExecutedRun: true,
     });
     const latest = latestStartedRun(runs);
     return latest !== undefined && (yield* awaitsCheckpointCapture(latest)) ? latest : undefined;
@@ -16421,16 +16421,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerTurnId: command.providerTurnId,
         })
         .pipe(mapDispatchError(command));
-      const { runs } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"], {
-          runStatuses: [],
-          includeLatestExecutedRun: true,
+      if (providerTurn?.runAttemptId == null) return;
+      const { attempts } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["attempts"], {
+          attemptIds: [providerTurn.runAttemptId],
         })
         .pipe(mapDispatchError(command));
-      const run = runs.find(
-        (candidate) =>
-          providerTurn !== undefined && candidate.activeAttemptId === providerTurn.runAttemptId,
-      );
+      const attempt = attempts.find((candidate) => candidate.id === providerTurn.runAttemptId);
+      if (attempt === undefined) return;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [attempt.runId],
+        })
+        .pipe(mapDispatchError(command));
+      const run = runs.find((candidate) => candidate.activeAttemptId === providerTurn.runAttemptId);
       // A settled run still counts: Stop may have targeted its background work.
       if (run === undefined) return;
       const { turnItems } = yield* projectionStore
@@ -20595,7 +20599,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   if (afterCaptureFailure) {
                     const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
                       runStatuses: ["preparing", "starting", "running", "waiting"],
-                      includeLatestRun: true,
+                      includeLatestExecutedRun: true,
                     });
                     if (latestStartedRun(runs)?.id !== run.id) return;
                   }
