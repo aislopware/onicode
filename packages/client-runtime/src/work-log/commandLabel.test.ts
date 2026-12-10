@@ -241,6 +241,7 @@ describe("commandProgramName", () => {
     ["script >out -q /dev/null git status", "git"],
     ["script -q '>out' git status", "git"],
     ['script /dev/null -q -c "git status"', "git"],
+    ["time -p -- git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
