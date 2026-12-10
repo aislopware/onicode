@@ -87,6 +87,7 @@ describe("detectComposerTrigger", () => {
     "Check @table.tsx:266:",
     "Check @table.tsx:266。",
     "Check @table.tsx:266🙂",
+    "See @app.ts:42.",
   ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
