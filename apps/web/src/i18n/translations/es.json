@@ -10,7 +10,6 @@
   "8b495b5405da14c3": [["size"], " TB"],
   "5cce84148c3a4d1a": [["size"], " PB"],
   "58340a699c9ec941": "Chat lateral",
-  "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -9480,6 +9479,18 @@
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Proceso de terminal en ejecución",
+  "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],
+  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " incidencia vinculada"],
+        "other": [["count"], " incidencias vinculadas"]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9673,6 +9684,7 @@
   "6fe02f72ebeedc56": "Configurar",
   "1a1f6c37865a03ce": "Compilar",
   "b4126ac8b7bff51c": "Depurar",
+  "a58c31c2faf929f3": "No se encontró el script.",
   "d24bd290598ff8dc": "Esta conexión no puede cambiar las acciones del proyecto.",
   "23aec268bfdb8bfa": "El nombre es obligatorio.",
   "ac6056a72d92d747": "El comando es obligatorio.",
@@ -10969,7 +10981,6 @@
   "1b701d046029f013": "No se puede abrir el archivo en el navegador",
   "e302f2ff8b95e12b": "No se pudo copiar la ruta relativa",
   "62464c2e857ca14f": "No se pudo copiar la ruta completa",
-  "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "c0da2587fc795ced": "Vista previa del contenido",
   "ca22903258f8a238": "Abrir en el navegador integrado",
   "46377bad527326ed": "Descargar",
@@ -11552,7 +11563,6 @@
   "0e88ab9f5175886c": [["item"], " se soltó en ", ["target"], "."],
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "3ed9c97f8d57c3ee": "Detalles del hilo",
-  "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -12717,7 +12727,6 @@
   "63e94a56d1d6fda2": "Esta conexión no puede cambiar los atajos de teclado.",
   "0b4734029bbd1829": "El script se eliminó, pero no se pudo quitar su atajo de teclado porque cambiaron los permisos.",
   "547d15c444d601ac": "El script se guardó, pero esta conexión ya no puede cambiar los atajos de teclado.",
-  "a58c31c2faf929f3": "No se encontró el script.",
   "ba23dd67ab86b83e": ["Se eliminó la acción \"", ["name"], "\""],
   "a2a2f8a1295648e2": "Desconocida",
   "5fb57d41f6b19fc6": "No se pudo eliminar la acción",
@@ -14263,6 +14272,7 @@
   "fd70fd2901ce4695": "Adjuntar al chat",
   "f5c8b08a9b00899b": "No se puede copiar la ruta de la captura de pantalla",
   "a46a40ee11ab130e": "No se puede copiar la ruta de la grabación",
+  "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "409b7b3fddc75973": "No se puede detener la grabación",
   "cb25da6e6a0ee47f": "No se puede iniciar la grabación",
   "51c6114e19228270": "No se puede capturar la pantalla",
@@ -15477,6 +15487,7 @@
   "4a0fe16bbac8d9cf": "Añadir una reacción",
   "0a1e46afca4b6be6": "Marcar como no resuelta",
   "fa70d2a49fb3a393": "Resolver",
+  "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
   "704006c1c712ddb9": "Descartar este comentario",
   "7df673527a70fc21": [
     [
@@ -18474,7 +18485,6 @@
   "6601877529f4e924": "Filas de carpeta en dos líneas",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
-  "1c1929d5704758d3": "Entornos vinculados",
   "c7db92800b6b1f4c": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio Onicode de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "b43641ed4dc3539a": "Flujos de trabajo",
   "1740c3938dd7faa9": "Cuántas ejecuciones omitidas conserva cada flujo de trabajo en su historial. Las ejecuciones omitidas más antiguas se eliminan; las que hicieron algo se conservan siempre.",
@@ -18485,16 +18495,6 @@
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "830cf538cac08412": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Onicode en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
-  "bff0033ea41eb38e": [
-    "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Actívalo en cada máquina y luego vincúlalas en",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Conexiones"
-    },
-    ". Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan."
-  ],
   "3836976622328d61": "Qué pueden hacer allí los agentes de aquí",
   "b20c269e7ad96f42": "Un agente nunca tiene allí más acceso que su propio modo aquí. Por debajo del acceso total, solo puede cambiar los hilos que inició este vínculo, no los hilos, proyectos ni ajustes propios de esa máquina.",
   "3aea27773d2ebc38": "Otra dirección…",
@@ -21356,16 +21356,6 @@
       }
     ]
   ],
-  "10a85bb6ce4c7947": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "día",
-        "other": "días"
-      }
-    ]
-  ],
   "4982cc81f15d2b83": [
     [
       "count",
@@ -21772,6 +21762,16 @@
   "06488e13efb35ebc": "Ubicación de los worktrees",
   "95e2dbc011342486": ["Reducir ", ["label"]],
   "d3f2820b22c3cd5c": [["label"], " en días"],
+  "10a85bb6ce4c7947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "día",
+        "other": "días"
+      }
+    ]
+  ],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Registros rotados",
@@ -22980,7 +22980,6 @@
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
-  "5100b41c18d510a4": "beta vincular otra máquina vps agentes pares trabajar allí delegar",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar predecir siguiente mensaje claude codex texto fantasma",
@@ -23128,6 +23127,7 @@
   "1f0691bd4fff8c78": "Acceso público",
   "b41c2d5530c61acb": "tailscale funnel internet público webhook url github chatgpt claude nube agentes mcp oauth",
   "c9830652a255727f": "conexiones servidor backend local remoto acceso administrativo permisos ámbito enlaces de emparejamiento código qr clientes autorizados sesiones revocar endpoint",
+  "1c1929d5704758d3": "Entornos vinculados",
   "7a08bf5ecf7df3eb": "vincular par otra máquina vps agentes trabajar allí traspaso código de emparejamiento",
   "4d1d7856dc592ff8": "añadir vincular backend host código ssh configuración agente túnel guardado tailscale tailnet dispositivos",
   "deb81e706f396d93": "máquina modelo especificaciones procesador cpu núcleos memoria ram disco almacenamiento espacio volumen libre disponible uso sistema operativo tiempo activo",
@@ -23312,17 +23312,6 @@
   "615d2fdc0a93bb24": "Reactivado",
   "3289313a9cc92802": "Hecho",
   "915c92ecde05b381": "Pendiente",
-  "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " incidencia vinculada"],
-        "other": [["count"], " incidencias vinculadas"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Fijados",
   "3c63a2b469ed60dc": [
     [

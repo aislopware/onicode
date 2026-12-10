@@ -17,21 +17,14 @@ const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
 );
 
-/** The primary server outlives the test, so the link and the beta go back to how they were. */
+/** The primary server outlives the test, so remove the link when done. */
 const unlinkEnvironment = Effect.fn("scenario.unlinkEnvironment")(function* (
   primaryOrigin: string,
   environmentId: EnvironmentId | undefined,
 ) {
+  if (environmentId === undefined) return;
   const primary = yield* rpcClient(ONICODE_HOME, primaryOrigin);
-  yield* (
-    environmentId === undefined ? Effect.void : primary["peerLinks.unlink"]({ environmentId })
-  ).pipe(
-    Effect.ensuring(
-      primary["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: false } }).pipe(
-        Effect.ignore,
-      ),
-    ),
-  );
+  yield* primary["peerLinks.unlink"]({ environmentId });
 }, Effect.scoped);
 
 const repository = {
@@ -54,10 +47,6 @@ test(
         Effect.gen(function* () {
           yield* run("git", ["fetch", "-u", source, "+main:main"], { cwd: second });
           const primary = yield* rpcClient(ONICODE_HOME, origin);
-          const destination = yield* rpcClient(SECOND_HOME, host);
-          for (const client of [primary, destination]) {
-            yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-          }
           const pairing = yield* remote.cli(["auth", "pairing", "create", "--json"]);
           const { credential } = yield* decodePairing(pairing.stdout);
           const link = yield* primary["peerLinks.link"]({

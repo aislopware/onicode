@@ -13988,8 +13988,6 @@
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
-  "1c1929d5704758d3": "Powiązane środowiska",
-  "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "830cf538cac08412": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym Onicode zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "053874d81eaeaa89": "Limity użycia",
@@ -14218,6 +14216,8 @@
   "9689e15f797be904": "paruj",
   "e1bd85c4f298dc02": "dodaj środowisko",
   "b7fb5519c4fee282": "zdalny",
+  "90e1ef609e516583": "powiązane środowiska",
+  "a9030c9eba6d00fd": "połącz maszynę",
   "37c7efdf4a83cfcc": "dostęp publiczny",
   "ef570b89695cb2de": "publiczni agenci",
   "8f4f415db08b1dee": "publiczne webhooki",
@@ -14397,8 +14397,6 @@
   "d8869422c5aa73ba": "nieciekawy panel boczny",
   "389e6062b31e2e28": "grupowanie po projekcie",
   "d9de4536f5f3e2f0": "foldery projektów",
-  "90e1ef609e516583": "powiązane środowiska",
-  "a9030c9eba6d00fd": "połącz maszynę",
   "ff10e831e3611536": "szybki checkout worktree",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
   "d4f8c09b90b099fd": "aktualizacje",
@@ -15152,17 +15150,18 @@
       "v": "v"
     }
   ],
-  "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
-  "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
-  "6de8e51516a62beb": ["Zatrzymywanie workflow ", ["label"]],
-  "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
-  "c601a451642efad7": ["Zatrzymywanie agenta ", ["label"]],
-  "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
-  "2cbc00fbd0a5f4eb": "Zatrzymać workflow?",
-  "db2eeccf47a34fa3": "Zatrzymać agenta?",
-  "70bba14fec24ad1c": ["Każdy działający agent w ", ["label"], " zatrzyma się."],
-  "fac83bd7643624dd": ["Zatrzymać ", ["label"], "?"],
-  "dbdf2bf688ab29ef": "Zatrzymaj",
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działają"],
+        "many": [["count"], " działa"],
+        "one": [["count"], " działa"],
+        "other": [["count"], " działa"]
+      }
+    ]
+  ],
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
@@ -15584,6 +15583,9 @@
   "4e7c2a355bae7758": ["Subagent wątku ", ["title"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
+  "db2eeccf47a34fa3": "Zatrzymać agenta?",
+  "fac83bd7643624dd": ["Zatrzymać ", ["label"], "?"],
+  "dbdf2bf688ab29ef": "Zatrzymaj",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
   "d034ec1ac1e1d7ae": "Ukryty",
@@ -16102,6 +16104,14 @@
   "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "9f2c6d51d49ab51c": "Nie udało się ustawić trybu uprawnień czatu bocznego.",
   "ca4a81232e0343af": "Nie udało się wysłać wiadomości czatu bocznego.",
+  "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
+  "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
+  "6de8e51516a62beb": ["Zatrzymywanie workflow ", ["label"]],
+  "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
+  "c601a451642efad7": ["Zatrzymywanie agenta ", ["label"]],
+  "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
+  "2cbc00fbd0a5f4eb": "Zatrzymać workflow?",
+  "70bba14fec24ad1c": ["Każdy działający agent w ", ["label"], " zatrzyma się."],
   "f79d0bbc0cdc88f6": "Steruj",
   "792314c0dd369e1b": "Sterowanie jest teraz wysyłane do agenta",
   "270bc6ec122a3a2f": "Sterowanie czeka, aż agent je odczyta po zakończeniu działającego polecenia",
@@ -17195,17 +17205,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działają"],
-        "many": [["count"], " działa"],
-        "one": [["count"], " działa"],
-        "other": [["count"], " działa"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

@@ -41,10 +41,6 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
   secondOrigin: string,
 ) {
   const primary = yield* rpcClient(ONICODE_HOME, primaryOrigin);
-  const second = yield* rpcClient(SECOND_HOME, secondOrigin);
-  for (const client of [primary, second]) {
-    yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-  }
   const pairing = yield* makeState(SECOND_HOME).cli(["auth", "pairing", "create", "--json"]);
   const { credential } = yield* decodePairing(pairing.stdout);
   const link = yield* primary["peerLinks.link"]({
@@ -60,16 +56,9 @@ const unlinkEnvironment = Effect.fn("scenario.unlinkEnvironment")(function* (
   primaryOrigin: string,
   environmentId: EnvironmentId | undefined,
 ) {
+  if (environmentId === undefined) return;
   const primary = yield* rpcClient(ONICODE_HOME, primaryOrigin);
-  yield* (
-    environmentId === undefined ? Effect.void : primary["peerLinks.unlink"]({ environmentId })
-  ).pipe(
-    Effect.ensuring(
-      primary["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: false } }).pipe(
-        Effect.ignore,
-      ),
-    ),
-  );
+  yield* primary["peerLinks.unlink"]({ environmentId });
 }, Effect.scoped);
 
 test(

@@ -204,7 +204,6 @@ export const SERVER_SETTINGS_SYNC = {
   deviceOnboardingCompleted: "local",
   publicWebhooksEnabled: "local",
   publicAgentsEnabled: "local",
-  linkedEnvironmentsEnabled: "local",
   workflowsEnabled: "local",
   mcpGatewayEnabled: "local",
   dismissedMcpSignIns: "local",

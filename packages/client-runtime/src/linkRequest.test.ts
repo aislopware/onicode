@@ -191,10 +191,18 @@ describe("linkedEnvironmentNames", () => {
 });
 
 describe("linkNamesQuery", () => {
-  const config = (capabilities: Record<string, boolean>, linkedEnvironmentsEnabled: boolean) =>
+  const config = (capabilities: Record<string, boolean>, enabled: boolean) =>
     ({
       environment: { capabilities },
-      settings: { linkedEnvironmentsEnabled },
+      ...(enabled
+        ? {}
+        : {
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          }),
     }) as unknown as ServerConfig;
   it.each([
     {

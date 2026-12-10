@@ -622,30 +622,18 @@ it.effect("ends a webhook subscription with terminated when the client's session
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect.each([
-  {
-    name: "public agents",
-    token: publicToken,
-    off: { publicAgentsEnabled: false },
-  },
-  {
-    name: "linked environments",
-    token: linkedToken,
-    off: { linkedEnvironmentsEnabled: false },
-  },
-])("ends webhook subscriptions made through $name when it is turned off", ({ token, off }) =>
+it.effect("ends webhook subscriptions made through public agents when it is turned off", () =>
   Effect.gen(function* () {
     const hub = yield* MilestoneHub.MilestoneHub;
     const { deliveries, answer, subscribe, settings } = yield* serveWith({
       publicAgentsEnabled: true,
       publicWebhooksEnabled: true,
-      linkedEnvironmentsEnabled: true,
     });
-    yield* subscribe({}, token);
+    yield* subscribe({}, publicToken);
     // Another client's subscription to the same endpoint goes on.
     yield* subscribe();
     yield* settings.updateSettings({ publicWebhooksEnabled: false });
-    yield* settings.updateSettings(off);
+    yield* settings.updateSettings({ publicAgentsEnabled: false });
     const terminated = yield* Queue.take(deliveries);
     expect(terminated.body).toMatchObject({ type: "terminated", error: { code: -32024 } });
     yield* answer(terminated, 200);
