@@ -8111,3 +8111,4 @@ b8a1d09798	take	applied { optedOut: true } to ImportSelectionList Select none bu
 c5d8c12372	skip	--note removed hosted T3 Connect pairing flow in apps/web/src/routes/__root.tsx (not present in Onicode)
 e65a054f6a	take	preserved addOpenCodeTokens and sanitizeOpenCodeTokens in stepTokenUsage and session.step.ended/failed
 da702423d2	take	fix(web): map the October 2006 DFXP namespace for EPUB captions (#52377)
+18735811e1	take	fix(web): notebooks and RTF files inside archives open as text (#52374)
