@@ -2,6 +2,7 @@
 import * as NodeBuffer from "node:buffer";
 import * as NodeNet from "node:net";
 
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -285,6 +286,28 @@ export const listTargets = Effect.fn("discovery.listTargets")(function* (base: s
 
 export const listPageTargets = (base: string) =>
   Effect.map(listTargets(base), (targets) => targets.filter((target) => target.type === "page"));
+
+const TARGET_CLOSE_SETTLE_INTERVAL_MS = 25;
+const TARGET_CLOSE_SETTLE_TIMEOUT_MS = 2_000;
+
+/**
+ * Chromium answers `Target.closeTarget` before removing the target from `/json/list`, so wait
+ * briefly for the closed tab to disappear before a subsequent `TabsList` observes it.
+ */
+export const waitForTargetClosed = Effect.fn("discovery.waitForTargetClosed")(function* (
+  base: string,
+  targetId: string,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + TARGET_CLOSE_SETTLE_TIMEOUT_MS;
+  while (true) {
+    const gone = yield* listPageTargets(base).pipe(
+      Effect.map((targets) => !targets.some((target) => target.id === targetId)),
+      Effect.orElseSucceed(() => true),
+    );
+    if (gone || (yield* Clock.currentTimeMillis) >= deadline) return;
+    yield* Effect.sleep(Duration.millis(TARGET_CLOSE_SETTLE_INTERVAL_MS));
+  }
+});
 
 /** Real web pages first, then blank and new-tab pages, then other pages, then extension and DevTools pages. */
 export const pagePriority = (url: string): number => {

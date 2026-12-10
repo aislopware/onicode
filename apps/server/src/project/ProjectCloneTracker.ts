@@ -66,7 +66,8 @@ export interface ProjectCloneHooks {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
     readonly subdirectory: string | null;
-  }) => Effect.Effect<void>;
+    readonly operationId: string;
+  }) => Effect.Effect<string | undefined | void>;
 }
 
 const DONE_RETENTION = "30 seconds";
@@ -203,6 +204,7 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     phase: "done" | "failed" | "cancelled",
     error: string | null,
+    workspaceRoot?: string,
   ) {
     const endedAt = yield* nowIso;
     yield* modify(projectId, (tracked) => ({
@@ -215,6 +217,7 @@ export const make = Effect.gen(function* () {
         percent: phase === "done" ? 100 : tracked.snapshot.percent,
         stalled: false,
         error: error === null ? null : clampText(error, PROJECT_CLONE_ERROR_MAX_LENGTH),
+        ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
       },
     }));
     if (phase === "done") yield* scheduleRemoval(projectId);
@@ -262,10 +265,26 @@ export const make = Effect.gen(function* () {
               projectId,
               workspaceRoot: tracked.input.destinationPath,
               subdirectory: tracked.input.subdirectory,
+              operationId: `${tracked.snapshot.startedAt}:${tracked.snapshot.sequence}`,
             })
-            .pipe(Effect.ignoreCause({ log: true })),
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("ProjectCloneTracker.onCloned failed", cause).pipe(
+                  Effect.as(undefined),
+                ),
+              ),
+            ),
         ),
-        Effect.andThen(finish(projectId, "done", null)),
+        Effect.flatMap((workspaceRoot) =>
+          finish(
+            projectId,
+            "done",
+            null,
+            typeof workspaceRoot === "string" && workspaceRoot.length > 0
+              ? workspaceRoot
+              : undefined,
+          ),
+        ),
       ),
     ).pipe(Effect.ignoreCause());
 
@@ -420,21 +439,24 @@ export const make = Effect.gen(function* () {
       }
       yield* repositories.discardClone(tracked.input.destinationPath);
       const startedAt = yield* nowIso;
-      yield* modify(projectId, (entry) => ({
-        ...entry,
-        snapshot: {
-          ...entry.snapshot,
-          phase: "running",
-          stage: "connecting",
-          percent: null,
-          detail: null,
-          lfsDownloadBytes: null,
-          stalled: false,
-          error: null,
-          startedAt,
-          endedAt: null,
-        },
-      }));
+      yield* modify(projectId, (entry) => {
+        const { workspaceRoot: _clearedWorkspaceRoot, ...restSnapshot } = entry.snapshot;
+        return {
+          ...entry,
+          snapshot: {
+            ...restSnapshot,
+            phase: "running",
+            stage: "connecting",
+            percent: null,
+            detail: null,
+            lfsDownloadBytes: null,
+            stalled: false,
+            error: null,
+            startedAt,
+            endedAt: null,
+          },
+        };
+      });
       yield* launch(projectId);
       return true;
     },

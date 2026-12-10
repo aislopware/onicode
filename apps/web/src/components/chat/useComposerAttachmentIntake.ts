@@ -57,6 +57,7 @@ import { type RefObject, useRef } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
   addPreparingComposerImages,
+  cancelHeldComposerSend,
   getPreparingComposerImages,
   isPreparingComposerImage,
   joinPreparedImagesToDraft,
@@ -319,6 +320,9 @@ export function useComposerAttachmentIntake(input: {
         reservedCount += 1;
       }
     }
+    if (error !== null) {
+      cancelHeldComposerSend(attachmentTargetKey);
+    }
     setThreadError(threadId, error);
     let insertedAny = false;
     let stagedCount = 0;
@@ -398,6 +402,7 @@ export function useComposerAttachmentIntake(input: {
         );
       }
       if (failure !== undefined) {
+        cancelHeldComposerSend(attachmentTargetKey);
         setThreadError(threadId, failure);
       }
     };

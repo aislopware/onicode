@@ -1,5 +1,6 @@
 import { EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, ThreadId } from "@onicode/contracts";
 import { toKindScopedComposerContextId } from "@onicode/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -520,7 +521,12 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
     environmentId: EnvironmentId.make("other-env"),
     threadId: ThreadId.make("foreign-thread"),
   };
-  const promptRef = { current: "Compare with the other thread" };
+  const mentionedPrompt = `Compare with ${formatInlineContextReference({
+    kind: "thread",
+    contextId: foreignThread.contextId,
+    label: foreignThread.label,
+  })}`;
+  const promptRef = { current: mentionedPrompt };
   const importContextRecords = vi.fn(() => new Map());
   await using screen = await render(
     <ToastProvider timeout={0}>
@@ -547,10 +553,58 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
     );
   });
   expect(usePromptStashStore.getState().entries.map((stashed) => stashed.prompt)).toEqual([
-    "Compare with the other thread",
+    mentionedPrompt,
   ]);
   expect(promptRef.current).toBe("");
   expect(importContextRecords).not.toHaveBeenCalled();
+});
+
+it("restores a stashed prompt when a foreign thread record is no longer referenced in the prompt", async () => {
+  const target = DraftId.make("stash-restore-stale-foreign-thread");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const staleForeignThread = {
+    version: 1 as const,
+    kind: "thread" as const,
+    contextId: toKindScopedComposerContextId("thread", "stale-foreign"),
+    label: "Foreign thread",
+    title: "Foreign thread",
+    environmentId: EnvironmentId.make("other-env"),
+    threadId: ThreadId.make("foreign-thread"),
+  };
+  const promptRef = { current: "Plain text without any thread chip" };
+  const importContextRecords = vi.fn(() => new Map());
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...stashInput(target, promptRef),
+          composerThreadContexts: [staleForeignThread],
+          importContextRecords,
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(promptRef.current).toBe("Plain text without any thread chip");
+  });
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(importContextRecords).toHaveBeenCalled();
 });
 
 it("leaves the composer draft alone on Mod+S while a file editor outside the composer has focus", async () => {

@@ -23,10 +23,9 @@ import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
-  overrideChangesField,
   type ProjectOverrideEntry,
+  scopedSettingFieldSource,
   scopedSettingsAreMixed,
-  scopedSettingsSource,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
@@ -409,22 +408,10 @@ export function SettingsRow({
         : [],
     ),
   );
-  const keySource =
-    context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
   const source =
-    keySource === "project" &&
-    context !== null &&
-    !context.targets.some((target) =>
-      scopedKeys.some((key) =>
-        overrideChangesField(
-          target.settings[key],
-          environmentSettingsById.get(target.environmentId)?.[key],
-          settingField,
-        ),
-      ),
-    )
-      ? "environment"
-      : keySource;
+    context && isProjectScope
+      ? scopedSettingFieldSource(context.targets, scopedKeys, environmentSettingsById, settingField)
+      : null;
   const unavailable =
     serverScoped &&
     (!canWriteSettings || (context !== null && context.connectedEnvironments.length === 0));

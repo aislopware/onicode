@@ -1449,6 +1449,26 @@ describe("AssetAccess", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("accepts signed asset URLs for long non-ASCII paths up to ASSET_PATH_MAX_LENGTH", () =>
+    Effect.gen(function* () {
+      const longCjkDir = "あ".repeat(2500);
+      const tokenPayload = Buffer.from(
+        JSON.stringify({
+          version: 1,
+          kind: "workspace-file-exact",
+          workspaceRoot: `//server/share/${longCjkDir}`,
+          relativePath: `${longCjkDir}/diagram.png`,
+          expiresAt: 1_800_000_000_000,
+        }),
+        "utf8",
+      ).toString("base64url");
+      const relativeUrl = `/api/assets/${tokenPayload}.${"a".repeat(43)}/diagram.png`;
+      expect(relativeUrl.length).toBeGreaterThan(16_384);
+      const decoded = yield* decodeCreateUrlResult({ relativeUrl, expiresAt: 1_800_000_000_000 });
+      expect(decoded.relativeUrl).toBe(relativeUrl);
+    }),
+  );
+
   it.effect("issues exact workspace URLs for every non-HTML preview", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

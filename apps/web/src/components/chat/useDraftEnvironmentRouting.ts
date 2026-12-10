@@ -167,32 +167,44 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     };
   }, [draftId, activeProjectKey]);
   const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
+  const hasWorktreeBase = async (
+    projectRef: ScopedProjectRef,
+    branch: string,
+    call: { readonly signal: AbortSignal } = { signal: AbortSignal.timeout(5_000) },
+  ) => {
+    const cwd = readProject(projectRef)?.workspaceRoot;
+    if (!cwd) return false;
+    const { environmentId } = projectRef;
+    let cursor: number | undefined;
+    do {
+      const matching = await readRefs(
+        {
+          environmentId,
+          input: {
+            cwd,
+            query: branch.slice(0, 256),
+            cursor,
+            includeMatchingRemoteRefs: true,
+            // Only a refresh confirms a base created outside Onicode since the last listing.
+            refresh: cursor === undefined,
+          },
+        },
+        call,
+      );
+      if (matching._tag !== "Success") return false;
+      if (matching.value.refs.some((ref) => ref.name === branch)) return true;
+      cursor = matching.value.nextCursor ?? undefined;
+    } while (cursor !== undefined && !call.signal.aborted);
+    return false;
+  };
+  const hasWorktreeBaseStable = useStableCallback(hasWorktreeBase);
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
     const { environmentId } = projectRef;
     const call = { signal: AbortSignal.timeout(5_000) };
-    if (branch) {
-      let cursor: number | undefined;
-      do {
-        const matching = await readRefs(
-          {
-            environmentId,
-            input: {
-              cwd,
-              query: branch.slice(0, 256),
-              cursor,
-              includeMatchingRemoteRefs: true,
-              // Only a refresh confirms a base created outside Onicode since the last listing.
-              refresh: cursor === undefined,
-            },
-          },
-          call,
-        );
-        if (matching._tag !== "Success") break;
-        if (matching.value.refs.some((ref) => ref.name === branch)) return branch;
-        cursor = matching.value.nextCursor ?? undefined;
-      } while (cursor !== undefined && !call.signal.aborted);
+    if (branch && (await hasWorktreeBase(projectRef, branch, call))) {
+      return branch;
     }
     const result = await readRefs({ environmentId, input: { cwd, limit: 2 } }, call);
     return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
@@ -262,12 +274,35 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
-      const branch =
-        isWorktree && (moved || originalDraft.branch === null)
-          ? await readWorktreeBase(projectRef, originalDraft.branch)
-          : moved
-            ? null
-            : originalDraft.branch;
+      const explicitBase = worktreeBase(originalDraft);
+      let branch: string | null;
+      if (isWorktree && (moved || originalDraft.branch === null)) {
+        if (moved && explicitBase !== null) {
+          const destinationHasBase = await hasWorktreeBase(projectRef, explicitBase);
+          if (!destinationHasBase) {
+            const latestRouting = readCurrentRouting();
+            if (!latestRouting) return false;
+            // Destination lacks the user's explicit base: stay on the current machine when still eligible.
+            if (latestRouting.loadBalancingCandidates.includes(originalDraft.environmentId)) {
+              return true;
+            }
+            toastManager.add({
+              type: "warning",
+              ...loadBalancingSendWarning({
+                pending: false,
+                threadContexts: referencedThreadContexts,
+                candidateEnvironmentIds: [],
+              }),
+            });
+            return false;
+          }
+          branch = explicitBase;
+        } else {
+          branch = await readWorktreeBase(projectRef, originalDraft.branch);
+        }
+      } else {
+        branch = moved ? null : originalDraft.branch;
+      }
       if (
         !readCurrentRouting()?.input.logicalProjectEnvironments.some(
           (candidate) =>
@@ -335,8 +370,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       );
       if (base !== null) {
         // The base stays only while the destination keeps the draft a worktree and has the branch.
-        void Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
-          ([resolvedWorkspace, resolvedBase]) => {
+        void Promise.all([workspace, hasWorktreeBaseStable(projectRef, base)]).then(
+          ([resolvedWorkspace, destinationHasBase]) => {
             const latest = getDraftSession(draftId);
             if (
               latest?.environmentId !== projectRef.environmentId ||
@@ -349,9 +384,41 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             const effectiveEnvMode = latest.workspaceExplicit
               ? latest.envMode
               : (resolvedWorkspace.envMode ?? draft.envMode);
-            const branch = effectiveEnvMode !== "worktree" ? null : (resolvedBase ?? base);
-            if (branch !== base)
-              setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
+            if (effectiveEnvMode !== "worktree") {
+              setDraftThreadContext(draftId, { environmentSelection: "auto", branch: null });
+              return;
+            }
+            if (!destinationHasBase) {
+              if (readRouting().loadBalancingCandidates.includes(draft.environmentId)) {
+                // Destination lacks the user's explicit base: return to the origin machine instead of falling back.
+                setDraftThreadContext(draftId, {
+                  projectRef: scopeProjectRef(draft.environmentId, draft.projectId),
+                  environmentSelection: "auto",
+                  loadBalancedEnvironmentId: draft.environmentId,
+                  envMode: effectiveEnvMode,
+                  startFromOrigin: latest.startFromOrigin,
+                  branch: base,
+                });
+              } else {
+                void readWorktreeBaseStable(projectRef, null).then((fallbackBranch) => {
+                  const currentDraft = getDraftSession(draftId);
+                  if (
+                    currentDraft?.environmentId !== projectRef.environmentId ||
+                    currentDraft.projectId !== projectRef.projectId ||
+                    currentDraft.environmentSelection !== "auto" ||
+                    currentDraft.worktreePath !== null ||
+                    currentDraft.branch !== base
+                  )
+                    return;
+                  if (fallbackBranch !== null && fallbackBranch !== base) {
+                    setDraftThreadContext(draftId, {
+                      environmentSelection: "auto",
+                      branch: fallbackBranch,
+                    });
+                  }
+                });
+              }
+            }
           },
         );
       }
@@ -366,6 +433,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     sendInFlightRef,
     getDraftSession,
     setDraftThreadContext,
+    hasWorktreeBaseStable,
+    readRouting,
     readWorktreeBaseStable,
   ]);
   // A change in flight belongs to the draft and project it started on.

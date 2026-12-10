@@ -44,7 +44,6 @@ import { pendingDraftWork } from "./pendingDraftWork";
 import { countMovedQuestionImports } from "../../questionAttachments";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
-  asKnownContextRecord,
   isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
@@ -61,6 +60,7 @@ import { countHeldComposerSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
   replaceComposerContextReferences,
+  threadContextsOutsideEnvironment,
   toKindScopedComposerContextId,
 } from "@onicode/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
@@ -245,14 +245,13 @@ export function useComposerStash(input: {
     }
     // Restoring drops a thread this machine cannot read, so keep the entry for one that can.
     if (
-      menuEntry.records?.some((candidate) => {
-        const record = asKnownContextRecord(candidate);
-        return (
-          record?.kind === "thread" &&
-          record.environmentId !== environmentId &&
-          !linkedEnvironments.has(record.environmentId)
-        );
-      })
+      menuEntry.records &&
+      threadContextsOutsideEnvironment({
+        text: menuEntry.prompt,
+        records: menuEntry.records,
+        environmentId,
+        linkedEnvironments,
+      }).length > 0
     ) {
       toastManager.add({
         type: "error",

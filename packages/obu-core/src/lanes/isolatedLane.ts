@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope";
 import * as BrowserLauncher from "../browser/BrowserLauncher.ts";
 import * as CdpClient from "../cdp/CdpClient.ts";
 import { CdpSession } from "../cdp/CdpSession.ts";
-import { listPageTargets } from "../cdp/discovery.ts";
+import { listPageTargets, waitForTargetClosed } from "../cdp/discovery.ts";
 import { toObuWorkerError } from "../cdp/errors.ts";
 import { booleanAt, stringAt } from "../cdp/json.ts";
 import * as WsTransport from "../cdp/transports/WsTransport.ts";
@@ -238,7 +238,9 @@ const make = Effect.gen(function* () {
     const reply = yield* browserClient
       .send("Target.closeTarget", { targetId })
       .pipe(Effect.mapError((error) => toObuWorkerError(error, "unknown")));
-    return booleanAt(reply, "success") ?? true;
+    const closed = booleanAt(reply, "success") ?? true;
+    if (closed) yield* waitForTargetClosed(current.browser.base, targetId);
+    return closed;
   });
 
   const pageHooks = (_connection: LaneConnection): PageAttachHooks => ({

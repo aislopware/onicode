@@ -4852,8 +4852,15 @@ export const layerWsRpc = (
                 ),
             onCloned: (clone) =>
               projectService.finishClone(clone).pipe(
-                Effect.flatMap((project) => refreshGitStatus(project.workspaceRoot)),
-                Effect.ignoreCause({ log: true }),
+                Effect.tap((project) =>
+                  refreshGitStatus(project.workspaceRoot).pipe(Effect.ignoreCause({ log: true })),
+                ),
+                Effect.map((project) => project.workspaceRoot),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to settle cloned project", cause).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
               ),
           }),
         [WS_METHODS.projectsEnsureScratch]: () =>

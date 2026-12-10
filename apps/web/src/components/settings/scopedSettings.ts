@@ -272,6 +272,39 @@ export function scopedSettingsSource(
         : "environment";
 }
 
+export function scopedSettingFieldSource(
+  targets: readonly Pick<ScopedSettingsTarget, "environmentId" | "settings" | "sources">[],
+  keys: readonly (keyof ServerSettings)[],
+  environmentSettingsById: ReadonlyMap<EnvironmentId, ServerSettings>,
+  field: string | undefined,
+): ScopedSettingSource {
+  if (field === undefined) return scopedSettingsSource(targets, keys);
+  const scoped = keys.filter(isProjectScopedSettingKey);
+  if (scoped.length === 0 || targets.length === 0) return "environment";
+  const sources = new Set(
+    targets.flatMap((target) =>
+      scoped.map((key) => {
+        const source = target.sources[key];
+        return source === "project" &&
+          !overrideChangesField(
+            target.settings[key],
+            environmentSettingsById.get(target.environmentId)?.[key],
+            field,
+          )
+          ? ("environment" as const)
+          : source;
+      }),
+    ),
+  );
+  return sources.size > 1
+    ? "mixed"
+    : sources.has("project")
+      ? "project"
+      : sources.has("onicode.json")
+        ? "onicode.json"
+        : "environment";
+}
+
 interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -591,7 +624,7 @@ export interface ProjectOverrideEntry {
 }
 
 /** For a row that edits one field of an object setting, an override counts only when that field differs. */
-export function overrideChangesField(
+function overrideChangesField(
   override: unknown,
   inherited: unknown,
   field: string | undefined,

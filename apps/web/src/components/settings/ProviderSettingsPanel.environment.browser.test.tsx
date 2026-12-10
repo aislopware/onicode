@@ -36,8 +36,15 @@ const state = vi.hoisted(() => ({
   toggleFavorite: vi.fn(),
   mutateProviderInstance: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
+  checkTextGeneratorConfig: vi.fn(),
 }));
 
+vi.mock(import("../../textGenerators"), async (original) => ({
+  ...(await original()),
+  checkTextGeneratorConfig: ((...args: unknown[]) =>
+    state.checkTextGeneratorConfig(...args)) as never,
+  rereadTextGeneratorModels: vi.fn(),
+}));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -245,6 +252,9 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  state.checkTextGeneratorConfig
+    .mockReset()
+    .mockResolvedValue({ models: [{ id: "gpt-5-mini", name: "GPT-5 mini" }] });
   await setProviders([]);
 }
 
@@ -474,5 +484,38 @@ describe("EnvironmentProviderSettings instance removal", () => {
         () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
       )
       .toBe(concurrentCheckedAt);
+  });
+
+  it("keeps a new text generator retryable after a failed save and before the settings push lands", async () => {
+    await setup();
+    state.updateSettings
+      .mockImplementationOnce(
+        (_patch: unknown, options?: { onFailed?: () => void; onSaved?: () => void }) => {
+          options?.onFailed?.();
+        },
+      )
+      .mockImplementationOnce(
+        (_patch: unknown, options?: { onFailed?: () => void; onSaved?: () => void }) => {
+          options?.onSaved?.();
+        },
+      );
+    await using _screen = await render(panel());
+
+    await userEvent.click(page.getByRole("button", { name: "Add generator" }));
+    await userEvent.type(page.getByLabelText("API key"), "sk-test-key");
+    const connectButton = page.getByRole("button", { name: "Connect" });
+    await userEvent.click(connectButton);
+
+    // Failed creation stays on step 0 and remains retryable instead of marking the generator removed.
+    await vi.waitFor(() => expect(state.updateSettings).toHaveBeenCalledTimes(1));
+    await expect.element(connectButton).toBeEnabled();
+    expect(document.body.textContent).not.toContain("This text generator no longer exists.");
+
+    // After saving succeeds, going Back before the settings push lands does not mark it removed either.
+    await userEvent.click(connectButton);
+    await expect.element(page.getByRole("button", { name: "Back" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Back" }));
+    await expect.element(page.getByRole("button", { name: "Connect" })).toBeEnabled();
+    expect(document.body.textContent).not.toContain("This text generator no longer exists.");
   });
 });

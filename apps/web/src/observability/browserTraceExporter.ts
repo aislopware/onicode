@@ -19,6 +19,7 @@ const MAX_PENDING = 512;
 const BATCH_SIZE = 64;
 const RECOVERY_GRACE_MS = 750;
 const MAX_STORED_UPLOADS = 16;
+const MAX_STORED_UPLOAD_ATTEMPTS = 3;
 const UNSENT_KEY = "onicode:browser-traces:unsent";
 const decodeUnsent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 
@@ -136,15 +137,41 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   );
   // Bodies a previous page stored and this one has not started sending yet.
   const storedQueue: Array<string> = [];
-  const uploadStored = Effect.gen(function* () {
-    while (true) {
-      const body = storedQueue.shift();
-      if (body === undefined) return;
-      yield* client
+  const storedPending = yield* Latch.make();
+  let backingOffStored: { readonly body: string; storedOnHide: boolean } | null = null;
+  const enqueueStored = (bodies: ReadonlyArray<string>) => {
+    if (bodies.length === 0) return;
+    storedQueue.push(...bodies);
+    storedPending.openUnsafe();
+  };
+  // Untraced so uploading stored trace spans never creates new spans.
+  const sendStoredBody = Effect.fnUntraced(function* (body: string) {
+    for (let attempt = 1; attempt <= MAX_STORED_UPLOAD_ATTEMPTS; attempt++) {
+      if (pageHidden) {
+        store([body]);
+        return;
+      }
+      const outcome = yield* client
         .execute(
           HttpClientRequest.bodyText(HttpClientRequest.post(options.url), body, "application/json"),
         )
-        .pipe(Effect.ignore);
+        .pipe(Effect.result);
+      if (outcome._tag === "Success") {
+        const { status } = outcome.success;
+        if (status < 500) return;
+      }
+      if (attempt < MAX_STORED_UPLOAD_ATTEMPTS) {
+        const entry = { body, storedOnHide: false };
+        backingOffStored = entry;
+        yield* Effect.sleep(RECOVERY_GRACE_MS).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (backingOffStored === entry) backingOffStored = null;
+            }),
+          ),
+        );
+        if (entry.storedOnHide) return;
+      }
     }
   });
   const otlp = yield* OtlpTracer.make({
@@ -194,11 +221,16 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     if (!hidden) {
       // Restored from the back-forward cache: uploads still in flight finish on their own.
       const inFlight = new Set(Array.from(unacknowledged, ({ body }) => decoder.decode(body)));
-      storedQueue.push(...takeStored().filter((body) => !inFlight.has(body)));
-      runFork(uploadStored);
+      enqueueStored(takeStored().filter((body) => !inFlight.has(body)));
       return;
     }
+    const backingOffBody = backingOffStored;
+    if (backingOffBody !== null) {
+      backingOffBody.storedOnHide = true;
+      backingOffStored = null;
+    }
     store([
+      ...(backingOffBody === null ? [] : [backingOffBody.body]),
       ...storedQueue.splice(0),
       ...Array.from(unacknowledged, ({ body }) => decoder.decode(body)),
     ]);
@@ -207,8 +239,22 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
     runFork(flusher.flush);
   });
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribePageHidden));
-  storedQueue.push(...takeStored());
-  yield* Effect.forkScoped(uploadStored);
+  enqueueStored(takeStored());
+  yield* Effect.forkScoped(
+    Effect.forever(
+      Effect.gen(function* () {
+        yield* storedPending.await;
+        while (true) {
+          const body = storedQueue.shift();
+          if (body === undefined) {
+            storedPending.closeUnsafe();
+            break;
+          }
+          yield* sendStoredBody(body);
+        }
+      }),
+    ),
+  );
   yield* Effect.forkScoped(
     Effect.forever(
       Effect.gen(function* () {

@@ -384,6 +384,7 @@ function projectOverridePatches(
 /** Vetting reads a write's paths as stored, so incremental patches project onto the stored paths they target. */
 function patchAsStoredForVetting(
   patch: ServerSettingsPatch,
+  current: ServerSettings,
   effectiveCurrent: ServerSettings,
 ): ServerSettingsPatch {
   let next = patch;
@@ -396,6 +397,26 @@ function patchAsStoredForVetting(
       entries[projectId] = { ...entries[projectId], ...set };
     }
     next = { ...rest, projectSettingsOverrides: entries };
+  }
+  if (next.textGenerators !== undefined) {
+    const { textGenerators, ...rest } = next;
+    const entries = Object.entries(textGenerators).flatMap(([id, entry]) =>
+      entry === null || !("update" in entry)
+        ? ([[id, entry]] as const)
+        : Object.hasOwn(current.textGenerators, id) ||
+            Object.hasOwn(effectiveCurrent.textGenerators, id)
+          ? ([[id, entry.update]] as const)
+          : [],
+    );
+    next =
+      entries.length === 0
+        ? rest
+        : {
+            ...rest,
+            textGenerators: Object.fromEntries(entries) as NonNullable<
+              ServerSettingsPatch["textGenerators"]
+            >,
+          };
   }
   if (next.setMcpSignInDismissals !== undefined) {
     const { setMcpSignInDismissals, ...rest } = next;
@@ -1699,7 +1720,7 @@ const make = Effect.gen(function* () {
             ? patchFor(current)
             : {
                 apply: patchFor,
-                vet: patchAsStoredForVetting(patchFor, managed.applyLocks(current)),
+                vet: patchAsStoredForVetting(patchFor, current, managed.applyLocks(current)),
               };
         // Nothing to change: skip the file write and the change broadcast.
         if (patches === null) return yield* getMaterializedSettings;

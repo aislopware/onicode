@@ -221,3 +221,90 @@ it.effect("stores queued and in-flight uploads on pagehide and sends them on the
     expect(names.filter((name) => name === "queued")).toHaveLength(70);
   }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
 );
+
+it.effect("serializes and scopes stored replay uploads even when pageshow fires concurrently", () =>
+  Effect.gen(function* () {
+    const storage = memoryStorage();
+    storage.setItem(
+      "onicode:browser-traces:unsent",
+      JSON.stringify(['{"resourceSpans":[]}', '{"resourceSpans":[]}']),
+    );
+    const firstGate = yield* Deferred.make<void>();
+    let inFlight = 0;
+    let maxConcurrency = 0;
+    const scope = yield* Scope.make();
+    const { requests, update, pageHidden } = yield* Scope.provide(scope)(
+      setup(
+        (attempt) =>
+          Effect.gen(function* () {
+            inFlight += 1;
+            maxConcurrency = Math.max(maxConcurrency, inFlight);
+            if (attempt === 1) yield* Deferred.await(firstGate);
+            inFlight -= 1;
+            return 204;
+          }),
+        storage,
+      ),
+    );
+    update(legacy);
+    yield* TestClock.adjust(750);
+    // A concurrent pageshow while upload #1 is in flight must not start upload #2 concurrently.
+    pageHidden(false);
+    yield* TestClock.adjust(0);
+    expect(requests).toHaveLength(1);
+    expect(maxConcurrency).toBe(1);
+
+    yield* Deferred.succeed(firstGate, undefined);
+    yield* TestClock.adjust(0);
+    expect(requests).toHaveLength(2);
+    expect(maxConcurrency).toBe(1);
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);
+
+it.effect(
+  "retries transient stored replay failures with a bound and drops after exhausting retries",
+  () =>
+    Effect.gen(function* () {
+      const storage = memoryStorage();
+      storage.setItem("onicode:browser-traces:unsent", JSON.stringify(['{"resourceSpans":[]}']));
+      // First two attempts return 503, third succeeds.
+      const recovering = yield* setup(
+        (attempt) => Effect.succeed(attempt < 3 ? 503 : 204),
+        storage,
+      );
+      recovering.update(legacy);
+      yield* TestClock.adjust(750);
+      yield* TestClock.adjust(750);
+      yield* TestClock.adjust(750);
+      expect(recovering.requests).toHaveLength(3);
+
+      // Persistent 503 stops after bounded retries instead of looping forever.
+      const failingStorage = memoryStorage();
+      failingStorage.setItem(
+        "onicode:browser-traces:unsent",
+        JSON.stringify(['{"resourceSpans":[]}']),
+      );
+      const failing = yield* setup(() => Effect.succeed(503), failingStorage);
+      failing.update(legacy);
+      yield* TestClock.adjust(10_000);
+      expect(failing.requests).toHaveLength(3);
+
+      // If pagehide fires during retry backoff, the backing-off body is persisted to storage.
+      const hideStorage = memoryStorage();
+      hideStorage.setItem(
+        "onicode:browser-traces:unsent",
+        JSON.stringify(['{"resourceSpans":[]}']),
+      );
+      const hiding = yield* setup(() => Effect.succeed(503), hideStorage);
+      hiding.update(legacy);
+      yield* TestClock.adjust(750);
+      expect(hiding.requests).toHaveLength(1);
+      expect(hideStorage.items.size).toBe(0);
+      hiding.pageHidden(true);
+      expect(hideStorage.items.size).toBe(1);
+      expect(JSON.parse(hideStorage.getItem("onicode:browser-traces:unsent")!)).toEqual([
+        '{"resourceSpans":[]}',
+      ]);
+    }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
+);

@@ -121,10 +121,15 @@ it.effect(
         ...fileSystem,
         watch: () => Stream.fromQueue(changed),
       }));
+      let writeCount = 0;
       const writeOutside = (name: string, contents: string) =>
-        fileSystem
-          .writeFileString(at(name), contents)
-          .pipe(Effect.andThen(Queue.offer(changed, { _tag: "Update", path: at(name) })));
+        Effect.gen(function* () {
+          // Rename from a dotfile so pollUnreportedChanges never observes a 0-byte O_TRUNC window.
+          const tmp = at(`.${name}.tmp-${++writeCount}`);
+          yield* fileSystem.writeFileString(tmp, contents);
+          yield* fileSystem.rename(tmp, at(name));
+          yield* Queue.offer(changed, { _tag: "Update", path: at(name) });
+        });
 
       yield* Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;

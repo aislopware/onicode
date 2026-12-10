@@ -714,7 +714,7 @@ function SpreadsheetGrid(props: {
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
-          return writeTextToClipboard(text);
+          return writeTextToClipboard(text, undefined, undefined, { allowEmpty: true });
         })
         .catch(() => {
           if (!controller.signal.aborted)

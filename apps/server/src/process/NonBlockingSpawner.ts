@@ -38,7 +38,9 @@ const shebangInterpreter = async (path: string) => {
     while (start < bytesRead && isBlank(buffer[start])) start++;
     let end = start;
     while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
-    return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
+    return end === start || end === buffer.length
+      ? undefined
+      : Buffer.from(buffer.subarray(start, end));
   } catch {
     return undefined;
   } finally {
