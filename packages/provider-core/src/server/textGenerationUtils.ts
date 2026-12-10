@@ -34,15 +34,10 @@ export function sanitizeCommitSubject(raw: string): string {
   if (withoutTrailingPeriod.length <= 72) {
     return withoutTrailingPeriod;
   }
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-    withoutTrailingPeriod,
+  return (
+    withoutTrailingPeriod.slice(0, graphemeFloor(withoutTrailingPeriod, 72)).trimEnd() ||
+    "Update project files"
   );
-  let subject = "";
-  for (const { segment } of segments) {
-    if (subject.length + segment.length > 72) break;
-    subject += segment;
-  }
-  return subject.trimEnd() || "Update project files";
 }
 
 export function sanitizePrTitle(raw: string): string {
