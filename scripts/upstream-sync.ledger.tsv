@@ -8037,3 +8037,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 133707cec7	take	preserved has-focus-visible:outline-ring-inset alongside isolate in SidebarThreadHeader.tsx
 4c0196b895	take	preserved #968 Code Mode instruction imports in packages/provider-pi/src/server/mcpExtensionSource.ts
 689f274589	take	omitted removed mobile-nitro/UsageLimits.tsx; adapted UsageLimitsPooled.tsx to Onicode #1012 sections (attaching ExternalUsageInfo once per driver) and ~/icons; regenerated Onicode i18n hash 0875eb0eff8fdd89 across 11 web locales
+39ec862ef7	take	Escape closes model picker from focused favorite star
