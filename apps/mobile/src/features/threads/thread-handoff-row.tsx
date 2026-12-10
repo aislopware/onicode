@@ -2,6 +2,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
+  isSameEndpointHandoff,
+  resolveHandoffDisplayKind,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
@@ -151,13 +153,25 @@ export function ThreadHandoffRow(props: {
   const endpoints = useAtomValue(endpointsAtom);
   if (item.type !== "handoff" || endpoints === null) return null;
   const color = item.status === "failed" ? "#e11d48" : props.iconColor;
+  const kind = resolveHandoffDisplayKind(item);
+  const label =
+    kind === "recovery"
+      ? gt`Session recovered`
+      : kind === "fork"
+        ? gt`Forked context`
+        : kind === "merge_back"
+          ? gt`Merged fork context`
+          : kind === "import"
+            ? gt`Imported context`
+            : gt`Context handoff`;
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
       endpoints={endpoints}
       iconColor={color}
       surfaceColor={props.surfaceColor}
-      label={gt`Context handoff`}
+      label={label}
+      hideFromWhenSame={kind === "recovery"}
       failed={item.status === "failed"}
     />
   );
@@ -169,10 +183,14 @@ export function ThreadHandoffDivider(props: {
   iconColor: ColorValue;
   surfaceColor: string;
   label: string;
+  hideFromWhenSame?: boolean;
   failed?: boolean;
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
+  const showFrom =
+    endpoints.from.length > 0 &&
+    !(props.hideFromWhenSame === true && isSameEndpointHandoff(endpoints));
   const endpointProps = {
     providers: (config?.providers ?? []).map((provider) => {
       const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
@@ -198,22 +216,22 @@ export function ThreadHandoffDivider(props: {
       failed={props.failed}
     >
       <View className="flex-row flex-wrap items-center justify-center gap-1.5">
-        {endpoints.from.map((endpoint, index) => (
-          <View
-            key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-            className="max-w-full flex-row items-center"
-          >
-            <HandoffEndpoint {...endpoint} {...endpointProps} />
-            {index < endpoints.from.length - 1 ? (
-              <Text accessible={false} className="text-xs text-foreground-muted">
-                ,
-              </Text>
-            ) : null}
-          </View>
-        ))}
-        {endpoints.from.length > 0 ? (
-          <SymbolView name="arrow.right" size={12} tintColor={props.iconColor} />
-        ) : null}
+        {showFrom
+          ? endpoints.from.map((endpoint, index) => (
+              <View
+                key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+                className="max-w-full flex-row items-center"
+              >
+                <HandoffEndpoint {...endpoint} {...endpointProps} />
+                {index < endpoints.from.length - 1 ? (
+                  <Text accessible={false} className="text-xs text-foreground-muted">
+                    ,
+                  </Text>
+                ) : null}
+              </View>
+            ))
+          : null}
+        {showFrom ? <SymbolView name="arrow.right" size={12} tintColor={props.iconColor} /> : null}
         <HandoffEndpoint {...endpoints.to} {...endpointProps} />
       </View>
     </ThreadContextDivider>
@@ -228,11 +246,15 @@ function HandoffEndpoint(props: {
 }) {
   const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
-  const model = provider?.models.find((candidate) => candidate.slug === props.model);
+  const trimmedModel = props.model?.trim() || undefined;
+  const model =
+    trimmedModel === undefined
+      ? undefined
+      : provider?.models.find((candidate) => candidate.slug === trimmedModel);
   const label =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
-    props.model ??
+    trimmedModel ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (

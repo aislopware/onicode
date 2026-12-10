@@ -18,7 +18,10 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  isSameEndpointHandoff,
+  resolveHandoffDisplayKind,
   resolveHandoffEndpoints,
+  type HandoffDisplayKind,
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchChange,
@@ -115,6 +118,7 @@ export function V2LifecycleRow(props: {
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
+        kind={resolveHandoffDisplayKind(item)}
         failed={item.status === "failed"}
       />
     );
@@ -684,6 +688,7 @@ function EnvironmentHandoffRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
+  readonly kind: HandoffDisplayKind;
   readonly failed: boolean;
 }) {
   const providers =
@@ -725,42 +730,57 @@ export function HandoffRow(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly kind?: HandoffDisplayKind;
   readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
   const gt = useGT();
   const { from: fromEndpoints, to } = props.endpoints;
+  const kind = props.kind ?? "provider_switch";
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+  const showFrom =
+    fromEndpoints.length > 0 && !(kind === "recovery" && isSameEndpointHandoff(props.endpoints));
+  const label = props.pending
+    ? gt`Context handoff pending`
+    : kind === "recovery"
+      ? gt`Session recovered`
+      : kind === "fork"
+        ? gt`Forked context`
+        : kind === "merge_back"
+          ? gt`Merged fork context`
+          : kind === "import"
+            ? gt`Imported context`
+            : gt`Context handoff`;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
+      label={label}
       icon={ArrowRightLeftIcon}
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
-          {fromEndpoints.map((endpoint, index) => (
-            <span
-              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-              className="inline-flex min-w-0 items-center"
-            >
-              <HandoffEndpoint
-                entries={entries}
-                instanceId={endpoint.instanceId}
-                model={endpoint.model}
-              />
-              {index < fromEndpoints.length - 1 ? (
-                <span aria-hidden="true" className="ml-0.5">
-                  ,
+          {showFrom
+            ? fromEndpoints.map((endpoint, index) => (
+                <span
+                  key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+                  className="inline-flex min-w-0 items-center"
+                >
+                  <HandoffEndpoint
+                    entries={entries}
+                    instanceId={endpoint.instanceId}
+                    model={endpoint.model}
+                  />
+                  {index < fromEndpoints.length - 1 ? (
+                    <span aria-hidden="true" className="ml-0.5">
+                      ,
+                    </span>
+                  ) : null}
                 </span>
-              ) : null}
-            </span>
-          ))}
-          {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : null}
+              ))
+            : null}
+          {showFrom ? <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" /> : null}
           <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
         </span>
       }
@@ -816,9 +836,13 @@ function HandoffEndpoint(props: {
         </span>
       }
       label={
-        <>
-          {entry?.displayName ?? props.instanceId} · {label}
-        </>
+        label === (entry?.displayName ?? props.instanceId) ? (
+          label
+        ) : (
+          <>
+            {entry?.displayName ?? props.instanceId} · {label}
+          </>
+        )
       }
     />
   );

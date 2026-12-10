@@ -12078,6 +12078,10 @@
   "1e18736c5a0b0c8f": ["on ", ["environment"]],
   "173bb3a942561a0e": "New session",
   "e068ab7312d3a55a": "Context handoff pending",
+  "c5dde81ce2e5e1b4": "Session recovered",
+  "e560e8d578a3954a": "Forked context",
+  "76a2353ff1f9dbde": "Merged fork context",
+  "a99ff37ac806ab6e": "Imported context",
   "50f167ba2a9765f4": "Context handoff",
   "37c5c772522019f5": [
     "Created thread · ",
@@ -12328,6 +12332,7 @@
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
   "31b60d3150b19482": "This question cannot accept attachments.",
+  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "e6fe89c225496515": [
     "'",
@@ -12335,7 +12340,6 @@
     "' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images."
   ],
   "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
-  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],

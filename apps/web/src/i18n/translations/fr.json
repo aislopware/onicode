@@ -12296,6 +12296,10 @@
   "1e18736c5a0b0c8f": ["sur ", ["environment"]],
   "173bb3a942561a0e": "Nouvelle session",
   "e068ab7312d3a55a": "Transfert de contexte en attente",
+  "c5dde81ce2e5e1b4": "Session récupérée",
+  "e560e8d578a3954a": "Contexte forké",
+  "76a2353ff1f9dbde": "Contexte du fork fusionné",
+  "a99ff37ac806ab6e": "Contexte importé",
   "50f167ba2a9765f4": "Transfert de contexte",
   "37c5c772522019f5": [
     "Fil créé · ",
@@ -12556,6 +12560,7 @@
   "0a58171324dc365f": "Impossible d’ouvrir l’aperçu",
   "d20f79d41609a48e": "Bloc de code de la discussion",
   "31b60d3150b19482": "Cette question n’accepte pas de pièces jointes.",
+  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "ae7c801438d57a3c": ["« ", ["name"], " » n’a pas pu être lu comme une image."],
   "e6fe89c225496515": [
     "'",
@@ -12567,7 +12572,6 @@
     ["name"],
     " » est trop volumineux pour être joint, même après compression."
   ],
-  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "c6ccb0295c76cfbb": ["Long collage joint sous le nom ", ["name"]],
   "e21de5544877528d": [

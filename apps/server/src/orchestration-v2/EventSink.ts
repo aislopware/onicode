@@ -552,35 +552,12 @@ const layerBase: Layer.Layer<
         return kept;
       });
 
-    // Whether the run at `ordinal` is fresh and a schedule sent its first prompt. The batch's own
-    // events are not projected yet. The enclosing write span traces this and the stamping below.
-    const scheduledFreshRunAt = Effect.fnUntraced(function* (
-      threadId: ThreadId,
-      ordinal: number,
+    // First user_message prompt's scheduledTaskId for a run (events override or precede stored rows).
+    const firstPromptScheduledTaskId = Effect.fnUntraced(function* (
+      runId: RunId,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) {
-      let run: { readonly id: RunId; readonly fresh: boolean } | undefined;
-      for (const event of events) {
-        if (
-          (event.type === "run.created" || event.type === "run.updated") &&
-          event.payload.threadId === threadId &&
-          event.payload.ordinal === ordinal
-        ) {
-          run = { id: event.payload.id, fresh: event.payload.freshContext === true };
-        }
-      }
-      if (run === undefined) {
-        const [stored] = yield* sql<{ readonly run_id: RunId; readonly fresh: number | null }>`
-          SELECT run_id, CASE WHEN json_valid(payload_json)
-            THEN json_extract(payload_json, '$.freshContext') END AS fresh
-          FROM orchestration_v2_projection_runs
-          WHERE thread_id = ${threadId} AND ordinal = ${ordinal}
-        `;
-        run = stored === undefined ? undefined : { id: stored.run_id, fresh: stored.fresh === 1 };
-      }
-      if (run?.fresh !== true) return false;
-      const runId = run.id;
-      let prompt: { readonly ordinal: number; readonly scheduled: boolean } | undefined;
+      let prompt: { readonly ordinal: number; readonly taskId: string | null } | undefined;
       for (const event of events) {
         if (
           event.type === "turn-item.updated" &&
@@ -590,26 +567,70 @@ const layerBase: Layer.Layer<
         ) {
           prompt = {
             ordinal: event.payload.ordinal,
-            scheduled: event.payload.scheduledTaskId !== undefined,
+            taskId: event.payload.scheduledTaskId ?? null,
           };
         }
       }
-      const [storedPrompt] = yield* sql<{ readonly ordinal: number; readonly scheduled: number }>`
+      const [storedPrompt] = yield* sql<{
+        readonly ordinal: number;
+        readonly task_id: string | null;
+      }>`
         SELECT ordinal, CASE WHEN json_valid(payload_json)
-          THEN json_extract(payload_json, '$.scheduledTaskId') END IS NOT NULL AS scheduled
+          THEN json_extract(payload_json, '$.scheduledTaskId') END AS task_id
         FROM orchestration_v2_projection_turn_items
         WHERE run_id = ${runId} AND type = 'user_message'
         ORDER BY ordinal
         LIMIT 1
       `;
-      // The run's first prompt is the lowest of those stored and those in this batch.
       if (
         storedPrompt !== undefined &&
         (prompt === undefined || storedPrompt.ordinal < prompt.ordinal)
       ) {
-        return storedPrompt.scheduled === 1;
+        return storedPrompt.task_id;
       }
-      return prompt?.scheduled === true;
+      return prompt?.taskId ?? null;
+    });
+
+    // Whether the run at `ordinal` is an isolated fresh-session schedule run. The batch's own
+    // events are not projected yet. Fresh runs of the schedule that launched the thread (ordinal 1
+    // without freshContext) start the thread's next cycle rather than an isolated side session.
+    const scheduledFreshRunAt = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      ordinal: number,
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const findRunAt = Effect.fnUntraced(function* (targetOrdinal: number) {
+        let run: { readonly id: RunId; readonly fresh: boolean } | undefined;
+        for (const event of events) {
+          if (
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.payload.threadId === threadId &&
+            event.payload.ordinal === targetOrdinal
+          ) {
+            run = { id: event.payload.id, fresh: event.payload.freshContext === true };
+          }
+        }
+        if (run !== undefined) return run;
+        const [stored] = yield* sql<{ readonly run_id: RunId; readonly fresh: number | null }>`
+          SELECT run_id, CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.freshContext') END AS fresh
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND ordinal = ${targetOrdinal}
+        `;
+        return stored === undefined ? undefined : { id: stored.run_id, fresh: stored.fresh === 1 };
+      });
+      const run = yield* findRunAt(ordinal);
+      if (run?.fresh !== true) return false;
+      const taskId = yield* firstPromptScheduledTaskId(run.id, events);
+      if (taskId === null) return false;
+      if (ordinal > 1) {
+        const firstRun = yield* findRunAt(1);
+        if (firstRun !== undefined && !firstRun.fresh) {
+          const launchTaskId = yield* firstPromptScheduledTaskId(firstRun.id, events);
+          if (launchTaskId === taskId) return false;
+        }
+      }
+      return true;
     });
 
     // Writers rebuild or spread older copies of a provider thread, so theirs is not trusted: the
@@ -669,12 +690,15 @@ const layerBase: Layer.Layer<
           continue;
         }
         const appThreadId = payload.appThreadId ?? owner;
-        // A first run, once recorded, never changes, so only a new one needs the runs read.
+        // Re-check stored `scheduledSession: true` so schedule-owned threads clear stale marks
+        // without needing a migration.
         const scheduledSession =
           payload.firstRunOrdinal === null || appThreadId === null
             ? current?.scheduledSession === true
-            : current !== null && current.firstRunOrdinal === payload.firstRunOrdinal
-              ? current.scheduledSession
+            : current !== null &&
+                current.firstRunOrdinal === payload.firstRunOrdinal &&
+                !current.scheduledSession
+              ? false
               : yield* scheduledFreshRunAt(appThreadId, payload.firstRunOrdinal, events);
         stored.set(payload.id, {
           threadId: appThreadId,

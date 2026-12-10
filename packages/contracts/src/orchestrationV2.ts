@@ -3340,6 +3340,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     inputIntent: OrchestrationV2UserMessageInputIntent,
     sentNow: Schema.optional(Schema.Boolean),
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -3352,6 +3353,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     delivery: Schema.optional(Schema.Literal("async")),
     messageId: MessageId,
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
   }),
@@ -3359,6 +3361,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -3443,6 +3446,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
     files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+    filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+    filesOmitted: DedupedBodyMarker,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3530,7 +3535,6 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
-    ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2HandoffRequestFields,
   }),
   Schema.Struct({
@@ -3543,8 +3547,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     childThreadId: Schema.NullOr(ThreadId),
     remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
     prompt: Schema.String,
+    promptOmitted: DedupedBodyMarker,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
+    resultOmitted: DedupedBodyMarker,
     background: Schema.optional(Schema.Boolean),
     // Client caches store wire rows with this schema; see the `OrchestrationV2TurnItem` fields.
     model: Schema.optionalKey(Schema.String),

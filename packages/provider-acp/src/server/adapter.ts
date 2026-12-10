@@ -793,6 +793,12 @@ export interface AcpAdapterV2Flavor {
     cwd: string,
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
+  /** True when the agent owns its descendant process groups so background work dies with the process. */
+  readonly backgroundTasksEndWithProcess?: true;
+  /** Whether a selection change preserves the native tokenizer and context window telemetry. */
+  readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
+  /** Normalizes turn-scoped options out of the thread-load cache key to avoid redundant resumes. */
+  readonly normalizeThreadLoadModelSelection?: ProviderAdapter.ProviderAdapterV2SessionRuntime["normalizeThreadLoadModelSelection"];
   /**
    * Subagents that outlive the prompt with no end update. Asked at each reply end while one runs
    * or after a new tool call, with this session's idle ones too, even from earlier turns. Those
@@ -1380,6 +1386,7 @@ function negotiatedCapabilities(
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
   steersWithPrompt: boolean,
+  confirmsSteerRead: boolean,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1403,6 +1410,7 @@ function negotiatedCapabilities(
     turns: {
       ...base.turns,
       supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      ...(steersWithPrompt && confirmsSteerRead ? { activeSteeringConfirmsRead: true } : {}),
     },
     tools: {
       ...base.tools,
@@ -11399,6 +11407,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
+          flavor.watchPromptSteerDelivery !== undefined,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -12116,6 +12125,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         interface AcpFinalizeOptions {
           readonly childTurnsContinue?: boolean;
           readonly threadDisposition?: "reusable" | "broken";
+          readonly promptDropped?: boolean;
         }
         // Synchronous, so a timer can claim the turn under the callback permit and finish it
         // outside: updates landing in the finalization window take that permit too.
@@ -12295,6 +12305,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 hasWorkingDescendant(rootSessionId)));
           const terminalFailureItemId =
             settledStatus === "failed" ? failureItemId(context) : undefined;
+          const promptDropped =
+            options?.promptDropped === true ||
+            ((settledStatus === "interrupted" || settledStatus === "cancelled") &&
+              context.promptSentAt === null);
           yield* emitProviderEvent(
             settledStatus === "failed"
               ? {
@@ -12309,6 +12323,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : { failureItemId: terminalFailureItemId }),
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
+                  ...(promptDropped ? { promptDropped: true as const } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(context.providerRetry === undefined
                     ? {}
@@ -12325,6 +12340,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   providerTurnId: context.providerTurnId,
                   runOrdinal: context.input.runOrdinal,
                   status: settledStatus,
+                  ...(promptDropped ? { promptDropped: true as const } : {}),
                   failure: null,
                   threadDisposition,
                 },
@@ -13618,6 +13634,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           // background tools and subagents keep reporting to this run.
                           yield* finalizeTurn(context, "failed", failure, {
                             childTurnsContinue: hasSurvivingBackgroundWork(context),
+                            ...(result.stopReason === "refusal" ? { promptDropped: true } : {}),
                             ...(hiddenFailure === undefined
                               ? {}
                               : { threadDisposition: hiddenFailure.threadDisposition }),
@@ -14402,6 +14419,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           let modelSelectionApplied = false;
           let dispatch: Fiber.Fiber<boolean> | undefined;
+          let awaitsRead = false;
           for (;;) {
             const preCheck = yield* Ref.get(activeTurn);
             if (preCheck !== null && preCheck.steerNowSettlementGate !== null) {
@@ -14838,7 +14856,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
                   Effect.forkIn(sessionScope),
                 );
-                return { _tag: "Done" as const, fiber };
+                return {
+                  _tag: "Done" as const,
+                  fiber,
+                  awaitsRead:
+                    pendingSteer !== undefined && context.steerDeliveryWatcher !== undefined,
+                };
               }),
             );
             if (attempt._tag === "RetryGate") {
@@ -14849,6 +14872,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               continue;
             }
             dispatch = attempt.fiber;
+            awaitsRead = attempt.awaitsRead === true;
             break;
           }
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
@@ -14857,6 +14881,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
             });
           }
+          return awaitsRead ? ({ awaitsRead: true } as const) : undefined;
         });
 
         yield* Effect.addFinalizer(() =>
@@ -14968,6 +14993,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : flavor.getModelContextWindow?.(selection, session);
                 },
               }),
+          ...(flavor.backgroundTasksEndWithProcess === true
+            ? { backgroundTasksEndWithProcess: true as const }
+            : {}),
+          ...(flavor.canReuseContextUsage === undefined
+            ? {}
+            : { canReuseContextUsage: flavor.canReuseContextUsage }),
+          ...(flavor.normalizeThreadLoadModelSelection === undefined
+            ? {}
+            : { normalizeThreadLoadModelSelection: flavor.normalizeThreadLoadModelSelection }),
           ...(canReportBackgroundWork ? { hasPendingBackgroundWork: pendingBackgroundWork } : {}),
           // Root-subscription probe: only Onicode's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.

@@ -117,6 +117,18 @@ describe("thread workflows", () => {
     expect(
       threadSupportsProviderHandoff({
         ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: {
+            instanceId: "claudeAgent" as never,
+            model: "claude-opus-5-5",
+          },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      threadSupportsProviderHandoff({
+        ...projection,
         runs: [{ ...projection.runs[0]!, status: "running" }],
       }),
     ).toBe(false);

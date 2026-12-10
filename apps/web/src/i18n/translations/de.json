@@ -12331,6 +12331,10 @@
   "1e18736c5a0b0c8f": ["auf ", ["environment"]],
   "173bb3a942561a0e": "Neue Sitzung",
   "e068ab7312d3a55a": "Kontextübergabe ausstehend",
+  "c5dde81ce2e5e1b4": "Sitzung wiederhergestellt",
+  "e560e8d578a3954a": "Geforkter Kontext",
+  "76a2353ff1f9dbde": "Kontext aus Fork zusammengeführt",
+  "a99ff37ac806ab6e": "Importierter Kontext",
   "50f167ba2a9765f4": "Kontextübergabe",
   "37c5c772522019f5": [
     "Thread erstellt · ",
@@ -12581,6 +12585,7 @@
   "0a58171324dc365f": "Vorschau konnte nicht geöffnet werden",
   "d20f79d41609a48e": "Codeblock im Chat",
   "31b60d3150b19482": "Diese Frage kann keine Anhänge annehmen.",
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
   "e6fe89c225496515": [
     "'",
@@ -12588,7 +12593,6 @@
     "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
   ],
   "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
-  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
   "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
   "e21de5544877528d": [

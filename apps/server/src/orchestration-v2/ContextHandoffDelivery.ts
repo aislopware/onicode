@@ -99,11 +99,13 @@ export const notesWaitingMessageIds = (
       .filter((message) => leavesNotesForNextPrompt(session, message))
       .map((message) => message.id),
   );
+  let attemptsByRun: Map<RunId, Array<OrchestrationV2RunAttempt>> | undefined;
   for (const run of projection.runs) {
     if (run.manualContinuationOfRunId === undefined) continue;
     const replayed = unsentManualContinuationSource(run, projection);
     if (replayed === undefined || !ids.has(replayed.userMessageId)) continue;
-    const attempts = projection.attempts.filter((attempt) => attempt.runId === run.id);
+    attemptsByRun ??= Map.groupBy(projection.attempts, (attempt) => attempt.runId);
+    const attempts = attemptsByRun.get(run.id) ?? [];
     // A steering restart replaces the run's message with the text it sent; the attempts it
     // superseded keep the message they replayed the source under.
     if (!attempts.some((attempt) => attempt.reason === "steering_restart")) {
@@ -207,11 +209,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
+    const handoffItemIdsById = new Map(
+      pending.map((handoff) => [
+        handoff.id,
+        new Set(handoff.history?.messages.map((candidate) => candidate.itemId) ?? []),
+      ]),
+    );
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
         pending,
-        (handoff) =>
-          input.persist({
+        (handoff) => {
+          const handoffItemIds = handoffItemIdsById.get(handoff.id)!;
+          return input.persist({
             ...handoff,
             ...(nativeThreadId === undefined
               ? {}
@@ -227,15 +236,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                         .map((message) => message.itemId),
                     ],
                     itemIds: selected.messages
-                      .filter((message) =>
-                        handoff.history?.messages.some(
-                          (candidate) => candidate.itemId === message.itemId,
-                        ),
-                      )
+                      .filter((message) => handoffItemIds.has(message.itemId))
                       .map((message) => message.itemId),
                   },
                 }),
-          }),
+          });
+        },
         { discard: true },
       );
     if (input.inject !== undefined && nativeThreadId !== undefined) {

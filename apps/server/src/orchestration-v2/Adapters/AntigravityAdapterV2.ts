@@ -919,6 +919,15 @@ export function makeAntigravityAcpAdapterFlavor(
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     declinesSteerWhileWaitingForUser: true,
     isSteerBlockedByPendingRequestError: isAntigravitySteerWaitingForInteractionError,
+    // Antigravity spawns child commands in its own process group, so background work dies with agy.
+    backgroundTasksEndWithProcess: true,
+    canReuseContextUsage: (previous, next) =>
+      previous.instanceId === next.instanceId && previous.model === next.model,
+    normalizeThreadLoadModelSelection: (selection) => {
+      const { options: selectionOptions, ...rest } = selection;
+      const loadOptions = selectionOptions?.filter((option) => option.id !== "thought_level");
+      return { ...rest, ...(loadOptions?.length ? { options: loadOptions } : {}) };
+    },
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     getModelContextWindow: (selection, session) => {
       if (selection.instanceId !== options.instanceId) return undefined;

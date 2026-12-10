@@ -1,6 +1,7 @@
 import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@onicode/contracts";
 import { compactionSinceUsage } from "@onicode/provider-core/server/handoffBudget";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@onicode/shared/claudeCompaction";
+import { modelSelectionsEqual } from "@onicode/shared/model";
 import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { latestExecutedRun } from "@onicode/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
@@ -58,8 +59,14 @@ export function idleCompactionWindow(
   const latestRun = latestExecutedRun(runs);
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
-  // Never compact a compaction, so one idle spell compacts at most once.
-  if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+  // Never compact a compaction (including `/compact <instructions>`), so one idle spell compacts at most once.
+  const trimmedPrompt = message?.text.trim().toLowerCase();
+  if (
+    trimmedPrompt === undefined ||
+    trimmedPrompt === "/compact" ||
+    /^\/compact\s/.test(trimmedPrompt)
+  )
+    return null;
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -85,12 +92,14 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // The thread's current selection receives the /compact, so it must still match this Claude
+  // session's model/selection (switching Opus -> Sonnet while idle would miss Opus's prompt cache).
   if (
     providerThread?.driver !== "claudeAgent" ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
-    latestRun.providerInstanceId !== thread.providerInstanceId
+    latestRun.providerInstanceId !== thread.providerInstanceId ||
+    !modelSelectionsEqual(latestRun.modelSelection, thread.modelSelection)
   )
     return null;
   const usages = providerTurns

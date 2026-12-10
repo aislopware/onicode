@@ -44,12 +44,12 @@ function sendInput(
     readonly text?: string;
     readonly threadIdle?: boolean;
     /** Whether the window holds the session's first run, or only the server's mark or list. */
-    readonly scheduledSession?: boolean | "marked" | "named";
+    readonly scheduledSession?: boolean | "marked" | "named" | "owned";
     readonly rewound?: boolean;
   } = {},
 ) {
   const scheduledSession = overrides.scheduledSession ?? false;
-  const scheduledRunLoaded = scheduledSession === true;
+  const scheduledRunLoaded = scheduledSession === true || scheduledSession === "owned";
   const source = overrides.source ?? claude;
   const sourceSelection = {
     instanceId: source,
@@ -94,6 +94,7 @@ function sendInput(
               runId: RunId.make("run-1"),
               text: overrides.onlyCompactMessages === true ? "/compact" : "Fix the build",
               attachments: [],
+              ...(scheduledSession === "owned" ? { scheduledTaskId: "task-hourly" } : {}),
             },
           },
           ...(scheduledRunLoaded
@@ -309,6 +310,11 @@ describe("compactBeforeSendTokens", () => {
       name: "when the active session is a fresh-session schedule's",
       scheduledSession: true,
       expected: false,
+    },
+    {
+      name: "when the active session is the latest cycle of the schedule that launched the thread",
+      scheduledSession: "owned",
+      expected: true,
     },
     {
       name: "when the window leaves out the schedule's first run of a marked session",

@@ -147,7 +147,10 @@ import {
   threadNativeGoals,
   threadSupportsProviderHandoff,
 } from "@onicode/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@onicode/client-runtime/handoff";
+import {
+  resolveConversationProviderThread,
+  resolvePendingHandoff,
+} from "@onicode/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -715,9 +718,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadDetailLoading = threadSyncPhase === "loading";
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
-  const activeProviderThread = serverProjection?.providerThreads.find(
-    (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
-  );
+  const activeProviderThread = resolveConversationProviderThread(serverProjection);
   const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
     serverProjection ? keptProviderTurns(serverProjection) : [],
     serverProjection,

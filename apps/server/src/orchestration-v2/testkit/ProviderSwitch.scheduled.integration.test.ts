@@ -1419,14 +1419,24 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
     }),
   );
 
-  // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session;
-  // a user who chatted in the launch session before the schedule went fresh keeps that session.
+  // Each fresh run of the schedule that launched a thread starts that thread's next cycle, even
+  // when the user chatted in an earlier cycle (and even across provider switches): follow-ups
+  // continue the latest cycle instead of time-travelling back to the launch session.
   it.live.each([
-    { name: "only scheduled runs", userChatsInLaunchSession: false },
-    { name: "a user chat in the launch session", userChatsInLaunchSession: true },
+    { name: "only scheduled runs", userChatsInLaunchSession: false, switchProvider: false },
+    {
+      name: "a user chat in the launch session",
+      userChatsInLaunchSession: true,
+      switchProvider: false,
+    },
+    {
+      name: "a user chat in the launch session and a provider switch on the fresh run",
+      userChatsInLaunchSession: true,
+      switchProvider: true,
+    },
   ])(
-    "continues the conversation in a thread a fresh-session schedule launched, after $name",
-    ({ userChatsInLaunchSession }) =>
+    "continues the latest cycle in a thread a fresh-session schedule launched, after $name",
+    ({ userChatsInLaunchSession, switchProvider }) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("scheduled-fresh-launched");
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -1436,6 +1446,15 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
             driver: CLAUDE_DRIVER,
             capabilities: ClaudeProviderCapabilitiesV2,
             modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            nativeThreadGeneration: yield* Ref.make(0),
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
             responseByRunOrdinal: {},
             capturedTurns,
             nativeThreadGeneration: yield* Ref.make(0),
@@ -1459,13 +1478,16 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
             branch: null,
             worktreePath: cwd,
           });
+          const latestSelection = switchProvider ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION;
           // The schedule's first run launches the thread without freshContext, like ThreadLaunchService.
-          for (const [name, origin] of [
-            ["scheduled-first", "launch"],
-            ...(userChatsInLaunchSession ? ([["user-chat", "user"]] as const) : []),
-            ["scheduled-second", "fresh"],
-            ["scheduled-third", "fresh"],
-            ["user-follow-up", "user"],
+          for (const [name, origin, selection] of [
+            ["scheduled-first", "launch", CLAUDE_MODEL_SELECTION],
+            ...(userChatsInLaunchSession
+              ? ([["user-chat", "user", CLAUDE_MODEL_SELECTION]] as const)
+              : []),
+            ["scheduled-second", "fresh", CLAUDE_MODEL_SELECTION],
+            ["scheduled-third", "fresh", latestSelection],
+            ["user-follow-up", "user", latestSelection],
           ] as const) {
             yield* orchestrator.dispatch({
               type: "message.dispatch",
@@ -1476,7 +1498,7 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
               messageId: MessageId.make(`message:scheduled-fresh-launched:${name}`),
               text: name,
               attachments: [],
-              modelSelection: CLAUDE_MODEL_SELECTION,
+              modelSelection: selection,
               dispatchMode: { type: "queue_after_active" },
               ...(origin === "user"
                 ? {}
@@ -1494,8 +1516,17 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
           );
           assert.equal(
             turnFor("user-follow-up").nativeThreadId,
-            turnFor(userChatsInLaunchSession ? "user-chat" : "scheduled-third").nativeThreadId,
+            turnFor("scheduled-third").nativeThreadId,
           );
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          const followUpRun = projection.runs.find(
+            (run) => run.userMessageId === "message:scheduled-fresh-launched:user-follow-up",
+          )!;
+          assert.isNull(followUpRun.contextHandoffId);
+          const activeThread = projection.providerThreads.find(
+            (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+          );
+          assert.isUndefined(activeThread?.scheduledSession);
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(

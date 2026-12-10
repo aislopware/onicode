@@ -718,10 +718,10 @@ export function projectThreadProjectionForWire(
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),
     turnItems: projection.turnItems.map(project),
-    visibleTurnItems: projection.visibleTurnItems.map((row) => ({
-      ...row,
-      item: project(row.item),
-    })),
+    visibleTurnItems: projection.visibleTurnItems.map((row) => {
+      const item = project(row.item);
+      return item === row.item ? row : { ...row, item };
+    }),
   };
 }
 
@@ -733,12 +733,16 @@ export function projectDomainEventForWire(
       const payload = projectMessageForWire(event.payload);
       return payload === event.payload ? event : { ...event, payload };
     }
-    case "turn-item.updated":
-      return { ...event, payload: projectTurnItemForWire(event.payload) };
+    case "turn-item.updated": {
+      const payload = projectTurnItemForWire(event.payload);
+      return payload === event.payload ? event : { ...event, payload };
+    }
     case "context-handoff.updated":
       return { ...event, payload: projectContextHandoffForWire(event.payload) };
-    case "checkpoint.captured":
-      return { ...event, payload: projectRewindCheckpoint(event.payload) };
+    case "checkpoint.captured": {
+      const payload = projectRewindCheckpoint(event.payload);
+      return payload === event.payload ? event : { ...event, payload };
+    }
     case "run.created":
     case "run.updated": {
       const payload = projectRunForWire(event.payload);
