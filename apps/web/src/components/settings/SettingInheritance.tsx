@@ -615,7 +615,8 @@ export function SettingInheritance({
       ) ??
         false);
     const managedPolicy = environment.serverConfig.managedPolicy;
-    const managedLocked = isManagedSettingPath(managedPolicy, String(key));
+    const managedPath = field ? `${String(key)}.${field}` : String(key);
+    const managedLocked = isManagedSettingPath(managedPolicy, managedPath);
     const syncContext: SettingInheritanceSyncContext | undefined =
       profileActive || managedLocked
         ? {
