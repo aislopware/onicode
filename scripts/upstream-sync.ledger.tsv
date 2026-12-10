@@ -8106,3 +8106,4 @@ a595c82583	take	--note rebranded --t3-font-semibold/font-t3-* to --oni-font-semi
 bbec3102ff	take	fix(web): Copy path on a workflow definition works over plain http (#52360)
 b8a1d09798	take	applied { optedOut: true } to ImportSelectionList Select none button
 81fb207778	take	added missing scheduledTaskId input+filter (from skipped 0035cb55bb), made prompt optional and omitted unless scheduledTaskId given, updated agentContextBudget.json
+11da3d7c5b	take	applied renamed-repo URL link lookup while preserving Onicode readStart/checksPassed/headSha/seedClientWatch
