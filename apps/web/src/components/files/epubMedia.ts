@@ -87,19 +87,17 @@ export function ttmlCaptions(root: XmlNode) {
 
   function captionTime(value: string | undefined) {
     const time = value?.trim() ?? "";
-    // TTML §10.3.1: offset times, ticks included, are undefined in SMPTE time; the clock time
-    // base forbids frames and sub-frames, which the frame checks below reject.
-    const tick = timeBase === "smpte" ? null : /^(\d+(?:\.\d+)?)t$/.exec(time);
+    const clockMatch = /^(\d{2,}:[0-5]\d:[0-5]\d)(?::(\d{2,})(?:\.(\d+))?)?$/.exec(time);
+    if (timeBase !== "media" && !(continuousSmpte && clockMatch)) return;
+    const tick = /^(\d+(?:\.\d+)?)t$/.exec(time);
     if (tick) {
       const seconds = Number.isFinite(tickRate) && tickRate > 0 ? Number(tick[1]) / tickRate : NaN;
       return Number.isFinite(seconds * 1000) ? seconds : undefined;
     }
     const offset = /^(\d+(?:\.\d+)?)f$/.exec(time);
-    const clockMatch = /^(\d{2,}:[0-5]\d:[0-5]\d)(?::(\d{2,})(?:\.(\d+))?)?$/.exec(time);
     const clock = continuousSmpte || clockMatch?.[2] !== undefined ? clockMatch : null;
     if (timeBase === "smpte" && !clock) return;
     if (!offset && !clock) return mediaTime(value);
-    if (timeBase !== "media" && !(continuousSmpte && clock)) return;
     if (!Number.isFinite(frameRate) || frameRate <= 0) return;
 
     const frames = Number(clock?.[2] ?? offset?.[1] ?? 0);
@@ -145,23 +143,12 @@ export function ttmlCaptions(root: XmlNode) {
     return node.children.map(captionText).join("");
   }
   function visit(node: XmlNode, start: number, end: number): number {
-    const offset = captionTime(node.attrs.begin);
-    const until = captionTime(node.attrs.end);
-    const duration = captionTime(node.attrs.dur);
-    // A rejected timing leaves the element out, children included, since they begin and end within
-    // it; reading it as zero or forever would show captions at the wrong time.
-    if (
-      (node.attrs.begin !== undefined && offset === undefined) ||
-      (node.attrs.end !== undefined && until === undefined) ||
-      (node.attrs.dur !== undefined && duration === undefined)
-    )
-      return start;
-    const begin = start + (offset ?? 0);
-    const finish = Math.min(
-      end,
-      until === undefined ? Infinity : start + until,
-      duration === undefined ? Infinity : begin + duration,
+    const [offset, until, duration] = [node.attrs.begin, node.attrs.end, node.attrs.dur].map(
+      (value) => (value === undefined ? null : captionTime(value)),
     );
+    if (offset === undefined || until === undefined || duration === undefined) return start;
+    const begin = start + (offset ?? 0);
+    const finish = Math.min(end, start + (until ?? Infinity), begin + (duration ?? Infinity));
     if (begin >= finish || cues.length >= 4096) return Math.min(end, begin);
     if (node.name === "ttml:p") {
       const content = captionText(node)
@@ -185,7 +172,7 @@ export function ttmlCaptions(root: XmlNode) {
       const childEnd = visit(child, sequential ? childrenEnd : begin, finish);
       childrenEnd = Math.max(childrenEnd, childEnd);
     }
-    return until === undefined && duration === undefined ? childrenEnd : finish;
+    return until === null && duration === null ? childrenEnd : finish;
   }
   visit(root, 0, Infinity);
   return cues.length ? `WEBVTT\n\n${cues.join("\n\n")}\n` : "";
