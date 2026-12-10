@@ -2580,14 +2580,16 @@ describe("AcpRegistryAdapterV2", () => {
       );
       yield* session.runtime.startTurn(session.turnInput(1));
       const first = yield* session.until((event) => event.type === "turn.terminal");
+      const firstTerminal = first.at(-1);
       assert.equal(
-        first.at(-1)?.type === "turn.terminal" ? first.at(-1)?.status : null,
+        firstTerminal?.type === "turn.terminal" ? firstTerminal.status : null,
         "completed",
       );
       yield* session.runtime.startTurn(session.turnInput(2));
       const second = yield* session.until((event) => event.type === "turn.terminal");
+      const secondTerminal = second.at(-1);
       assert.equal(
-        second.at(-1)?.type === "turn.terminal" ? second.at(-1)?.status : null,
+        secondTerminal?.type === "turn.terminal" ? secondTerminal.status : null,
         "completed",
       );
     }).pipe(Effect.provide(layerTest)),
@@ -2621,6 +2623,7 @@ describe("AcpRegistryAdapterV2", () => {
           update(CLAUDE_ROOT_SESSION, {
             sessionUpdate: "subagent_update",
             sessionId: "child-1",
+            title: "Done reviewing",
             state: { state: "idle", stopReason: "end_turn" },
           }),
           update(CLAUDE_ROOT_SESSION, {
@@ -2636,10 +2639,20 @@ describe("AcpRegistryAdapterV2", () => {
       );
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.until((event) => event.type === "turn.terminal");
-      const titles = events.flatMap((event) =>
-        event.type === "subagent.updated" ? [event.subagent.title] : [],
+      const subagentUpdates = events.flatMap((event) =>
+        event.type === "subagent.updated" ? [event.subagent] : [],
       );
-      assert.deepEqual(titles, ["Review", "Verify", "Verify", null]);
+      assert.deepEqual(
+        subagentUpdates.map((subagent) => [subagent.title, subagent.status]),
+        [
+          ["Review", "running"],
+          ["Verify", "running"],
+          ["Done reviewing", "completed"],
+          [null, "completed"],
+        ],
+      );
+      assert.isNotNull(subagentUpdates[2]?.completedAt);
+      assert.deepEqual(subagentUpdates[3]?.completedAt, subagentUpdates[2]?.completedAt);
     }).pipe(Effect.provide(layerTest)),
   );
 

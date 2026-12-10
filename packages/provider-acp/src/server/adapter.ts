@@ -6522,7 +6522,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             model: update.model?.trim() || existing?.task.model || null,
             status: taskStatus,
             result: update.result ?? existing?.task.result ?? null,
-            completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+            completedAt: acpSubagentStatusIsTerminal(taskStatus)
+              ? (existing?.task.completedAt ?? now)
+              : null,
             updatedAt: now,
           };
           const previousStatus = existing?.task.status;
@@ -6683,7 +6685,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(awaitedByRunId === undefined ? {} : { awaitedByRunId }),
             status: taskStatus,
             result,
-            completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+            completedAt: acpSubagentStatusIsTerminal(taskStatus)
+              ? (existing?.task.completedAt ?? now)
+              : null,
             updatedAt: now,
           };
           const providerThreadId = subagent.task.providerThreadId;
@@ -6944,7 +6948,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const syncNativeChildren = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-        ): Effect.fn.Return<void> {
+        ): Effect.fn.Return<ReadonlySet<AcpNativeChildSession>> {
+          const published = new Set<AcpNativeChildSession>();
           const rootSessionId = yield* Ref.get(activeSessionId);
           for (const [sessionId, child] of nativeChildren) {
             if (child.parentSessionId !== rootSessionId) continue;
@@ -6966,6 +6971,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (subagent !== undefined) {
                 child.subagent = subagent;
                 child.owner = context;
+                published.add(child);
               }
             }
             const subagent = child.subagent;
@@ -7007,6 +7013,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               context.subagentsBySessionId.set(sessionId, subagent);
               yield* publishNativeChildStatus(child, "running");
+              published.add(child);
               for (const [key, tool] of subagent.toolState.tools) {
                 const toolSessionId = subagent.toolSessionIds.get(key);
                 if (
@@ -7066,11 +7073,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (
               child.subagent?.childSessionId != null &&
               child.status !== "running" &&
-              !hasWorkingDescendant(child.subagent.childSessionId)
+              !hasWorkingDescendant(child.subagent.childSessionId) &&
+              !(
+                child.subagent.task.status === child.status &&
+                acpSubagentStatusIsTerminal(child.status) &&
+                child.subagent.terminalStatusProjected
+              )
             ) {
               yield* publishNativeChildStatus(child, child.status);
+              published.add(child);
             }
           }
+          return published;
         });
 
         const projectNativeChildFrame = Effect.fnUntraced(function* (
@@ -7144,6 +7158,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 child.title = event.title;
                 if (child.subagent !== undefined && child.subagent.task.title !== event.title) {
                   child.subagent.task = { ...child.subagent.task, title: event.title };
+                  if (acpSubagentStatusIsTerminal(child.subagent.task.status)) {
+                    child.subagent.terminalStatusProjected = false;
+                  }
                   titleChanged = true;
                 }
               }
@@ -7162,7 +7179,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 child.status = "running";
               }
             }
-            if (context !== null) yield* syncNativeChildren(context);
+            const publishedInSync =
+              context !== null ? yield* syncNativeChildren(context) : undefined;
             const owner = nativeChildOwner(event.childSessionId);
             let publishedOwner = false;
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
@@ -7172,11 +7190,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionId !== null &&
                 !hasWorkingDescendant(sessionId)
               ) {
-                if (titleChanged && owner === child) {
-                  owner.subagent.terminalStatusProjected = false;
+                if (!publishedInSync?.has(owner)) {
+                  yield* publishNativeChildStatus(owner, owner.status);
+                  publishedOwner = true;
                 }
-                yield* publishNativeChildStatus(owner, owner.status);
-                publishedOwner = true;
               } else if (acpSubagentStatusIsTerminal(owner.subagent.task.status)) {
                 if (context !== null) yield* syncNativeChildren(context);
                 else if (root !== null) yield* offerContinuationRun(root);
@@ -7186,12 +7203,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               titleChanged &&
               child.subagent !== undefined &&
               child.owner !== undefined &&
+              !publishedInSync?.has(child) &&
               !(publishedOwner && owner === child)
             ) {
-              if (acpSubagentStatusIsTerminal(child.subagent.task.status)) {
-                child.subagent.terminalStatusProjected = false;
-              }
-              yield* publishNativeChildStatus(child, child.subagent.task.status);
+              const currentStatus =
+                child.subagent.task.status === "waiting" ? "running" : child.subagent.task.status;
+              yield* publishNativeChildStatus(child, currentStatus);
             }
             return true;
           }
