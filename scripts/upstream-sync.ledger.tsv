@@ -8261,3 +8261,4 @@ c10e2fd0a9	take	clean port
 d65a9e33d5	take	resolved embeddedScripts.test.ts conflict preserving Onicode cases
 4608c9be73	take	clean port
 a9c0721128	take	clean port
+61ee644f16	take	kept Onicode's @onicode/shared/String graphemeFloor over upstream's local Intl.Segmenter cutInstructions: zero-allocation fast path and single grapheme-boundary implementation
