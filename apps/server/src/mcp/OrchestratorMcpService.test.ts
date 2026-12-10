@@ -22,6 +22,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -5440,6 +5441,114 @@ describe("OrchestratorMcpService thread list", () => {
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("sets waitingForInput for real requests and secret cards, but not link cards", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-10-18T00:00:00.000Z");
+      const cases = [
+        { id: "thread:w-none", pendingRuntimeRequest: null, expected: false },
+        {
+          id: "thread:w-blocking",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-blocking"),
+            kind: "user_input" as const,
+            createdAt: now,
+            blocking: true,
+          },
+          expected: true,
+        },
+        {
+          id: "thread:w-message",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-message"),
+            kind: "user_input" as const,
+            createdAt: now,
+            blocking: false,
+          },
+          expected: true,
+        },
+        {
+          id: "thread:w-secret",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-secret"),
+            kind: "user_input" as const,
+            createdAt: now,
+            blocking: true,
+            userOnly: true,
+          },
+          expected: true,
+        },
+        {
+          id: "thread:w-link",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-link"),
+            kind: "user_input" as const,
+            createdAt: now,
+            blocking: false,
+            userOnly: true,
+          },
+          expected: false,
+        },
+      ];
+      const caseShells = cases.map((entry) => ({
+        ...shell(entry.id, "project:w", false),
+        pendingRuntimeRequest: entry.pendingRuntimeRequest,
+      }));
+      const waitingService = layerOrchestratorService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              listProjectThreads: () => Effect.succeed(caseShells),
+              listActiveShellIndex: () =>
+                Effect.succeed(
+                  caseShells.map((thread) => ({
+                    ...thread,
+                    mayBeLive: isLiveSubagentShell(thread),
+                    hasRemoteTasks: false,
+                  })),
+                ),
+              getShellSnapshot: () => Effect.succeed({ threads: caseShells } as never),
+            }),
+            ServerSettings.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () => Effect.succeed([]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: (id) =>
+                id === ProjectId.make("project:w")
+                  ? Effect.succeedSome({
+                      id,
+                      title: id,
+                      workspaceRoot: "/projects/w",
+                      defaultModelSelection: null,
+                      scripts: [],
+                      createdAt: "2026-10-18T00:00:00.000Z",
+                      updatedAt: "2026-10-18T00:00:00.000Z",
+                      deletedAt: null,
+                    })
+                  : Effect.succeedNone,
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+      const listed = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+        Effect.flatMap((mcp) =>
+          mcp.listThreads(client, { projectId: ProjectId.make("project:w") }),
+        ),
+        Effect.provide(waitingService),
+      );
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [thread.threadId, thread.waitingForInput]),
+        cases.map((entry) => [ThreadId.make(entry.id), entry.expected]),
+      );
+    }),
   );
 });
 

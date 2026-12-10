@@ -113,6 +113,8 @@ import {
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
+  previousTurnInterruptedOnFailure,
+  SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
   stoppedNoteToldAt,
@@ -1680,6 +1682,14 @@ export const layer: Layer.Layer<
               return pendingStoppedDelegatedTasks({ ...history, subagents });
             });
       const restartNote = [
+        previousTurnInterruptedOnFailure({
+          run,
+          runs: projection.runs,
+          providerTurns,
+          compactionMessageIds,
+        })
+          ? SERVER_FAILURE_INTERRUPT_NOTE
+          : "",
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),

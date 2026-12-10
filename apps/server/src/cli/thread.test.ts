@@ -218,6 +218,229 @@ it.effect.each([
     ),
 );
 
+it.effect("list shows that a thread is waiting for an answer, not only that it is running", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
+    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    yield* persistServerRuntimeState({
+      path: statePath,
+      state: {
+        ...(yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", dev: false },
+          port: 3_773,
+        })),
+        ownerId: "test-owner",
+      },
+    });
+    const projectId = ProjectId.make("project-1");
+    const asking = {
+      threadId: "asking",
+      projectId,
+      title: "Free disk space",
+      createdBy: "user",
+      creationSource: "mcp",
+      status: "running",
+      latestRunId: "run-1",
+      providerInstanceId: "claudeAgent",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 1,
+      waitingForInput: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          if (tool === "oni_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "oni_thread_list")
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: [asking],
+                nextCursor: null,
+                total: 1,
+              },
+            });
+          if (tool === "oni_thread_read")
+            return Effect.succeed({
+              structuredContent: { thread: { ...asking, pendingRequestCount: 1 } },
+            });
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--base-dir",
+      baseDir,
+    ]);
+    const line = String(
+      (yield* TestConsole.logLines).find((entry) => String(entry).startsWith("asking")),
+    );
+    assert.match(line, /input|answer|question/i);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
+it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-send-" });
+    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    yield* persistServerRuntimeState({
+      path: statePath,
+      state: {
+        ...(yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", dev: false },
+          port: 3_773,
+        })),
+        ownerId: "test-owner",
+      },
+    });
+    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
+          const action = (args as { readonly action: string }).action;
+          return Effect.succeed({
+            structuredContent:
+              action === "list"
+                ? { requestIds: ["request-1"] }
+                : action === "read"
+                  ? { requestId: "request-1", questions: [{ id: "color" }] }
+                  : { sequence: 7 },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "blue",
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "oni_pending_request",
+      args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
+    });
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+
+    // A single request with multiple questions cannot be answered with one shared message.
+    calls.length = 0;
+    using _multiSession = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
+          const action = (args as { readonly action: string }).action;
+          return Effect.succeed({
+            structuredContent:
+              action === "list"
+                ? { requestIds: ["request-2"] }
+                : action === "read"
+                  ? {
+                      requestId: "request-2",
+                      questions: [{ id: "color" }, { id: "destination" }],
+                    }
+                  : Effect.die("must not respond to multi-question request"),
+          });
+        },
+      }),
+    );
+    const multiError = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(multiError._tag, "ThreadUsageError");
+    assert.include(multiError.message, "waiting on 2 questions");
+    assert.isFalse(
+      calls.some(
+        (entry) =>
+          entry.tool === "oni_pending_request" &&
+          (entry.args as { readonly action?: string }).action === "respond",
+      ),
+    );
+
+    // --output-schema only applies to a new turn, so it must fail before answering a question.
+    const schemaPath = path.join(baseDir, "schema.json");
+    yield* fs.writeFileString(
+      schemaPath,
+      JSON.stringify({ type: "object", properties: { ok: { type: "boolean" } } }),
+    );
+    calls.length = 0;
+    const schemaError = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--output-schema",
+        schemaPath,
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(schemaError._tag, "ThreadUsageError");
+    assert.include(schemaError.message, "--output-schema");
+    assert.deepStrictEqual(calls, [
+      { tool: "oni_pending_request", args: { action: "list", threadId } },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",
   () =>

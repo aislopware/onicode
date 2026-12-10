@@ -1,5 +1,6 @@
 import {
   isDeliveredProviderTurn,
+  latestProviderTurnForAttempt,
   orchestrationV2AttemptMessageId,
   type NodeId,
   type OrchestrationV2ConversationMessage,
@@ -286,6 +287,45 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
+
+/**
+ * Whether the run before this one on its provider thread failed and Onicode interrupted its turn.
+ * Claude records that interrupt as the user rejecting the running tool, so the next turn corrects it.
+ */
+export function previousTurnInterruptedOnFailure(input: {
+  readonly run: Pick<OrchestrationV2Run, "id" | "providerThreadId" | "userMessageId">;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
+  >;
+  /** Called only when an earlier started run on the provider thread failed. */
+  readonly compactionMessageIds?: () => ReadonlySet<string>;
+}): boolean {
+  const candidates = input.runs.filter((candidate) => candidate.id !== input.run.id);
+  const hasFailed = candidates.some(
+    (candidate) =>
+      candidate.providerThreadId === input.run.providerThreadId &&
+      candidate.status === "failed" &&
+      !neverStarted(candidate),
+  );
+  if (!hasFailed) return false;
+  const deferringMessageIds = input.compactionMessageIds?.();
+  if (deferringMessageIds?.has(input.run.userMessageId)) return false;
+  const previous = latestStartedRun(
+    deferringMessageIds === undefined || deferringMessageIds.size === 0
+      ? candidates
+      : candidates.filter((candidate) => !deferringMessageIds.has(candidate.userMessageId)),
+    input.run.providerThreadId,
+  );
+  return (
+    previous?.status === "failed" &&
+    latestProviderTurnForAttempt(input.providerTurns, previous.activeAttemptId)?.status ===
+      "interrupted"
+  );
+}
+
+export const SERVER_FAILURE_INTERRUPT_NOTE =
+  "Note: Onicode stopped your previous turn because of a server error, not because of the user. A tool call reported as rejected or interrupted by the user in that turn was cut short by that error; no person asked you to stop.";
 
 type ProviderTurnState = Pick<
   OrchestrationV2ProviderTurn,
