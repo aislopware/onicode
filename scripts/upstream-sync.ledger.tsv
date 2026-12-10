@@ -8154,3 +8154,4 @@ a55e29c142	take	kept hasBranchNamed/resolveNewBranchName imports and boolean ret
 8d604cdfa0	take	adopted upstream over Onicode's partial timeBase/visit guards in epubMedia.ts: rejects timeBase=clock and simplifies begin/end/dur validation
 e36c930a58	take	clean
 d0bac93c86	take	clean
+6e99cbf276	take	fix(web): project action editor does not save over a re-added action (#52462)
