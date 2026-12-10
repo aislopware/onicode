@@ -8089,3 +8089,4 @@ a7dc7dfa27	take	fix(shared): file links before typographic punctuation become ch
 d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettings.tsx and matched Onicode's px-2 py-1 button sizing in button.tsx
 70ac0f945e	take	replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts
 1ee2e5e7ad	take	preserved Profile Sync syncContext parameter order (field as 6th arg), applied pickSettingField to managed/project/shared-repo/onicode.json/built-in layers, and kept builtInEffective
+68ef84a78f	take	kept new TestArchive() (zero JSZip) in FilePreviewPanel.test.ts
