@@ -8363,3 +8363,4 @@ ea1084d322	take	fix(composer): keep Onicode's stricter isLineReferenceQuery and 
 9dc0e2c507	take	fix(web): a pasted file chip keeps its own bytes beside a same-size edit (#52922)
 2bfec65224	skip	Follow-up to skipped 88d1bb56a7: Onicode's markdownHeadingPiece + revealLinkedHeading already numbers repeated headings across chunks and resolves piece-local ids (oracle-tested)
 8de115dbd4	take	Ported cleanly
+9856991e89	take	Ported cleanly; updated pnpm-lock.yaml patch hash via vp i
