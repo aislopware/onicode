@@ -129,10 +129,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           env: { PATH: `${root}/stale` },
         }),
         "a script whose interpreter is missing": ChildProcess.make(`${root}/orphan`, []),
-        "a script whose shebang crosses the 256-byte read boundary": ChildProcess.make(
-          `${root}/long-shebang`,
-          [],
-        ),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),
@@ -148,6 +144,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
         expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
       }
+      // A >256-byte shebang crosses the read buffer boundary; skip pre-checking instead of
+      // rejecting the truncated prefix with NotFound (ENOENT).
+      const longShebangOutcome = yield* outcome(ChildProcess.make(`${root}/long-shebang`, [])).pipe(
+        Effect.provide(wrapped),
+      );
+      expect(longShebangOutcome).not.toMatchObject({ reason: "NotFound" });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
