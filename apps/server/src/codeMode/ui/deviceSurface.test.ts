@@ -87,4 +87,41 @@ describe("device prelude", () => {
       for (const method of handle.methods)
         if (method.op !== undefined) assert.isTrue(ops.has(method.op), method.op);
   });
+
+  it.effect(
+    "sends detail, logs, install, screen.snapshot, uninstall and closeApp with expected args",
+    () =>
+      Effect.gen(function* () {
+        const calls = yield* sent(`
+        await device.detail();
+        await device.logs({ lines: 100, filter: "crash" });
+        await device.install("./app.ipa", { appId: "com.onicode.dev" });
+        await device.command.uninstall({ app: "com.onicode.dev" });
+        await device.command.closeApp({ app: "com.onicode.dev" });
+        await device.screen({ deviceId: "U1" }).snapshot({ interactiveOnly: true });
+      `);
+        assert.deepStrictEqual(
+          calls.map((call) => call.op),
+          [
+            "device.detail",
+            "device.logs",
+            "device.install",
+            "device.command.uninstall",
+            "device.command.closeApp",
+            "device.screen.snapshot",
+          ],
+        );
+        assert.deepStrictEqual(calls[1]?.args, { args: [{ lines: 100, filter: "crash" }] });
+        assert.deepStrictEqual(calls[2]?.args, {
+          args: ["./app.ipa", { appId: "com.onicode.dev" }],
+        });
+        const snap = calls[5]?.args as {
+          readonly root: Record<string, unknown>;
+          readonly args: ReadonlyArray<unknown>;
+        };
+        assert.strictEqual(snap.root.kind, "screen");
+        assert.strictEqual(snap.root.deviceId, "U1");
+        assert.deepStrictEqual(snap.args, [{ interactiveOnly: true }]);
+      }),
+  );
 });

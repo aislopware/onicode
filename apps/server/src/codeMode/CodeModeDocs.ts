@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { BUN_VERSION } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { sha256Hex } from "./codeModeHash.ts";
@@ -292,13 +293,29 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
  */
 const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId", "clientRequestId"]);
 
+const CATALOGUE_BY_OP = new Map(CODE_MODE_OP_CATALOGUE.map((meta) => [meta.op, meta]));
+
+const SURFACE_CAPABILITY: Readonly<Record<(typeof UI_SURFACES)[number]["root"], string>> = {
+  browser: "browser-use",
+  device: "device",
+  computer: "computer",
+};
+
 /**
  * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
  * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
  */
-export const buildSignatures = (): string => {
+export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
   const lines: Array<string> = [];
-  for (const ops of typingOps().values()) {
+  for (const allOps of typingOps().values()) {
+    const ops =
+      capabilities === undefined
+        ? allOps
+        : allOps.filter((op) => {
+            const meta = CATALOGUE_BY_OP.get(op.op);
+            return meta === undefined || !isOpWithheld(capabilities, meta);
+          });
+    if (ops.length === 0) continue;
     const namespace = ops[0]!.op.split(".").slice(0, 2).join(".");
     lines.push(`${namespace}:`);
     for (const op of ops) {
@@ -317,7 +334,11 @@ export const buildSignatures = (): string => {
       lines.push(`  ${name}(${compactInput(op.input, CONTEXT_KEYS)}) → ${output}`);
     }
   }
-  for (const surface of UI_SURFACES) lines.push(...surfaceSignatures(surface));
+  const surfaces =
+    capabilities === undefined
+      ? UI_SURFACES
+      : UI_SURFACES.filter((surface) => capabilities.has(SURFACE_CAPABILITY[surface.root]));
+  for (const surface of surfaces) lines.push(...surfaceSignatures(surface));
   const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
     new Set(
       surface.handles
@@ -326,17 +347,19 @@ export const buildSignatures = (): string => {
     );
   // Only what every surface has; a surface's extras are named with it.
   const shared = (suffix: string) => {
-    const [first, ...rest] = UI_SURFACES.map((surface) => methodsOf(surface, suffix));
+    const [first, ...rest] = surfaces.map((surface) => methodsOf(surface, suffix));
     return [...(first ?? [])].filter((name) => rest.every((methods) => methods.has(name)));
   };
   const extras = (suffix: string) => {
     const common = new Set(shared(suffix));
-    return UI_SURFACES.flatMap((surface) => {
-      const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
-      return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
-    }).join("");
+    return surfaces
+      .flatMap((surface) => {
+        const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
+        return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
+      })
+      .join("");
   };
-  if (UI_SURFACES.length > 0) {
+  if (surfaces.length > 0) {
     lines.push(
       `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}${extras("Locator")}`,
       `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
@@ -359,7 +382,7 @@ const SURFACE_NOTES: Readonly<Record<string, string>> = {
 };
 
 /** Handles a surface's root block already spells out, or the shared Locator lines cover. */
-const SHARED_HANDLE = /(?:Root|Locator|Expect|Command)$/;
+const SHARED_HANDLE = /(?:Root|Locator|Expect)$/;
 
 /**
  * A UI surface: its root object from the typings, one line per method without docs, then each
@@ -395,12 +418,12 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
  * The system-prompt section listing every script function: a model writes most calls from it
  * without opening the typings. `dir` is where the typings are.
  */
-export const buildSignatureSection = (dir: string) =>
+export const buildSignatureSection = (dir: string, capabilities?: ReadonlySet<string>) =>
   [
     "# Onicode script functions",
     `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
-    buildSignatures(),
+    buildSignatures(capabilities),
   ].join("\n");
 
 export interface CodeModeDocFiles {
@@ -535,7 +558,9 @@ export class CodeModeDocs extends Context.Service<
   CodeModeDocs,
   {
     /** Writes the typings once per build, read-only; idempotent. */
-    readonly ensure: () => Effect.Effect<
+    readonly ensure: (
+      capabilities?: ReadonlySet<string>,
+    ) => Effect.Effect<
       { readonly dir: string; readonly index: string; readonly signatures: string },
       OniError
     >;
@@ -550,7 +575,18 @@ const make = Effect.gen(function* () {
   const roots = codeModeRoots(config.stateDir);
   const dir = path.join(roots.docs, buildHash);
   const index = buildIndex(dir, files);
-  const signatures = buildSignatureSection(dir);
+  const fullSignatures = buildSignatureSection(dir);
+  const signaturesCache = new Map<string, string>();
+  const signaturesFor = (capabilities?: ReadonlySet<string>) => {
+    if (capabilities === undefined) return fullSignatures;
+    const key = [...capabilities].toSorted().join("\0");
+    let cached = signaturesCache.get(key);
+    if (cached === undefined) {
+      cached = buildSignatureSection(dir, capabilities);
+      signaturesCache.set(key, cached);
+    }
+    return cached;
+  };
   const lock = yield* Semaphore.make(1);
   let docsReady = false;
 
@@ -601,7 +637,7 @@ const make = Effect.gen(function* () {
   }, Effect.mapError(ioFailed));
 
   return CodeModeDocs.of({
-    ensure: Effect.fn("CodeMode.ensureDocs")(function* () {
+    ensure: Effect.fn("CodeMode.ensureDocs")(function* (capabilities?: ReadonlySet<string>) {
       if (!docsReady) {
         yield* lock.withPermits(1)(
           docsReady
@@ -609,7 +645,7 @@ const make = Effect.gen(function* () {
             : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
-      return { dir, index, signatures };
+      return { dir, index, signatures: signaturesFor(capabilities) };
     }),
   });
 });

@@ -1,5 +1,5 @@
 import type { TextMatch } from "../expression.ts";
-import { makeObserver, type ObserveRequest } from "./observe.ts";
+import { makeObserver, type ObserveRequest, type ReadAllRequest, readAll } from "./observe.ts";
 import {
   type ProbeAction,
   probe,
@@ -32,6 +32,7 @@ const install = (window: PageWindow) => {
       probe(window, registry, request.h, request.action),
     read: (request: { readonly h: string; readonly what: ReadWhat }) =>
       read(window, registry, request.h, request.what),
+    readAll: (request: ReadAllRequest) => readAll(window.document, request),
     selectOption: (request: { readonly h: string; readonly values: ReadonlyArray<TextMatch> }) =>
       selectOption(registry, request.h, request.values),
     target: (request: { readonly h: string; readonly purpose: "focus" | "files" }) =>

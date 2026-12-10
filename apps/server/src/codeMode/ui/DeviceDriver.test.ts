@@ -1,4 +1,12 @@
-import { DeviceHostId, DeviceId, type DeviceSession } from "@onicode/contracts";
+import {
+  DeviceActionUnavailableError,
+  DeviceBootError,
+  DeviceHostId,
+  DeviceId,
+  DeviceOperationError,
+  type DeviceSession,
+} from "@onicode/contracts";
+import { FarmClient } from "@onicode/devicefarm-core/client";
 import { describe, expect, it } from "@effect/vitest";
 import type { LocatorExpr, Step } from "@onicode/locator-engine/expression";
 import * as AgentDevice from "agent-device";
@@ -30,13 +38,24 @@ interface RawNode {
   readonly label?: string;
   readonly y?: number;
   readonly value?: string;
+  readonly identifier?: string;
   readonly editable?: boolean;
+  readonly enabled?: boolean;
 }
 
 /** An iOS screen 400×800 of one-level nodes under an application root. */
-const screen = (generation: number, nodes: ReadonlyArray<RawNode>) => ({
+const screen = (
+  generation: number,
+  nodes: ReadonlyArray<RawNode>,
+  extra: {
+    readonly appName?: string;
+    readonly appBundleId?: string;
+    readonly truncated?: boolean;
+  } = {},
+) => ({
   refsGeneration: generation,
   viewport: { width: 400, height: 800 },
+  ...extra,
   nodes: [
     { index: 0, ref: "e0", type: "Application", rect: { x: 0, y: 0, width: 400, height: 800 } },
     ...nodes.map((node, position) => ({
@@ -46,7 +65,9 @@ const screen = (generation: number, nodes: ReadonlyArray<RawNode>) => ({
       type: node.type,
       ...(node.label === undefined ? {} : { label: node.label }),
       ...(node.value === undefined ? {} : { value: node.value }),
+      ...(node.identifier === undefined ? {} : { identifier: node.identifier }),
       ...(node.editable === undefined ? {} : { editable: node.editable }),
+      ...(node.enabled === undefined ? {} : { enabled: node.enabled }),
       rect: { x: 10, y: node.y ?? 100, width: 100, height: 40 },
     })),
   ],
@@ -121,6 +142,7 @@ const layer = (fake: Fake) => {
       }),
     locateSession: () => Effect.succeedSome({ hostId, deviceId } as DeviceSession),
     screenshot: () => Effect.succeed({ device: {} as never, png: new Uint8Array([1, 2, 3]) }),
+    touchLease: () => Effect.void,
   });
   return DeviceDriver.layer.pipe(
     Layer.provide(AgentDeviceClients.layer.pipe(Layer.provide(devices), Layer.provide(sdk))),
@@ -402,5 +424,184 @@ describe("DeviceDriver", () => {
         reason: "unsupported_action",
       });
     }).pipe(Effect.provide(layer(f)));
+  });
+
+  it.effect(
+    "caches UiDriver per exec and screen so pending snapshots survive across calls, and clears on invalidateScreen",
+    () => {
+      const f = fake();
+      return Effect.gen(function* () {
+        const service = yield* DeviceDriver.DeviceDriver;
+        const ctx = testExecContext();
+        const first = service.forScreen(ctx, root);
+        const second = service.forScreen(ctx, root);
+        expect(second).toBe(first);
+
+        const obs = yield* first.observe(button("Save"), { waitMs: 0 });
+        if ("unchanged" in obs) throw new Error("unexpected unchanged");
+        yield* first.perform(button("Save"), obs.nodes[0]!.h!, "click", undefined);
+        // Next call via forScreen reuses the batch's trailing snapshot with zero extra snapshot RPCs.
+        yield* service.forScreen(ctx, root).observe(button("Save"), { waitMs: 0 });
+        expect(f.requests.filter((request) => request.command === "snapshot")).toHaveLength(1);
+
+        // An out-of-band write invalidates pending, forcing a fresh snapshot.
+        yield* first.perform(button("Save"), obs.nodes[0]!.h!, "click", undefined);
+        service.invalidateScreen(ctx, hostId, deviceId);
+        yield* service.forScreen(ctx, root).observe(button("Save"), { waitMs: 0 });
+        expect(f.requests.filter((request) => request.command === "snapshot")).toHaveLength(2);
+      }).pipe(Effect.provide(layer(f)));
+    },
+  );
+
+  it.effect("readAll reads every matching node's text in a single snapshot RPC", () => {
+    const listScreen = screen(1, [
+      { ref: "e1", type: "Button", label: "First" },
+      { ref: "e2", type: "Button", label: "Second" },
+      { ref: "e3", type: "Button", label: "Third" },
+    ]);
+    const f = fake(() => ({ ok: true, data: listScreen }));
+    return Effect.gen(function* () {
+      const d = yield* driver;
+      const texts = yield* d.readAll!(expr({ k: "role", role: "button" }), "textContent");
+      expect(texts).toEqual(["First", "Second", "Third"]);
+      expect(f.requests.filter((request) => request.command === "snapshot")).toHaveLength(1);
+    }).pipe(Effect.provide(layer(f)));
+  });
+
+  it.effect("diagnostics summarizes the latest snapshot with zero extra RPCs", () => {
+    const rich = screen(
+      1,
+      [
+        { ref: "e1", type: "Button", label: "Continue" },
+        { ref: "e2", type: "StaticText", label: "Welcome" },
+      ],
+      { appName: "Onicode", appBundleId: "com.onicode.dev", truncated: true },
+    );
+    const f = fake(() => ({ ok: true, data: rich }));
+    return Effect.gen(function* () {
+      const d = yield* driver;
+      expect(yield* d.diagnostics!(root)).toBeUndefined();
+      yield* d.observe(button("Continue"), { waitMs: 0 });
+      const before = f.requests.length;
+      const diag = yield* d.diagnostics!(root);
+      expect(f.requests.length).toBe(before);
+      expect(diag).toEqual({
+        appState: { appName: "Onicode", appBundleId: "com.onicode.dev" },
+        visibleNodesCount: 3,
+        truncated: true,
+        sampleLabels: ["Continue", "Welcome"],
+      });
+    }).pipe(Effect.provide(layer(f)));
+  });
+
+  it.effect(
+    "snapshotScreen returns normalized nodes and respects interactiveOnly without clobbering latest",
+    () => {
+      const full = screen(1, [
+        { ref: "e1", type: "Button", label: "Save", identifier: "save-btn", enabled: true },
+        { ref: "e2", type: "StaticText", label: "Subtitle" },
+      ]);
+      const interactive = screen(2, [
+        { ref: "e1", type: "Button", label: "Save", identifier: "save-btn", enabled: false },
+      ]);
+      const f = fake((request) => ({
+        ok: true,
+        data: request.flags?.["snapshotInteractiveOnly"] === true ? interactive : full,
+      }));
+      return Effect.gen(function* () {
+        const service = yield* DeviceDriver.DeviceDriver;
+        const ctx = testExecContext();
+        const fullSnap = yield* service.snapshotScreen(ctx, root);
+        expect(fullSnap.viewport).toEqual({ width: 400, height: 800 });
+        expect(fullSnap.truncated).toBe(false);
+        expect(fullSnap.nodes.find((node) => node.testId === "save-btn")).toMatchObject({
+          ref: "@e1-s1",
+          role: "button",
+          label: "Save",
+          text: "Save",
+          testId: "save-btn",
+          enabled: true,
+          box: [10, 100, 100, 40],
+        });
+        const interSnap = yield* service.snapshotScreen(ctx, root, { interactiveOnly: true });
+        expect(interSnap.nodes.find((node) => node.testId === "save-btn")).toMatchObject({
+          ref: "@e1-s2",
+          enabled: false,
+        });
+        // `latest` still belongs to the full snapshot, so reading the earlier handle succeeds.
+        expect(yield* service.forScreen(ctx, root).read("@e1-s1", "textContent")).toBe("Save");
+      }).pipe(Effect.provide(layer(f)));
+    },
+  );
+
+  it("deviceFailure preserves full message, reason, hint and diagnostics across DeviceError variants", () => {
+    const farmBusy = DeviceDriver.deviceFailure(
+      new DeviceBootError({
+        hostId: DeviceHostId.make("farm-1"),
+        deviceId: DeviceId.make("dev-1"),
+        reason: "launch_failed",
+        diagnostics: "[NONE_FREE / HTTP 503] All iOS devices are leased.",
+        cause: new FarmClient.FarmHttpResponseError({
+          status: 503,
+          code: "NONE_FREE",
+          error: "All iOS devices are leased.",
+        }),
+      }),
+    );
+    expect(farmBusy.code).toBe("unavailable");
+    expect(farmBusy.reason).toBe("pool_busy");
+    expect(farmBusy.message).toContain("All iOS devices are leased.");
+    expect(farmBusy.hint).toContain("wait: 60");
+    expect(farmBusy.data).toMatchObject({
+      diagnostics: "[NONE_FREE / HTTP 503] All iOS devices are leased.",
+      deviceId: "dev-1",
+      hostId: "farm-1",
+      farmCode: "NONE_FREE",
+      retryable: true,
+      status: 503,
+    });
+
+    const unsupportedAction = DeviceDriver.deviceFailure(
+      new DeviceActionUnavailableError({
+        operation: "shake",
+        platform: "ios",
+        reason: "unsupported",
+      }),
+      { hostId: "farm-1", deviceId: "dev-1" },
+    );
+    expect(unsupportedAction.message).toContain("not supported on ios");
+    expect(unsupportedAction.reason).toBe("unsupported");
+    expect(unsupportedAction.hint).toContain("device.command.*");
+    expect(unsupportedAction.data).toMatchObject({
+      operation: "shake",
+      platform: "ios",
+      hostId: "farm-1",
+      deviceId: "dev-1",
+    });
+
+    const rpcMismatch = DeviceDriver.deviceFailure(
+      new DeviceOperationError({
+        operation: "screenshot",
+        reason: "hub_rejected",
+        cause: new Error("Remote daemon RPC protocol is incompatible (client 2, daemon 1)"),
+      }),
+      { hostId: "farm-1", deviceId: "dev-1" },
+    );
+    expect(rpcMismatch.message).toContain("Remote daemon RPC protocol is incompatible");
+    expect(rpcMismatch.hint).toContain("agent-device");
+    expect(rpcMismatch.data).toMatchObject({
+      diagnostics: "Remote daemon RPC protocol is incompatible (client 2, daemon 1)",
+      hostId: "farm-1",
+      deviceId: "dev-1",
+    });
+
+    const callMismatch = DeviceDriver.callError(
+      new AgentDeviceClients.AgentDeviceCallError({
+        code: "COMMAND_FAILED",
+        message: "Remote daemon RPC protocol is incompatible",
+        details: {},
+      }),
+    );
+    expect(callMismatch.hint).toContain("agent-device");
   });
 });

@@ -211,6 +211,10 @@ export default defineConfig({
       // Vendored Playwright locator internals and the page bundle built from them.
       "packages/locator-engine/src/dom/vendor/**",
       "packages/locator-engine/src/bundle.generated.ts",
+      "packages/obu-core/src/page-js/**",
+      "packages/obu-core/src/pageScripts.generated.ts",
+      // Frozen Rust insta protocol snapshots must keep exact serde_json::to_string_pretty layout.
+      "packages/devicefarm-contracts/test/fixtures/**",
     ],
     sortPackageJson: {},
     overrides: [
@@ -240,6 +244,10 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       "packages/locator-engine/src/dom/vendor/**",
       "packages/locator-engine/src/bundle.generated.ts",
+      "packages/obu-core/src/page-js/**",
+      "packages/obu-core/src/pageScripts.generated.ts",
+      // Frozen Rust insta protocol snapshots must keep exact serde_json::to_string_pretty layout.
+      "packages/devicefarm-contracts/test/fixtures/**",
     ],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-onicode/index.ts", "@shadcn/lint"],
@@ -424,7 +432,11 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/server/src/mcp/McpHttpServer.ts"],
+        files: [
+          "apps/server/src/mcp/McpHttpServer.ts",
+          "packages/devicefarm-core/src/mcp/FarmMcpServer.ts",
+          "packages/devicefarm-core/src/mcp/FarmMcpToolkit.ts",
+        ],
         rules: { "onicode/no-raw-mcp-registration": "off" },
       },
       {

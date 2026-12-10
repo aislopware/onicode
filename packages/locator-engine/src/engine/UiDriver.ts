@@ -56,6 +56,10 @@ export interface UiDriver {
   ) => Effect.Effect<PerformResult, Refusal | NotToggled | UiDriverError>;
   /** The full, uncapped value. */
   readonly read: (h: string, what: ReadWhat) => Effect.Effect<unknown, Refusal | UiDriverError>;
+  readonly readAll?: (
+    expr: LocatorExpr,
+    what: "textContent",
+  ) => Effect.Effect<ReadonlyArray<string | null>, OniError>;
   readonly screenshot: (target: {
     readonly root: RootRef;
     readonly h?: string;
@@ -71,4 +75,8 @@ export interface UiDriver {
    * before every action but the two scrolls (§1.5 step 3).
    */
   readonly insideViewport?: (node: UiNode) => boolean;
+  /** Best-effort snapshot context attached under `error.data.diagnostics` on locator failure. */
+  readonly diagnostics?: (
+    root: RootRef,
+  ) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>;
 }

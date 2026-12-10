@@ -115,16 +115,19 @@ servers only while its session or one of its scripts runs.
 
 ## Bun is installed on demand, not bundled
 
-Packaged builds carry no Bun. `resolveBunBinary`
-([`bunBinary`](../../apps/server/src/codeMode/bunBinary.ts)) takes `ONICODE_BUN_BINARY`, then
-the `@oven/bun-<platform>` package that the server's devDependency puts there in dev and CI, then
-the pinned npm tarball through [`PinnedTool`](../../apps/server/src/tools/PinnedTool.ts) into
-Onicode home. A session with code mode starts the download in the background, `run_code` waits
-for it. When that install fails or the platform has no build, a `bun` on PATH of at least the
-pinned major.minor stands in for the server's life: code mode has no fallback mode, so a blocked
-registry would otherwise take the MCP hub, browser and devices with it. With neither, the call
-fails `unavailable { runtime_unavailable }` and the next call retries. Bumping Bun means new
-`bytes` and `sha256` for every platform's tarball.
+Packaged builds carry no Bun. `BunRuntime` / `makeBunBinary`
+([`bunBinary`](../../apps/server/src/codeMode/bunBinary.ts)) is shared between
+code mode and browser use: it takes `ONICODE_BUN_BINARY`, then the
+`@oven/bun-<platform>` package that the server's devDependency puts there in
+dev and CI, then the pinned npm tarball through
+[`PinnedTool`](../../apps/server/src/tools/PinnedTool.ts) into Onicode home. A
+session with code mode starts the download in the background, `run_code` waits
+for it. When that install fails or the platform has no build, a `bun` on PATH
+of at least the pinned version (`major.minor.patch`) stands in for the server's
+life: code mode has no fallback mode, so a blocked registry would otherwise
+take the MCP hub, browser and devices with it. With neither, the call fails
+`unavailable { runtime_unavailable }` and the next call retries. Bumping Bun
+means new `bytes` and `sha256` for every platform's tarball.
 
 The code-mode dependencies that stay in the server, such as `oxc-parser`, load native bindings
 that cannot run from inside an ASAR. The desktop build unpacks them in its `asarUnpack` globs,

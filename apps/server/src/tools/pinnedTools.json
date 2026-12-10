@@ -24,23 +24,6 @@
       }
     }
   },
-  "obu": {
-    "version": "4.15.0",
-    "assets": {
-      "darwin-arm64": {
-        "bytes": 9841440,
-        "sha256": "d13d6366dd3fe1265270aa89ae186ca1960a9169285b4f861a344df7e4362a5a"
-      },
-      "linux-x64": {
-        "bytes": 11748528,
-        "sha256": "d5a928770c50b60ab47eae8a90eabc67cdc736f61042370edc19ca40216e0c4c"
-      },
-      "windows-x64": {
-        "bytes": 14629888,
-        "sha256": "d4064d14546b85a43a27cc1b26894cdb391e5cc0b200f6daad7b773b76e55309"
-      }
-    }
-  },
   "bun": {
     "version": "1.4.5",
     "assets": {

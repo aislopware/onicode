@@ -1,0 +1,37 @@
+{
+  "name": "@onicode/obu-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./rpc": {
+      "types": "./src/rpc/index.ts",
+      "import": "./src/rpc/index.ts"
+    },
+    "./worker": {
+      "types": "./src/worker/main.ts",
+      "import": "./src/worker/main.ts"
+    },
+    "./testing": {
+      "types": "./src/testing/index.ts",
+      "import": "./src/testing/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "obu:scripts": "node scripts/page-scripts.ts",
+    "obu:bundle": "node scripts/worker-bundle.ts"
+  },
+  "dependencies": {
+    "@onicode/locator-engine": "workspace:*",
+    "@onicode/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@tanstack/oracles": "catalog:",
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

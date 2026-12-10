@@ -3,17 +3,20 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 
-import { type OniError, oniError } from "@onicode/contracts";
+import { type ComputerDriverInstall, type OniError, oniError } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveCommandPaths } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PinnedTool from "../tools/PinnedTool.ts";
 import PINNED_TOOLS from "../tools/pinnedTools.json" with { type: "json" };
@@ -85,16 +88,22 @@ export const devBunBinary = (
   return undefined;
 };
 
-const MAJOR_MINOR = /^v?(\d+)\.(\d+)\./;
+const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)/;
 
-/** Whether a `bun --version` is at least the pinned build's major.minor. */
+/** Whether a `bun --version` is at least the pinned build's major.minor.patch. */
 export const meetsPinnedBun = (version: string, pinned: string = BUN_VERSION): boolean => {
-  const found = MAJOR_MINOR.exec(version.trim());
-  const wanted = MAJOR_MINOR.exec(pinned);
+  const found = SEMVER.exec(version.trim());
+  const wanted = SEMVER.exec(pinned);
   if (found === null || wanted === null) return false;
-  const [major, minor] = [Number(found[1]), Number(found[2])];
-  const [wantedMajor, wantedMinor] = [Number(wanted[1]), Number(wanted[2])];
-  return major > wantedMajor || (major === wantedMajor && minor >= wantedMinor);
+  const [major, minor, patch] = [Number(found[1]), Number(found[2]), Number(found[3])];
+  const [wantedMajor, wantedMinor, wantedPatch] = [
+    Number(wanted[1]),
+    Number(wanted[2]),
+    Number(wanted[3]),
+  ];
+  if (major !== wantedMajor) return major > wantedMajor;
+  if (minor !== wantedMinor) return minor > wantedMinor;
+  return patch >= wantedPatch;
 };
 
 const VERSION_PROBE_TIMEOUT = "10 seconds";
@@ -102,7 +111,23 @@ const VERSION_PROBE_TIMEOUT = "10 seconds";
 export interface BunBinary {
   /** The binary to spawn, installing the pinned build first when nothing else provides one. */
   readonly executable: Effect.Effect<string, OniError>;
+  readonly version?: string;
+  readonly state?: Effect.Effect<ComputerDriverInstall>;
 }
+
+/** Shared Bun runtime service so code mode and browser use never race installs. */
+export class BunRuntime extends Context.Service<
+  BunRuntime,
+  {
+    readonly version: string;
+    /** Never starts an install. */
+    readonly state: Effect.Effect<ComputerDriverInstall>;
+    /** The binary to spawn, installing the pinned build first when nothing else provides one. */
+    readonly executable: Effect.Effect<string, OniError>;
+  }
+>()("onicode/codeMode/bunBinary/BunRuntime") {}
+
+const BUN_RUNTIME_BASE_DIRS = new WeakMap<BunRuntime["Service"], string>();
 
 export interface BunBinaryOptions {
   readonly baseDir: string;
@@ -119,14 +144,13 @@ const unavailable = (data: Readonly<Record<string, string>>) =>
   });
 
 /**
- * Bun for code mode: `ONICODE_BUN_BINARY`, else the dev package, else the pinned npm tarball
- * installed under Onicode home, else, when that install fails or this platform has no build, a
- * `bun` on PATH at least the pinned major.minor, kept for the server's life. With none of them
+ * Bun for code mode and browser use: `ONICODE_BUN_BINARY`, else the dev package, else the pinned
+ * npm tarball installed under Onicode home, else, when that install fails or this platform has no
+ * build, a `bun` on PATH at least the pinned version, kept for the server's life. With none of them
  * the call fails and the next call retries the install.
  */
-export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
-  options: BunBinaryOptions,
-) {
+// Untraced: `makeBunBinary` and `layer` own the span.
+const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
@@ -240,6 +264,19 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
     );
   });
 
+  const state: Effect.Effect<ComputerDriverInstall> = Effect.suspend(() => {
+    const override = environment.ONICODE_BUN_BINARY?.trim();
+    if (override) return Effect.succeed<ComputerDriverInstall>({ state: "installed" });
+    if (dev !== undefined) return Effect.succeed<ComputerDriverInstall>({ state: "installed" });
+    if (installed !== undefined && NodeFS.existsSync(installed)) {
+      return Effect.succeed<ComputerDriverInstall>({ state: "installed" });
+    }
+    if (fromPath !== undefined && NodeFS.existsSync(fromPath)) {
+      return Effect.succeed<ComputerDriverInstall>({ state: "installed" });
+    }
+    return tool.state;
+  });
+
   const executable = Effect.suspend(() => {
     const override = environment.ONICODE_BUN_BINARY?.trim();
     if (override) return Effect.succeed(override);
@@ -249,5 +286,31 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
     return lock.withPermit(resolve());
   });
 
-  return { executable } satisfies BunBinary;
+  return {
+    version: release?.version ?? BUN_VERSION,
+    state,
+    executable,
+  } satisfies BunRuntime["Service"];
 });
+
+export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
+  options: BunBinaryOptions,
+) {
+  if (options.release === undefined && options.devBinary === undefined) {
+    const shared = yield* Effect.serviceOption(BunRuntime);
+    if (Option.isSome(shared) && BUN_RUNTIME_BASE_DIRS.get(shared.value) === options.baseDir) {
+      return shared.value;
+    }
+  }
+  return yield* createBunBinary(options);
+});
+
+export const layer = Layer.effect(
+  BunRuntime,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const service = BunRuntime.of(yield* createBunBinary({ baseDir: config.baseDir }));
+    BUN_RUNTIME_BASE_DIRS.set(service, config.baseDir);
+    return service;
+  }),
+);

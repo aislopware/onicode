@@ -16005,8 +16005,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const claudeCodeModeLaunch = Effect.fnUntraced(function* (
           codeMode: ClaudeCodeMode,
           threadId: ThreadId,
+          capabilities?: ReadonlySet<string>,
         ) {
-          const dirs = yield* codeMode.dirs.forThread(threadId).pipe(
+          const dirs = yield* codeMode.dirs.forThread(threadId, capabilities).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("Code mode could not create its directories.", { threadId, error }),
             ),
@@ -16158,7 +16159,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const codeModeLaunch =
             mcpSession === undefined
               ? undefined
-              : yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput.threadId);
+              : yield* claudeCodeModeLaunch(
+                  adapterOptions.codeMode,
+                  turnInput.threadId,
+                  mcpSession.capabilities,
+                );
           // The deny rules ride in the thread's settings, so they also feed the policy key.
           const extraDeny = [...(codeModeLaunch?.deny ?? []), ...(skillsLaunch?.deny ?? [])];
           const mcpOverrides =

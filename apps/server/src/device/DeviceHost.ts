@@ -1,11 +1,16 @@
 import type {
+  DeviceActionInput,
+  DeviceActionUnavailableError,
   DeviceBootError,
+  DeviceForegroundApp,
   DeviceHostId,
   DeviceHostUnavailableError,
   DeviceHostSummary,
+  DeviceId,
   DeviceOperationError,
   DevicePlatform,
   DevicePlatformAvailability,
+  DeviceSettings,
   DeviceSummary,
   ThreadId,
 } from "@onicode/contracts";
@@ -80,6 +85,23 @@ export interface AgentDeviceEndpoint {
 
 export type HostDevice = Omit<DeviceSummary, "hostId">;
 
+/** Optional lease filters and lifecycle overrides forwarded to a Device Farm hub. */
+export interface FarmLeaseOptions {
+  readonly model?: string | undefined;
+  readonly os?: string | undefined;
+  readonly minOs?: string | undefined;
+  readonly kind?: "real" | "virtual" | undefined;
+  readonly driver?: string | undefined;
+  readonly wait?: number | undefined;
+  readonly minutes?: number | undefined;
+  readonly baseline?: string | undefined;
+  readonly ephemeral?: boolean | undefined;
+  readonly sticky?: boolean | undefined;
+  readonly excludeDevices?: ReadonlyArray<string> | undefined;
+  readonly runId?: string | undefined;
+  readonly label?: string | undefined;
+}
+
 /** Where a device is being opened from, for hosts whose devices depend on the project or thread. */
 export interface DeviceOpenContext {
   readonly workspaceRoot?: string | undefined;
@@ -89,6 +111,40 @@ export interface DeviceOpenContext {
     deviceId: string,
     shutdown: Effect.Effect<void, DeviceOperationError>,
   ) => Effect.Effect<void, DeviceOperationError>;
+  readonly farm?: FarmLeaseOptions | undefined;
+}
+
+export interface DeviceListResult {
+  readonly devices: ReadonlyArray<HostDevice>;
+  readonly detail: string | undefined;
+  /** Some Android virtual devices could not be listed; the rest are. */
+  readonly androidDiscoveryIncomplete?: boolean;
+  /** Platforms that could not be listed; their last known devices stay listed. */
+  readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
+}
+
+export interface DeviceLogsOptions {
+  readonly lines?: number | undefined;
+  readonly filter?: string | undefined;
+}
+
+export interface DeviceLogsResult {
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+  readonly logs: string;
+  readonly truncated?: boolean | undefined;
+}
+
+export interface DeviceInstallAppOptions {
+  readonly path: string;
+  readonly appId?: string | undefined;
+}
+
+export interface DeviceInstallAppResult {
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+  readonly path: string;
+  readonly appId?: string | undefined;
 }
 
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;
@@ -113,17 +169,11 @@ export interface HubUpstream {
 
 /** Discovery and lifecycle for the devices a ready host can run. */
 export interface DeviceOperations {
-  readonly list: Effect.Effect<
-    {
-      readonly devices: ReadonlyArray<HostDevice>;
-      readonly detail: string | undefined;
-      /** Some Android virtual devices could not be listed; the rest are. */
-      readonly androidDiscoveryIncomplete?: boolean;
-      /** Platforms that could not be listed; their last known devices stay listed. */
-      readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
-    },
-    DeviceOperationError
-  >;
+  readonly list: Effect.Effect<DeviceListResult, DeviceOperationError>;
+  /** Cache-aware device listing for SSE-backed hosts; `forceRefresh: true` bypasses the cache. */
+  readonly listDevices?: (options?: {
+    readonly forceRefresh?: boolean | undefined;
+  }) => Effect.Effect<DeviceListResult, DeviceOperationError>;
   /**
    * Boots the device and prepares its stream. Android AVDs change id when they
    * boot (AVD name to emulator serial), so the returned id is authoritative.
@@ -139,6 +189,39 @@ export interface DeviceOperations {
     readonly platform: DevicePlatform;
   }) => Effect.Effect<void, DeviceOperationError>;
   readonly screenshot: (device: HostDevice) => Effect.Effect<Uint8Array, DeviceOperationError>;
+  /** Host-native portable action execution (e.g. agent-device RPC on Device Farm). */
+  readonly action?: (
+    device: HostDevice,
+    input: DeviceActionInput,
+  ) => Effect.Effect<
+    void,
+    DeviceOperationError | DeviceActionUnavailableError | DeviceHostUnavailableError
+  >;
+  /** Host-native device detail reading (e.g. agent-device appstate on Device Farm). */
+  readonly detail?: (
+    device: HostDevice,
+  ) => Effect.Effect<
+    { readonly settings: DeviceSettings; readonly foregroundApp: DeviceForegroundApp | null },
+    DeviceOperationError | DeviceHostUnavailableError
+  >;
+  /** Reads bounded logs from a device (HTTP logs on Farm, simctl/adb logcat locally). */
+  readonly logs?: (
+    device: HostDevice,
+    options?: DeviceLogsOptions,
+  ) => Effect.Effect<
+    string,
+    DeviceOperationError | DeviceActionUnavailableError | DeviceHostUnavailableError
+  >;
+  /** Installs a local app binary onto the device. */
+  readonly installApp?: (
+    device: HostDevice,
+    options: DeviceInstallAppOptions,
+  ) => Effect.Effect<
+    { readonly appId?: string | undefined },
+    DeviceOperationError | DeviceActionUnavailableError | DeviceHostUnavailableError
+  >;
+  /** Records active use on a lease so background renewals keep it alive while driven. */
+  readonly touchLease?: (deviceId: string) => Effect.Effect<void>;
   /**
    * For hosts that run one agent-device daemon per device instead of one per
    * host. `agentDeviceId` is the id agent-device selects the device by, when

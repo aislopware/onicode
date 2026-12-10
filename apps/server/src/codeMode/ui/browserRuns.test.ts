@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { AgentBrowserUseTarget, OniError } from "@onicode/contracts";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
+import type { Observation, PerformResult } from "@onicode/obu-core/rpc";
 import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -14,11 +15,12 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BrowserUseService from "../../browserUse/BrowserUseService.ts";
+import type { ObuWorkerClient } from "../../browserUse/ObuWorkerSessions.ts";
 import * as ServerConfig from "../../config.ts";
+import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
-import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as HubExecControl from "../HubExecControl.ts";
 import * as BrowserRuns from "./browserRuns.ts";
@@ -26,8 +28,8 @@ import { BROWSER_OPS } from "./browserSurface.ts";
 import * as UiRootPins from "./UiRootPins.ts";
 
 interface Sent {
-  readonly method: string;
-  readonly params: Record<string, unknown>;
+  readonly method: keyof ObuWorkerClient;
+  readonly payload: unknown;
 }
 
 const node = {
@@ -41,49 +43,106 @@ const node = {
   box: [0, 0, 10, 10],
 } as const;
 
-/** One tab is active; `obu data` answers every method from these fixtures. */
-const fakeObu = (perform: Record<string, unknown> = {}) => {
+/** One tab is active; the fake worker answers every RPC method from these fixtures. */
+const fakeObu = (perform: PerformResult = {}) => {
   const sent: Array<Sent> = [];
   const waiting = Deferred.makeUnsafe<void>();
   const state = { active: "tab-1" };
-  const answer = (method: string, params: Record<string, unknown>): unknown => {
-    switch (method) {
-      case "tabs.list":
-        return {
+  const record = <A>(method: keyof ObuWorkerClient, payload: unknown, value: A) =>
+    Effect.sync(() => {
+      sent.push({ method, payload });
+      return value;
+    });
+  const client: ObuWorkerClient = {
+    TabsList: () =>
+      record(
+        "TabsList",
+        {},
+        {
           tabs: ["tab-1", "tab-2"].map((id) => ({
             id,
             url: `https://${id}.test/`,
             title: id,
             active: id === state.active,
           })),
-        };
-      case "observe":
-        return { rev: "r1", total: 1, nodes: [node] };
-      case "perform":
-        return perform;
-      case "navigate":
-        return { url: String(params.url ?? ""), title: "T" };
-      case "tabs.open":
-        return { id: "tab-3" };
-      case "obu.call":
-        return { content: [{ type: "text", text: "null" }] };
-      default:
-        return {};
-    }
-  };
-  const client = {
-    call: (method: string, params: unknown) =>
-      Effect.suspend(() => {
-        const fields = params as Record<string, unknown>;
-        sent.push({ method, params: fields });
+        },
+      ),
+    Observe: (payload) =>
+      Effect.suspend((): Effect.Effect<Observation> => {
+        sent.push({ method: "Observe", payload });
         // Like obu: an observe with the current rev waits for a change, here none.
-        return method === "observe" && fields.sinceRev === "r1"
+        return payload.sinceRev === "r1"
           ? Deferred.succeed(waiting, undefined).pipe(
-              Effect.andThen(Effect.sleep(Number(fields.waitMs))),
-              Effect.as({ rev: "r1", unchanged: true }),
+              Effect.andThen(Effect.sleep(payload.waitMs)),
+              Effect.as<Observation>({ rev: "r1", unchanged: true as const }),
             )
-          : Effect.succeed(answer(method, fields));
+          : Effect.succeed<Observation>({ rev: "r1", total: 1, nodes: [node] });
       }),
+    Perform: (payload) => record("Perform", payload, perform),
+    Read: (payload) => record("Read", payload, { value: null }),
+    ReadAll: (payload) => record("ReadAll", payload, { values: ["Save"] }),
+    Keyboard: (payload) => record("Keyboard", payload, {}),
+    Navigate: (payload) =>
+      record("Navigate", payload, {
+        url: payload.kind === "goto" ? payload.url : "",
+        title: "T",
+      }),
+    TabsOpen: (payload) => record("TabsOpen", payload, { id: "tab-3" }),
+    TabsClose: (payload) => record("TabsClose", payload, {}),
+    TabMeta: (payload) => {
+      const id = payload.tab ?? state.active;
+      return record("TabMeta", payload, { id, url: `https://${id}.test/`, title: id });
+    },
+    DialogPolicy: (payload) => record("DialogPolicy", payload, {}),
+    ExpectDialog: (payload) => record("ExpectDialog", payload, {}),
+    DialogsList: (payload) => record("DialogsList", payload, { dialogs: [] }),
+    DownloadsList: (payload) => record("DownloadsList", payload, { downloads: [] }),
+    WaitForDownload: (payload) =>
+      record("WaitForDownload", payload, {
+        download: {
+          guid: "dl-1",
+          url: "https://tab-1.test/a.pdf",
+          suggestedFilename: "a.pdf",
+          state: "completed" as const,
+        },
+      }),
+    WaitFor: (payload) =>
+      record("WaitFor", payload, {
+        matched: true,
+        url: `https://${payload.tab ?? state.active}.test/`,
+      }),
+    ViewportSet: (payload) => record("ViewportSet", payload, {}),
+    EmulateMedia: (payload) => record("EmulateMedia", payload, {}),
+    PageLogs: (payload) => record("PageLogs", payload, { console: [], network: [] }),
+    BlockUrls: (payload) => record("BlockUrls", payload, {}),
+    Screenshot: (payload) =>
+      record("Screenshot", payload, {
+        path: payload.path,
+        width: 1,
+        height: 1,
+        bytes: 1,
+        mimeType: "image/png",
+      }),
+    ObuSee: (payload) => record("ObuSee", payload, { text: "ok", images: [], notes: [] }),
+    ObuVision: (payload) =>
+      record("ObuVision", payload, { text: "ok", path: payload.path, width: 1, height: 1 }),
+    ObuState: (payload) => record("ObuState", payload, { text: "ok", notes: [] }),
+    ObuEvaluate: (payload) => record("ObuEvaluate", payload, { value: "eval-ok", notes: [] }),
+    CloseOwnTabs: (payload) => record("CloseOwnTabs", payload, { closed: 0, kept: [] }),
+    Status: () =>
+      record(
+        "Status",
+        {},
+        {
+          rssBytes: 0,
+          inFlight: 0,
+          tabs: 2,
+          lane: "panel" as const,
+          launched: true,
+          cdpLagged: 0,
+          cdpShrunk: 0,
+        },
+      ),
   };
   return { sent, state, client, waiting };
 };
@@ -91,7 +150,7 @@ const fakeObu = (perform: Record<string, unknown> = {}) => {
 const withRuns = <A, E>(
   options: {
     readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
-    readonly perform?: Record<string, unknown>;
+    readonly perform?: PerformResult;
     /** The thread's live provider session over `browserUse`'s default; null when it ended. */
     readonly live?: Partial<McpProviderSessionConfig> | null;
     /** What each bearer token resolves to. */
@@ -122,7 +181,7 @@ const withRuns = <A, E>(
     resolve: (token) => Effect.succeed(options.credentials?.[token]),
   });
   const browserUse = Layer.mock(BrowserUseService.BrowserUseService)({
-    dataSession: ({ scope }) =>
+    session: ({ scope }) =>
       Effect.sync(() => {
         opened.push(scope);
         return obu.client;
@@ -204,17 +263,17 @@ describe("browserRuns", () => {
               value: undefined,
               dialog: { type: "alert", message: "Hi" },
             });
-            const observe = obu.sent.find((entry) => entry.method === "observe");
-            assert.deepStrictEqual(observe?.params.tab, "tab-1");
-            assert.deepStrictEqual(observe?.params.expr, {
+            const observe = obu.sent.find((entry) => entry.method === "Observe");
+            assert.deepStrictEqual((observe?.payload as { tab?: string })?.tab, "tab-1");
+            assert.deepStrictEqual((observe?.payload as { expr?: unknown })?.expr, {
               steps: [{ k: "role", role: "button", name: { s: "Save" } }],
             });
-            const perform = obu.sent.find((entry) => entry.method === "perform");
-            assert.deepStrictEqual(perform?.params, {
+            const perform = obu.sent.find((entry) => entry.method === "Perform");
+            assert.deepStrictEqual(perform?.payload, {
               tab: "tab-1",
               h: "h1",
-              action: "click",
-              args: {
+              action: {
+                type: "click",
                 button: "right",
                 modifiers: ["Meta", "Shift"],
               },
@@ -242,9 +301,14 @@ describe("browserRuns", () => {
           args: [["red", { re: "^bl", flags: "i" }]],
         });
         assert.deepStrictEqual(selected, { value: ["red", "blue"], dialog: null });
-        assert.deepStrictEqual(obu.sent.find((entry) => entry.method === "perform")?.params.args, {
-          values: [{ s: "red" }, { re: "^bl", flags: "i" }],
-        });
+        assert.deepStrictEqual(
+          (obu.sent.find((entry) => entry.method === "Perform")?.payload as { action?: unknown })
+            ?.action,
+          {
+            type: "selectOption",
+            values: [{ s: "red" }, { re: "^bl", flags: "i" }],
+          },
+        );
       }),
     ),
   );
@@ -256,11 +320,10 @@ describe("browserRuns", () => {
           expr: saveButton(1),
           args: [{ direction: "up", maxPasses: 3, timeout: 2000 }],
         });
-        assert.deepStrictEqual(obu.sent.find((entry) => entry.method === "perform")?.params, {
+        assert.deepStrictEqual(obu.sent.find((entry) => entry.method === "Perform")?.payload, {
           tab: "tab-1",
           h: "h1",
-          action: "scrollUntilVisible",
-          args: {},
+          action: { type: "scrollUntilVisible" },
         });
       }),
     ),
@@ -371,13 +434,18 @@ describe("browserRuns", () => {
         });
         // browser.obu: the active tab, pinned at its first call.
         yield* run(runs, "browser.obu.state", ctx, { root: page(2), args: [{ op: "cookies" }] });
-        const calls = obu.sent.filter((entry) => entry.method === "obu.call");
+        const calls = obu.sent.filter(
+          (entry) =>
+            entry.method === "ObuSee" ||
+            entry.method === "ObuEvaluate" ||
+            entry.method === "ObuState",
+        );
         assert.deepStrictEqual(
-          calls.map((entry) => [entry.params.tab, entry.params.tool]),
+          calls.map((entry) => [(entry.payload as { tab?: string }).tab, entry.method]),
           [
-            ["tab-3", "see"],
-            ["tab-3", "act"],
-            ["tab-1", "state"],
+            ["tab-3", "ObuSee"],
+            ["tab-3", "ObuEvaluate"],
+            ["tab-1", "ObuState"],
           ],
         );
       }),
@@ -399,7 +467,8 @@ describe("browserRuns", () => {
           args: ["https://n.test/next", { waitUntil: "commit" }],
         });
         assert.deepStrictEqual(went, { url: "https://n.test/next", title: "T", dialog: null });
-        assert.deepStrictEqual(obu.sent.at(-1)?.params, {
+        assert.strictEqual(obu.sent.at(-1)?.method, "Navigate");
+        assert.deepStrictEqual(obu.sent.at(-1)?.payload, {
           tab: "tab-3",
           kind: "goto",
           url: "https://n.test/next",
@@ -407,5 +476,45 @@ describe("browserRuns", () => {
         });
       }),
     ),
+  );
+
+  it.effect(
+    "locator.evaluate resolves handle and forwards to ObuEvaluate; reload forwards ignoreCache",
+    () =>
+      withRuns({ browserUse: panel }, ({ runs, obu }) =>
+        Effect.gen(function* () {
+          const ctx = testExecContext();
+          const evaluated = yield* run(runs, "browser.locator.evaluate", ctx, {
+            expr: saveButton(1),
+            args: ["(el) => el.tagName"],
+          });
+          assert.deepStrictEqual(evaluated, { value: "eval-ok", dialog: null });
+          const evalCall = obu.sent.find((entry) => entry.method === "ObuEvaluate");
+          assert.deepStrictEqual(evalCall?.payload, {
+            tab: "tab-1",
+            js: "(el) => el.tagName",
+            h: "h1",
+          });
+
+          yield* run(runs, "browser.page.reload", ctx, {
+            root: page(1),
+            args: [{ waitUntil: "networkidle", ignoreCache: true }],
+          });
+          assert.deepStrictEqual(obu.sent.at(-1)?.payload, {
+            tab: "tab-1",
+            kind: "reload",
+            waitUntil: "networkidle",
+            ignoreCache: true,
+          });
+
+          yield* run(runs, "browser.newPage", ctx, {
+            args: ["https://n.test/", { waitUntil: "networkidle" }],
+          });
+          assert.deepStrictEqual(obu.sent.at(-1)?.payload, {
+            url: "https://n.test/",
+            waitUntil: "networkidle",
+          });
+        }),
+      ),
   );
 });

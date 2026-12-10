@@ -1,30 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, oniError, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 
-import * as ServerConfig from "../config.ts";
+import * as BunBinary from "../codeMode/bunBinary.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
-import * as PreviewCdpBridge from "../preview/PreviewCdpBridge.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as PinnedTool from "../tools/PinnedTool.ts";
-import * as BrowserUseDriver from "./BrowserUseDriver.ts";
 import * as BrowserUseService from "./BrowserUseService.ts";
-import * as ObuDataSessions from "./ObuDataSessions.ts";
-
-// Stands in for obu: records each invocation with the session it was run for.
-const FAKE_OBU = `#!/bin/sh
-echo "$* $OBU_SESSION" >> "$0.calls"
-`;
+import * as ObuWorkerSessions from "./ObuWorkerSessions.ts";
 
 const BRAVE = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser";
 const threadId = ThreadId.make("browser-use-thread");
-const session = BrowserUseService.browserUseSessionName(threadId);
 const scope = {
   environmentId: EnvironmentId.make("browser-use-environment"),
   thread: {
@@ -38,43 +27,41 @@ const scope = {
   issuedAt: 1,
 };
 
+const fakeClient = {} as ObuWorkerSessions.ObuWorkerClient;
+
 const makeHarness = Effect.fn("test.makeBrowserUseService")(function* (
-  driver?: Partial<Pick<BrowserUseDriver.BrowserUseDriver["Service"], "state" | "executable">>,
+  bun?: Partial<BunBinary.BunRuntime["Service"]>,
   host: {
     readonly system?: PreviewBrowser.PreviewBrowserExecutable;
     readonly environment?: NodeJS.ProcessEnv;
   } = { system: { path: BRAVE, version: PreviewBrowser.VERSION, app: "Brave Browser" } },
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const config = yield* ServerConfig.ServerConfig;
-  const executable = path.join(config.baseDir, "obu");
-  yield* fs.writeFileString(executable, FAKE_OBU, { mode: 0o755 });
-  const released: Array<string> = [];
-  const order: Array<string> = [];
-  const acquired: Array<{
-    readonly key: ObuDataSessions.ObuDataKey;
-    readonly spec: ObuDataSessions.ObuLaunchSpec;
-  }> = [];
+  const acquired: Array<ObuWorkerSessions.ObuWorkerAcquireInput> = [];
+  const closedOwnTabs: Array<{ readonly threadId: ThreadId; readonly forget: boolean }> = [];
+
   const service = yield* BrowserUseService.make.pipe(
     Effect.provideService(
-      ObuDataSessions.ObuDataSessions,
-      ObuDataSessions.ObuDataSessions.of({
-        acquire: (key, spec) =>
+      ObuWorkerSessions.ObuWorkerSessions,
+      ObuWorkerSessions.ObuWorkerSessions.of({
+        acquire: (input) =>
           Effect.sync(() => {
-            acquired.push({ key, spec });
-            return { call: () => Effect.succeed(null) };
+            acquired.push(input);
+            return fakeClient;
           }),
-        release: (threadId_) => Effect.sync(() => void order.push(`data:${threadId_}`)),
+        release: () => Effect.void,
+        closeOwnTabs: (id, options) =>
+          Effect.sync(() => {
+            closedOwnTabs.push({ threadId: id, forget: options.forget });
+          }),
       }),
     ),
     Effect.provideService(
-      BrowserUseDriver.BrowserUseDriver,
-      BrowserUseDriver.BrowserUseDriver.of({
-        version: "1.2.3",
+      BunBinary.BunRuntime,
+      BunBinary.BunRuntime.of({
+        version: "1.4.5",
         state: Effect.succeed({ state: "installed" }),
-        executable: Effect.succeed(executable),
-        ...driver,
+        executable: Effect.succeed("/fake/bun"),
+        ...bun,
       }),
     ),
     Effect.provideService(
@@ -86,92 +73,47 @@ const makeHarness = Effect.fn("test.makeBrowserUseService")(function* (
       }),
     ),
     Effect.provideService(HostProcess.Environment, host.environment ?? {}),
-    Effect.provideService(
-      PreviewCdpBridge.PreviewCdpBridge,
-      PreviewCdpBridge.PreviewCdpBridge.of({
-        endpoint: () => Effect.succeed({ host: "127.0.0.1", port: 4567, path: "/k/secret" }),
-        release: (released_) =>
-          Effect.sync(() => {
-            released.push(released_);
-            order.push(`bridge:${released_}`);
-          }),
-        bind: () => Effect.void,
-      }),
-    ),
   );
-  const home = path.join(config.stateDir, "browser-use");
+
   return {
     service,
-    fs,
-    path,
-    executable,
-    home,
-    released,
-    order,
     acquired,
-    data: (target: "panel" | "isolated" | "personal", port: number | null = null) =>
+    closedOwnTabs,
+    acquire: (target: "panel" | "isolated" | "personal", port: number | null = null) =>
       service
-        .dataSession({ scope, target, port })
+        .session({ scope, target, port })
         .pipe(Effect.andThen(Effect.sync(() => acquired.at(-1)!)), Effect.scoped),
-    calls: fs.readFileString(`${executable}.calls`).pipe(Effect.orElseSucceed(() => "")),
   };
 });
 
-const layer = Layer.mergeAll(
-  ServerSettings.ServerSettingsService.layerTest(),
-  ServerConfig.layerTest(process.cwd(), { prefix: "oni-browser-use-service-test-" }),
-).pipe(Layer.provideMerge(NodeServices.layer));
+const layer = ServerSettings.ServerSettingsService.layerTest().pipe(
+  Layer.provideMerge(NodeServices.layer),
+);
 
-describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("BrowserUseService", () => {
-  it.effect("keeps the personal browser's port in obu's own config, beside the user's", () =>
-    Effect.gen(function* () {
-      const { data, fs, path, home } = yield* makeHarness();
-      const realBrowser = path.join(home, "realbrowser.json");
-      yield* data("personal");
-      expect(yield* fs.exists(realBrowser)).toBe(false);
-      yield* data("personal", 9555);
-      expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({ port: 9555 });
-      yield* fs.writeFileString(realBrowser, `{"mode":"attach","port":9555}`);
-      yield* data("personal", 9556);
-      expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({
-        mode: "attach",
-        port: 9556,
-      });
-      yield* data("personal");
-      expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({ mode: "attach" });
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
+describe("BrowserUseService", () => {
+  it.effect(
+    "passes target, port, scope, and discovered non-Chrome browser to ObuWorkerSessions",
+    () =>
+      Effect.gen(function* () {
+        const { acquire } = yield* makeHarness();
 
-  it.effect("starts obu data for code mode with the same session, in the background", () =>
-    Effect.gen(function* () {
-      const { data, executable, home } = yield* makeHarness();
-      const shared = {
-        OBU_HOME: home,
-        OBU_SESSION: session,
-        OBU_NO_UPDATE_CHECK: "1",
-        OBU_NO_ACTIVATE: "1",
-      };
-      expect(yield* data("panel")).toEqual({
-        key: { threadId, target: "panel", port: null, panelSession: "agent-a" },
-        spec: {
-          command: executable,
-          args: ["data", "--host", "127.0.0.1", "--port", "4567"],
-          env: { ...shared, OBU_LANE: "real", OBU_ENDPOINT_PATH: "/k/secret" },
-        },
-      });
-      expect(yield* data("isolated")).toEqual({
-        key: { threadId, target: "isolated", port: null, panelSession: "" },
-        spec: {
-          command: executable,
-          args: ["data"],
-          env: { ...shared, CHROME_PATH: BRAVE, OBU_LANE: "agent" },
-        },
-      });
-      expect(yield* data("personal", 9555)).toEqual({
-        key: { threadId, target: "personal", port: 9555, panelSession: "" },
-        spec: { command: executable, args: ["data"], env: { ...shared, OBU_LANE: "real" } },
-      });
-    }).pipe(Effect.scoped, Effect.provide(layer)),
+        expect(yield* acquire("panel")).toEqual({
+          scope,
+          target: "panel",
+          port: null,
+        });
+        expect(yield* acquire("isolated")).toEqual({
+          scope,
+          target: "isolated",
+          port: null,
+          chromePath: BRAVE,
+        });
+        expect(yield* acquire("personal", 9555)).toEqual({
+          scope,
+          target: "personal",
+          port: 9555,
+        });
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.effect.each([
@@ -195,18 +137,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("BrowserUseServ
     },
   ])("leaves obu's own browser choice alone with $name", ({ host }) =>
     Effect.gen(function* () {
-      const { data } = yield* makeHarness(undefined, host);
-      expect((yield* data("isolated")).spec.env).not.toHaveProperty("CHROME_PATH");
+      const { acquire } = yield* makeHarness(undefined, host);
+      expect((yield* acquire("isolated")).chromePath).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("starts a session without obu when it cannot be installed", () =>
+  it.effect("starts a session without browser use when Bun cannot be installed", () =>
     Effect.gen(function* () {
       const unsupported = yield* makeHarness({ state: Effect.succeed({ state: "unsupported" }) });
       expect(yield* unsupported.service.ready).toBe(false);
 
-      let attempt: BrowserUseDriver.BrowserUseDriver["Service"]["executable"] = Effect.fail(
-        new PinnedTool.PinnedToolInstallError({ tool: "obu", detail: "No network." }),
+      let attempt: BunBinary.BunRuntime["Service"]["executable"] = Effect.fail(
+        oniError("unavailable", "No network.", { reason: "runtime_unavailable" }),
       );
       const { service } = yield* makeHarness({
         state: Effect.succeed({ state: "missing" }),
@@ -219,26 +161,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("BrowserUseServ
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("closes an ended thread's tabs, and forgets a deleted thread", () =>
+  it.effect("reports Bun version and install state in status", () =>
     Effect.gen(function* () {
-      const { service, fs, path, home, released, calls, order } = yield* makeHarness();
-      const record = path.join(home, "agent-sessions", session);
+      const { service } = yield* makeHarness({
+        version: "1.4.5",
+        state: Effect.succeed({ state: "installed" }),
+      });
+      expect(yield* service.status).toEqual({
+        driverVersion: "1.4.5",
+        install: { state: "installed" },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 
-      // A driver that never attached to a browser left nothing to close.
-      yield* service.endSession(threadId, { forget: true });
-      expect(yield* calls).toBe("");
-      expect(released).toEqual([threadId]);
-      // The code-mode data child goes first, before the bridge and `obu stop`.
-      expect(order).toEqual([`data:${threadId}`, `bridge:${threadId}`]);
-
-      yield* fs.makeDirectory(record, { recursive: true });
+  it.effect("delegates endSession to ObuWorkerSessions.closeOwnTabs", () =>
+    Effect.gen(function* () {
+      const { service, closedOwnTabs } = yield* makeHarness();
       yield* service.endSession(threadId, { forget: false });
-      expect(yield* calls).toBe(`stop --close-tabs ${session}\n`);
-      expect(yield* fs.exists(record)).toBe(true);
-
       yield* service.endSession(threadId, { forget: true });
-      expect(yield* fs.exists(record)).toBe(false);
-      expect(released).toHaveLength(3);
+      expect(closedOwnTabs).toEqual([
+        { threadId, forget: false },
+        { threadId, forget: true },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

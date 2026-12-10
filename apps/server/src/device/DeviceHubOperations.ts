@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { installHostDeviceApp, readHostDeviceLogs } from "./DeviceActions.ts";
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 // Longer than the hub's own 180 s wait for an emulator, so the hub reports why it failed.
@@ -719,5 +720,11 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  const logs: NonNullable<DeviceOperations["logs"]> = (device, options) =>
+    readHostDeviceLogs(run, device.platform, device.id, options);
+
+  const installApp: NonNullable<DeviceOperations["installApp"]> = (device, options) =>
+    installHostDeviceApp(run, device.platform, device.id, options);
+
+  return { list, boot, attach, shutdown, screenshot, logs, installApp };
 };

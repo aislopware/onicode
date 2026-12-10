@@ -554,12 +554,13 @@ const performArgs = (verb: string, args: ReadonlyArray<unknown>) => {
   }
 };
 
+const EVALUATE_RESULT_CAP = 1024 * 1024;
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
  * Answers one `browser.*` op. `input` is what the VM sent: `{ root, args }` for page ops,
  * `{ expr, args }` for locators, `{ expr, not, args }` for `expect`, `{ args }` for the root's.
  */
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
 export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(function* (
   state: BrowserDriverState,
   target: BrowserDriverTarget,
@@ -710,15 +711,38 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
         : ok({ text: result.text, images: [] }, result.text, options);
     }
     case "browser.obu.evaluate": {
-      const call = { action: "eval", js: String(args[0] ?? ""), format: "json" };
+      const js = String(args[0] ?? "");
+      if (js.length === 0) return ok(null, "null", { action: "eval", js: "" });
+      if (js.length > EVALUATE_RESULT_CAP) {
+        return failed(
+          oniError("invalid_arguments", "browser.obu.evaluate code exceeds 1 MiB.", {
+            reason: "unsupported_argument",
+          }),
+          { action: "eval", js },
+        );
+      }
+      const call = { action: "eval", js, format: "json" };
       const result = yield* obu("act", call);
       if (result.isError) return failed(obuFailure(result.text), call);
-      // As BrowserDriver.obu.evaluate reads obu's JSON answer, past the note on a first result.
+      // Matches @onicode/obu-core's ObuEvaluate ({ value, notes }) contract: clean JSON value,
+      // 1 MiB cap, never wrapped in legacy `{ data, note }` or 8 KB artifact chunks.
       const body = result.text.replace(`note: ${hostNote(target)}\n`, "").trim();
-      const value =
+      if (Buffer.byteLength(body, "utf8") > EVALUATE_RESULT_CAP) {
+        return failed(
+          oniError("result_too_large", "evaluate result exceeds 1 MiB.", {
+            data: { driverCode: "RESULT_TOO_LARGE", dispatched: "yes" },
+          }),
+          call,
+        );
+      }
+      const parsed =
         body === "" || body === "undefined"
           ? null
           : Option.getOrElse(decodeJsonText(body), () => result.text);
+      const value =
+        isRecord(parsed) && "value" in parsed && Array.isArray(parsed.notes)
+          ? parsed.value
+          : parsed;
       return ok(value, result.text, call);
     }
   }

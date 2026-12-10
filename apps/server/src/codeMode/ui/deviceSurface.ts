@@ -1,3 +1,11 @@
+import {
+  DeviceAppearance,
+  DeviceColorFilter,
+  DeviceOrientation,
+  DevicePermission,
+  DeviceTextSize,
+  TrimmedNonEmptyString,
+} from "@onicode/contracts";
 import { ScriptRootRef } from "@onicode/locator-engine/expression";
 import * as Schema from "effect/Schema";
 
@@ -17,29 +25,90 @@ import {
 export const On = Schema.Struct({ deviceId: Opt(Schema.String), hostId: Opt(Schema.String) });
 export type On = typeof On.Type;
 
-const Args = Schema.Record(Schema.String, Schema.Unknown);
-
 const rootInput = <const E extends ReadonlyArray<Schema.Top>>(args: Schema.Tuple<E>) =>
   Schema.Struct({ args });
 
+const OpenOptions = Schema.Struct({
+  deviceId: Opt(Schema.String),
+  platform: Opt(Schema.Literals(["ios", "android"])),
+  hostId: Opt(Schema.String),
+  model: Opt(Schema.String),
+  os: Opt(Schema.String),
+  minOs: Opt(Schema.String),
+  kind: Opt(Schema.Literals(["real", "virtual"])),
+  driver: Opt(Schema.String),
+  wait: Opt(Schema.Finite),
+  minutes: Opt(Schema.Finite),
+  baseline: Opt(Schema.String),
+  ephemeral: Opt(Schema.Boolean),
+  sticky: Opt(Schema.Boolean),
+  excludeDevices: Opt(Schema.Array(Schema.String)),
+  runId: Opt(Schema.String),
+  label: Opt(Schema.String),
+});
+
+const LaunchOptions = Schema.Struct({
+  relaunch: Opt(Schema.Boolean),
+  url: Opt(Schema.String),
+  metroPort: Opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+  deviceId: Opt(Schema.String),
+  hostId: Opt(Schema.String),
+});
+
+/** `DeviceActionInput` without target fields (`hostId`, `deviceId`). */
+const DeviceSetAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("setAppearance"), value: DeviceAppearance }),
+  Schema.Struct({ type: Schema.Literal("setTextSize"), value: DeviceTextSize }),
+  Schema.Struct({
+    type: Schema.Literal("setToggle"),
+    setting: Schema.Literals([
+      "reduceMotion",
+      "increaseContrast",
+      "reduceTransparency",
+      "showBorders",
+      "voiceOver",
+      "networkEnabled",
+    ]),
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("setLiquidGlass"),
+    value: Schema.Literals(["clear", "tinted"]),
+  }),
+  Schema.Struct({ type: Schema.Literal("setColorFilter"), value: DeviceColorFilter }),
+  Schema.Struct({ type: Schema.Literal("setOrientation"), value: DeviceOrientation }),
+  Schema.Struct({
+    type: Schema.Literal("setLocation"),
+    latitude: Schema.Number.check(Schema.isBetween({ minimum: -90, maximum: 90 })),
+    longitude: Schema.Number.check(Schema.isBetween({ minimum: -180, maximum: 180 })),
+  }),
+  Schema.Struct({ type: Schema.Literal("clearLocation") }),
+  Schema.Struct({
+    type: Schema.Literal("setPermission"),
+    appId: TrimmedNonEmptyString,
+    permission: DevicePermission,
+    decision: Schema.Literals(["grant", "revoke", "reset"]),
+  }),
+  Schema.Struct({ type: Schema.Literal("openUrl"), url: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("launchApp"), appId: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("terminateApp"), appId: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("shake") }),
+  Schema.Struct({
+    type: Schema.Literal("sendPush"),
+    appId: TrimmedNonEmptyString,
+    payload: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
+  }),
+]);
+
 export const DEVICE_INPUTS = {
   list: rootInput(Schema.Tuple([])),
-  open: rootInput(
-    Schema.Tuple([
-      Opt(
-        Schema.Struct({
-          deviceId: Opt(Schema.String),
-          platform: Opt(Schema.Literals(["ios", "android"])),
-          hostId: Opt(Schema.String),
-        }),
-      ),
-    ]),
-  ),
-  launch: rootInput(Schema.Tuple([Schema.String, Opt(On)])),
+  open: rootInput(Schema.Tuple([Opt(OpenOptions)])),
+  launch: rootInput(Schema.Tuple([Schema.String, Opt(LaunchOptions)])),
   close: rootInput(
     Schema.Tuple([
       Opt(
         Schema.Struct({
+          release: Opt(Schema.Boolean),
           shutdown: Opt(Schema.Boolean),
           deviceId: Opt(Schema.String),
           hostId: Opt(Schema.String),
@@ -47,11 +116,37 @@ export const DEVICE_INPUTS = {
       ),
     ]),
   ),
-  /** `DeviceActionInput` without its target; `run` decodes it with the target added. */
-  set: rootInput(
-    Schema.Tuple([Schema.StructWithRest(Schema.Struct({ type: Schema.String }), [Args]), Opt(On)]),
+  set: rootInput(Schema.Tuple([DeviceSetAction, Opt(On)])),
+  detail: rootInput(Schema.Tuple([Opt(On)])),
+  logs: rootInput(
+    Schema.Tuple([
+      Opt(
+        Schema.Struct({
+          lines: Opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 }))),
+          filter: Opt(Schema.String),
+          deviceId: Opt(Schema.String),
+          hostId: Opt(Schema.String),
+        }),
+      ),
+    ]),
+  ),
+  install: rootInput(
+    Schema.Tuple([
+      Schema.String,
+      Opt(
+        Schema.Struct({
+          appId: Opt(Schema.String),
+          deviceId: Opt(Schema.String),
+          hostId: Opt(Schema.String),
+        }),
+      ),
+    ]),
   ),
   screenshot: Schema.Struct({ root: ScriptRootRef, args: Schema.Tuple([]) }),
+  snapshot: Schema.Struct({
+    root: ScriptRootRef,
+    args: Schema.Tuple([Opt(Schema.Struct({ interactiveOnly: Opt(Schema.Boolean) }))]),
+  }),
 } as const;
 
 const noArgs = rootInput(Schema.Tuple([Opt(On)]));
@@ -168,6 +263,14 @@ export const DEVICE_COMMANDS = {
       }),
     ),
   },
+  uninstall: {
+    access: "write",
+    input: withArgs(Schema.Struct({ app: Schema.String })),
+  },
+  closeApp: {
+    access: "write",
+    input: withArgs(Schema.Struct({ app: Schema.String })),
+  },
 } as const satisfies Record<
   string,
   {
@@ -221,8 +324,12 @@ const DEVICE_OPS: ReadonlyArray<OpMeta> = [
     DEVICE_INPUTS.screenshot,
     "device_screenshot",
   ),
+  row("device.screen.snapshot", "read", SCREENSHOT, DEVICE_INPUTS.snapshot),
   row("device.launch", "write", OPEN, DEVICE_INPUTS.launch),
   row("device.set", "write", OPEN, DEVICE_INPUTS.set),
+  row("device.detail", "read", "mcp__onicode__device_list", DEVICE_INPUTS.detail),
+  row("device.logs", "read", "mcp__onicode__device_list", DEVICE_INPUTS.logs),
+  row("device.install", "write", OPEN, DEVICE_INPUTS.install),
   ...entries(DEVICE_COMMANDS).map(([name, command]) =>
     row(
       `device.command.${name}`,
@@ -238,7 +345,8 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "DeviceRoot",
     methods: [
       { name: "list", kind: "read", op: "device.list" },
-      ...opMethods("action", "device", ["open", "launch", "close", "set"]),
+      ...opMethods("action", "device", ["open", "launch", "close", "set", "install"]),
+      ...opMethods("read", "device", ["detail", "logs"]),
       { name: "screen", kind: "builder", returns: "DeviceScreen" },
       { name: "command", kind: "builder", returns: "DeviceCommand", getter: true },
     ],
@@ -255,6 +363,7 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "DeviceScreen",
     methods: [
       { name: "screenshot", kind: "read", op: "device.screen.screenshot" },
+      { name: "snapshot", kind: "read", op: "device.screen.snapshot" },
       // The builders `Screen` declares; the typings are what a script is written from.
       ...builders(
         ["getByRole", "getByText", "getByLabel", "getByPlaceholder", "getByTestId"],
@@ -316,45 +425,118 @@ declare const device: {
   /** Hosts, their devices, and the devices this thread has open. */
   list(): Promise<{ hosts: unknown[]; hostStatuses: Record<string, unknown>; devices: DeviceSummary[]; open: DeviceOn[] }>;
   /**
-   * Opens (and boots) a device for this thread: by id, or the booted one of \`platform\` on the host.
-   * \`holders\` names other threads that still have it open and may be driving it; their writes and
-   * yours can then fail DEVICE_IN_USE.
+   * Opens (and boots or leases) a device for this thread: by id, by \`platform\`, or with Device Farm lease
+   * filters (\`model\`, \`os\`, \`minOs\`, \`kind\`, \`driver\`, \`wait\`, \`minutes\`, \`baseline\`, \`ephemeral\`, \`sticky\`,
+   * \`excludeDevices\`, \`runId\`, \`label\`). \`holders\` names other threads that still have it open and may be
+   * driving it; their writes and yours can then fail DEVICE_IN_USE.
    */
-  open(options?: { deviceId?: string; platform?: "ios" | "android"; hostId?: string }): Promise<{ device: DeviceSummary; holders: string[] }>;
-  /** Launches an app by bundle id or package name. Locators fail app_not_launched until one runs. */
-  launch(appId: string, on?: DeviceOn): Promise<void>;
-  /** Closes the device for this thread; \`shutdown\` also stops the simulator or emulator. */
-  close(options?: { shutdown?: boolean } & DeviceOn): Promise<void>;
-  /** A Device panel action without its target, such as { type: "setAppearance", appearance: "dark" }; returns the device's state after it. */
-  set(action: { type: string } & Record<string, unknown>, on?: DeviceOn): Promise<DeviceDetail>;
+  open(options?: DeviceOpenOptions): Promise<{ device: DeviceSummary; holders: string[]; lease?: DeviceLeaseMetadata }>;
+  /** Launches an app by bundle id or package name. Pass \`relaunch\`, \`url\`, or \`metroPort\` alongside \`DeviceOn\`. Locators fail app_not_launched until one runs. */
+  launch(appId: string, options?: { relaunch?: boolean; url?: string; metroPort?: number } & DeviceOn): Promise<void>;
+  /**
+   * Closes the device for this thread. On Device Farm hosts, leases are released back to the pool by default
+   * when the last thread closes the device (\`release: false\` keeps the lease open). \`shutdown: true\` also
+   * powers off local simulators or emulators.
+   */
+  close(options?: { release?: boolean; shutdown?: boolean } & DeviceOn): Promise<void>;
+  /** A Device panel action without its target, such as \`{ type: "setAppearance", value: "dark" }\`; returns the device's state after it. */
+  set(action: DeviceAction, on?: DeviceOn): Promise<DeviceDetail>;
+  /** Reads the device's current settings and foreground app. Works on local, SSH and Device Farm hosts. */
+  detail(on?: DeviceOn): Promise<DeviceDetail>;
+  /** Reads recent bounded logs from the device (over HTTP on Device Farm hubs, or via simctl/adb locally). */
+  logs(options?: { lines?: number; filter?: string } & DeviceOn): Promise<{ text: string; truncated?: boolean }>;
+  /** Installs a local app binary (.app, .ipa, .apk, or archive) onto the open device; relative paths resolve against the checkout. */
+  install(path: string, options?: { appId?: string } & DeviceOn): Promise<{ installed: boolean; appId?: string }>;
   /** The device's screen; bound to one device at its first call for the whole script. */
   screen(on?: DeviceOn): Screen;
   /** agent-device commands locators do not cover. */
-  command: {
-    /** Installed app ids. */
-    apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<string[]>;
-    appState(on?: DeviceOn): Promise<AgentDeviceResult>;
-    clipboardRead(on?: DeviceOn): Promise<{ action: "read"; text: string }>;
-    clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<{ action: "write"; textLength: number; message: string }>;
-    logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    /** Opens a URL; with \`app\`, in that app. */
-    deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    /** An agent-device setting such as { setting: "wifi", state: "off" }; a readable one without \`state\` reads it. */
-    settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    /** \`permission\` such as "camera", "photos" or "location"; \`mode\` only for moded targets. */
-    permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
-    pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
-    longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
-    /** A screen recording: \`start\` (to \`path\`, a .mp4 on the device's host), then \`stop\`, which answers its \`outPath\`. */
-    record(args: { action: "start" | "stop"; path?: string; fps?: number; hideTouches?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
-    back(on?: DeviceOn): Promise<AgentDeviceResult>;
-    home(on?: DeviceOn): Promise<AgentDeviceResult>;
-    rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<AgentDeviceResult>;
-  };
+  readonly command: DeviceCommand;
 };
+
+/** agent-device commands locators do not cover. */
+interface DeviceCommand {
+  /** Installed app ids. */
+  apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<string[]>;
+  appState(on?: DeviceOn): Promise<AgentDeviceResult>;
+  clipboardRead(on?: DeviceOn): Promise<{ action: "read"; text: string }>;
+  clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<{ action: "write"; textLength: number; message: string }>;
+  logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Opens a URL; with \`app\`, in that app. */
+  deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** An agent-device setting such as { setting: "wifi", state: "off" }; a readable one without \`state\` reads it. */
+  settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** \`permission\` such as "camera", "photos" or "location"; \`mode\` only for moded targets. */
+  permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+  pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+  longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** A screen recording: \`start\` (to \`path\`, a .mp4 on the device's host), then \`stop\`, which answers its \`outPath\`. */
+  record(args: { action: "start" | "stop"; path?: string; fps?: number; hideTouches?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  back(on?: DeviceOn): Promise<AgentDeviceResult>;
+  home(on?: DeviceOn): Promise<AgentDeviceResult>;
+  rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Uninstalls an app by bundle id or package name. */
+  uninstall(args: { app: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Closes a running app by bundle id or package name. */
+  closeApp(args: { app: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+}
+
+interface DeviceOpenOptions {
+  deviceId?: string;
+  platform?: "ios" | "android";
+  hostId?: string;
+  /** Device Farm model filter, e.g. "iPhone 16 Pro" or "Pixel 9". */
+  model?: string;
+  /** Device Farm OS version filter, e.g. "18.2". */
+  os?: string;
+  /** Device Farm minimum OS version filter. */
+  minOs?: string;
+  /** Device Farm device kind filter. */
+  kind?: "real" | "virtual";
+  /** Device Farm driver filter. */
+  driver?: string;
+  /** Seconds to wait in the Device Farm queue when matching devices are busy (e.g. 60). */
+  wait?: number;
+  /** Requested Device Farm lease duration in minutes. */
+  minutes?: number;
+  /** Named Device Farm baseline to restore before leasing (e.g. "clean"). */
+  baseline?: string;
+  /** Request an ephemeral Device Farm lease. */
+  ephemeral?: boolean;
+  /** Override sticky device affinity on Device Farm. */
+  sticky?: boolean;
+  /** Device Farm device ids to exclude from lease selection. */
+  excludeDevices?: string[];
+  /** Device Farm run identifier for grouping leases. */
+  runId?: string;
+  /** Device Farm lease label. */
+  label?: string;
+}
+
+interface DeviceLeaseMetadata {
+  leaseId: string;
+  hostKind: "farm";
+  expiresAt?: string;
+  farmDeviceId?: string;
+}
+
+type DeviceAction =
+  | { type: "setAppearance"; value: "light" | "dark" }
+  | { type: "setTextSize"; value: "small" | "default" | "large" | "extra-large" }
+  | { type: "setToggle"; setting: "reduceMotion" | "increaseContrast" | "reduceTransparency" | "showBorders" | "voiceOver" | "networkEnabled"; value: boolean }
+  | { type: "setLiquidGlass"; value: "clear" | "tinted" }
+  | { type: "setColorFilter"; value: "none" | "grayscale" | "red-green" | "green-red" | "blue-yellow" }
+  | { type: "setOrientation"; value: "portrait" | "landscape_left" | "portrait_upside_down" | "landscape_right" }
+  | { type: "setLocation"; latitude: number; longitude: number }
+  | { type: "clearLocation" }
+  | { type: "setPermission"; appId: string; permission: "camera" | "microphone" | "photos" | "contacts" | "calendar" | "reminders" | "location" | "notifications" | "motion" | "media-library" | "faceid"; decision: "grant" | "revoke" | "reset" }
+  | { type: "openUrl"; url: string }
+  | { type: "launchApp"; appId: string }
+  | { type: "terminateApp"; appId: string }
+  | { type: "shake" }
+  | { type: "sendPush"; appId: string; payload: string | Record<string, unknown> };
 
 /** agent-device's own response for the command; its fields differ per command and platform. */
 type AgentDeviceResult = Record<string, unknown>;
@@ -373,8 +555,27 @@ interface DeviceOn { deviceId?: string; hostId?: string }
 interface Settle { settle?: boolean; settleQuietMs?: number; timeoutMs?: number }
 interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; version: string; booted: boolean; physical: boolean; farm?: { deviceId?: string; driver?: string; agentId?: string; model?: string; state?: string; leaseId?: string; leaseExpiresAt?: string; agentDevice?: boolean; stream?: boolean; mjpeg?: boolean; screenshot?: boolean } }
 
+interface ScreenSnapshotNode {
+  ref?: string;
+  role?: string;
+  label?: string;
+  text?: string;
+  value?: string;
+  testId?: string;
+  enabled?: boolean;
+  box?: [number, number, number, number];
+}
+
+interface ScreenSnapshot {
+  viewport?: { width: number; height: number };
+  truncated: boolean;
+  nodes: ScreenSnapshotNode[];
+}
+
 interface Screen {
   screenshot(): Promise<ImageRef>;
+  /** Normalized accessibility tree in one call (roles, labels, text, values, testIds and boxes). */
+  snapshot(options?: { interactiveOnly?: boolean }): Promise<ScreenSnapshot>;
   getByRole(role: AriaRole, options?: RoleOptions): Locator;
   getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): Locator;

@@ -100,9 +100,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
     Effect.gen(function* () {
       const { binary, fs, path, installRoot, requests } = yield* makeHarness();
 
+      expect(yield* binary.state).toEqual({ state: "missing" });
+      expect(binary.version).toBe("1.2.3");
+
       const executable = yield* binary.executable;
 
       expect(executable).toBe(path.join(installRoot, "1.2.3", "package", "bin", executableName));
+      expect(yield* binary.state).toEqual({ state: "installed" });
       expect(yield* fs.readFileString(executable)).toBe("bun");
       if (platform !== "win32") expect((yield* fs.stat(executable)).mode & 0o111).not.toBe(0);
       expect(yield* binary.executable).toBe(executable);
@@ -157,11 +161,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
           PATH: onPath.dir,
         }),
       );
+      expect(yield* overridden.state).toEqual({ state: "installed" });
       expect(yield* overridden.executable).toBe("/opt/bun");
 
       const dev = yield* make("/dev/bun").pipe(
         Effect.provideService(HostProcess.Environment, { PATH: onPath.dir }),
       );
+      expect(yield* dev.state).toEqual({ state: "installed" });
       expect(yield* dev.executable).toBe("/dev/bun");
     }),
   );
@@ -172,9 +178,8 @@ it.live.skipIf(platform === "win32")(
   "falls back to a new enough bun on PATH when the pinned Bun fails or has no build, and keeps it",
   () =>
     Effect.gen(function* () {
-      const [major, minor] = BunBinary.BUN_VERSION.split(".");
       const older = yield* fakeBunDir("0.1.0");
-      const newer = yield* fakeBunDir(`${major}.${minor}.0`);
+      const newer = yield* fakeBunDir(BunBinary.BUN_VERSION);
       const sent: Array<object> = [];
       const sink: FeatureMetrics.SentryMetricsApi = {
         count: (name, _value, { attributes }) => {
@@ -191,6 +196,7 @@ it.live.skipIf(platform === "win32")(
       });
       expect(yield* unsupported.binary.executable.pipe(withSink)).toBe(newer.bun);
       expect(yield* unsupported.binary.executable.pipe(withSink)).toBe(newer.bun);
+      expect(yield* unsupported.binary.state).toEqual({ state: "installed" });
       expect(sent).toEqual([{ outcome: "unsupported" }, { outcome: "path_fallback" }]);
 
       // A download that never verifies: one attempt, then the bun on PATH stays.
@@ -218,15 +224,17 @@ it.live.skipIf(platform === "win32")(
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it("a bun on PATH qualifies from the pinned major.minor up", () => {
+it("a bun on PATH qualifies from the pinned major.minor.patch up", () => {
   expect(
-    ["1.4.0", "1.4.5", "1.5.0-canary.1+abc", "2.0.0\n", "v1.10.1"].map((version) =>
+    ["1.4.5", "1.4.6", "1.5.0-canary.1+abc", "2.0.0\n", "v1.10.1"].map((version) =>
       BunBinary.meetsPinnedBun(version, "1.4.5"),
     ),
   ).toEqual([true, true, true, true, true]);
   expect(
-    ["1.3.9", "0.9.0", "", "bun"].map((version) => BunBinary.meetsPinnedBun(version, "1.4.5")),
-  ).toEqual([false, false, false, false]);
+    ["1.4.4", "1.4.0", "1.3.9", "0.9.0", "", "bun"].map((version) =>
+      BunBinary.meetsPinnedBun(version, "1.4.5"),
+    ),
+  ).toEqual([false, false, false, false, false, false]);
 });
 
 it("pins one Bun for the devDependency and the download, on every CLI archive platform", () => {

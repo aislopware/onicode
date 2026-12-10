@@ -237,12 +237,47 @@ describe("CodeModeDocs", () => {
     // Each surface's lines name only what it takes.
     assert.match(
       signatures,
-      /\nLocator \(every surface, as in Playwright\): (?:(?!contentFrame)[^\n])*; browser also contentFrame\n/,
+      /\nLocator \(every surface, as in Playwright\): (?:(?!contentFrame)[^\n])*; browser also contentFrame, evaluate\n/,
     );
+    assert.match(signatures, /\n  Command: [^\n]+\n/);
     assert.include(
       signatures,
-      "\n  Screen: screenshot, getByRole, getByText, getByLabel, getByPlaceholder, getByTestId\n",
+      "\n  Screen: screenshot, snapshot, getByRole, getByText, getByLabel, getByPlaceholder, getByTestId\n",
     );
+  });
+
+  it("filters withheld preview ops and disabled UI surfaces when capabilities are provided", () => {
+    const browserCaps = new Set(["code-mode", "browser-use", "preview-driver"]);
+    const filtered = CodeModeDocs.buildSignatures(browserCaps);
+    assert.match(filtered, /\nbrowser: for browser work/);
+    assert.notMatch(filtered, /\ndevice:/);
+    assert.notMatch(filtered, /\ncomputer:/);
+    assert.include(filtered, "\nLocator (every surface, as in Playwright):");
+    assert.include(filtered, "\nexpect(locator):");
+    const previewBlock = /\noni\.preview:\n([\s\S]*?)(?:\n[^\s]|$)/.exec(filtered)?.[1] ?? "";
+    assert.isNotEmpty(previewBlock);
+    for (const kept of ["  list(", "  close(", "  status(", "  open("]) {
+      assert.include(previewBlock, kept);
+    }
+    for (const withheld of [
+      "  navigate(",
+      "  snapshot(",
+      "  saveSnapshot(",
+      "  act(",
+      "  evaluate(",
+      "  waitFor(",
+    ]) {
+      assert.notInclude(previewBlock, withheld);
+    }
+
+    const noUi = CodeModeDocs.buildSignatures(new Set(["code-mode"]));
+    assert.notMatch(noUi, /\nbrowser:/);
+    assert.notMatch(noUi, /\ndevice:/);
+    assert.notMatch(noUi, /\ncomputer:/);
+    assert.notInclude(noUi, "Locator (every surface, as in Playwright):");
+    assert.notInclude(noUi, "expect(locator):");
+    assert.include(noUi, "  navigate(");
+    assert.include(noUi, "  snapshot(");
   });
 
   it.effect("writes the files read-only once per build and removes older builds", () =>
@@ -264,6 +299,11 @@ describe("CodeModeDocs", () => {
       assert.isFalse(yield* fs.exists(oldStaging));
       const again = yield* docs.ensure();
       assert.strictEqual(first.dir, again.dir);
+      assert.strictEqual(first.signatures, again.signatures);
+      const filteredA = yield* docs.ensure(new Set(["browser-use", "preview-driver", "code-mode"]));
+      const filteredB = yield* docs.ensure(new Set(["code-mode", "preview-driver", "browser-use"]));
+      assert.strictEqual(filteredA.signatures, filteredB.signatures);
+      assert.notStrictEqual(filteredA.signatures, first.signatures);
       const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
       assert.strictEqual(stat.mode & 0o777, 0o444);
       assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));

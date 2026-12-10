@@ -1,0 +1,7 @@
+{
+  "type": "lease_ready",
+  "lease_id": "lease0000001",
+  "ok": true,
+  "error": null,
+  "agent_device_token": "ad-token-example"
+}

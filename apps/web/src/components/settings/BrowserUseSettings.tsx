@@ -42,15 +42,15 @@ function browserUseStatusLine(status: BrowserUseStatus | null): string | null {
   if (status === null) return null;
   switch (status.install.state) {
     case "unsupported":
-      return "obu has no build for this machine.";
+      return "Browser use has no runtime for this machine.";
     case "installing":
-      return `Downloading obu ${status.driverVersion}: ${megabytes(status.install.downloadedBytes)} of ${megabytes(status.install.totalBytes)} MB.`;
+      return `Downloading the browser runtime (${status.driverVersion}): ${megabytes(status.install.downloadedBytes)} of ${megabytes(status.install.totalBytes)} MB.`;
     case "failed":
       return `${status.install.message} Starting an agent session tries again.`;
     case "missing":
       return null;
     case "installed":
-      return `obu ${status.driverVersion} is installed.`;
+      return "Browser use is ready.";
   }
 }
 

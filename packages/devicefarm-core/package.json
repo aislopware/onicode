@@ -1,0 +1,44 @@
+{
+  "name": "@onicode/devicefarm-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./hub": {
+      "types": "./src/hub/index.ts",
+      "import": "./src/hub/index.ts"
+    },
+    "./agent": {
+      "types": "./src/agent/index.ts",
+      "import": "./src/agent/index.ts"
+    },
+    "./adb": {
+      "types": "./src/adb/index.ts",
+      "import": "./src/adb/index.ts"
+    },
+    "./client": {
+      "types": "./src/client/index.ts",
+      "import": "./src/client/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@onicode/devicefarm-contracts": "workspace:*",
+    "@onicode/shared": "workspace:*",
+    "@onicode/tailscale": "workspace:*",
+    "effect": "catalog:",
+    "smol-toml": "1.9.1",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@tanstack/oracles": "catalog:",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "fast-check": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

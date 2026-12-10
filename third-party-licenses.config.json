@@ -261,6 +261,14 @@
       "version": "1.65.2",
       "noticeFile": "packages/locator-engine/NOTICE",
       "sourceUrl": "https://github.com/microsoft/playwright/tree/v1.65.2/packages/injected/src"
+    },
+    {
+      "bundles": ["desktop"],
+      "license": "Apache-2.0",
+      "name": "Onicode browser engine page scripts (ported from oni-browser-use / bladebro)",
+      "version": "4.15.0",
+      "noticeFile": "packages/obu-core/NOTICE",
+      "sourceUrl": "https://github.com/aislopware/oni-browser-use/tree/v4.15.0"
     }
   ],
   "packageOverrides": [

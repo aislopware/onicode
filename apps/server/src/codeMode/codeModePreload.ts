@@ -105,16 +105,113 @@ const send = (message, done) => {
 };
 
 const MESSAGE_MAX = ${SCRIPT_MESSAGE_MAX_CHARS};
+const escapedStringLength = (s, max) => {
+  let len = 2;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 34 || c === 92 || c === 8 || c === 9 || c === 10 || c === 12 || c === 13) len += 2;
+    else if (c < 32) len += 6;
+    else if (c >= 0xd800 && c <= 0xdfff) {
+      if (c <= 0xdbff && i + 1 < s.length) {
+        const next = s.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { len += 2; i++; continue; }
+      }
+      len += 6;
+    } else len += 1;
+    if (len > max) return len;
+  }
+  return len;
+};
+const estimateJsonSize = (root, max) => {
+  const seen = new Set();
+  const isDropped = (v) => v === undefined || typeof v === "function" || typeof v === "symbol";
+  const unwrap = (v, key) => {
+    if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(key);
+    if (v instanceof Number) return Number(v);
+    if (v instanceof String) return String(v);
+    if (v instanceof Boolean) return Boolean(v);
+    if (v instanceof BigInt) throw new TypeError("Do not know how to serialize a BigInt");
+    return v;
+  };
+  let total = 0;
+  let upper = 0;
+  const addExact = (n) => { total += n; upper += n; };
+  const addString = (s, exactMode) => {
+    if (total + s.length + 2 > max) { addExact(s.length + 2); return; }
+    if (exactMode || upper + s.length * 6 + 2 > max) {
+      addExact(escapedStringLength(s, max - total));
+    } else {
+      total += s.length + 2;
+      upper += s.length * 6 + 2;
+    }
+  };
+  const walkUnwrapped = (v, exactMode) => {
+    if (v === null) { addExact(4); return; }
+    const t = typeof v;
+    if (t === "boolean") { addExact(v ? 4 : 5); return; }
+    if (t === "number") { addExact(Number.isFinite(v) ? String(v).length : 4); return; }
+    if (t === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+    if (t === "string") { addString(v, exactMode); return; }
+    if (seen.has(v)) throw new TypeError("Converting circular structure to JSON");
+    seen.add(v);
+    if (Array.isArray(v)) {
+      addExact(2);
+      for (let i = 0; i < v.length; i++) {
+        if (i > 0) addExact(1);
+        if (total > max) break;
+        const item = unwrap(v[i], String(i));
+        if (isDropped(item)) addExact(4);
+        else walkUnwrapped(item, exactMode);
+        if (total > max) break;
+      }
+      seen.delete(v);
+      return;
+    }
+    addExact(2);
+    let first = true;
+    for (const k of Object.keys(v)) {
+      const prop = unwrap(v[k], k);
+      if (isDropped(prop)) continue;
+      if (!first) addExact(1);
+      first = false;
+      addString(k, exactMode);
+      addExact(1);
+      if (total > max) break;
+      walkUnwrapped(prop, exactMode);
+      if (total > max) break;
+    }
+    seen.delete(v);
+  };
+  const top = unwrap(root, "");
+  if (isDropped(top)) return { value: {}, size: 2 };
+  walkUnwrapped(top, false);
+  if (total <= max && upper > max) {
+    // Earlier strings skipped exact escape counting while upper stayed under max; recount exact.
+    total = 0;
+    upper = 0;
+    walkUnwrapped(top, true);
+  }
+  return { value: top, size: total };
+};
 const call = (op, input, options) => {
-  let args;
-  try { args = input === undefined ? "{}" : (JSON.stringify(input) ?? "{}"); }
+  let argsValue, size;
+  try {
+    if (input === undefined) {
+      argsValue = {};
+      size = 2;
+    } else {
+      const checked = estimateJsonSize(input, MESSAGE_MAX);
+      argsValue = checked.value;
+      size = checked.size;
+    }
+  }
   catch (e) {
     return Promise.reject(new OniError({ code: "invalid_arguments", reason: "decode_failed", tool: op,
       message: "The arguments to " + op + " are not JSON: " + String(e && e.message) }));
   }
-  if (args.length > MESSAGE_MAX) {
+  if (size > MESSAGE_MAX) {
     return Promise.reject(new OniError({ code: "result_too_large", tool: op,
-      message: "The arguments to " + op + " are " + args.length + " characters of JSON, more than the " + MESSAGE_MAX + " Onicode takes. Pass a file path instead." }));
+      message: "The arguments to " + op + " are " + size + " characters of JSON, more than the " + MESSAGE_MAX + " Onicode takes. Pass a file path instead." }));
   }
   const signal = options !== null && typeof options === "object" ? options.signal : undefined;
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -130,7 +227,7 @@ const call = (op, input, options) => {
     waiting.set(id, { resolve, reject, site, signal, abort });
     hold();
     signal?.addEventListener("abort", abort, { once: true });
-    send({ t: "call", seq: id, op, args });
+    send({ t: "call", seq: id, op, argsValue });
   });
 };
 

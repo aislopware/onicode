@@ -1,0 +1,50 @@
+{
+  "name": "@onicode/devicefarm-contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./domain": {
+      "types": "./src/domain.ts",
+      "import": "./src/domain.ts"
+    },
+    "./views": {
+      "types": "./src/views.ts",
+      "import": "./src/views.ts"
+    },
+    "./errors": {
+      "types": "./src/errors.ts",
+      "import": "./src/errors.ts"
+    },
+    "./api": {
+      "types": "./src/api.ts",
+      "import": "./src/api.ts"
+    },
+    "./agentProtocol": {
+      "types": "./src/agentProtocol.ts",
+      "import": "./src/agentProtocol.ts"
+    },
+    "./serveSim": {
+      "types": "./src/serveSim.ts",
+      "import": "./src/serveSim.ts"
+    },
+    "./agentDevice": {
+      "types": "./src/agentDevice.ts",
+      "import": "./src/agentDevice.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@onicode/shared": "workspace:*",
+    "@tanstack/oracles": "catalog:",
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

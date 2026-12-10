@@ -58,23 +58,38 @@ export type ProbeResult = ProbeOk | ProbeRefusal | PageError;
 const MOVE_TOLERANCE_PX = 1;
 /** How much of the box may be cut off, in CSS pixels, before it counts as partly hidden. */
 const CLIP_TOLERANCE_PX = 0.5;
+const HIDDEN_FRAME_MS = 16;
+const RAF_FALLBACK_MS = 100;
 
-/** Two animation frames on a visible page; two macrotasks on a hidden one, which paints none. */
-const twoFrames = (window: PageWindow): Promise<void> =>
+/** Two animation frames on a visible page (with a stall fallback); two 16ms timers when hidden. */
+export const twoFrames = (window: PageWindow): Promise<void> =>
   new Promise((resolve) => {
     if (window.document.visibilityState === "visible") {
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      let done = false;
+      let firstRafId: number | undefined;
+      let secondRafId: number | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (firstRafId !== undefined) window.cancelAnimationFrame(firstRafId);
+        if (secondRafId !== undefined) window.cancelAnimationFrame(secondRafId);
+        window.clearTimeout(fallbackId);
+        resolve();
+      };
+      const fallbackId = window.setTimeout(finish, RAF_FALLBACK_MS);
+      firstRafId = window.requestAnimationFrame(() => {
+        firstRafId = undefined;
+        if (done) return;
+        secondRafId = window.requestAnimationFrame(() => {
+          secondRafId = undefined;
+          finish();
+        });
+      });
       return;
     }
-    const channel = new window.MessageChannel();
-    let ticks = 0;
-    channel.port1.onmessage = () => {
-      if (++ticks === 2) {
-        channel.port1.close();
-        resolve();
-      } else channel.port2.postMessage(0);
-    };
-    channel.port2.postMessage(0);
+    window.setTimeout(() => {
+      window.setTimeout(() => resolve(), HIDDEN_FRAME_MS);
+    }, HIDDEN_FRAME_MS);
   });
 
 /** Deep `elementsFromPoint`, retargeted through open shadow roots. */
