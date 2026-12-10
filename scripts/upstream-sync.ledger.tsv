@@ -8352,3 +8352,4 @@ f1c02c57e3	take	fix(shared): message search no longer reads a heading and the li
 a8d01f750f	take	fix(web): an old SSH host editor no longer overwrites a host added in its place (#52916)
 e873b7535d	take	fix(web): the Diff shortcut no longer reopens Diff after the last tracked repository is removed (#52915)
 8b585a12a0	take	fix(web): subagent groups no longer share expand state across forked threads (#52912)
+87e4a10b84	take	fix(web): going back after a failed pull request checkout offers the checkout again (#52924)
