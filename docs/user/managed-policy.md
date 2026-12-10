@@ -15,7 +15,7 @@ the desktop app or the mobile app.
 5. Run `onicode policy show` on the machine to
    [check what the server loaded](#check-what-the-server-loaded).
 
-The desktop app includes the `onicode` command; see [The `onicode` command](./install.md#the-oni-command).
+The desktop app includes the `onicode` command; see [The `onicode` command](./install.md#the-onicode-command).
 
 ## Write a policy
 
@@ -307,7 +307,7 @@ that routes Claude through Amazon Bedrock or a base URL for a company gateway. `
 `launchArgs` work only for providers that have those settings. With `"locked": true`, users cannot
 change the fields you set. With `"locked": false`, the fields fill in only what the user left
 empty. A `codex` entry that is locked, or any `codex` entry under `maxRuntimeMode`, also rules out
-[Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt), since that runtime would skip
+[Connect a ChatGPT account](./providers-codex.md#connect-a-chatgpt-account), since that runtime would skip
 your fields. In the same way, an `opencode` entry like that rules out a server URL, so OpenCode
 starts the binary you set.
 

@@ -8,22 +8,32 @@ const harness = createOxlintRuleHarness("onicode/no-bare-body-portal", {
 
 describe("onicode/no-bare-body-portal", () => {
   harness.valid(
-    "allows createPortal with usePortalContainer",
+    "allows createPortal with usePortalContainer or fallback to document.body",
     `
       import { createPortal } from "react-dom";
       export function Overlay() {
         const container = usePortalContainer();
-        return createPortal(<div />, container);
+        return createPortal(<div />, container ?? document.body);
       }
     `,
   );
 
   harness.invalid(
-    "rejects createPortal into document.body",
+    "rejects createPortal into bare document.body",
     `
       import { createPortal } from "react-dom";
       export function Overlay() {
         return createPortal(<div />, document.body);
+      }
+    `,
+  );
+
+  harness.invalid(
+    "rejects createPortal into asserted window.document.body",
+    `
+      import ReactDOM from "react-dom";
+      export function Overlay() {
+        return ReactDOM.createPortal(<div />, window.document.body as HTMLElement);
       }
     `,
   );

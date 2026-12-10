@@ -4,27 +4,28 @@ Tests how real models use Onicode's agent-facing text: code-mode (`run_code`) de
 
 All case definitions live in `cases/*.ndjson`; graders live beside this README (`run.ts`, `secret-grading.ts`, `device-grading.ts`, `file-link-grading.ts`, `runCodeBun.ts`). Keep case catalogs in the `.ndjson` files—do not duplicate case tables or historical PR scorecards here.
 
-## Running
+## CLI runners
 
-Run from `evals/` with `node mcp-tool-use/run.ts` (avoid global `pnpm` shims):
+Run from `evals/` with `node mcp-tool-use/run.ts` (avoid global `pnpm` shims). `--runner claude-cli` and `--runner agy` invoke the logged-in `claude` / `agy` CLIs directly without API keys:
 
 ```bash
-# Isolated CLI runners (preferred on machines signed into claude / agy)
-node mcp-tool-use/run.ts --runner agy --model gemini-4-neon-high --case <id-or-file> --out runs/<name>
+# Run one case or a cases file with an isolated CLI runner
+node mcp-tool-use/run.ts --runner agy --model gemini-4-neon --case <id> --out runs/<name>
+node mcp-tool-use/run.ts --runner agy --model gemini-4-neon --cases cases/<suite>.ndjson --out runs/<name>
 
 # Compare against a baseline and stop on regression
-node mcp-tool-use/run.ts ... --baseline runs/<base>.json --stop-on-regression
+node mcp-tool-use/run.ts ... --baseline runs/<base>/results.jsonl --stop-on-regression
 
 # Regrade saved transcripts after grader edits without re-spending tokens
-node mcp-tool-use/regrade.ts runs/<name>.json
+node mcp-tool-use/regrade.ts runs/<name>/results.jsonl
 
-# Compare direct vs code-mode arms
-node mcp-tool-use/compare-arms.ts runs/<arm-a>.json runs/<arm-b>.json
+# Compare recorded arms (grouped by each result row's `arm` field)
+node mcp-tool-use/compare-arms.ts runs/<name>/results.jsonl
 ```
 
 Key flags:
 
-- `--code-mode on|off`: compare Bun `run_code` against direct MCP tools before attributing failures to model-facing text.
+- `--code-mode always|cases|off`: compare Bun `run_code` against direct MCP tools before attributing failures to model-facing text.
 - `--shell-model <model>`: simulated shell responses use a model when a command is not mocked; avoid weak shell models that hallucinate incoherent filesystem output.
 - `--samples <n>`: use higher sample counts when hunting low-rate regressions (e.g., `DEL-02` needs high `n` on Sol to separate signal from noise).
 

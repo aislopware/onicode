@@ -7,7 +7,7 @@ const DOC_RULES = [
   {
     files: "SECURITY.md",
     applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/tailnet,apps/server/src/assets,apps/server/src/peer,apps/server/src/policy}/**/*.ts",
+      "{apps/server/src/{auth,mcp,tailnet,assets,peer,policy,publicAccess,profileSync,workspace,scheduledTasks,codeMode,browserUse,preview,remoteDesktop,push,environment,ssh,tailscale}/**/*.ts,apps/server/src/{ws,http}.ts,apps/desktop/src/{app/DesktopCustomFrontend,window/DesktopFrontendPicker,preview/*,profileSync/*}.ts,infra/push-gateway/**/*.ts,packages/secret-provider-bitwarden/**/*.ts,packages/contracts/src/{auth,clientRpcPermissions,profileSync,pushGateway}.ts}",
     instructions:
       "Check security boundary changes against the trust model and real-finding criteria in SECURITY.md.",
   },

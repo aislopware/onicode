@@ -184,7 +184,7 @@ describe("push payloads at the contract's limits", () => {
 
   // PushMessage must remain a closed, bounded contract so untrusted environments cannot smuggle
   // arbitrary APNs/FCM payload fields through the gateway.
-  it("contains no open Record, Unknown, or Any pass-through fields in PushMessage AST", () => {
+  it("contains no open Record, Unknown, Any, Declaration, or empty Object pass-through fields in PushMessage AST", () => {
     const visited = new Set<unknown>();
     const violations: Array<string> = [];
     const walk = (node: unknown, path: string): void => {
@@ -192,15 +192,19 @@ describe("push payloads at the contract's limits", () => {
       visited.add(node);
       const ast = node as Record<string, unknown>;
       const tag = typeof ast._tag === "string" ? ast._tag : undefined;
-      if (tag === "Unknown" || tag === "Any" || tag === "ObjectKeyword") {
+      if (tag === "Unknown" || tag === "Any" || tag === "ObjectKeyword" || tag === "Declaration") {
         violations.push(`${path}: ${tag}`);
       }
-      if (
-        tag === "Objects" &&
-        Array.isArray(ast.indexSignatures) &&
-        ast.indexSignatures.length > 0
-      ) {
-        violations.push(`${path}: open index signature`);
+      if (tag === "Objects") {
+        if (Array.isArray(ast.indexSignatures) && ast.indexSignatures.length > 0) {
+          violations.push(`${path}: open index signature`);
+        }
+        if (Array.isArray(ast.propertySignatures) && ast.propertySignatures.length === 0) {
+          violations.push(`${path}: empty object schema`);
+        }
+      }
+      if (tag === "Suspend" && typeof ast.thunk === "function") {
+        walk((ast.thunk as () => unknown)(), `${path}.thunk()`);
       }
       for (const [key, value] of Object.entries(ast)) {
         if (key === "annotations") continue;

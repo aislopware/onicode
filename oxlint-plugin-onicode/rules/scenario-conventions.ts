@@ -1,4 +1,7 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Option from "effect/Option";
+
+import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const ONE_TEST_MESSAGE =
   "Keep exactly one `test(...)` per `*.e2e.ts` scenario file so shard balancing and failure triage map 1:1 to files.";
@@ -7,30 +10,38 @@ const NO_AGENT_CALL_MESSAGE =
 const NO_RETRIES_MESSAGE =
   "Do not configure `retries` in scenarios: fix flakes rather than masking them.";
 
+const TEST_DECLARATION_MEMBERS = new Set(["only", "concurrent"]);
+const CONDITIONAL_OR_DECL_MEMBERS = new Set(["skip", "fixme", "fail"]);
+
+const isFunctionNode = (node: ESTree.Node | null | undefined): boolean =>
+  node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";
+
 const isTestDeclaration = (node: ESTree.CallExpression): boolean => {
-  const callee = node.callee as ESTree.Expression;
-  if (callee.type === "Identifier") return callee.name === "test";
-  if (
-    callee.type === "MemberExpression" &&
-    !callee.computed &&
-    callee.object.type === "Identifier" &&
-    callee.object.name === "test" &&
-    callee.property.type === "Identifier"
-  ) {
-    const name = callee.property.name;
-    if (name === "only") return true;
-    if (name === "skip" || name === "fixme" || name === "fail") {
-      // Runtime conditional `test.skip(condition, reason)` takes a non-string first arg or <=2 args without callback.
-      const firstArg = node.arguments[0];
+  const callee = unwrapExpression(node.callee);
+  if (Option.isNone(callee)) return false;
+  if (callee.value.type === "Identifier") return callee.value.name === "test";
+  if (callee.value.type === "MemberExpression") {
+    const obj = unwrapExpression(callee.value.object);
+    const prop = getPropertyName(callee.value.property);
+    if (Option.isNone(obj) || obj.value.type !== "Identifier" || obj.value.name !== "test") {
+      return false;
+    }
+    if (Option.isNone(prop)) return false;
+    if (TEST_DECLARATION_MEMBERS.has(prop.value)) return true;
+    if (CONDITIONAL_OR_DECL_MEMBERS.has(prop.value)) {
       const lastArg = node.arguments[node.arguments.length - 1];
-      return (
-        firstArg?.type === "Literal" &&
-        typeof firstArg.value === "string" &&
-        (lastArg?.type === "ArrowFunctionExpression" || lastArg?.type === "FunctionExpression")
-      );
+      return node.arguments.length >= 2 && isFunctionNode(lastArg);
     }
   }
   return false;
+};
+
+const rootCalleeName = (node: ESTree.Node): string | null => {
+  let current = unwrapExpression(node);
+  while (Option.isSome(current) && current.value.type === "MemberExpression") {
+    current = unwrapExpression(current.value.object);
+  }
+  return Option.isSome(current) && current.value.type === "Identifier" ? current.value.name : null;
 };
 
 const isPlaywrightConfigObject = (prop: ESTree.Node): boolean => {
@@ -38,14 +49,26 @@ const isPlaywrightConfigObject = (prop: ESTree.Node): boolean => {
   if (obj?.type !== "ObjectExpression") return false;
   const call = obj.parent;
   if (call?.type !== "CallExpression") return false;
-  const callee = call.callee as ESTree.Expression;
-  if (callee.type === "Identifier") return callee.name === "test";
-  return (
-    callee.type === "MemberExpression" &&
-    !callee.computed &&
-    callee.object.type === "Identifier" &&
-    callee.object.name === "test"
-  );
+  return rootCalleeName(call.callee) === "test";
+};
+
+const isZeroOrUndefined = (node: ESTree.Node): boolean => {
+  const unwrapped = unwrapExpression(node);
+  if (Option.isNone(unwrapped)) return false;
+  if (unwrapped.value.type === "Literal" && unwrapped.value.value === 0) return true;
+  if (unwrapped.value.type === "Identifier" && unwrapped.value.name === "undefined") return true;
+  return false;
+};
+
+const isAgentObject = (node: ESTree.Node): boolean => {
+  const unwrapped = unwrapExpression(node);
+  if (Option.isNone(unwrapped)) return false;
+  if (unwrapped.value.type === "Identifier") return unwrapped.value.name === "agent";
+  if (unwrapped.value.type === "MemberExpression") {
+    const prop = getPropertyName(unwrapped.value.property);
+    return Option.isSome(prop) && prop.value === "agent";
+  }
+  return false;
 };
 
 export default defineRule({
@@ -68,26 +91,25 @@ export default defineRule({
           }
           return;
         }
-        if (
-          node.callee.type === "MemberExpression" &&
-          !node.callee.computed &&
-          node.callee.object.type === "Identifier" &&
-          node.callee.object.name === "agent" &&
-          node.callee.property.type === "Identifier" &&
-          (node.callee.property.name === "act" || node.callee.property.name === "assert")
-        ) {
-          context.report({ node, message: NO_AGENT_CALL_MESSAGE });
+        const callee = unwrapExpression(node.callee);
+        if (Option.isSome(callee) && callee.value.type === "MemberExpression") {
+          const prop = getPropertyName(callee.value.property);
+          if (
+            Option.isSome(prop) &&
+            (prop.value === "act" || prop.value === "assert") &&
+            isAgentObject(callee.value.object)
+          ) {
+            context.report({ node, message: NO_AGENT_CALL_MESSAGE });
+          }
         }
       },
       Property(node) {
+        const key = getPropertyName(node.key);
         if (
-          !node.computed &&
-          node.key.type === "Identifier" &&
-          node.key.name === "retries" &&
-          node.value.type === "Literal" &&
-          typeof node.value.value === "number" &&
-          node.value.value > 0 &&
-          isPlaywrightConfigObject(node)
+          Option.isSome(key) &&
+          key.value === "retries" &&
+          isPlaywrightConfigObject(node) &&
+          !isZeroOrUndefined(node.value)
         ) {
           context.report({ node, message: NO_RETRIES_MESSAGE });
         }

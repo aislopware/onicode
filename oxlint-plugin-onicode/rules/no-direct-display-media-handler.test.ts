@@ -18,4 +18,11 @@ describe("onicode/no-direct-display-media-handler", () => {
       session.setDisplayMediaRequestHandler((_req, cb) => cb({}));
     `,
   );
+
+  harness.invalid(
+    "rejects bracketed setDisplayMediaRequestHandler call",
+    `
+      session["setDisplayMediaRequestHandler"]((_req, cb) => cb({}));
+    `,
+  );
 });

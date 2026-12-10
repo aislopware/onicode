@@ -8,35 +8,38 @@ const harness = createOxlintRuleHarness("onicode/scenario-conventions", {
 
 describe("onicode/scenario-conventions", () => {
   harness.valid(
-    "allows a single deterministic test() with no retries",
+    "allows a single deterministic test(), runtime test.skip(cond), retries: 0, and non-Playwright retries",
     `
       test("opens thread", async ({ page }) => {
+        test.skip(process.platform !== "linux", "linux only");
+        const cfg = { retries: 3 };
         await expect(page.getByRole("main")).toBeVisible();
       });
     `,
   );
 
   harness.invalid(
-    "rejects multiple test() blocks in one scenario file",
+    "rejects multiple test() or test.skip(title, fn) blocks",
     `
       test("first", async () => {});
-      test("second", async () => {});
+      test.skip(\`second\`, async () => {});
     `,
   );
 
   harness.invalid(
-    "rejects agent.act and agent.assert",
+    "rejects agent.act and ctx.agent.assert",
     `
-      test("ai step", async ({ agent }) => {
-        await agent.act("click send");
+      test("ai step", async (ctx) => {
+        await ctx.agent.assert("visible");
       });
     `,
   );
 
   harness.invalid(
-    "rejects positive retries",
+    "rejects test.describe.configure({ retries }) and conditional retries",
     `
-      test("flaky", { retries: 2 }, async () => {});
+      test.describe.configure({ retries: process.env.CI ? 2 : 0 });
+      test("flaky", async () => {});
     `,
   );
 });

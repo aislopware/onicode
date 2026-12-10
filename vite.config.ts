@@ -493,7 +493,10 @@ export default defineConfig({
         rules: {
           "eslint/no-restricted-imports": [
             "error",
-            { paths: RESTRICTED_IMPORT_PATHS, patterns: RESTRICTED_GLOBAL_PATTERNS },
+            {
+              paths: RESTRICTED_IMPORT_PATHS,
+              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
+            },
           ],
         },
       },
@@ -615,30 +618,34 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/server/src/**"],
+        files: [
+          "apps/server/src/**",
+          "packages/provider-*/src/server.ts",
+          "packages/provider-*/src/server/**",
+          "packages/source-control-*/src/server/**",
+        ],
         excludeFiles: [
           "**/*.{test,spec,testkit}.{ts,tsx}",
           "**/testkit/**",
           "apps/server/src/cli/**",
           "apps/server/src/mcp/AcpMcpStdioBridge.ts",
-          "apps/server/src/preview/ServerBrowser.ts",
           "apps/server/src/process/launchedChild.ts",
-          "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
           "apps/server/src/codeMode/backgroundExecOracleDriver.ts",
+          "packages/provider-cursor/src/server/CursorAgentSdkWorker.ts",
         ],
         rules: {
           "onicode/no-effect-run-in-services": "error",
         },
       },
       {
-        files: ["apps/server/src/**", "packages/provider-claude/src/**"],
+        files: ["apps/server/src/**"],
         excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
         rules: {
           "onicode/no-claude-run-code-allowlist": "error",
         },
       },
       {
-        files: ["packages/contracts/src/**/*.ts"],
+        files: ["packages/contracts/src/**/*.ts", "packages/devicefarm-contracts/src/**/*.ts"],
         excludeFiles: [
           "**/*.{test,spec}.ts",
           // Legacy contract files predating the wire-defect ratchet; never add new files here.
@@ -687,17 +694,30 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/provider-*/src/server/**"],
+        files: ["packages/provider-*/src/server.ts", "packages/provider-*/src/server/**"],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
             {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "gt-i18n",
+                  message:
+                    "Keep server messages locale-independent; localize copy in clients, not provider server code.",
+                },
+              ],
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
-                  group: ["**/apps/server/**", "onicode", "onicode/*"],
+                  group: ["**/apps/server/**", "onicode", "onicode/*", "onicode/**"],
                   message: "Provider packages must not import apps/server.",
+                },
+                {
+                  group: ["@onicode/shared/*Copy"],
+                  message:
+                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
                 },
               ],
             },
@@ -705,7 +725,11 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/provider-*/src/client/**"],
+        files: [
+          "packages/provider-*/src/client.ts",
+          "packages/provider-*/src/settings.ts",
+          "packages/provider-*/src/client/**",
+        ],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -716,11 +740,19 @@ export default defineConfig({
                 {
                   group: [
                     "node:*",
-                    "../server/*",
-                    "../../server/*",
+                    "./server",
+                    "./server.ts",
+                    "./server/**",
+                    "../server",
+                    "../server/**",
+                    "../../server/**",
+                    "@onicode/provider-*/server",
+                    "@onicode/provider-*/server/**",
                     "effect/FileSystem",
-                    "effect/ChildProcess*",
-                    "@effect/platform-node*",
+                    "effect/process",
+                    "effect/process/**",
+                    "@effect/platform-node",
+                    "@effect/platform-node/**",
                   ],
                   message:
                     "Provider client modules bundle into web and mobile; keep Node and server code in src/server/.",
@@ -738,6 +770,19 @@ export default defineConfig({
         ],
         rules: {
           "onicode/no-direct-display-media-handler": "error",
+        },
+      },
+      {
+        files: ["apps/desktop/src/**"],
+        excludeFiles: [
+          "apps/desktop/src/app/DesktopCustomFrontend.ts",
+          "apps/desktop/src/settings/DesktopAppSettings.ts",
+          "apps/desktop/src/window/DesktopApplicationMenu.ts",
+          "apps/desktop/src/window/DesktopFrontendPicker.ts",
+          "**/*.{test,spec}.{ts,tsx}",
+        ],
+        rules: {
+          "onicode/no-custom-frontend-mutation": "error",
         },
       },
       {
@@ -808,7 +853,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["**/*.{test,spec}.{ts,tsx}"],
+        files: ["**/*.{test,spec,testkit}.{ts,tsx}"],
         rules: {
           "onicode/no-heavy-import-actual-in-mock": "error",
         },
@@ -836,7 +881,14 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
-                  group: ["../web/*", "../mobile/*", "../wire/*"],
+                  group: [
+                    "../web/**",
+                    "../mobile/**",
+                    "../wire/**",
+                    "../../web/**",
+                    "../../mobile/**",
+                    "../../wire/**",
+                  ],
                   message:
                     "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
                 },
@@ -855,7 +907,14 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
-                  group: ["../server/*", "../mobile/*", "../wire/*"],
+                  group: [
+                    "../server/**",
+                    "../mobile/**",
+                    "../wire/**",
+                    "../../server/**",
+                    "../../mobile/**",
+                    "../../wire/**",
+                  ],
                   message:
                     "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
                 },
@@ -874,7 +933,14 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
-                  group: ["../server/*", "../web/*", "../wire/*"],
+                  group: [
+                    "../server/**",
+                    "../web/**",
+                    "../wire/**",
+                    "../../server/**",
+                    "../../web/**",
+                    "../../wire/**",
+                  ],
                   message:
                     "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
                 },
@@ -893,7 +959,14 @@ export default defineConfig({
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
-                  group: ["../server/*", "../web/*", "../mobile/*"],
+                  group: [
+                    "../server/**",
+                    "../web/**",
+                    "../mobile/**",
+                    "../../server/**",
+                    "../../web/**",
+                    "../../mobile/**",
+                  ],
                   message:
                     "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
                 },
@@ -910,6 +983,7 @@ export default defineConfig({
           "eslint/no-restricted-imports": [
             "error",
             {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
                 {
@@ -930,6 +1004,13 @@ export default defineConfig({
               ],
             },
           ],
+        },
+      },
+      {
+        files: ["packages/client-runtime/src/**", "packages/shared/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
+        rules: {
+          "onicode/no-mobile-hour-cycle-with-date-style": "error",
         },
       },
       {

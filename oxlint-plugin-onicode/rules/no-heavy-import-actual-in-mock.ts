@@ -1,34 +1,60 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Option from "effect/Option";
+
+import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const HEAVY_MODULE_RE = /^(?:shiki|@pierre\/diffs)(?:\/|$)/u;
 
 const MESSAGE =
-  "Do not call `importOriginal` / `vi.importActual` on `shiki` or `@pierre/diffs` in mocks: loading them in test workers pulls in heavy highlighter/WASM bundles. Stub the specific exports directly.";
+  "Do not call `importOriginal` / `vi.importActual`, automock, spy-mock, or dynamically import `shiki` or `@pierre/diffs` in mocks: loading them in test workers pulls in heavy highlighter/WASM bundles. Stub the specific exports directly.";
 
-const stringValue = (node: ESTree.Node | null | undefined): string | null => {
-  if (!node) return null;
-  if (node.type === "Literal" && typeof node.value === "string") return node.value;
-  if (node.type === "ImportExpression") return stringValue(node.source);
+const SKIP_KEYS = new Set(["parent", "loc", "range", "start", "end", "tokens", "comments"]);
+
+const stringValue = (node: unknown): string | null => {
+  const expr = unwrapExpression(node);
+  if (Option.isNone(expr)) return null;
+  if (expr.value.type === "Literal" && typeof expr.value.value === "string") {
+    return expr.value.value;
+  }
+  if (expr.value.type === "TemplateLiteral" && expr.value.expressions.length === 0) {
+    return expr.value.quasis[0]?.value.cooked ?? null;
+  }
+  if (expr.value.type === "ImportExpression") {
+    return stringValue(expr.value.source);
+  }
   return null;
 };
 
-const containsCallTo = (node: ESTree.Node | null | undefined, fnName: string): boolean => {
+const loadsHeavyModuleInFactory = (
+  node: ESTree.Node | null | undefined,
+  importOriginalName: string | null,
+): boolean => {
   if (!node || typeof node !== "object") return false;
   if (
+    importOriginalName !== null &&
     node.type === "CallExpression" &&
     node.callee.type === "Identifier" &&
-    node.callee.name === fnName
+    node.callee.name === importOriginalName
   ) {
     return true;
   }
+  if (node.type === "ImportExpression") {
+    const target = stringValue(node.source);
+    if (target && HEAVY_MODULE_RE.test(target)) return true;
+  }
   for (const [key, value] of Object.entries(node)) {
-    if (key === "parent" || !value) continue;
+    if (SKIP_KEYS.has(key) || !value) continue;
     if (Array.isArray(value)) {
-      if (value.some((item) => item && typeof item === "object" && containsCallTo(item, fnName))) {
+      if (
+        value.some(
+          (item) =>
+            item && typeof item === "object" && loadsHeavyModuleInFactory(item, importOriginalName),
+        )
+      ) {
         return true;
       }
     } else if (typeof value === "object" && "type" in value) {
-      if (containsCallTo(value as ESTree.Node, fnName)) return true;
+      if (loadsHeavyModuleInFactory(value as ESTree.Node, importOriginalName)) return true;
     }
   }
   return false;
@@ -39,40 +65,53 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow importOriginal / vi.importActual on shiki or @pierre/diffs inside test mocks.",
+        "Disallow importOriginal / vi.importActual / automock / dynamic import on shiki or @pierre/diffs inside test mocks.",
     },
   },
   create(context) {
     return {
       CallExpression(node) {
+        const callee = unwrapExpression(node.callee);
+        if (Option.isNone(callee) || callee.value.type !== "MemberExpression") return;
+        const obj = unwrapExpression(callee.value.object);
+        const prop = getPropertyName(callee.value.property);
         if (
-          node.callee.type === "MemberExpression" &&
-          !node.callee.computed &&
-          node.callee.object.type === "Identifier" &&
-          node.callee.object.name === "vi" &&
-          node.callee.property.type === "Identifier"
+          Option.isNone(obj) ||
+          obj.value.type !== "Identifier" ||
+          obj.value.name !== "vi" ||
+          Option.isNone(prop)
         ) {
-          const method = node.callee.property.name;
-          if (method === "importActual") {
-            const target = stringValue(node.arguments[0]);
-            if (target && HEAVY_MODULE_RE.test(target)) {
-              context.report({ node, message: MESSAGE });
-            }
+          return;
+        }
+        const method = prop.value;
+        if (method === "importActual") {
+          const target = stringValue(node.arguments[0]);
+          if (target && HEAVY_MODULE_RE.test(target)) {
+            context.report({ node, message: MESSAGE });
+          }
+          return;
+        }
+        if (method === "mock" || method === "doMock") {
+          const target = stringValue(node.arguments[0]);
+          if (!target || !HEAVY_MODULE_RE.test(target)) return;
+          if (node.arguments.length < 2) {
+            context.report({ node, message: MESSAGE });
             return;
           }
-          if ((method === "mock" || method === "doMock") && node.arguments.length >= 2) {
-            const target = stringValue(node.arguments[0]);
-            const factory = node.arguments[1];
-            if (
-              target &&
-              HEAVY_MODULE_RE.test(target) &&
-              factory &&
-              (factory.type === "ArrowFunctionExpression" ||
-                factory.type === "FunctionExpression") &&
-              factory.params[0]?.type === "Identifier" &&
-              containsCallTo(factory.body, factory.params[0].name)
-            ) {
-              context.report({ node: factory, message: MESSAGE });
+          const second = unwrapExpression(node.arguments[1]);
+          if (Option.isNone(second)) return;
+          if (second.value.type === "ObjectExpression") {
+            context.report({ node: second.value, message: MESSAGE });
+            return;
+          }
+          if (
+            second.value.type === "ArrowFunctionExpression" ||
+            second.value.type === "FunctionExpression"
+          ) {
+            const paramName =
+              second.value.params[0]?.type === "Identifier" ? second.value.params[0].name : null;
+            if (loadsHeavyModuleInFactory(second.value.body, paramName)) {
+              context.report({ node: second.value, message: MESSAGE });
             }
           }
         }

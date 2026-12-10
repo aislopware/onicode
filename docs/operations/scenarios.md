@@ -56,7 +56,8 @@ e2e, which attaches to it over the Chrome DevTools Protocol.
 Each scenario's projects are removed when it ends, the window's stored state (local storage,
 IndexedDB, zoom) is emptied, and `scripts/scenarios/reset-userdata.ts` resets `client-settings.json`,
 `saved-environments.json`, `connection-catalog.json*`, `profile.sqlite*`, secrets, fake shims, and
-server `settings.json` before the next scenario starts. Keybindings (`keybindings.json`) or in-memory
+server `settings.json` before the next scenario starts. Keybindings (`keybindings.json`),
+desktop-shell settings (`desktop-settings.json`, e.g. desktop error reporting), or in-memory
 server state not reloaded from disk must still be restored by any scenario that mutates them.
 
 State is created through the server's own CLI and HTTP API, so it is real events and works on a

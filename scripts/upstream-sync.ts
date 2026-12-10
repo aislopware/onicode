@@ -400,7 +400,7 @@ const port = (sha: string) => {
       (line) =>
         line.startsWith("+") &&
         !line.startsWith("+++") &&
-        /(?:^|[^A-Za-z0-9])[Tt]3(?:[^0-9]|$)|(?:pingdotgg|telemetry)/i.test(line),
+        /(?:^|[^A-Za-z0-9\\])[Tt]3(?:[^0-9]|$)|pingdotgg|(?<!resource)telemetry/i.test(line),
     );
   if (residueLines.length > 0) {
     console.log(

@@ -3,7 +3,7 @@
 /**
  * Measures the mobile app like client-metrics measures the web one: thread switches, tabs, a pull
  * request, typing and scrolling on a Device Farm iOS simulator, through mobile:behavior's server,
- * Metro and probe. See docs/internals/16_performance-regressions.md#mobile-switch-metrics.
+ * Metro and probe.
  */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

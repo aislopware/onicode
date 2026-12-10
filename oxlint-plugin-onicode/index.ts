@@ -5,6 +5,7 @@ import maxSettingsDescriptionLength from "./rules/max-settings-description-lengt
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noBareBodyPortal from "./rules/no-bare-body-portal.ts";
 import noClaudeRunCodeAllowlist from "./rules/no-claude-run-code-allowlist.ts";
+import noCustomFrontendMutation from "./rules/no-custom-frontend-mutation.ts";
 import noDirectDisplayMediaHandler from "./rules/no-direct-display-media-handler.ts";
 import noDomTestEnvironment from "./rules/no-dom-test-environment.ts";
 import noEffectRunInServices from "./rules/no-effect-run-in-services.ts";
@@ -60,6 +61,7 @@ export default definePlugin({
     "namespace-node-imports": namespaceNodeImports,
     "no-bare-body-portal": noBareBodyPortal,
     "no-claude-run-code-allowlist": noClaudeRunCodeAllowlist,
+    "no-custom-frontend-mutation": noCustomFrontendMutation,
     "no-direct-display-media-handler": noDirectDisplayMediaHandler,
     "no-dom-test-environment": noDomTestEnvironment,
     "no-effect-run-in-services": noEffectRunInServices,

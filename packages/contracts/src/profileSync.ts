@@ -324,6 +324,7 @@ export const CLIENT_SETTINGS_SYNC = {
   browserDefaultZoomFactor: "local",
   browserSearchEngine: "local",
   browserCustomSearchUrl: "local",
+  // Kept device-local so profile sync cannot remotely enable screen sharing on another host.
   remoteDesktopHostEnabled: "local",
   browserProfiles: "local",
   browserDefaultProfileId: "local",

@@ -25,4 +25,18 @@ describe("onicode/no-mobile-hour-cycle-with-date-style", () => {
       new Intl.DateTimeFormat(locale, { dateStyle: "medium", ...hourCycleOption(pref) });
     `,
   );
+
+  harness.invalid(
+    "rejects dateStyle with namespaced DateTime.hourCycleOption",
+    `
+      new Intl.DateTimeFormat(locale, { dateStyle: "medium", ...DateTime.hourCycleOption(pref) });
+    `,
+  );
+
+  harness.invalid(
+    "rejects timeStyle with conditional spread hourCycleOption",
+    `
+      new Intl.DateTimeFormat(locale, { timeStyle: "short", ...(cond ? hourCycleOption(pref) : {}) });
+    `,
+  );
 });

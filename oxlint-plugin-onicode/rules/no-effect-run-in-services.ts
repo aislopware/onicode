@@ -1,4 +1,7 @@
-import { defineRule, type ESTree } from "@oxlint/plugins";
+import { defineRule } from "@oxlint/plugins";
+import * as Option from "effect/Option";
+
+import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 
 const RUN_METHODS = new Set([
   "runPromise",
@@ -17,20 +20,18 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow ManagedRuntime.make and Effect.run* calls inside server domain services.",
+        "Disallow ManagedRuntime.make and Effect.run* references (direct or piped) inside server domain services.",
     },
   },
   create(context) {
     return {
-      CallExpression(node) {
-        if (node.callee.type !== "MemberExpression" || node.callee.computed) return;
-        const obj = node.callee.object as ESTree.Expression;
-        const prop = node.callee.property;
-        if (obj.type !== "Identifier" || prop.type !== "Identifier") return;
-
+      MemberExpression(node) {
+        const obj = unwrapExpression(node.object);
+        const prop = getPropertyName(node.property);
+        if (Option.isNone(prop)) return;
         if (
-          (obj.name === "ManagedRuntime" && prop.name === "make") ||
-          (obj.name === "Effect" && RUN_METHODS.has(prop.name))
+          (isIdentifier(obj, "ManagedRuntime") && prop.value === "make") ||
+          (isIdentifier(obj, "Effect") && RUN_METHODS.has(prop.value))
         ) {
           context.report({ node, message: MESSAGE });
         }

@@ -24,8 +24,8 @@ to accept. Opening a PR does not oblige us to merge it.
   focused tests for the behavior you changed; "tests pass" alone does not show that the change works.
 - UI changes need before/after screenshots, and a short recording when motion or timing matters.
   Attach them to the PR; do not commit them.
-- Follow the [documentation rules](AGENTS.md#documentation) and the engineering guidance in
-  [AGENTS.md](AGENTS.md). They apply to people and agents alike.
+- Follow the engineering and documentation guidance in [AGENTS.md](AGENTS.md). It applies to
+  people and agents alike.
 
 ## Security
 

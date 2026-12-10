@@ -618,42 +618,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runI18n = ["@onicode/desktop", "@onicode/mobile", "@onicode/web"].some((app) =>
     affected.includes(app),
   );
-  const runDocsCheck = files.some(
-    (file) =>
-      file === "AGENTS.md" ||
-      file === "SECURITY.md" ||
-      file === "docs/README.md" ||
-      file.startsWith("docs/operations/"),
-  );
-  const MODEL_MANIFEST_PATH = "apps/server/src/provider/model-manifest.json";
-  const decodeManifestMeta = Schema.decodeUnknownEffect(
-    Schema.fromJsonString(Schema.Struct({ updatedAt: Schema.optional(Schema.String) })),
-  );
-  const checkModelManifestUpdatedAt = Effect.gen(function* () {
-    const baseJson = yield* git(root, ["show", `${base}:${MODEL_MANIFEST_PATH}`]).pipe(
-      Effect.flatMap((buf) => decodeManifestMeta(buf.toString("utf8"))),
-      Effect.option,
+  const runDocsCheck =
+    present.length < files.length ||
+    files.some(
+      (file) =>
+        file === "AGENTS.md" ||
+        file === "CONTRIBUTING.md" ||
+        file === "README.md" ||
+        file === "SECURITY.md" ||
+        file === "docs/README.md" ||
+        file === "evals/README.md" ||
+        file === "evals/mcp-tool-use/README.md" ||
+        file === "apps/mobile/README.md" ||
+        file === "scripts/docs-check.ts" ||
+        file.startsWith("docs/operations/") ||
+        file.startsWith("docs/user/") ||
+        file.startsWith(".agents/skills/"),
     );
-    if (Option.isNone(baseJson) || !baseJson.value.updatedAt) {
-      return { ok: true, output: "" };
-    }
-    const headRaw = yield* fs.readFileString(inRoot(MODEL_MANIFEST_PATH));
-    const headJson = yield* decodeManifestMeta(headRaw);
-    const baseMs = Date.parse(baseJson.value.updatedAt);
-    const headMs = Date.parse(headJson.updatedAt ?? "");
-    if (!Number.isFinite(headMs) || headMs <= baseMs) {
-      return {
-        ok: false,
-        output: `${MODEL_MANIFEST_PATH}: bump "updatedAt" above ${baseJson.value.updatedAt} when editing the model manifest so clients prefer the newer snapshot.`,
-      };
-    }
-    return { ok: true, output: "" };
-  }).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.catch((error) => Effect.succeed({ ok: false, output: String(error) })),
-  );
   const runModelManifestCheck =
-    files.includes(MODEL_MANIFEST_PATH) && present.includes(MODEL_MANIFEST_PATH);
+    files.includes("apps/server/src/provider/model-manifest.json") &&
+    present.includes("apps/server/src/provider/model-manifest.json");
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
@@ -662,7 +646,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(runDocsCheck ? [command("docs", ["run", "docs:check"])] : []),
     ...(runModelManifestCheck
-      ? [{ name: "model-manifest updatedAt", run: checkModelManifestUpdatedAt }]
+      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--", "--base", base])]
       : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]

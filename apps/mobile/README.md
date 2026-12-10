@@ -31,7 +31,7 @@ ONICODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.onicode.dev \
 vp run ios:dev
 ```
 
-- Inspect resolved Expo config with `vp run config:dev`, and run native static checks (`swiftlint`, `ktlint`, `detekt`) with `vp run lint:mobile`.
+- Inspect resolved Expo config with `vp run config:dev`, and run native static checks (`swiftlint`, `ktlint`, `detekt`) from the repo root with `vp run lint:mobile`.
 
 ## Your own app
 
@@ -46,6 +46,7 @@ With `ONICODE_MOBILE_APP_ID` set, the `production` variant inherits none of the 
 
 To enable push notifications for your own signed build:
 
-1. Deploy [`infra/push-gateway`](../../infra/push-gateway) following [Push gateway](../../docs/operations/push-gateway.md) (it reads the same `.env`).
-2. Set `ONICODE_PUSH_GATEWAY_URL` (and `ONICODE_ANDROID_GOOGLE_SERVICES_FILE` for Android), enable Push Notifications + App Attest on your iOS App ID, and rebuild.
-3. Set `ONICODE_PUSH_GATEWAY_URLS` to the same origin on each Onicode server/desktop build.
+1. For Android, set `ONICODE_ANDROID_GOOGLE_SERVICES_FILE` in repo-root `.env` first so the gateway deploys with Android bindings enabled (or redeploy after setting it).
+2. Deploy [`infra/push-gateway`](../../infra/push-gateway) following [Push gateway](../../docs/operations/push-gateway.md) (it reads the same `.env`).
+3. Set `ONICODE_PUSH_GATEWAY_URL`, enable Push Notifications + App Attest on your iOS App ID, and rebuild.
+4. Set `ONICODE_PUSH_GATEWAY_URLS` to the same origin on each Onicode server/desktop build.

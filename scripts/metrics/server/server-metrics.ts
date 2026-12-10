@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Measures a checkout's server process (CPU, wakeups, memory, time to the API) against a fake
-// Anthropic API and the real `claude` CLI. See docs/internals/16_performance-regressions.md.
+// Anthropic API and the real `claude` CLI.
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";

@@ -129,7 +129,9 @@ jobs:
 
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
       # All checks below are read-only, so run them concurrently on the 4-vCPU runner.
-      - name: Run lint, unused-code, GraphQL, and i18n checks
+      - name: Run lint, unused-code, GraphQL, docs, and i18n checks
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -u
           dir="$RUNNER_TEMP/lint-checks"
@@ -143,15 +145,24 @@ jobs:
           }
           run_bg knip vp run knip:check
           run_bg i18n vp run i18n:check
+          run_bg docs vp run docs:check
           run_bg graphql bash -euo pipefail -c '
             vp run --filter @onicode/source-control-github generate --check
             vp run --filter onicode generate --check
             vp run --filter @onicode/issue-tracker-linear generate --check
           '
           run_bg check vp check
+          checks=(knip graphql i18n docs check)
+          if [ -n "${PR_BASE_SHA:-}" ]; then
+            run_bg model-manifest bash -euo pipefail -c '
+              git fetch --no-tags --depth=1 --filter=blob:none origin "$PR_BASE_SHA"
+              vp run model-manifest:check -- --base "$PR_BASE_SHA"
+            '
+            checks+=(model-manifest)
+          fi
           wait
           failed=0
-          for name in knip graphql i18n check; do
+          for name in "${checks[@]}"; do
             status=$(cat "$dir/$name.status" 2>/dev/null || echo 1)
             echo "::group::$name (exit $status)"
             cat "$dir/$name.log" 2>/dev/null || true

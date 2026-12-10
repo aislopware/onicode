@@ -26,9 +26,30 @@ describe("onicode/no-heavy-import-actual-in-mock", () => {
   );
 
   harness.invalid(
-    "rejects vi.importActual for shiki",
+    "rejects vi.importActual for shiki including template literal",
     `
-      const actual = await vi.importActual("shiki");
+      const actual = await vi.importActual(\`shiki\`);
+    `,
+  );
+
+  harness.invalid(
+    "rejects 1-arg automock vi.mock('shiki')",
+    `
+      vi.mock("shiki");
+    `,
+  );
+
+  harness.invalid(
+    "rejects spy options object on vi.mock('shiki', { spy: true })",
+    `
+      vi.mock("shiki", { spy: true });
+    `,
+  );
+
+  harness.invalid(
+    "rejects vi.doMock with import() target and dynamic import inside factory",
+    `
+      vi.doMock(import("shiki"), async () => ({ ...(await import("shiki")) }));
     `,
   );
 });

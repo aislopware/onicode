@@ -5,9 +5,18 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
+const stripCssNonSelectors = (css: string) =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\r\n]/g, " "))
+    .replace(/url\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^)]*)\)/gi, (match) =>
+      match.replace(/[^\r\n]/g, " "),
+    )
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (match) => match.replace(/[^\r\n]/g, " "));
+
 describe("web CSS theme selectors", () => {
-  // Themes toggle via `[data-appearance="dark"]` (and `@custom-variant dark`), never `.dark` classes.
-  it.layer(NodeServices.layer)("never uses .dark selectors outside @custom-variant", (it) => {
+  // Style dark mode via Tailwind's `@variant dark` / `dark:*` utilities backed by `@custom-variant dark`,
+  // never raw `.dark` selectors in stylesheets (they break custom-theme specificity layering).
+  it.layer(NodeServices.layer)("never uses raw .dark selectors outside @custom-variant", (it) => {
     it.effect("scans apps/web/src CSS files", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -34,14 +43,11 @@ describe("web CSS theme selectors", () => {
 
         const violations: Array<string> = [];
         for (const file of yield* collectCss(webSrc)) {
-          const stripped = (yield* fs.readFileString(file)).replace(
-            /\/\*[\s\S]*?\*\//g,
-            (comment) => comment.replace(/[^\r\n]/g, " "),
-          );
+          const stripped = stripCssNonSelectors(yield* fs.readFileString(file));
           const lines = stripped.split(/\r?\n/);
           lines.forEach((line, index) => {
             if (line.trimStart().startsWith("@custom-variant ")) return;
-            if (/(?:^|[^\w-])\.dark(?![\w-])/.test(line)) {
+            if (/\.dark(?![\w-])/.test(line)) {
               violations.push(`${path.relative(webSrc, file)}:${index + 1}: ${line.trim()}`);
             }
           });

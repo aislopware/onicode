@@ -39,6 +39,7 @@ own server and signs in to it. Prefer a container? See [Dev container](./01_devc
 
 The dev desktop window serves the Chrome DevTools Protocol on the printed `cdpPort`. Attach to the
 `onicode-dev://app` page with any CDP client (do not close the browser over CDP or the dev app exits).
+See [test-oni-app](../../.agents/skills/test-oni-app/SKILL.md) for the full desktop CDP verification workflow.
 
 ### Replay provider
 

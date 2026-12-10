@@ -175,9 +175,9 @@ describe("profileSync contracts", () => {
     expect(managedCapabilityDenial(localOnlySummary, "profileSync")).toContain("Example Corp");
   });
 
-  // Never downgrade an existing Class A ("shared") key in-place to "approval" (Class B):
+  // Never change an existing Class A ("shared") key's sync class in place (to "approval", "split", or "local"):
   // older members on the same protocol would keep accepting it as shared. Rename the key instead.
-  it("never downgrades a Class A shared key in-place to approval", () => {
+  it("pins every Class A shared key across server, project, and client sync maps", () => {
     const PINNED_SHARED_SERVER_KEYS = [
       "autoResumeLimitedThreads",
       "branchNameInstructions",
@@ -235,9 +235,54 @@ describe("profileSync contracts", () => {
     for (const key of PINNED_SHARED_SERVER_KEYS) {
       expect(
         SERVER_SETTINGS_SYNC[key],
-        `server key "${key}" must not move from "shared" to "approval" in place; introduce a new key`,
-      ).not.toBe("approval");
+        `server key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
     }
+    expect(
+      Object.entries(SERVER_SETTINGS_SYNC)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_SERVER_KEYS].sort());
+
+    const PINNED_SHARED_PROJECT_KEYS = [
+      "branchNameInstructions",
+      "branchNamePrefix",
+      "branchNamingMode",
+      "continueThreadsAfterServerUpdate",
+      "defaultAutoPull",
+      "defaultModelSelection",
+      "defaultThreadEnvMode",
+      "disabledSkills",
+      "newWorktreesStartFromOrigin",
+      "pullRequestMergeMethod",
+      "removeAgentCreditsOnMerge",
+      "responseStreamingMode",
+      "reviewGuideInstructions",
+      "reviewGuideModelSelection",
+      "sidebarAutoSettleAfterDays",
+      "sidebarAutoSettleKeepPullRequests",
+      "sidebarAutoSettleOnMerge",
+      "sourceControlWriterModelSelection",
+      "sourceControlWritingStyle",
+      "speechProjectCustomWords",
+      "textGenerationModelSelection",
+      "threadTitleInstructions",
+      "worktreeSubmodules",
+    ] as const;
+
+    for (const key of PINNED_SHARED_PROJECT_KEYS) {
+      expect(
+        PROJECT_SCOPED_SYNC_RULES[key],
+        `project key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
+    }
+    expect(
+      Object.entries(PROJECT_SCOPED_SYNC_RULES)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_PROJECT_KEYS].sort());
 
     const PINNED_SHARED_CLIENT_KEYS = [
       "appearanceContrast",
@@ -303,8 +348,14 @@ describe("profileSync contracts", () => {
     for (const key of PINNED_SHARED_CLIENT_KEYS) {
       expect(
         CLIENT_SETTINGS_SYNC[key],
-        `client key "${key}" must not move from "shared" to "approval" in place; introduce a new key`,
-      ).not.toBe("approval");
+        `client key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
     }
+    expect(
+      Object.entries(CLIENT_SETTINGS_SYNC)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_CLIENT_KEYS].sort());
   });
 });
