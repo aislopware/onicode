@@ -13,8 +13,71 @@ import { removeEmptyDirectory } from "./removeEmptyDirectory.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 2000;
+// Keep SIGTERM-ignoring workers from blocking timeouts or caller interruption.
+const FORCE_KILL_AFTER = "1 second";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
+// Copy slices from large chunks so V8 SlicedStrings do not retain multi-MB parent buffers.
+const copyString = (text: string) => Buffer.from(text, "utf8").toString("utf8");
+
+const keepTail = (text: string, maxChars: number): string =>
+  text.length > maxChars ? copyString(text.slice(-maxChars)) : text;
+
+const appendTail = (prev: string, next: string, maxChars: number): string => {
+  if (next.length === 0) return prev;
+  if (next.length >= maxChars) return keepTail(next, maxChars);
+  const combined = prev + next;
+  return combined.length > maxChars ? keepTail(combined, maxChars) : combined;
+};
+
+interface StderrTailState {
+  readonly started: boolean;
+  readonly tail: string;
+  readonly pendingWhitespace: string;
+}
+
+const collectStderrTail = <E>(stream: Stream.Stream<Uint8Array, E>, maxChars: number) =>
+  stream.pipe(
+    Stream.decodeText(),
+    Stream.runFold(
+      (): StderrTailState => ({ started: false, tail: "", pendingWhitespace: "" }),
+      (state, chunk): StderrTailState => {
+        if (chunk.length === 0) return state;
+        const text = state.started ? chunk : chunk.trimStart();
+        if (text.length === 0) return state;
+        const body = text.trimEnd();
+        if (body.length === 0) {
+          return {
+            started: true,
+            tail: state.tail,
+            pendingWhitespace: appendTail(state.pendingWhitespace, text, maxChars),
+          };
+        }
+        const safeBody =
+          chunk.length > maxChars && body.length <= maxChars ? copyString(body) : body;
+        const wsAfter =
+          body.length === text.length
+            ? ""
+            : chunk.length > maxChars
+              ? copyString(text.slice(Math.max(body.length, text.length - maxChars)))
+              : text.slice(body.length);
+        return {
+          started: true,
+          tail:
+            safeBody.length >= maxChars
+              ? keepTail(safeBody, maxChars)
+              : appendTail(
+                  appendTail(state.tail, state.pendingWhitespace, maxChars),
+                  safeBody,
+                  maxChars,
+                ),
+          pendingWhitespace: keepTail(wsAfter, maxChars),
+        };
+      },
+    ),
+    Effect.map((state) => state.tail),
+  );
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -57,41 +120,43 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  * shares, so a worktree with `node_modules` would stall unrelated reads for minutes. A child
  * process deletes it on its own pool instead, and returns why it failed, if it did.
  */
-const removeContentsExceptGit = Effect.fn("WorktreeRemoval.removeContentsExceptGit")(function* (
-  worktreePath: string,
-) {
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
-  const entry = yield* path
-    .fromFileUrl(
-      new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
-    )
-    .pipe(Effect.orDie);
-  const child = yield* spawner.spawn(
-    ChildProcess.make(
-      yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
-      {
-        env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "pipe",
-      },
-    ),
-  );
-  const [stderr, exitCode] = yield* Effect.all(
-    [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
-    { concurrency: 2 },
-  );
-  return exitCode === 0
-    ? undefined
-    : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
-}, Effect.scoped);
+const removeContentsExceptGit = Effect.fn("WorktreeRemoval.removeContentsExceptGit")(
+  function* (worktreePath: string) {
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
+    const entry = yield* path
+      .fromFileUrl(
+        new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
+      )
+      .pipe(Effect.orDie);
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        yield* HostProcess.ExecutablePath,
+        [
+          ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
+          "__remove-worktree-contents",
+          worktreePath,
+        ],
+        {
+          env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "pipe",
+          forceKillAfter: FORCE_KILL_AFTER,
+        },
+      ),
+    );
+    const [stderr, exitCode] = yield* Effect.all(
+      [collectStderrTail(child.stderr, STDERR_TAIL_CHARS), child.exitCode],
+      { concurrency: 2 },
+    );
+    return exitCode === 0 ? undefined : stderr || `exited with code ${exitCode}`;
+  },
+  Effect.scoped,
+  Effect.timeoutOption(WORKTREE_REMOVE_TIMEOUT_MS),
+  Effect.map(Option.getOrElse(() => `timed out after ${WORKTREE_REMOVE_TIMEOUT_MS}ms`)),
+);
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a

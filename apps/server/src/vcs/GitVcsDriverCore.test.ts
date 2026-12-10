@@ -55,6 +55,7 @@ import {
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
+import { WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import * as NetworkLinks from "../workspace/networkLinks.ts";
 
 vi.mock("../workspace/networkLinks.ts", async (importOriginal) => {
@@ -11301,6 +11302,273 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
         assert.notInclude(registered, "stale");
       }),
+    );
+
+    it.effect(
+      "times out and terminates a stalled worktree-contents worker while keeping the worktree removable",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "stalled");
+          const realDriver = yield* GitVcsDriver.GitVcsDriver;
+          yield* realDriver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/stalled",
+          });
+          const realWorktreePath = yield* fileSystem.realPath(worktreePath);
+
+          const started = yield* Deferred.make<void>();
+          let spawnForceKillAfter: unknown;
+          const killCalls: Array<unknown> = [];
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("__remove-worktree-contents")
+            ) {
+              spawnForceKillAfter = command.options.forceKillAfter;
+              const handle = ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(4242),
+                exitCode: Effect.never,
+                exitStatus: Effect.never,
+                isRunning: Effect.succeed(true),
+                kill: (options) =>
+                  Effect.sync(() => {
+                    killCalls.push(options?.forceKillAfter);
+                  }),
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.concat(
+                  Stream.encodeText(Stream.make("still deleting...\n")),
+                  Stream.never,
+                ),
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+              return Effect.acquireRelease(Effect.succeed(handle), (child) =>
+                child
+                  .kill(
+                    command.options.forceKillAfter === undefined
+                      ? undefined
+                      : { forceKillAfter: command.options.forceKillAfter },
+                  )
+                  .pipe(Effect.ignore),
+              ).pipe(Effect.tap(() => Deferred.succeed(started, undefined)));
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const fiber = yield* Effect.forkChild(
+            Effect.result(driver.removeWorktree({ cwd, path: worktreePath, force: true })),
+          );
+          yield* Deferred.await(started);
+          yield* TestClock.adjust(Duration.millis(WORKTREE_REMOVE_TIMEOUT_MS));
+          const result = yield* Fiber.join(fiber);
+
+          if (!Result.isFailure(result)) {
+            assert.fail("expected stalled worktree removal to time out");
+          }
+          assert.equal(result.failure._tag, "GitCommandError");
+          assert.equal(result.failure.detail, `fatal: failed to delete '${realWorktreePath}'`);
+          assert.equal(result.failure.cause, `timed out after ${WORKTREE_REMOVE_TIMEOUT_MS}ms`);
+          assert.equal(spawnForceKillAfter, "1 second");
+          assert.deepEqual(killCalls, ["1 second"]);
+          assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
+          assert.include(
+            yield* git(cwd, ["worktree", "list", "--porcelain"]),
+            porcelainPath(worktreePath),
+          );
+
+          yield* realDriver.removeWorktree({ cwd, path: worktreePath, force: true });
+          assert.isFalse(NodeFS.existsSync(worktreePath));
+        }),
+    );
+
+    it.effect("terminates a stalled worktree-contents worker when removal is interrupted", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "interrupted");
+        const realDriver = yield* GitVcsDriver.GitVcsDriver;
+        yield* realDriver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/interrupted",
+        });
+
+        const started = yield* Deferred.make<void>();
+        const killCalls: Array<unknown> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("__remove-worktree-contents")
+          ) {
+            const handle = ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(4243),
+              exitCode: Effect.never,
+              exitStatus: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: (options) =>
+                Effect.sync(() => {
+                  killCalls.push(options?.forceKillAfter);
+                }),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.never,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+            return Effect.acquireRelease(Effect.succeed(handle), (child) =>
+              child
+                .kill(
+                  command.options.forceKillAfter === undefined
+                    ? undefined
+                    : { forceKillAfter: command.options.forceKillAfter },
+                )
+                .pipe(Effect.ignore),
+            ).pipe(Effect.tap(() => Deferred.succeed(started, undefined)));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const fiber = yield* Effect.forkChild(
+          driver.removeWorktree({ cwd, path: worktreePath, force: true }),
+        );
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(fiber);
+
+        assert.deepEqual(killCalls, ["1 second"]);
+        assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
+        assert.include(
+          yield* git(cwd, ["worktree", "list", "--porcelain"]),
+          porcelainPath(worktreePath),
+        );
+      }),
+    );
+
+    it.effect(
+      "drains oversized worktree-contents stderr while keeping a bounded trimmed rolling tail",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "noisy");
+          const realDriver = yield* GitVcsDriver.GitVcsDriver;
+          yield* realDriver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/noisy",
+          });
+          const realWorktreePath = yield* fileSystem.realPath(worktreePath);
+
+          // 500 x 1.2 MB exceeds V8's max string length (~512 MiB), proving streaming does not buffer all stderr.
+          const noiseChunkCount = 500;
+          const noiseChunk = new Uint8Array(1_200_000).fill("a".charCodeAt(0));
+          const tailPrefix = "b".repeat(1977);
+          const interiorWhitespace = "  \n";
+          const tailSuffix = "FINAL_ERROR_TAIL";
+          const tailBody = tailPrefix + interiorWhitespace + tailSuffix;
+          const expectedTail = ("a".repeat(2000 - 1 - tailBody.length) + "é" + tailBody).slice(
+            -2000,
+          );
+          const drained = yield* Deferred.make<void>();
+          let chunksPulled = 0;
+          const stderrStream = Stream.concat(
+            Stream.make(new TextEncoder().encode("  \n\t")),
+            Stream.concat(
+              Stream.range(1, noiseChunkCount, 1).pipe(Stream.map(() => noiseChunk)),
+              Stream.make(
+                new Uint8Array([0xc3]),
+                new Uint8Array([0xa9]),
+                new TextEncoder().encode(tailPrefix),
+                new TextEncoder().encode(interiorWhitespace),
+                new TextEncoder().encode(tailSuffix),
+                new TextEncoder().encode(" \n".repeat(1500)),
+              ),
+            ),
+          ).pipe(
+            Stream.tap(() =>
+              Effect.sync(() => {
+                chunksPulled += 1;
+              }),
+            ),
+            Stream.ensuring(Deferred.succeed(drained, undefined).pipe(Effect.ignore)),
+          );
+          const expectedTotalChunks = 1 + noiseChunkCount + 6;
+
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("__remove-worktree-contents")
+            ) {
+              const exitCode = Deferred.await(drained).pipe(
+                Effect.as(ChildProcessSpawner.ExitCode(1)),
+              );
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(4244),
+                  exitCode,
+                  exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: stderrStream,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+
+          const result = yield* Effect.result(
+            driver.removeWorktree({ cwd, path: worktreePath, force: true }),
+          );
+
+          assert.equal(chunksPulled, expectedTotalChunks);
+          if (!Result.isFailure(result)) {
+            assert.fail("expected noisy worktree removal failure");
+          }
+          assert.equal(result.failure._tag, "GitCommandError");
+          assert.equal(result.failure.detail, `fatal: failed to delete '${realWorktreePath}'`);
+          assert.equal(result.failure.cause, expectedTail);
+          assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
+          assert.include(
+            yield* git(cwd, ["worktree", "list", "--porcelain"]),
+            porcelainPath(worktreePath),
+          );
+        }),
     );
   });
 
