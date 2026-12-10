@@ -38,8 +38,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as OniProjectFileLoader from "../project/OniProjectFileLoader.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -285,6 +287,43 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("tells the user to pass --force when a live server refuses a nonempty project", () =>
+  Effect.gen(function* () {
+    const { baseDir, project } = yield* makeProjectLookupFixture();
+    const snapshot = yield* readProjects(baseDir);
+    const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+    const ownership = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    yield* ownership.publish(
+      yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", dev: false },
+        port: 3_773,
+      }),
+    );
+    const fetch: typeof globalThis.fetch = async (_input, init) =>
+      init?.method === "POST"
+        ? Response.json(
+            {
+              _tag: "EnvironmentRequestInvalidError",
+              code: "invalid_request",
+              reason: "project_not_empty",
+              traceId: "trace-project-not-empty",
+            },
+            { status: 400 },
+          )
+        : Response.json(snapshot);
+
+    const error = yield* runCli(["project", "remove", project.id, "--base-dir", baseDir]).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.flip,
+    );
+
+    assert.include(error.message, "not empty");
+    assert.include(error.message, "--force");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-v2-project-lookup-" });
@@ -471,6 +510,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
 
         assert.include(error.message, "not empty");
+        assert.include(error.message, "--force");
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
           [project.id],
