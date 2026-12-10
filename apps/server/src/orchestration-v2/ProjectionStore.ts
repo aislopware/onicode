@@ -1259,14 +1259,17 @@ export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2ThreadProjection {
-  const base = {
-    ...projection,
-    thread: {
-      ...projection.thread,
-      updatedAt: event.occurredAt,
-    },
-    updatedAt: event.occurredAt,
-  };
+  const base =
+    event.cleanup === true
+      ? projection
+      : {
+          ...projection,
+          thread: {
+            ...projection.thread,
+            updatedAt: event.occurredAt,
+          },
+          updatedAt: event.occurredAt,
+        };
 
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -1370,11 +1373,12 @@ export function applyToProjection(
           ),
         ),
       };
+    // A session is a provider process; opening or stopping one is not work on the thread.
     case "provider-session.attached":
     case "provider-session.updated":
       return {
-        ...base,
-        providerSessions: upsertById(base.providerSessions, event.payload),
+        ...projection,
+        providerSessions: upsertById(projection.providerSessions, event.payload),
       };
     case "provider-session.detached":
       return {
@@ -3943,6 +3947,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
 
           if (
+            event.cleanup !== true &&
             event.type !== "thread.created" &&
             event.type !== "thread.archived" &&
             event.type !== "thread.unarchived" &&
@@ -3969,6 +3974,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.interaction-mode-updated" &&
             event.type !== "thread.model-selection-updated" &&
             event.type !== "thread.provider-switched" &&
+            event.type !== "provider-session.attached" &&
+            event.type !== "provider-session.updated" &&
             event.type !== "provider-session.detached"
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
