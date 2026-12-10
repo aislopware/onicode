@@ -8083,3 +8083,4 @@ e3798e71f5	take	update existing web/mobile zh-CN agent keys including Onicode-re
 af4f2c2d49	take	fix(client-runtime): Forgejo pull request links under a src/branch/ mount path open their own repository (#52308)
 bbcb990df6	take	fix(server): terminals on the macOS background service get a UTF-8 locale (#52317)
 a7dc7dfa27	take	fix(shared): file links before typographic punctuation become chips (#52309)
+346e984667	take	fix(web): Copy path on a right-panel file tab works over plain http (#52314)
