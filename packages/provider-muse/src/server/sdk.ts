@@ -65,6 +65,7 @@ export interface MuseSdkHostOptions {
   readonly signal?: AbortSignal;
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
+  readonly onProcessSpawn?: (pid: number) => void;
 }
 
 export function makeMuseEnvironment(
@@ -161,14 +162,21 @@ export function museInitializeParams(readOnly = false) {
 }
 
 // The SDK settles `exited` on the child's "close", which waits for descendants holding its stdio.
-const spawnObservingExit = (onProcessExit: (exit: ProcessExit) => void) => {
+const spawnObservingProcess = (
+  onProcessExit: ((exit: ProcessExit) => void) | undefined,
+  onProcessSpawn: ((pid: number) => void) | undefined,
+) => {
   const spawnChild = (
     command: string,
     args: ReadonlyArray<string>,
     spawnOptions: NodeChildProcess.SpawnOptionsWithoutStdio,
   ) => {
     const child = NodeChildProcess.spawn(command, args, spawnOptions);
-    child.once("exit", (code, signal) => onProcessExit({ code, signal }));
+    if (onProcessExit) child.once("exit", (code, signal) => onProcessExit({ code, signal }));
+    if (onProcessSpawn) {
+      if (child.pid !== undefined) onProcessSpawn(child.pid);
+      else child.once("spawn", () => child.pid !== undefined && onProcessSpawn(child.pid));
+    }
     return child;
   };
   // The SDK calls its spawnFn with exactly this overload.
@@ -189,7 +197,9 @@ export async function createMuseSdkHost(
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
     refuseDeclaredBreakingSchema: true,
-    ...(options.onProcessExit ? { spawnFn: spawnObservingExit(options.onProcessExit) } : {}),
+    ...(options.onProcessExit || options.onProcessSpawn
+      ? { spawnFn: spawnObservingProcess(options.onProcessExit, options.onProcessSpawn) }
+      : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {

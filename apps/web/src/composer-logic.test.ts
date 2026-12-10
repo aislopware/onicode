@@ -279,6 +279,13 @@ describe("detectComposerTrigger", () => {
     "raise $10k",
     "raise $10k.",
     "is it $5?",
+    "$20/month",
+    "$20/",
+    "$5-10",
+    "$5-",
+    "$5–$10",
+    "$1,000+",
+    "$5-$10).",
   ])("does not detect a skill trigger for the amount in %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
