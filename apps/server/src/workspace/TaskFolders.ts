@@ -1797,8 +1797,12 @@ const make = Effect.gen(function* () {
     const target = path.resolve(input.cwd, input.path);
     const matchesFolder = Effect.fnUntraced(function* (folder: TaskFolder) {
       return (
-        (yield* sameWorkspacePath(fileSystem, path, target, folder.root, hostPlatform)) ||
-        (yield* sameWorkspacePath(fileSystem, path, target, folder.projectPath, hostPlatform))
+        (yield* sameWorkspacePath(fileSystem, path, target, folder.root, hostPlatform, {
+          followRightLeafSymlink: false,
+        })) ||
+        (yield* sameWorkspacePath(fileSystem, path, target, folder.projectPath, hostPlatform, {
+          followRightLeafSymlink: folder.projectIsWorktree,
+        }))
       );
     });
     const found = yield* store.findContaining(target);

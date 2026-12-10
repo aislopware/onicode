@@ -62,11 +62,9 @@ it.effect(
       const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-boundary-" });
       const worktreeRoot = path.join(tmp, "wt");
       const subDir = path.join(worktreeRoot, "packages", "app");
-      const siblingSub = path.join(worktreeRoot, "packages", "web");
       const externalTarget = path.join(tmp, "external-source");
       const linkEntry = path.join(worktreeRoot, "linked-source");
       yield* fileSystem.makeDirectory(subDir, { recursive: true });
-      yield* fileSystem.makeDirectory(siblingSub, { recursive: true });
       yield* fileSystem.makeDirectory(externalTarget, { recursive: true });
       yield* fileSystem.symlink(externalTarget, linkEntry);
 
@@ -102,7 +100,7 @@ it.effect(
       assert.deepEqual(events, ["removal-start", "removal-end", "registration"]);
 
       // 2) Registration on a descendant subdirectory holds out removal on the parent root,
-      // while a second concurrent registration in a sibling subdirectory is not blocked.
+      // while a second concurrent overlapping registration is not blocked.
       const regHeld = yield* Deferred.make<void>();
       const releaseReg = yield* Deferred.make<void>();
       const events2: string[] = [];
@@ -121,7 +119,7 @@ it.effect(
       yield* withProjectRegistrationReservation(
         fileSystem,
         path,
-        siblingSub,
+        subDir,
         Effect.sync(() => events2.push("reg-2")),
       );
       assert.deepEqual(events2, ["reg-1-start", "reg-2"]);
@@ -215,18 +213,26 @@ it.effect(
         ["/tmp/feature /sub", stubInfo("Directory", 1n, 301n)],
         ["/tmp/feature", stubInfo("Directory", 1n, 302n)],
         ["/tmp/feature/sub", stubInfo("Directory", 1n, 303n)],
-        // Symlink entry vs external target.
+        // Symlink entry vs external target and multi-hop alias traversing the link.
         ["/tmp/wt", stubInfo("Directory", 1n, 400n)],
         ["/tmp/wt/link", stubInfo("SymbolicLink", 1n, 401n)],
         ["/tmp/WT/LINK", stubInfo("SymbolicLink", 1n, 401n)],
+        ["/tmp/other", stubInfo("Directory", 1n, 403n)],
+        ["/tmp/other/alias", stubInfo("SymbolicLink", 1n, 404n)],
         ["/tmp/external", stubInfo("Directory", 1n, 402n)],
       ]);
       const links = new Map<string, string>([
         ["/tmp/wt/link", "/tmp/external"],
         ["/tmp/WT/LINK", "/tmp/external"],
+        ["/tmp/other/alias", "/tmp/wt/link"],
       ]);
+      const resolveChain = (target: string) => {
+        let current = target;
+        while (links.has(current)) current = links.get(current)!;
+        return current;
+      };
       const stubFs = FileSystem.makeNoop({
-        realPath: (target) => Effect.succeed(links.get(target) ?? target),
+        realPath: (target) => Effect.succeed(resolveChain(target)),
         readLink: (target) => {
           const linked = links.get(target);
           return linked === undefined ? stubNotFound("readLink", target) : Effect.succeed(linked);
@@ -236,7 +242,7 @@ it.effect(
           return info === undefined ? stubNotFound("lstat", target) : Effect.succeed(info);
         },
         stat: (target) => {
-          const resolved = links.get(target) ?? target;
+          const resolved = resolveChain(target);
           const info = inodes.get(resolved);
           return info === undefined ? stubNotFound("stat", target) : Effect.succeed(info);
         },
@@ -286,7 +292,8 @@ it.effect(
         ),
       );
 
-      // 4) Non-followed leaf symlink ignores its external referent but matches the symlink entry itself (even across case).
+      // 4) Non-followed leaf symlink ignores its external referent, matches the link entry itself
+      // (even across case), and protects a multi-hop alias traversing through that link.
       assert.isNull(
         yield* findProjectInsideWorkspaceTargets(
           stubFs,
@@ -306,8 +313,19 @@ it.effect(
         ))?.title,
         "link-alias",
       );
+      assert.equal(
+        (yield* findProjectInsideWorkspaceTargets(
+          stubFs,
+          path,
+          [{ path: "/tmp/wt/link", followLeafSymlink: false }],
+          [{ title: "multi-hop", workspaceRoot: "/tmp/other/alias" }],
+          "darwin",
+        ))?.title,
+        "multi-hop",
+      );
 
-      // 5) sameWorkspacePath matches same dev:ino across differing case, and rejects distinct dev:ino on darwin and case-sensitive win32.
+      // 5) sameWorkspacePath matches same dev:ino across differing case, rejects distinct dev:ino
+      // on darwin and case-sensitive win32, and respects followRightLeafSymlink: false.
       assert.isTrue(
         yield* sameWorkspacePath(stubFs, path, "/tmp/CaseWorktree", "/tmp/caseworktree", "darwin"),
       );
@@ -319,6 +337,16 @@ it.effect(
       );
       assert.isFalse(
         yield* sameWorkspacePath(stubFs, path, "/tmp/SensWorktree", "/tmp/sensworktree", "win32"),
+      );
+      assert.isFalse(
+        yield* sameWorkspacePath(stubFs, path, "/tmp/external", "/tmp/wt/link", "darwin", {
+          followRightLeafSymlink: false,
+        }),
+      );
+      assert.isTrue(
+        yield* sameWorkspacePath(stubFs, path, "/tmp/WT/LINK", "/tmp/wt/link", "darwin", {
+          followRightLeafSymlink: false,
+        }),
       );
     }).pipe(Effect.provide(NodePath.layerPosix)),
 );

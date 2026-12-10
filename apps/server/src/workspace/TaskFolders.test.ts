@@ -719,6 +719,11 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       const { taskFolder: linkedFolder } = yield* create("symlinked-project");
       assert.isFalse(linkedFolder.projectIsWorktree);
 
+      // Requesting removal of the symlink's external referent must not select the task folder.
+      yield* remove(nonGit).pipe(Effect.flip);
+      assert.isTrue(yield* fileSystem.exists(linkedFolder.root));
+      assert.isTrue(yield* fileSystem.exists(nonGit));
+
       // Still refuses when another project is registered directly at the symlink entry itself.
       state.otherProjectRoots = [linkedFolder.projectPath];
       assert.include((yield* remove(linkedFolder.root).pipe(Effect.flip)).message, "still used");

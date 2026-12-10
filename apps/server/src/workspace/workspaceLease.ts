@@ -294,6 +294,8 @@ const lstatIdentity = (fileSystem: FileSystem.FileSystem, target: string) =>
     Effect.orElseSucceed(() => null),
   );
 
+const MAX_SYMLINK_HOPS = 40;
+
 // Untraced: per-path fs probes invoked inside traced TaskFolders, ProjectService, and StorageCleanup spans.
 const resolveTargetPathForms = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -303,18 +305,28 @@ const resolveTargetPathForms = Effect.fnUntraced(function* (
   const resolved = path.resolve(target.path);
   // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
   if (isWslSharePath(target.path)) return [resolved];
-  const isLink = yield* fileSystem.readLink(resolved).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
-  );
-  if (!target.followLeafSymlink && isLink) {
-    const parentReal = yield* canonicalize(fileSystem, path, path.dirname(resolved));
-    return [...new Set([resolved, path.join(parentReal, path.basename(resolved))])];
+  const firstHop = yield* fileSystem.readLink(resolved).pipe(Effect.option);
+  if (Option.isNone(firstHop)) {
+    const real = yield* canonicalize(fileSystem, path, resolved);
+    return [...new Set([resolved, real])];
   }
-  const real = yield* canonicalize(fileSystem, path, resolved);
-  if (!isLink) return [...new Set([resolved, real])];
   const parentReal = yield* canonicalize(fileSystem, path, path.dirname(resolved));
-  return [...new Set([resolved, path.join(parentReal, path.basename(resolved)), real])];
+  const forms = new Set<string>([resolved, path.join(parentReal, path.basename(resolved))]);
+  if (!target.followLeafSymlink) return [...forms];
+  // Retain intermediate symlink hops so unlinking one protects a path that traverses it.
+  let current = resolved;
+  let nextLink: Option.Option<string> = firstHop;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS && Option.isSome(nextLink); hop++) {
+    const next = path.resolve(path.dirname(current), nextLink.value);
+    if (forms.has(next)) break;
+    forms.add(next);
+    const nextParentReal = yield* canonicalize(fileSystem, path, path.dirname(next));
+    forms.add(path.join(nextParentReal, path.basename(next)));
+    current = next;
+    nextLink = yield* fileSystem.readLink(current).pipe(Effect.option);
+  }
+  forms.add(yield* canonicalize(fileSystem, path, resolved));
+  return [...forms];
 });
 
 const resolveTargetIdentities = Effect.fnUntraced(function* (
@@ -340,7 +352,8 @@ const normalizeExactPath = (path: Path.Path, value: string, hostPlatform: NodeJS
 /**
  * Whether `left` and `right` name the same workspace path, accounting for symlink aliases,
  * macOS Unicode normalization, and case-insensitive volumes via `dev:ino` (falling back to
- * Windows case-folding only when filesystem identity is unavailable).
+ * Windows case-folding only when filesystem identity is unavailable). When
+ * `followRightLeafSymlink` is false and `right` is a symlink, only the link entry itself matches.
  */
 export const sameWorkspacePath = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -348,6 +361,7 @@ export const sameWorkspacePath = Effect.fnUntraced(function* (
   left: string,
   right: string,
   hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  options?: { readonly followRightLeafSymlink?: boolean },
 ) {
   const resolvedLeft = path.resolve(left);
   const resolvedRight = path.resolve(right);
@@ -361,6 +375,36 @@ export const sameWorkspacePath = Effect.fnUntraced(function* (
     return (
       normalizePathForCompare(path, resolvedLeft, hostPlatform) ===
       normalizePathForCompare(path, resolvedRight, hostPlatform)
+    );
+  }
+  const followRightLeaf = options?.followRightLeafSymlink ?? true;
+  const rightIsLink =
+    !followRightLeaf &&
+    (yield* fileSystem.readLink(resolvedRight).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ));
+  if (rightIsLink) {
+    const [leftParentReal, rightParentReal] = yield* Effect.all([
+      canonicalize(fileSystem, path, path.dirname(resolvedLeft)),
+      canonicalize(fileSystem, path, path.dirname(resolvedRight)),
+    ]);
+    const leftEntry = path.join(leftParentReal, path.basename(resolvedLeft));
+    const rightEntry = path.join(rightParentReal, path.basename(resolvedRight));
+    if (
+      normalizeExactPath(path, leftEntry, hostPlatform) ===
+      normalizeExactPath(path, rightEntry, hostPlatform)
+    ) {
+      return true;
+    }
+    const [leftLstat, rightLstat] = yield* Effect.all([
+      lstatIdentity(fileSystem, resolvedLeft),
+      lstatIdentity(fileSystem, resolvedRight),
+    ]);
+    if (leftLstat !== null && rightLstat !== null) return leftLstat === rightLstat;
+    return (
+      normalizePathForCompare(path, leftEntry, hostPlatform) ===
+      normalizePathForCompare(path, rightEntry, hostPlatform)
     );
   }
   const [canonicalLeft, canonicalRight] = yield* Effect.all([
