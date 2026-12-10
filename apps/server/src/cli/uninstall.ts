@@ -19,13 +19,14 @@ import {
   launcherOwnsVersionsDir,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
+  resolveExistingRealPath,
   resolveLauncherPath,
 } from "../service/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
-import { findWindowsShim } from "./update.ts";
+import { findWindowsShims } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",
@@ -55,9 +56,10 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return undefined;
   if (platform === "win32") {
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return undefined;
-    return (yield* ownsLauncher(shimPath, input.versionsDir)) ? shimPath : undefined;
+    for (const shimPath of yield* findWindowsShims(input.launchedAs, input.versionsDir)) {
+      if (yield* ownsLauncher(shimPath, input.versionsDir)) return shimPath;
+    }
+    return undefined;
   }
   return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
 });
@@ -70,33 +72,31 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
-  const scriptTarget =
-    platform === "win32"
-      ? yield* fs.readFileString(launcher).pipe(
-          Effect.map(generatedWindowsShimTarget),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : yield* readPosixLauncherTarget(launcher);
+  const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
+  const scriptTarget = platform === "win32" ? undefined : yield* readPosixLauncherTarget(launcher);
   // The link or script text keeps a pruned (dangling) target; the real path sees through a
   // symlinked or junctioned Onicode home.
-  const targets = [
-    ...(platform === "win32"
-      ? []
-      : [
-          yield* fs.readLink(launcher).pipe(
-            Effect.map((link) => path.resolve(path.dirname(launcher), link)),
-            Effect.orElseSucceed(() => undefined),
-          ),
-          yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
-        ]),
-    scriptTarget,
-    scriptTarget !== undefined
-      ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
-      : undefined,
-  ];
+  let targets: Array<string | undefined>;
+  if (platform === "win32") {
+    const shimTarget = yield* fs.readFileString(launcher).pipe(
+      Effect.map(generatedWindowsShimTarget),
+      Effect.orElseSucceed(() => undefined),
+    );
+    targets =
+      shimTarget === undefined ? [] : [shimTarget, yield* resolveExistingRealPath(shimTarget)];
+  } else {
+    targets = [
+      yield* fs.readLink(launcher).pipe(
+        Effect.map((link) => path.resolve(path.dirname(launcher), link)),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined)),
+      scriptTarget,
+      scriptTarget !== undefined
+        ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined,
+    ];
+  }
   return targets.some(
     (target) =>
       target !== undefined &&

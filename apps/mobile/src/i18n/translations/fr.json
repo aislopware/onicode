@@ -60,6 +60,11 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
+  "8c98e3bc48894bde": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas les environnements associés."
+  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",

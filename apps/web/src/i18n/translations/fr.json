@@ -60,6 +60,11 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
+  "8c98e3bc48894bde": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas les environnements associés."
+  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
@@ -18017,6 +18022,8 @@
   "61f6d6b3d5470ca7": "Éteint",
   "f72516a40690ca9b": "Chargement des associations…",
   "d3f32dede5097df3": "Impossible de charger les associations",
+  "7ca1a1e2fc0fd299": "Désactivé par une stratégie",
+  "ace01fdee2b450c6": "Environnements associés indisponibles",
   "f35cf967407cad8c": "Environnements associés est désactivé",
   "106b99257587dee9": "Associations illisibles d’ici",
   "0a3b4afb481a9c50": [
@@ -18140,11 +18147,16 @@
   "e39e295ef3422539": "Adresses",
   "cad025754d337625": "Associé",
   "1348ec7fbac528d1": "Dernier contact",
+  "6292e065e598b63c": [
+    ["label"],
+    " ne prend pas en charge les environnements associés. Mettez-y Onicode à jour."
+  ],
   "d9a46f4bf2c1570d": [
     "Pour associer depuis ",
     ["label"],
     ", activez Environnements associés dans ses réglages Labs."
   ],
+  "4c4a6b436fa16f34": ["Environnements associés est indisponible sur ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Cette app n’est pas autorisée à lire les associations de ", ["label"], "."],
   "33eebd6e0005965c": ["Impossible de charger les associations de ", ["label"], " : ", ["error"]],
   "e0817800dcff657b": "Chargement des environnements associés…",

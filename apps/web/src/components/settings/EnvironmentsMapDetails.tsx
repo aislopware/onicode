@@ -555,7 +555,16 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   }
   switch (node.outgoing) {
     case "off":
-      return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
+      switch (node.outgoingOffReason?.kind) {
+        case "policy":
+          return node.outgoingOffReason.message;
+        case "unsupported":
+          return gt`${{ label: node.label }} does not support linked environments. Update Onicode on it.`;
+        case "legacy-labs":
+          return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
+        default:
+          return gt`Linked environments is unavailable on ${{ label: node.label }}.`;
+      }
     case "unknown":
       return gt`This app may not read the links ${{ label: node.label }} holds.`;
     case "error":

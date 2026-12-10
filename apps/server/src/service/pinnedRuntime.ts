@@ -577,6 +577,37 @@ export function launcherOwnsVersionsDir(
 }
 
 /**
+ * Resolves symlinks and junctions through the deepest existing ancestor of `candidate`, preserving
+ * any not-yet-existing trailing segments.
+ */
+export const resolveExistingRealPath = Effect.fn(
+  "service.pinned_runtime.resolve_existing_real_path",
+)(function* (candidate: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const normalized = path.resolve(candidate);
+  // Never probe UNC/network paths (including mixed-slash forms) when scanning Windows launchers.
+  if (platform === "win32" && (/^[\\/]{2}/.test(candidate) || /^[\\/]{2}/.test(normalized))) {
+    return normalized;
+  }
+  let current = normalized;
+  const tail: Array<string> = [];
+  while (true) {
+    const resolved = yield* fs.realPath(current).pipe(Effect.option);
+    if (Option.isSome(resolved)) {
+      return tail.length === 0 ? resolved.value : path.join(resolved.value, ...tail.toReversed());
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return normalized;
+    }
+    tail.push(path.basename(current));
+    current = parent;
+  }
+});
+
+/**
  * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
  * update keeps passing that on. Point it at this runtime so agent shells run this `onicode`.
  */
@@ -808,9 +839,7 @@ const shellLauncherTargets = Effect.fn("service.pinned_runtime.shell_launcher_ta
     .filter((directory) => path.isAbsolute(directory))
     .map((directory) => path.join(directory, launcherName));
   const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
-  const realVersionsDir = yield* fs
-    .realPath(versionsDir)
-    .pipe(Effect.orElseSucceed(() => versionsDir));
+  const realVersionsDir = yield* resolveExistingRealPath(versionsDir);
   const inVersionsDir = (candidate: string) =>
     launcherOwnsVersionsDir(path, versionsDir, candidate) ||
     launcherOwnsVersionsDir(path, realVersionsDir, candidate);
@@ -829,9 +858,11 @@ const shellLauncherTargets = Effect.fn("service.pinned_runtime.shell_launcher_ta
     const scriptTarget =
       platform === "win32" ? undefined : yield* readPosixLauncherTarget(resolved);
     const target =
-      scriptTarget === undefined
-        ? resolved
-        : yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => scriptTarget));
+      platform === "win32"
+        ? yield* resolveExistingRealPath(resolved)
+        : scriptTarget === undefined
+          ? resolved
+          : yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => scriptTarget));
     // A runtime's own entry, on the macOS service PATH or recorded by an earlier prune, is no launcher.
     // It is named as `versions/<version>/onicode`, and neither it nor its directory is a link.
     const entryDir = path.dirname(path.resolve(launcher));
@@ -845,7 +876,14 @@ const shellLauncherTargets = Effect.fn("service.pinned_runtime.shell_launcher_ta
       continue;
     }
     targets.push(target);
-    if (inVersionsDir(target) && !recorded.includes(launcher) && !unrecorded.includes(launcher)) {
+    if (platform === "win32" && target !== resolved) {
+      targets.push(resolved);
+    }
+    if (
+      (inVersionsDir(target) || (platform === "win32" && inVersionsDir(resolved))) &&
+      !recorded.includes(launcher) &&
+      !unrecorded.includes(launcher)
+    ) {
       unrecorded.push(launcher);
     }
   }

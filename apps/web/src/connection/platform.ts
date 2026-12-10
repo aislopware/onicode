@@ -536,7 +536,7 @@ export type PrimaryEnvironmentTargetRead =
       readonly cause: unknown;
     };
 
-function readPrimaryEnvironmentTargetResult(
+export function readPrimaryEnvironmentTargetResult(
   readTarget: () => PrimaryEnvironmentTarget | null = readPrimaryEnvironmentTarget,
 ): PrimaryEnvironmentTargetRead {
   try {
@@ -546,7 +546,7 @@ function readPrimaryEnvironmentTargetResult(
   }
 }
 
-function primaryRegistrationToRetainAfterTopologyRead(
+export function primaryRegistrationToRetainAfterTopologyRead(
   previous: ReadonlyMap<string, CachedPlatformRegistration>,
   topologyRead: PrimaryEnvironmentTargetRead,
 ): CachedPlatformRegistration | undefined {

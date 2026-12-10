@@ -283,6 +283,108 @@ it.layer(NodeServices.layer)("onicode update launcher", (it) => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints a Windows launcher written through a junction when baseDir is the physical home or another junction",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const physicalHome = path.join(root, "physical");
+        const linkedHomeA = path.join(root, "linked-a");
+        const linkedHomeB = path.join(root, "linked-b");
+        const otherPhysical = path.join(root, "other-physical");
+        const otherLinked = path.join(root, "other-linked");
+        yield* fs.makeDirectory(path.join(physicalHome, "runtime", "versions"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(path.join(otherPhysical, "runtime", "versions"), {
+          recursive: true,
+        });
+        yield* fs.symlink(physicalHome, linkedHomeA);
+        yield* fs.symlink(physicalHome, linkedHomeB);
+        yield* fs.symlink(otherPhysical, otherLinked);
+
+        // Case 1: shim points through junction linkedHomeA, baseDir is physicalHome.
+        const launchedViaLinkA = path.join(
+          linkedHomeA,
+          "runtime",
+          "versions",
+          "1.0.0",
+          "onicode.exe",
+        );
+        const targetPhysical = path.join(
+          physicalHome,
+          "runtime",
+          "versions",
+          "2.0.0",
+          "onicode.exe",
+        );
+        const shimPhysical = path.join(root, "bin-physical", "onicode.cmd");
+        yield* fs.makeDirectory(path.dirname(shimPhysical), { recursive: true });
+        yield* fs.writeFileString(shimPhysical, `@echo off\r\n"${launchedViaLinkA}" %*`);
+
+        const repointedPhysical = yield* repointLauncher({
+          launchedAs: launchedViaLinkA,
+          baseDir: physicalHome,
+          targetEntryPath: targetPhysical,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shimPhysical) }),
+        );
+
+        assert.equal(Option.getOrUndefined(repointedPhysical), shimPhysical);
+        assert.equal(yield* fs.readFileString(shimPhysical), `@echo off\r\n"${targetPhysical}" %*`);
+
+        // Case 2: shim points through linkedHomeA, launchedAs is physicalHome, baseDir is linkedHomeB.
+        const launchedPhysical = path.join(
+          physicalHome,
+          "runtime",
+          "versions",
+          "1.0.0",
+          "onicode.exe",
+        );
+        const targetViaLinkB = path.join(
+          linkedHomeB,
+          "runtime",
+          "versions",
+          "2.0.0",
+          "onicode.exe",
+        );
+        const shimTwoLinks = path.join(root, "bin-two-links", "onicode.cmd");
+        yield* fs.makeDirectory(path.dirname(shimTwoLinks), { recursive: true });
+        yield* fs.writeFileString(shimTwoLinks, `@echo off\r\n"${launchedViaLinkA}" %*`);
+
+        const repointedTwoLinks = yield* repointLauncher({
+          launchedAs: launchedPhysical,
+          baseDir: linkedHomeB,
+          targetEntryPath: targetViaLinkB,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shimTwoLinks) }),
+        );
+
+        assert.equal(Option.getOrUndefined(repointedTwoLinks), shimTwoLinks);
+        assert.equal(yield* fs.readFileString(shimTwoLinks), `@echo off\r\n"${targetViaLinkB}" %*`);
+
+        // Case 3: foreign junction pointing to another home must never be repointed.
+        const foreignTarget = path.join(otherLinked, "runtime", "versions", "1.0.0", "onicode.exe");
+        const foreignShim = path.join(root, "bin-foreign", "onicode.cmd");
+        const foreignContents = `@echo off\r\n"${foreignTarget}" %*`;
+        yield* fs.makeDirectory(path.dirname(foreignShim), { recursive: true });
+        yield* fs.writeFileString(foreignShim, foreignContents);
+
+        const repointedForeign = yield* repointLauncher({
+          launchedAs: foreignTarget,
+          baseDir: physicalHome,
+          targetEntryPath: targetPhysical,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(foreignShim) }),
+        );
+
+        assert.equal(repointedForeign._tag, "None");
+        assert.equal(yield* fs.readFileString(foreignShim), foreignContents);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "finds the script that ran this executable and rewrites it, keeping aliases and arguments",
     () =>
       Effect.gen(function* () {

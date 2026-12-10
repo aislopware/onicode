@@ -1126,6 +1126,73 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     }),
   );
 
+  it.effect.skipIf(!posixHost)(
+    "keeps a runtime referenced by a Windows shim written through a junction when baseDir is physical",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { baseDir } = yield* setup(["1.0.0", "1.1.0"]);
+        const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "oni-win-junction-" });
+        const linkedHome = path.join(scratch, "linked-home");
+        yield* fs.symlink(baseDir, linkedHome);
+        const binDir = path.join(scratch, "bin");
+        yield* fs.makeDirectory(binDir);
+        const shim = path.join(binDir, "onicode.cmd");
+        yield* fs.writeFileString(
+          shim,
+          `@echo off\r\n"${path.join(linkedHome, "runtime", "versions", "1.0.0", "onicode.exe")}" %*`,
+        );
+
+        const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            lsofRunner("C:\\Windows\\explorer.exe\n"),
+          ),
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+          Effect.provideService(HostProcess.HomeDirectory, baseDir),
+        );
+        assert.deepEqual(removed, ["1.1.0"]);
+        const recorded = yield* fs.readFileString(path.join(baseDir, "runtime", "launchers"));
+        assert.include(recorded, shim);
+      }),
+  );
+
+  it.effect.each(["\\\\fileserver\\share\\onicode.exe", "\\/fileserver/share/onicode.exe"])(
+    "does not call fs.realPath on Windows UNC shim target %s during pruning",
+    (uncTarget) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { baseDir } = yield* setup(["1.0.0"]);
+        const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "oni-win-unc-" });
+        const binDir = path.join(scratch, "bin");
+        yield* fs.makeDirectory(binDir);
+        const shim = path.join(binDir, "onicode.cmd");
+        yield* fs.writeFileString(shim, `@echo off\r\n"${uncTarget}" %*`);
+        const probed: Array<string> = [];
+
+        yield* prunePinnedRuntimes({ baseDir, keep: ["1.0.0"] }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (target) => {
+              probed.push(target);
+              return fs.realPath(target);
+            },
+          }),
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            lsofRunner("C:\\Windows\\explorer.exe\n"),
+          ),
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+          Effect.provideService(HostProcess.HomeDirectory, baseDir),
+        );
+        assert.isFalse(probed.some((target) => target.includes("fileserver")));
+      }),
+  );
+
   it.effect.each([
     { name: "the process list is unavailable", state: undefined, lsof: "" },
     { name: "the service state is unparseable", state: "{", lsof: "p1\nftxt\nn/sbin/launchd\n" },

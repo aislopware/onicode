@@ -1,4 +1,4 @@
-import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
+import { EnvironmentId, type PeerLinkSummary, type ServerConfig } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -14,6 +14,7 @@ import {
   fleetStacks,
   isRouteEdge,
   layoutFleetGraph,
+  resolveOutgoingOffReason,
   type FleetEnvironmentInput,
   type FleetLayout,
   type FleetRect,
@@ -375,6 +376,69 @@ describe("selecting and finding machines", () => {
   it("matches names when the query leaves out accents", () => {
     expect(fleetNameMatches("Büro-Mac", "buro")).toBe(true);
     expect(fleetNameMatches("Büro-Mac", "kitchen")).toBe(false);
+  });
+});
+
+describe("resolveOutgoingOffReason", () => {
+  const config = (options: {
+    readonly peerLinks?: boolean;
+    readonly policyDisabled?: boolean;
+    readonly legacyDisabled?: boolean;
+  }) =>
+    ({
+      environment: {
+        capabilities: { peerLinks: options.peerLinks ?? true },
+      },
+      settings: {
+        linkedEnvironmentsEnabled: !options.legacyDisabled,
+      },
+      ...(options.policyDisabled
+        ? {
+            managedPolicy: {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          }
+        : {}),
+    }) as unknown as ServerConfig;
+
+  it("distinguishes managed policy denial, missing peerLinks capability, and legacy Labs toggle", () => {
+    expect(resolveOutgoingOffReason(null)).toBeNull();
+    expect(resolveOutgoingOffReason(config({}))).toBeNull();
+    // Current servers also report linkedEnvironmentsEnabled: false for lagging clients when policy denies links.
+    expect(
+      resolveOutgoingOffReason(config({ policyDisabled: true, legacyDisabled: true })),
+    ).toEqual({
+      kind: "policy",
+      message: "Example Corp's policy does not allow linked environments.",
+    });
+    expect(resolveOutgoingOffReason(config({ peerLinks: false }))).toEqual({
+      kind: "unsupported",
+    });
+    expect(resolveOutgoingOffReason(config({ legacyDisabled: true }))).toEqual({
+      kind: "legacy-labs",
+    });
+  });
+
+  it("propagates outgoingOffReason onto environment nodes", () => {
+    const graph = build([
+      environment("locked", "off", {
+        offersLinks: false,
+        outgoing: {
+          state: "off",
+          reason: {
+            kind: "policy",
+            message: "Example Corp's policy does not allow linked environments.",
+          },
+        },
+      }),
+    ]);
+    const lockedNode = graph.nodes.find((entry) => entry.id === node("locked"));
+    expect(lockedNode?.kind === "environment" ? lockedNode.outgoingOffReason : null).toEqual({
+      kind: "policy",
+      message: "Example Corp's policy does not allow linked environments.",
+    });
   });
 });
 

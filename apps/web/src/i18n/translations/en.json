@@ -47,6 +47,7 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -17731,6 +17732,8 @@
   "61f6d6b3d5470ca7": "Off",
   "f72516a40690ca9b": "Loading links…",
   "d3f32dede5097df3": "Links could not be loaded",
+  "7ca1a1e2fc0fd299": "Disabled by policy",
+  "ace01fdee2b450c6": "Linked environments unavailable",
   "f35cf967407cad8c": "Linked environments is off",
   "106b99257587dee9": "Links not readable from here",
   "0a3b4afb481a9c50": [
@@ -17854,11 +17857,13 @@
   "e39e295ef3422539": "Addresses",
   "cad025754d337625": "Linked",
   "1348ec7fbac528d1": "Last reached",
+  "6292e065e598b63c": [["label"], " does not support linked environments. Update Onicode on it."],
   "d9a46f4bf2c1570d": [
     "To link from ",
     ["label"],
     ", turn on Linked environments in its Labs settings."
   ],
+  "4c4a6b436fa16f34": ["Linked environments is unavailable on ", ["label"], "."],
   "c1bca9ffd214ed5b": ["This app may not read the links ", ["label"], " holds."],
   "33eebd6e0005965c": ["Could not load the links ", ["label"], " holds: ", ["error"]],
   "e0817800dcff657b": "Loading linked environments…",
