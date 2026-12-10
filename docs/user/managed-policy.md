@@ -74,7 +74,7 @@ Administrative Templates > Onicode. Set **Organization** whenever you set any ot
 Locks and provider fields go in the two JSON policies, as the same objects a policy file would hold.
 Machines pick up a change at the next Group Policy refresh; run `gpupdate /target:computer /force`
 to apply it now, then restart Onicode.
-Setting **Allow webhook tasks** or **Allow importing browser cookies** to **Disabled** turns that
+Setting **Allow webhook tasks**, **Allow importing browser cookies**, or **Allow linked environments** to **Disabled** turns that
 feature off. Setting any other Onicode policy to
 **Disabled** restricts nothing, the same as **Not Configured**.
 

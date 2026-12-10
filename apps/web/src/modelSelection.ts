@@ -80,6 +80,7 @@ function appendUnavailableDynamicModelSelection(
   provider: ProviderDriverKind,
   selectedModel: string | null | undefined,
   hiddenModels: ReadonlyArray<string>,
+  keepHiddenSelection = false,
 ): AppModelOption[] {
   if (!hasRuntimeModelCatalog(provider)) return options;
   const slug = normalizeCustomModelSlug(selectedModel);
@@ -87,7 +88,7 @@ function appendUnavailableDynamicModelSelection(
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
 
   if (resolveSelectableModel(provider, slug, rawModels) !== null) return options;
-  if (hiddenModels.includes(slug)) return options;
+  if (!keepHiddenSelection && hiddenModels.includes(slug)) return options;
   if (options.some((option) => option.slug === slug)) return options;
 
   return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
@@ -210,7 +211,10 @@ export function getAppModelOptionsForInstance(
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
-  listOptions?: { readonly keepHiddenSelection?: boolean },
+  listOptions?: {
+    readonly keepHiddenSelection?: boolean;
+    readonly keepUnavailableSelection?: boolean;
+  },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom)
@@ -239,16 +243,19 @@ export function getAppModelOptionsForInstance(
   }
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
+  const filtered = applyInstanceModelPreferences(
+    options,
+    preferences,
+    listOptions?.keepHiddenSelection ? selectedModel : null,
+  );
+  if (listOptions?.keepUnavailableSelection === false) return filtered;
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(
-      options,
-      preferences,
-      listOptions?.keepHiddenSelection ? selectedModel : null,
-    ),
+    filtered,
     entry.models,
     entry.driverKind,
     selectedModel,
     preferences.hiddenModels,
+    listOptions?.keepHiddenSelection === true,
   );
 }
 
@@ -286,7 +293,10 @@ export function resolveAppModelSelectionForInstance(
     resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
       ? selectedModel
       : null,
-    { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
+    {
+      keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
+      keepUnavailableSelection: resolutionOptions?.preserveUnavailableSelection === true,
+    },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
@@ -297,7 +307,8 @@ export function resolveAppModelSelectionForInstance(
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
-      !hiddenModels.includes(unavailableSelection) &&
+      (resolutionOptions.preserveHiddenSelection === true ||
+        !hiddenModels.includes(unavailableSelection)) &&
       resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
       !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
     ) {

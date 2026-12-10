@@ -208,6 +208,16 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
               },
             },
           }),
+          // Retired linkedEnvironmentsEnabled must still reject non-boolean values and conflicts.
+          JSON.stringify({
+            ...base,
+            settings: { linkedEnvironmentsEnabled: { value: "false", locked: true } },
+          }),
+          JSON.stringify({
+            ...base,
+            settings: { linkedEnvironmentsEnabled: { value: false, locked: true } },
+            limits: { linkedEnvironments: true },
+          }),
         ],
         (contents) =>
           loadFrom(contents).pipe(
@@ -215,7 +225,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 17);
+      assert.lengthOf(reasons, 19);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
       assert.include(reasons[7], "adds entries users could not remove");
@@ -228,6 +238,8 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.include(reasons[14], "holds a credential");
       assert.include(reasons[15], "holds a credential");
       assert.include(reasons[16], 'lock "mcpServers.corp" as a whole');
+      assert.include(reasons[17], "must be a boolean");
+      assert.include(reasons[18], "conflicts");
     }),
   );
 

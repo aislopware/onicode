@@ -19,26 +19,26 @@ import type { M } from "gt-i18n";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
 
-/** Whether an environment offers links: it supports them and no managed policy turns them off. */
-export const offersLinkedEnvironments = (
-  config: Pick<ServerConfig, "environment" | "managedPolicy"> | null | undefined,
-): boolean =>
+type LinkedEnvironmentConfig =
+  | (Pick<ServerConfig, "environment"> & Partial<Pick<ServerConfig, "managedPolicy" | "settings">>)
+  | null
+  | undefined;
+
+/** Whether an environment offers links: it supports them, policy allows them, and older servers did not turn them off. */
+export const offersLinkedEnvironments = (config: LinkedEnvironmentConfig): boolean =>
   config?.environment.capabilities.peerLinks === true &&
-  config.managedPolicy?.limits?.linkedEnvironments !== false;
+  config.managedPolicy?.limits?.linkedEnvironments !== false &&
+  config.settings?.linkedEnvironmentsEnabled !== false;
 
 /** Whether an environment offers links and can move its threads over one; older servers cannot. */
-export const offersThreadHandoff = (
-  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-): boolean =>
+export const offersThreadHandoff = (config: LinkedEnvironmentConfig): boolean =>
   offersLinkedEnvironments(config) && config?.environment.capabilities.threadHandoff === true;
 
 /**
  * Which RPC names an environment's links: `names`, with thread read access, or the full `list` on
  * servers from before it, which answer only that. Null while it offers no links.
  */
-export const linkNamesQuery = (
-  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-): "names" | "list" | null =>
+export const linkNamesQuery = (config: LinkedEnvironmentConfig): "names" | "list" | null =>
   !offersLinkedEnvironments(config)
     ? null
     : config?.environment.capabilities.linkThreadStream === true
