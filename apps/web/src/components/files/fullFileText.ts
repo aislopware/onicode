@@ -1,4 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { createLegacyTextEncodingDetector } from "@onicode/shared/filePreview";
 import {
   extendMarkdownSplit,
   splitMarkdown,
@@ -40,22 +41,73 @@ class FullFileTextBinaryError extends Schema.TaggedError<FullFileTextBinaryError
   {},
 ) {}
 
-/** Fails on invalid UTF-8 or a NUL byte like the 1 MB preview read, instead of showing U+FFFD. */
+const EMPTY: Downloaded = { text: "", lines: 1, cr: false };
+const append = (chunk: string, file = EMPTY): Downloaded => ({
+  text: file.text + chunk,
+  lines: file.lines + countLineBreaks(chunk, file.cr),
+  cr: chunk ? chunk.endsWith("\r") : file.cr,
+});
+
+function decodeLegacy(chunks: ReadonlyArray<Uint8Array>): string | null {
+  const detector = createLegacyTextEncodingDetector();
+  for (const chunk of chunks) detector.push(chunk);
+  try {
+    const decoder = new TextDecoder(detector.encoding(), { fatal: true });
+    const text = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("");
+    return text + decoder.decode();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Streams UTF-8 strictly as it arrives, dropping a leading BOM like the 1 MB preview read. On a
+ * NUL byte it fails immediately; on non-UTF-8 bytes it buffers the download and decodes as GBK or
+ * CP949 once complete, failing if that does not decode cleanly either.
+ */
 const decodeTextFatally = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>) =>
   Stream.suspend(() => {
-    // Drops a leading BOM, as the preview read does.
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    const decode = (chunk?: Uint8Array) =>
-      Effect.try({
-        try: () => decoder.decode(chunk, { stream: chunk !== undefined }),
-        catch: () => new FullFileTextBinaryError(),
-      }).pipe(
-        Effect.filterOrFail(
-          (text) => !text.includes("\0"),
-          () => new FullFileTextBinaryError(),
-        ),
-      );
-    return bytes.pipe(Stream.mapEffect(decode), Stream.concat(Stream.fromEffect(decode())));
+    const utf8 = new TextDecoder("utf-8", { fatal: true });
+    const chunks: Array<Uint8Array> = [];
+    let utf8Failed = false;
+    let totalBytes = 0;
+    const decodeChunk = (chunk: Uint8Array) =>
+      Effect.suspend(() => {
+        if (chunk.includes(0)) return Effect.fail(new FullFileTextBinaryError());
+        totalBytes += chunk.byteLength;
+        // Stop buffering if a non-UTF-8 stream grows past any text that could fit FULL_TEXT_MAX_BYTES.
+        if (utf8Failed && totalBytes > FULL_TEXT_MAX_BYTES * 2) {
+          return Effect.fail(new FullFileTextBinaryError());
+        }
+        chunks.push(chunk);
+        if (utf8Failed) return Effect.succeed<string | null>(null);
+        try {
+          return Effect.succeed<string | null>(utf8.decode(chunk, { stream: true }));
+        } catch {
+          utf8Failed = true;
+          return Effect.succeed<string | null>(null);
+        }
+      });
+    const finish = () =>
+      Effect.suspend(() => {
+        if (!utf8Failed) {
+          try {
+            const tail = utf8.decode();
+            return Effect.succeed<string | { readonly whole: string } | null>(tail || null);
+          } catch {
+            utf8Failed = true;
+          }
+        }
+        const whole = decodeLegacy(chunks);
+        return whole === null
+          ? Effect.fail(new FullFileTextBinaryError())
+          : Effect.succeed<string | { readonly whole: string } | null>({ whole });
+      });
+    return bytes.pipe(
+      Stream.mapEffect(decodeChunk),
+      Stream.concat(Stream.fromEffect(finish())),
+      Stream.filter((part): part is string | { readonly whole: string } => part !== null),
+    );
   });
 
 /** A file's text so far, at most once per interval, ending at its whole text or past a cap. */
@@ -69,12 +121,8 @@ export const downloadText = (src: string) =>
     Stream.unwrap,
     decodeTextFatally,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1, cr: false }),
-      (file, chunk) => ({
-        text: file.text + chunk,
-        lines: file.lines + countLineBreaks(chunk, file.cr),
-        cr: chunk ? chunk.endsWith("\r") : file.cr,
-      }),
+      () => EMPTY,
+      (file, part) => (typeof part === "string" ? append(part, file) : append(part.whole)),
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
@@ -192,7 +240,8 @@ export function nextMarkdownSplit(
     previous !== null &&
     !previous.done &&
     previous.math === math &&
-    text.length >= previous.text.length
+    text.length >= previous.text.length &&
+    text.startsWith(previous.text)
       ? extendMarkdownSplit(previous.split, text, undefined, done, "shared", math)
       : splitMarkdown(text, undefined, done, "shared", math);
   return { text, done, math, split };
