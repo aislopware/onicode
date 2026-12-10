@@ -8175,3 +8175,4 @@ bd2e14ae8c	take	ported cleanly (useThreadFind.ts)
 d6737b163a	take	adapted Onicode's Effect.uninterruptible in runTask to Effect.uninterruptibleMask so manual runNow still binds uninterruptibly on caller disconnect while scheduled/webhook runs stay interruptible on serviceScope shutdown
 ba03199508	take	ported cleanly (DiffPanel.tsx + diffFileActions.ts + test)
 94166cce9c	take	ported cleanly (ChunkedMarkdown.tsx + test)
+d337baa72b	take	preserved Onicode's bracketed FILE_LINK_LABEL_CHAR pattern in FILE_LINK_OPEN_REGEX while adding quote delimiters
