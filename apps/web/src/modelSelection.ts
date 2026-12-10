@@ -243,11 +243,11 @@ export function getAppModelOptionsForInstance(
   }
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
-  const filtered = applyInstanceModelPreferences(
-    options,
-    preferences,
-    listOptions?.keepHiddenSelection ? selectedModel : null,
-  );
+  const keptSlug = listOptions?.keepHiddenSelection
+    ? (resolveSelectableModel(entry.driverKind, selectedModel, options) ??
+      normalizeCustomModelSlug(selectedModel))
+    : null;
+  const filtered = applyInstanceModelPreferences(options, preferences, keptSlug);
   if (listOptions?.keepUnavailableSelection === false) return filtered;
   return appendUnavailableDynamicModelSelection(
     filtered,

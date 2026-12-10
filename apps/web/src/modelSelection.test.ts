@@ -376,6 +376,48 @@ describe("instance-scoped model selection", () => {
         keepHiddenSelection: true,
       }).map((option) => option.slug),
     ).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
+
+    // A started thread storing a model alias keeps the hidden catalog model it resolves to.
+    const aliasedProviders = [
+      {
+        ...codex,
+        models: [
+          {
+            slug: "gpt-6-astra",
+            name: "gpt-6-astra",
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+          {
+            slug: "gpt-6.1-sol",
+            name: "gpt-6.1-sol",
+            aliases: ["6.1"],
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      },
+    ];
+    const aliasedState = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers: aliasedProviders,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: createModelSelection(instanceId, "6.1"),
+      projectModelSelection: null,
+      settings,
+    });
+    expect(aliasedState.selectedModel).toBe("gpt-6.1-sol");
+    expect(
+      getAppModelOptionsForInstance(
+        settings,
+        deriveProviderInstanceEntries(aliasedProviders)[0]!,
+        "6.1",
+        { keepHiddenSelection: true },
+      ).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
