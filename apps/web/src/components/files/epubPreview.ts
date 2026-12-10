@@ -78,6 +78,7 @@ const htmlAttrs = [
   "name",
   "colspan",
   "rowspan",
+  "span",
   "scope",
   "type",
   "headers",
