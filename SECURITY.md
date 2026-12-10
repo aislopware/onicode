@@ -5,10 +5,7 @@ describes.
 
 The rest of this file is for agents and maintainers auditing Onicode or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
-crosses, and what is intended. The reasoning behind each boundary lives in
-[environment auth](docs/internals/04_environment-auth.md) and
-[remote environments](docs/internals/05_remote.md); read those before reporting in
-their area.
+crosses, and what is intended.
 
 ## The model in one paragraph
 

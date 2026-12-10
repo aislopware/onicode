@@ -1,29 +1,18 @@
 # Onicode Mobile
 
 > [!NOTE]
-> The mobile app is not distributed publicly. This guide covers building it from source, and
-> [Your own app](#your-own-app) covers a build you can install and keep.
+> The mobile app is not distributed publicly, and Expo Go is unsupported (native modules require the Expo Dev Client). See [Your own app](#your-own-app) to build and sign your own release.
 
-## Quickstart
+Variants (`apps/mobile/app.config.ts`):
 
-> [!NOTE]
-> Uses native modules so using Expo Go is not supported. You need to use the Expo Dev Client.
+- `development`: Expo dev client, installable side-by-side as `Onicode Dev` (`appVersion` runtime policy)
+- `production`: release build as `Onicode` (`fingerprint` runtime policy)
 
-This app has three variants:
-
-- `development`: Expo dev client, installable side-by-side as `Onicode Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `Onicode Preview`
-- `production`: store/release build as `Onicode`
-
-Run commands from `apps/mobile`.
-
-Public configuration belongs in the repository-root `.env` or `.env.local`, not an
-`apps/mobile/.env` file. See [`../../.env.example`](../../.env.example).
+Run commands from `apps/mobile`. Put public configuration in the repo-root `.env` or `.env.local` (see [`../../.env.example`](../../.env.example)), not `apps/mobile/.env`.
 
 ## Development
 
-For simulator, emulator, or Android phone development, boot or connect a device, then install the
-native client that matches this checkout before starting Metro:
+Boot or connect a device, install the matching native client, then start Metro:
 
 ```bash
 vp run mobile:install ios [simulator-udid]
@@ -31,68 +20,10 @@ vp run mobile:install ios [simulator-udid]
 vp run dev:client
 ```
 
-The device argument can be omitted when exactly one device is booted or connected. The helper
-compares this checkout's Expo fingerprint and the installed binary with its last install record,
-and reuses a matching client. Otherwise it installs the build for that fingerprint from
-`~/.cache/onicode/native-clients/artifacts`, then the shared task cache, and builds only when
-neither has it. One iOS simulator build serves every iPhone and iPad simulator, and one APK per
-ABI (x86_64 or arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the
-log file it prints (`ONICODE_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when
-your task-cache login (`bash infra/task-cache/install.sh`) can write. `ONICODE_NATIVE_CLIENT_CACHE=read`
-skips the upload and `off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
-
-A machine that must never build native clients (one short on memory, or shared with other work)
-can make this helper remote-only: create an empty `~/.config/oni-task-cache/remote-only` file, or set
-`ONICODE_NATIVE_CLIENT_BUILD=remote`. The file wins over `ONICODE_NATIVE_CLIENT_BUILD=local`, and a file the
-helper cannot check counts as present. It still uses installed clients and local or shared cache
-hits. When those miss, it fails with the next steps instead of building here or on EAS. Running
-`vp run android:dev`, `expo run`, or `./gradlew` directly is not affected.
-
-`--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
-or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
---metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
-With a `ci-reader` login, the session host can download the client directly from the shared cache.
-If that login is missing or the download fails, the helper resolves the client as for a local
-install and sends it to the device. The writer token stays on the caller's machine.
-Use `--prepare` to resolve the client before starting a device lease.
-
-For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
-[device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.
-An externally installed client is unverified until the helper installs it once.
-
-Start Metro for an already verified dev client:
-
-```bash
-vp run dev:client
-```
-
-Metro keeps its transform cache between ordinary starts. If the cache itself is causing stale or
-invalid output, clear it for one development-client start:
-
-```bash
-vp run dev:client:reset
-```
-
-Run that reset once after installing or changing the Uniwind dependency patch. Cached transforms
-can otherwise reference its previous pnpm package path. Ordinary Metro starts still keep the cache.
-
-Component edits use Fast Refresh. See [mobile development lifecycle](../../docs/internals/13_mobile-development.md)
-before changing runtime ownership or refresh behavior.
-
-Build and run the local iOS dev client:
-
-```bash
-vp run ios:dev
-```
-
-After changing a native dependency patch, rerun CocoaPods before rebuilding an existing iOS
-project. pnpm gives each patch hash a new package path; Pods can otherwise keep compiling the
-previous directory.
-
-If your Xcode account only has a Personal Team, use a bundle identifier you control and opt into the
-reduced-capability local build. Personal Team builds omit the widget and share extensions and the
-push and App Attest entitlements, so push notifications are unavailable; builds without this opt-in
-are unchanged.
+- `vp run mobile:install` resolves a fingerprint-matching client from the device, `~/.cache/onicode/native-clients/artifacts`, or the shared task cache before building (`--prepare` resolves before opening a device lease; `--session <name>` installs into an `agent-device` session). Create `~/.config/oni-task-cache/remote-only` or set `ONICODE_NATIVE_CLIENT_BUILD=remote` to forbid local builds on constrained machines.
+- Use `vp run dev:client:reset` to clear Metro's transform cache once when stale transforms occur.
+- Physical iPhones use `vp run ios:dev` (or `vp run ios:release` for a standalone Release build). After changing any native dependency patch, rerun CocoaPods before rebuilding an existing iOS project (pnpm assigns a new virtual-store path per patch hash).
+- Personal Team builds omit widget/share extensions and Push/App Attest entitlements:
 
 ```bash
 ONICODE_IOS_PERSONAL_TEAM=1 \
@@ -100,101 +31,21 @@ ONICODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.onicode.dev \
 vp run ios:dev
 ```
 
-Build and install a self-contained Release app that does not need Metro:
-
-```bash
-vp run ios:release
-```
-
-The Personal Team equivalent also needs a unique bundle identifier:
-
-```bash
-ONICODE_IOS_PERSONAL_TEAM=1 \
-ONICODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.onicode \
-vp run ios:release
-```
-
-Build and run the local iOS preview app:
-
-```bash
-vp run ios:preview
-```
-
-Inspect the resolved Expo config for a variant:
-
-```bash
-vp run config:dev
-vp run config:preview
-```
-
-Run static checks for mobile native code:
-
-```bash
-node ../../scripts/mobile-native-static-check.ts
-```
-
-The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin. Missing native tools are reported as warnings and skipped locally. CI installs the default toolset from `apps/mobile/Brewfile` before running the native checks.
+- Inspect resolved Expo config with `vp run config:dev`, and run native static checks (`swiftlint`, `ktlint`, `detekt`) with `vp run lint:mobile`.
 
 ## Your own app
 
-The maintainers' builds are signed for their Apple team and Play listing, and their update feed
-and push gateway serve only those builds. A build you install on your own phone is a different
-app, and you give it its identity in the repository-root `.env`:
+Give your own build its identity in repo-root `.env`:
 
 ```dotenv
 ONICODE_MOBILE_APP_ID=com.example.onicode
 ONICODE_APPLE_TEAM_ID=ABCDE12345
 ```
 
-`ONICODE_MOBILE_APP_ID` is the iOS bundle identifier and the Android package of the `production`
-variant. With it set, the build inherits nothing of the maintainers': no Apple team, and no update
-feed unless you name one with `ONICODE_MOBILE_UPDATES_URL`, and no store-update notice unless you
-name its feed root with `ONICODE_MOBILE_FEEDS_URL` and, on iOS, the store link with
-`ONICODE_MOBILE_IOS_STORE_URL`. The `development` variant keeps the
-shared `Onicode Dev` identity, so cached dev clients still match.
+With `ONICODE_MOBILE_APP_ID` set, the `production` variant inherits none of the maintainers' signing, update feeds (`ONICODE_MOBILE_UPDATES_URL`), or store-update feeds (`ONICODE_MOBILE_FEEDS_URL`, `ONICODE_MOBILE_IOS_STORE_URL`), while `development` keeps `Onicode Dev` so cached dev clients match. Build with `vp run ios:release` or `vp run android:prod`.
 
-Then run `vp run ios:release` or `vp run android:prod`.
+To enable push notifications for your own signed build:
 
-Push notifications are off in such a build until it names a push gateway. Apple and Google
-deliver pushes only from whoever holds the app's keys, so you run your own:
-
-1. Deploy the gateway from [`infra/push-gateway`](../../infra/push-gateway), following
-   [Push gateway](../../docs/operations/push-gateway.md). It reads the same `.env`.
-2. Add `ONICODE_PUSH_GATEWAY_URL` with the gateway's origin, and for Android
-   `ONICODE_ANDROID_GOOGLE_SERVICES_FILE` with your Firebase project's `google-services.json`,
-   then rebuild the app. On iOS the App ID needs the Push Notifications and App Attest
-   capabilities.
-3. Set `ONICODE_PUSH_GATEWAY_URLS` to the same origin, in `.env` before you build the desktop
-   app or server, or on each machine running Onicode.
-
-## EAS Builds
-
-Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.
-
-The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
-
-Create a PR preview dev-client build manually:
-
-```bash
-vp run eas:ios:preview:dev
-```
-
-Create a cloud dev-client build:
-
-```bash
-vp run eas:ios:dev
-```
-
-Create a persistent preview build:
-
-```bash
-vp run eas:ios:preview
-```
-
-Android equivalents:
-
-```bash
-vp run eas:android:dev
-vp run eas:android:preview:dev
-vp run eas:android:preview
-```
+1. Deploy [`infra/push-gateway`](../../infra/push-gateway) following [Push gateway](../../docs/operations/push-gateway.md) (it reads the same `.env`).
+2. Set `ONICODE_PUSH_GATEWAY_URL` (and `ONICODE_ANDROID_GOOGLE_SERVICES_FILE` for Android), enable Push Notifications + App Attest on your iOS App ID, and rebuild.
+3. Set `ONICODE_PUSH_GATEWAY_URLS` to the same origin on each Onicode server/desktop build.

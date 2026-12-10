@@ -12,7 +12,7 @@ reviews:
   auto_approve_behavior: disabled
   auto_approve: disabled
   custom_instructions: |
-    Follow AGENTS.md, SECURITY.md, and docs/internals/*.md for changed areas.
+    Follow AGENTS.md and SECURITY.md for changed areas.
     Prioritize real correctness bugs, race conditions, security/trust boundary regressions,
     Effect service and orchestration boundary violations, wire-compatibility regressions with
     older mobile clients, and missing desktop/mobile surface parity.

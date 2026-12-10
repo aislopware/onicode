@@ -14,18 +14,18 @@ describe("scripts/docs-check", () => {
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-docs-check-" });
 
-        yield* fs.makeDirectory(path.join(root, "docs/internals"), { recursive: true });
-        yield* fs.writeFileString(path.join(root, "docs/internals/a.md"), "# A\n");
-        yield* fs.writeFileString(path.join(root, "docs/internals/b.md"), "# B\n");
+        yield* fs.makeDirectory(path.join(root, "docs/operations"), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "docs/operations/a.md"), "# A\n");
+        yield* fs.writeFileString(path.join(root, "docs/operations/b.md"), "# B\n");
         yield* fs.writeFileString(
           path.join(root, "docs/README.md"),
-          "- [A](internals/a.md)\n- [Dead](internals/missing.md)\n",
+          "- [A](operations/a.md)\n- [Dead](operations/missing.md)\n",
         );
 
         const errors = yield* checkDocs(root);
         expect(errors).toEqual([
-          "docs/README.md: broken link -> internals/missing.md",
-          "docs/README.md: missing index entry for docs/internals/b.md",
+          "docs/README.md: broken link -> operations/missing.md",
+          "docs/README.md: missing index entry for docs/operations/b.md",
         ]);
       }).pipe(Effect.scoped),
     );
@@ -36,10 +36,10 @@ describe("scripts/docs-check", () => {
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-docs-check-" });
 
-        yield* fs.makeDirectory(path.join(root, "docs/internals"), { recursive: true });
-        yield* fs.writeFileString(path.join(root, "docs/internals/a.md"), "# A\n");
-        yield* fs.writeFileString(path.join(root, "AGENTS.md"), "See [A](docs/internals/a.md).\n");
-        yield* fs.writeFileString(path.join(root, "docs/README.md"), "- [A](internals/a.md)\n");
+        yield* fs.makeDirectory(path.join(root, "docs/operations"), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "docs/operations/a.md"), "# A\n");
+        yield* fs.writeFileString(path.join(root, "AGENTS.md"), "See [A](docs/operations/a.md).\n");
+        yield* fs.writeFileString(path.join(root, "docs/README.md"), "- [A](operations/a.md)\n");
 
         const errors = yield* checkDocs(root);
         expect(errors).toEqual([]);

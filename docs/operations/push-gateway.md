@@ -3,7 +3,6 @@
 The push gateway is the Cloudflare Worker in [`infra/push-gateway`](../../infra/push-gateway). It
 holds the APNs key and the Firebase service account, and turns deliveries signed by an environment
 into pushes to a phone. It stores nothing: there is no database to provision or back up.
-[Push notifications](../internals/push-notifications.md) explains who it trusts and why.
 
 A gateway serves the app builds its keys can push to. An APNs key belongs to one Apple team and a
 Firebase service account to one project, so a gateway goes with one build of the mobile app, and

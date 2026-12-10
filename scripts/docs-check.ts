@@ -7,7 +7,8 @@ import * as Path from "effect/Path";
 import { Command } from "effect/cli";
 
 const LINK_CHECK_FILES = ["AGENTS.md", "docs/README.md", "SECURITY.md"] as const;
-const INDEXED_DIRS = ["docs/internals", "docs/operations"] as const;
+const LINK_CHECK_DIRS = ["docs/operations"] as const;
+const INDEXED_DIRS = ["docs/operations"] as const;
 const MARKDOWN_LINK_RE = /\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g;
 
 const isExternalHref = (href: string) =>
@@ -18,7 +19,17 @@ export const checkDocs = Effect.fn("docsCheck.checkDocs")(function* (root: strin
   const path = yield* Path.Path;
   const errors: Array<string> = [];
 
-  for (const relativeFile of LINK_CHECK_FILES) {
+  const filesToCheck: Array<string> = [...LINK_CHECK_FILES];
+  for (const dirRel of LINK_CHECK_DIRS) {
+    const absDir = path.join(root, dirRel);
+    if (!(yield* fs.exists(absDir))) continue;
+    const entries = yield* fs.readDirectory(absDir);
+    for (const entry of entries.sort()) {
+      if (entry.endsWith(".md")) filesToCheck.push(`${dirRel}/${entry}`);
+    }
+  }
+
+  for (const relativeFile of filesToCheck) {
     const absFile = path.join(root, relativeFile);
     if (!(yield* fs.exists(absFile))) continue;
     const text = yield* fs.readFileString(absFile);

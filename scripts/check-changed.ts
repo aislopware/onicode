@@ -623,7 +623,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       file === "AGENTS.md" ||
       file === "SECURITY.md" ||
       file === "docs/README.md" ||
-      file.startsWith("docs/internals/") ||
       file.startsWith("docs/operations/"),
   );
   const MODEL_MANIFEST_PATH = "apps/server/src/provider/model-manifest.json";
