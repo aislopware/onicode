@@ -8131,3 +8131,4 @@ d682ee1a12	take	fix(web): page copies in the server browser work over plain http
 f6974e4045	take	fix(web): copying a file link's path works over plain http (#52413)
 3e9aa6f1f0	take	fix(web): a workflow file that breaks on disk no longer shows as saved and running (#52409)
 f36ceb826f	skip	removed hosted web app thread links (HOSTED_LINK / app.t3.codes intentionally absent in Onicode)
+4b2f05abc3	take	added Google backend to fx status/docs (kept #968 MCP hub note); updated 2 Onicode-only fx status tests for the 5th status probe
