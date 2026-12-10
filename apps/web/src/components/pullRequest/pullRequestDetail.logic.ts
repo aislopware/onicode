@@ -10,6 +10,7 @@ import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { EMOJI_SHORTCODE_PROVIDERS } from "./pullRequestMarkdown.logic";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -794,10 +795,12 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
+    // The comment renders GitHub/GitLab emoji shortcodes, so its excerpt does too.
     excerpt: markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+      EMOJI_SHORTCODE_PROVIDERS.has(
+        sourceControlClients.parseChangeRequestUrl(url)?.definition.kind ?? "",
+      ),
     ),
   };
 }

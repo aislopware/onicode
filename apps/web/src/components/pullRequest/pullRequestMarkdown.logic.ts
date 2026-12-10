@@ -105,7 +105,7 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
 }
 
 /** GitHub and GitLab render `:alias:` emoji in prose, but not in code. */
-const EMOJI_SHORTCODE_PROVIDERS = new Set(["github", "gitlab"]);
+export const EMOJI_SHORTCODE_PROVIDERS: ReadonlySet<string> = new Set(["github", "gitlab"]);
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
