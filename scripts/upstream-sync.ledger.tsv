@@ -8385,3 +8385,4 @@ b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 219872156c	take	Ported; adapted SidebarUpdatePill to Onicode's Electron-only layout keeping confirmDialog/requiredDialog mounted, and omitted upstream's nightly track switch from desktopUpdate.logic.ts
 be899a3194	take	Ported; adapted useCopyToClipboard.test.ts thread links to formatThreadLink, omitted unused isElectron import in IssuesPage.tsx, and synced all 11 web i18n catalogs
 127925c624	take	Ported cleanly; integrated cancelResumedSessionBeforeRestartContinuation, restartRuntimeAfterInterrupt, and unsettledReplyVerifyGrace into Onicode's preferSessionResume, spawnedForSession, finishClaimedTurn, and sendSteerNow paths
+7fa71d7ebe	skip	apps/mobile-nitro/ only (Onicode does not have mobile-nitro)
