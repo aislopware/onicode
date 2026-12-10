@@ -612,6 +612,11 @@ function startAnnotation(
   const hoverOutline = createBox(PRIMARY, PRIMARY_FILL);
   const marqueeBox = createBox(PRIMARY, PRIMARY_FILL);
   root.append(hoverOutline, marqueeBox);
+  let hoverPoint: PreviewAnnotationPoint | null = null;
+  const clearHoverOutline = (): void => {
+    hoverPoint = null;
+    hoverOutline.style.display = "none";
+  };
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -1045,7 +1050,7 @@ function startAnnotation(
       button.classList.toggle("text-primary", active);
       button.classList.toggle("text-foreground", !active);
     }
-    if (tool !== "select") hoverOutline.style.display = "none";
+    if (tool !== "select") clearHoverOutline();
     if (tool !== "marquee") marqueeBox.style.display = "none";
     document.documentElement.setAttribute("data-onicode-annotation-tool", tool);
   };
@@ -1536,8 +1541,16 @@ function startAnnotation(
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
+  // A scroll moves the page under a still pointer without a pointermove.
+  const paintHoverOutline = (): void => {
+    if (hoverPoint === null) return;
+    const target = pickFromPoint(hoverPoint.x, hoverPoint.y);
+    if (target) positionBox(hoverOutline, visibleElementRect(target));
+    else hoverOutline.style.display = "none";
+  };
   const repaint = (): void => {
     for (const target of selected.values()) updateSelectedVisual(target);
+    paintHoverOutline();
     queueEditorLayout();
   };
   const onViewportChange = (): void => {
@@ -1623,19 +1636,14 @@ function startAnnotation(
     return candidates.length;
   };
 
-  const clearHoverOutline = (): void => {
-    hoverOutline.style.display = "none";
-  };
-
   const onPointerMove = (event: PointerEvent): void => {
     if (isAnnotationEvent(event)) {
       clearHoverOutline();
       return;
     }
     if (tool === "select" && dragStart === null) {
-      const target = pickFromPoint(event.clientX, event.clientY);
-      if (target) positionBox(hoverOutline, visibleElementRect(target));
-      else clearHoverOutline();
+      hoverPoint = { x: event.clientX, y: event.clientY };
+      paintHoverOutline();
       return;
     }
     clearHoverOutline();
@@ -1983,7 +1991,7 @@ function startAnnotation(
         };
         editor.style.display = "none";
         toolbar.style.display = "none";
-        hoverOutline.style.display = "none";
+        clearHoverOutline();
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),
