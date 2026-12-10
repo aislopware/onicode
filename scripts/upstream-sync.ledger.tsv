@@ -8168,3 +8168,4 @@ a19402f442	take	fix(server): webhook prompts and filters read form fields named 
 ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun in packages/client-runtime/src/state/subagentRuntime.ts: already skips delegate_task on desktop & mobile; took deriveMessagesTimelineRows regression test in MessagesTimeline.logic.test.ts with onicode.delegate_task
 6d47ef7bec	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive (no JSZip)
 7e2d295073	take	normalized hidden chip/quote literals with .normalize('NFC') in userMessagePreview and preserved macOS NFD file name test coverage
+b24897467e	take	ported cleanly (commandLabel.ts + test)
