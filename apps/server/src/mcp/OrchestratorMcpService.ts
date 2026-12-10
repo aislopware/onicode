@@ -69,6 +69,7 @@ import {
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
+  orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
@@ -158,6 +159,7 @@ import {
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
+  assertSendableThread,
   assertTargetWithinLimits,
   backgroundSubagentRunId,
   isLiveCallerShell,
@@ -1229,6 +1231,7 @@ function listItemFromShell(
       ),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
+    ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
@@ -1298,6 +1301,7 @@ function threadDetail(
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
     relationshipToParent: projection.thread.lineage.relationshipToParent,
+    ...orchestratorMcpThreadReadOnly(projection.thread),
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
@@ -4402,6 +4406,7 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+      yield* assertSendableThread(target.thread, parent?.thread.id);
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
@@ -4437,7 +4442,8 @@ const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerBlockedByQuestionError"
+              : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
                 ? failure("thread_not_sendable", error.message)
                 : failure(
                     "orchestration_error",

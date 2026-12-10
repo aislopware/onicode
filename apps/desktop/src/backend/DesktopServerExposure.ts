@@ -80,7 +80,7 @@ const isUsableLanIpv4Address = (address: string): boolean =>
 
 // Private bridges and VM adapters are fallbacks; host bridges can carry the real LAN address.
 const HOST_ONLY_INTERFACE =
-  /^(bridge\d|utun|ipsec|ppp|tun|tap|wg|docker|br-|veth|virbr|vmnet|vboxnet|VirtualBox|VMware)/;
+  /^(bridge\d|utun|ipsec|ppp|tun|tap|wg|docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|VirtualBox|VMware)/;
 
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
@@ -107,12 +107,17 @@ const resolveLanAdvertisedHost = (
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
       .map((address) => ({
+        name,
         address: address.address,
         fallback:
           HOST_ONLY_INTERFACE.test(name) || isMachineLocalInterface(name, address.mac, platform),
       })),
   );
-  const preferred = lanAddresses.find(({ fallback }) => !fallback) ?? lanAddresses[0];
+  // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
+  const preferred =
+    lanAddresses.find(({ name, fallback }) => !fallback && !name.startsWith("br-")) ??
+    lanAddresses.find(({ fallback }) => !fallback) ??
+    lanAddresses[0];
   return preferred?.address ?? null;
 };
 

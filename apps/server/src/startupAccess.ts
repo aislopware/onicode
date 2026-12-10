@@ -164,13 +164,18 @@ const resolveHeadlessConnectionHost = (
     return normalizeHost(host);
   }
 
-  const entries = Object.entries(interfaces).flatMap(([name, list]) =>
-    (list ?? []).flatMap((entry) => {
-      if (entry.internal) return [];
-      const machineLocal = isMachineLocalInterface(name, entry.mac, platform);
-      return privateNetworkOnly && machineLocal ? [] : [{ entry, machineLocal }];
-    }),
-  );
+  // The private-network filter keeps non-Docker `br-*` bridges, and an isolated one can be listed
+  // before the NIC. Unfiltered, a host bridge must stay ahead of `docker0`.
+  const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
+  const entries = Object.entries(interfaces)
+    .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
+    .flatMap(([name, list]) =>
+      (list ?? []).flatMap((entry) => {
+        if (entry.internal) return [];
+        const machineLocal = isMachineLocalInterface(name, entry.mac, platform);
+        return privateNetworkOnly && machineLocal ? [] : [{ entry, machineLocal }];
+      }),
+    );
   const ipv4 = entries.filter(
     ({ entry }) =>
       isIpv4Family(entry.family) &&

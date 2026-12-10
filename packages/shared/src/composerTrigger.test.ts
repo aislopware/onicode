@@ -149,6 +149,17 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("detects a skill right after full-width punctuation", () => {
+    const text = "请用，$review";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: "请用，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
+  });
+
   it.each([
     "budget $9.99",
     "only $.99",

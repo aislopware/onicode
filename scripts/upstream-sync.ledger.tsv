@@ -8306,3 +8306,31 @@ b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETT
 88d1bb56a7	skip	kept Onicode's markdownHeadingPiece + revealLinkedHeading: faster O(text) scan without per-chunk wordsHast parsing, supports cross-chunk duplicate headings (oracle-tested), and FilePreviewPanel.browser.test.tsx already covers unmounted heading links
 f5aeb1efa5	take	Ported cleanly with Onicode branding
 27b40c6879	take	Ported cleanly; kept regression comment in LocalDeviceHost.test.ts
+f7441453d5	take	Ported cleanly
+09f80c858b	take	Ported cleanly
+580b3c3971	take	Ported; remapped cloud/bootService.{ts,test.ts} to service/bootService.{ts,test.ts}
+7377700319	take	Ported cleanly
+bd59721bec	take	Ported cleanly
+586f78c650	take	Ported cleanly
+8321c63f53	take	Ported cleanly
+64387ca669	take	Ported cleanly
+6c68da13bd	take	Ported; kept Onicode linkProject/linkRepository names in NewThreadLinkView.tsx
+9600475cbb	take	Ported; preserved Onicode off/cannotGenerateText guards in TextGeneration.ts and omitted consumeResetCredit in ClaudeDriver.ts
+8ce2e8ba62	take	Ported cleanly
+7bee1f3d47	take	Ported cleanly; kept onicode/no-unreasoned-state-sync
+e7252f0dc8	take	Ported; preserved collectComposerContextReferences import and full amount test list
+20691fd7b6	take	Ported; preserved OrchestratorProviderSelectionBusyError conflict mapping, Code Mode comment, Onicode agentContextBudget baseline, and omitted pruned evals README table
+94e9739bf3	take	Ported with Onicode branding
+846d4db502	take	Ported; remapped VIRTUAL_INTERFACE to packages/shared/src/hostClassification.ts, preserved isMachineLocalInterface and tailnet/IPv6 handling, and updated Onicode sysfs test fixture
+33111972ff	take	Ported cleanly
+2d7f46d880	take	Ported; preserved Onicode emulatorExited and endsDevices/routesStreams test fixture fields
+fde543c058	take	Ported cleanly
+fd722a4463	take	adapted TestArchive in FilePreviewPanel.test.ts and resolved numberingLevel order in extendedDocumentPreview.ts
+244be28681	take	preserved Device Farm host union in apps/server/src/mcp/toolkits/device/handlers.ts
+2ac334412a	skip	removed T3 Relay (apps/server/src/relay/AgentAwarenessRelay.ts); Onicode uses PushNotifications.ts
+dba852d888	take	clean port
+3b6e6929a1	take	clean port
+919460d165	take	clean port
+9381a8bdcb	take	preserved FILE_LINK_LABEL_CHAR nested-bracket handling in composerInlineTokens.ts
+8900edf8ae	take	clean port
+b5d55714a5	take	preserved persistRuntime("ignore") in AgentSessionImporter.ts and GitVcsDriver import in AgentSessionImporter.test.ts
