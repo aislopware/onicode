@@ -53,8 +53,8 @@ catalog:
   "@tailwindcss/node": 4.3.5
   "@tailwindcss/oxide": 4.3.5
   "@tailwindcss/vite": 4.3.5
-  "@tanstack/oracles": 0.0.1
-  "@types/node": 26.6.11
+  "@tanstack/oracles": 0.0.5
+  "@types/node": 26.6.12
   "@types/react": ~19.3.3
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
@@ -71,9 +71,9 @@ catalog:
   tailwindcss: 4.3.5
   tldts: 7.6.6
   undici: 8.14.1
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  vite-plus: 1.9.0
-  ws: 8.23.1
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vite-plus: 1.10.0
+  ws: 8.23.2
   yaml: ^2.9.1
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -110,7 +110,7 @@ overrides:
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.3
   "@pierre/diffs": 1.7.3
-  knip: 6.53.0
+  knip: 6.55.0
   "@react-native-menu/menu": 2.4.0
   "@react-navigation/native-stack": 7.21.2
   node-pty: 1.2.0-beta.19
@@ -197,10 +197,8 @@ overrides:
   "ws@^8": "catalog:"
   vite: "catalog:"
   vite-plus: "catalog:"
-  # @tanstack/oracles bundles typescript@5.9 under an alias for its AST mutator. Keep all
-  # workspace typescript peers on 7.0.2 so pnpm does not fork vite-plus / vitest / @effect/vitest.
+  # Keep all workspace typescript peers on 7.0.2 so pnpm does not fork vite-plus / vitest / @effect/vitest.
   typescript: 7.0.2
-  "@tanstack/oracles>typescript-for-tanstack-oracles": "npm:typescript@5.9.3"
   yaml: "catalog:"
 
 packageExtensions:
@@ -210,8 +208,7 @@ packageExtensions:
     dependencies:
       vite-plus: "catalog:"
   # Our patch makes @tanstack/oracles import vite-plus/test instead of standalone vitest.
-  # Keep vite-plus as a peer (not a direct dep) so @tanstack/oracles' aliased typescript@5.9
-  # cannot fork vite-plus / vitest into a second peer graph beside typescript@7.0.2.
+  # Keep vite-plus as a peer (not a direct dep) so pnpm resolves it to the single workspace instance.
   "@tanstack/oracles@*":
     peerDependencies:
       vite-plus: "*"
@@ -300,10 +297,10 @@ patchedDependencies:
   "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
   # Rewrite vitest imports to vite-plus/test (avoiding a second Vitest copy in node_modules)
   # and fall back cleanly when Vite 8 / Vite+ omits esbuild in workspaceBundles.
-  "@tanstack/oracles@0.0.1": patches/@tanstack__oracles@0.0.1.patch
+  "@tanstack/oracles@0.0.5": patches/@tanstack__oracles@0.0.5.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
-  knip@6.53.0: patches/knip@6.53.0.patch
+  knip@6.55.0: patches/knip@6.55.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -345,15 +342,6 @@ minimumReleaseAgeExclude:
   - "@cursor/sdk-linux-x64@1.5.5"
   - "@cursor/sdk-win32-x64@1.5.5"
   - "@cursor/sdk@1.5.5"
-  - "@effect/tsgo-darwin-arm64@0.74.4"
-  - "@effect/tsgo-darwin-x64@0.74.4"
-  - "@effect/tsgo-linux-arm64@0.74.4"
-  - "@effect/tsgo-linux-arm@0.74.4"
-  - "@effect/tsgo-linux-x64@0.74.4"
-  - "@effect/tsgo-win32-arm64@0.74.4"
-  - "@effect/tsgo-win32-x64@0.74.4"
-  - "@effect/tsgo@0.74.4"
-  - "@tanstack/oracles@0.0.1"
   - electron@45.6.1
   - "@sentry/expo-upload-sourcemaps@8.38.0"
   - "@sentry/react-native@8.38.0"
@@ -453,3 +441,8 @@ minimumReleaseAgeExclude:
   - react-native-image-viewing@0.3.0
   - react-native@0.88.2
   - uniwind@1.14.1
+  - "@tanstack/oracles@0.0.5"
+  - "@types/node@26.6.12"
+  - jsdom@31.1.0
+  - lru-cache@11.6.0
+  - ws@8.23.2

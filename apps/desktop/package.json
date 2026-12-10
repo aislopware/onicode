@@ -36,7 +36,7 @@
     "@types/node": "catalog:",
     "electron-builder": "26.18.1",
     "gt": "3.0.0-samsara.16",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.1.0",
     "tailwindcss": "^4.0.0",
     "vite-plus": "catalog:"
   },

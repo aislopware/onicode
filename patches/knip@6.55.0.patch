@@ -1,5 +1,5 @@
 diff --git a/dist/WorkspaceWorker.js b/dist/WorkspaceWorker.js
-index 26801d4e635efbeed001f766f7b57b9e381c8a62..40f1cc329bd95460f50a7a5f2c50cba3cf770824 100644
+index 193ebef..81b3eb4 100644
 --- a/dist/WorkspaceWorker.js
 +++ b/dist/WorkspaceWorker.js
 @@ -368,7 +368,7 @@ export class WorkspaceWorker {

@@ -22,7 +22,7 @@
     "@onicode/provider-core": "workspace:*",
     "@onicode/shared": "workspace:*",
     "effect": "catalog:",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.1.0",
     "playwright-core": "1.65.2"
   },
   "devDependencies": {
