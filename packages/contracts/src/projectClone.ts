@@ -26,6 +26,8 @@ export const ProjectCloneSnapshot = Schema.Struct({
   projectId: ProjectId,
   remoteUrl: TrimmedNonEmptyString,
   destinationPath: TrimmedNonEmptyString,
+  /** Final workspace root after post-clone settling (e.g. a nested subdirectory). Older servers omit it. */
+  workspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   repository: Schema.NullOr(SourceControlRepositoryInfo),
   phase: ProjectClonePhase,
   stage: ProjectCloneStage,

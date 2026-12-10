@@ -225,7 +225,10 @@ function markdownThreadFindText(
     }
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const { className } = node.properties ?? {};
-    if (Array.isArray(className) && className.includes("sr-only")) return;
+    if (Array.isArray(className) && className.includes("sr-only")) {
+      flush();
+      return;
+    }
     const template = artifactTemplateFromHastProperties(node.properties);
     if (template) {
       flush();

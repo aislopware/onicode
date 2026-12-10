@@ -958,3 +958,48 @@ it("keeps a picked base when the user explicitly selects worktree while Auto bal
     branch: "origin/release/next",
   });
 });
+
+it("keeps the current machine and picked remote base when Auto balance destination lacks that ref", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  resources.projects = resources.projects.map((project) => ({
+    ...project,
+    defaultThreadEnvMode: "worktree" as const,
+  }));
+  // Destination B only has `main` and does not have `origin/release/next`.
+  resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
+  store.setDraftThreadContext(draftId, {
+    envMode: "worktree",
+    branch: "origin/release/next",
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  resources.pickedEnvironmentId = b;
+  await using _screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
+  await expect
+    .poll(() => store.getDraftSession(draftId))
+    .toMatchObject({
+      environmentId: a,
+      loadBalancedEnvironmentId: a,
+      envMode: "worktree",
+      branch: "origin/release/next",
+    });
+
+  // Clicking Send refreshes routing; if B still lacks `origin/release/next`, stay on A instead of falling back to `main`.
+  const onPrepared = vi.fn();
+  await using sendScreen = await render(
+    <Harness
+      input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await sendScreen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: a,
+    envMode: "worktree",
+    branch: "origin/release/next",
+  });
+});

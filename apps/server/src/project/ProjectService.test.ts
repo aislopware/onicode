@@ -639,6 +639,42 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(yield* finish("nested", "apps/web"), path.join(checkout, "apps/web"));
       assert.equal(yield* finish("missing", "apps/gone"), checkout);
       assert.equal(yield* finish("escape", "../"), checkout);
+
+      // A symlink directory pointing outside the checkout must not escape into external roots.
+      const outside = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-outside-" }),
+      );
+      yield* fileSystem.symlink(outside, path.join(checkout, "apps/outside-link"));
+      assert.equal(yield* finish("symlink-escape", "apps/outside-link"), checkout);
+
+      // A second clone adopting the same projectId must not replay the first finishClone receipt.
+      const reusedId = ProjectId.make("project:clone-reused");
+      const retryCheckout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-retry-" }),
+      );
+      yield* service.create({
+        commandId: CommandId.make("command:clone:create:reused"),
+        projectId: reusedId,
+        title: "Reused Clone",
+        workspaceRoot: retryCheckout,
+      });
+      const firstFinish = yield* service.finishClone({
+        projectId: reusedId,
+        workspaceRoot: retryCheckout,
+        subdirectory: "apps/web",
+      });
+      assert.equal(firstFinish.workspaceRoot, retryCheckout);
+      yield* fileSystem.makeDirectory(path.join(retryCheckout, "apps/web"), { recursive: true });
+      const secondFinish = yield* service.finishClone({
+        projectId: reusedId,
+        workspaceRoot: retryCheckout,
+        subdirectory: "apps/web",
+      });
+      assert.equal(secondFinish.workspaceRoot, path.join(retryCheckout, "apps/web"));
+      yield* service.delete({
+        commandId: CommandId.make("command:clone:delete:reused"),
+        projectId: reusedId,
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

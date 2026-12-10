@@ -181,6 +181,7 @@ export class ProjectService extends Context.Service<
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
       readonly subdirectory: string | null;
+      readonly operationId?: string | undefined;
     }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
@@ -944,6 +945,8 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  let finishCloneCounter = 0;
+
   const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
     "ProjectService.finishClone",
   )(function* (input) {
@@ -952,14 +955,19 @@ export const make = Effect.gen(function* () {
     const inside =
       nested !== null &&
       isWithinRoot(path, nested, input.workspaceRoot) &&
-      (yield* fileSystem.stat(nested).pipe(
-        Effect.map((stat) => stat.type === "Directory"),
-        Effect.orElseSucceed(() => false),
-      ));
+      (yield* Effect.gen(function* () {
+        const [canonicalRoot, canonicalNested, stat] = yield* Effect.all([
+          fileSystem.realPath(input.workspaceRoot),
+          fileSystem.realPath(nested),
+          fileSystem.stat(nested),
+        ]);
+        return stat.type === "Directory" && isWithinRoot(path, canonicalNested, canonicalRoot);
+      }).pipe(Effect.orElseSucceed(() => false)));
     const workspaceRoot = inside ? nested : input.workspaceRoot;
     yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
+    const suffix = input.operationId ?? `${yield* DateTime.now}:${++finishCloneCounter}`;
     const project = yield* update({
-      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      commandId: CommandId.make(`project-clone-done:${input.projectId}:${suffix}`),
       projectId: input.projectId,
       workspaceRoot,
     });

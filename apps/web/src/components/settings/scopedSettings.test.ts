@@ -27,6 +27,7 @@ import {
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
   scopedSettingsAreMixed,
+  scopedSettingFieldSource,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
@@ -182,6 +183,38 @@ describe("scoped settings targets", () => {
     expect(scopedSettingsSource([targets[0]!], ["defaultAutoPull"])).toBe("project");
     expect(scopedSettingsSource(targets, ["enableProviderUpdateChecks"])).toBe("environment");
     expect(scopedSettingsAreMixed(targets, ["defaultAutoPull"])).toBe(true);
+  });
+
+  it("downgrades a mixed project override source when no target changes the row's field", () => {
+    const overridden = environment("Server", {
+      settings: {
+        projectSettingsOverrides: {
+          [projectId]: {
+            sourceControlWritingStyle: {
+              ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+              mode: "conventional_commits",
+            },
+          },
+        },
+      },
+    });
+    const targets = resolveScopedSettingsTargets(project, [laptop, overridden]);
+    const envSettings = new Map([
+      [laptop.environmentId, laptop.serverConfig!.settings],
+      [overridden.environmentId, overridden.serverConfig!.settings],
+    ]);
+    expect(scopedSettingsSource(targets, ["sourceControlWritingStyle"])).toBe("mixed");
+    expect(
+      scopedSettingFieldSource(
+        targets,
+        ["sourceControlWritingStyle"],
+        envSettings,
+        "followChangeRequestTemplates",
+      ),
+    ).toBe("environment");
+    expect(
+      scopedSettingFieldSource(targets, ["sourceControlWritingStyle"], envSettings, "mode"),
+    ).toBe("mixed");
   });
 });
 

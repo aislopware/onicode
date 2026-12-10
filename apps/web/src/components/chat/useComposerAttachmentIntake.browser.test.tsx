@@ -22,6 +22,7 @@ import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
+  holdComposerSend,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import {
@@ -458,6 +459,76 @@ it("falls back to local file paths when files exceed attachment limits", async (
     threadId,
     "'huge.png' is too large to attach, even after compression.",
   );
+});
+
+it("cancels a held send when a rejected oversized unstageable image is pasted while another compresses", async () => {
+  const target = DraftId.make("intake-reject-cancels-held-send");
+  const threadId = ThreadId.make("thread-reject-held");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const firstCompression = deferred<void>();
+  compression.prepare.mockReset().mockImplementationOnce(async (file: File) => {
+    await firstCompression.promise;
+    return compress(file);
+  });
+  const composerImagesRef = { current: [] as ComposerImageAttachment[] };
+  const setThreadError = vi.fn();
+  const input = {
+    activeThreadId: threadId,
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: target,
+    fileStagingLimit: null,
+    promptRef: { current: "send with images" },
+    composerImagesRef,
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError,
+    countReservedAttachments: () =>
+      composerImagesRef.current.length + getPreparingComposerImages(target).length,
+    addComposerImagesToDraft: (images: ComposerImageAttachment[]) => {
+      const ids = store.addImages(target, images);
+      composerImagesRef.current =
+        useComposerDraftStore.getState().getComposerDraft(target)?.images ?? [];
+      return ids;
+    },
+    addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+  } satisfies IntakeInput;
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+
+  const first = intake.addComposerAttachments([pastedImage()]);
+  const held = holdComposerSend(target);
+  expect(held).not.toBeNull();
+
+  const unpathedHugePng = oversizedFile("huge.png", MAX_COMPRESSIBLE_SOURCE_BYTES + 1, "image/png");
+  await act(() => intake.addComposerAttachments([unpathedHugePng]));
+
+  await expect(held).resolves.toEqual({ status: "cancelled" });
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    "'huge.png' is too large to attach, even after compression.",
+  );
+
+  await act(async () => {
+    firstCompression.resolve();
+    await first;
+  });
 });
 
 // The thread row's discard runs after the composer left that thread; a draft session's discard

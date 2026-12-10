@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { scopedProjectKey } from "@onicode/client-runtime/environment";
+import { projectSubdirectory } from "@onicode/client-runtime/operations/projects";
 import type {
   EnvironmentId,
   ProjectCloneSnapshot,
@@ -18,6 +19,7 @@ import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
+import { readProject } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 
@@ -210,6 +212,12 @@ export async function addProjectToMachine(
       if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
       return;
     }
+    const settledRoot = clone.workspaceRoot ?? readProject(targetRef)?.workspaceRoot;
+    const movedToSubdirectory =
+      Boolean(input.subdirectory) &&
+      settledRoot !== undefined &&
+      projectSubdirectory(started.value.cwd, settledRoot).length > 0;
+    const writeCwd = settledRoot ?? started.value.cwd;
     const failed: Array<string> = [];
     for (const read of reads) {
       if (!("contents" in read)) {
@@ -222,10 +230,11 @@ export async function addProjectToMachine(
         {
           environmentId: input.target.environmentId,
           input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
+            cwd: writeCwd,
+            relativePath:
+              input.subdirectory && !movedToSubdirectory
+                ? `${input.subdirectory}/${read.relativePath}`
+                : read.relativePath,
             contents: read.contents,
           },
         },

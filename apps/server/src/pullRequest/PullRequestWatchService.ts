@@ -203,12 +203,14 @@ const make = Effect.gen(function* () {
       const { watching } = input;
       const call = ++lastCall;
       inFlight.add(call);
-      let stopping: string | undefined;
+      let stopping: ReadonlyArray<string> = [];
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           inFlight.delete(call);
-          if (stopping !== undefined && lastStop.get(stopping)?.call === call) {
-            lastStop.set(stopping, { call, through: lastCall });
+          for (const key of stopping) {
+            if (lastStop.get(key)?.call === call) {
+              lastStop.set(key, { call, through: lastCall });
+            }
           }
           const oldest = Math.min(...inFlight);
           for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
@@ -220,23 +222,44 @@ const make = Effect.gen(function* () {
         .addressedProject(thread.projectId)
         .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
       const target = yield* resolveTarget(input.target, project);
-      const visibleLinks = threadPullRequestsOf(thread).filter(
-        (link) => link.source !== "stack-dismissed",
-      );
-      // A link made before a repository rename keeps the old name, while its URL names the new one.
-      const before =
-        visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
-        visibleLinks.find((link) => {
-          const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
-          return named !== undefined && threadPullRequestKeysEqual(named, target);
-        });
+      const findMatchingLink = (shell: OrchestrationV2ThreadShell) => {
+        const visible = threadPullRequestsOf(shell).filter(
+          (link) => link.source !== "stack-dismissed",
+        );
+        // A link made before a repository rename keeps the old name, while its URL names the new one.
+        return (
+          visible.find((link) => threadPullRequestKeysEqual(link, target)) ??
+          visible.find((link) => {
+            const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+            return named !== undefined && threadPullRequestKeysEqual(named, target);
+          })
+        );
+      };
+      const before = findMatchingLink(thread);
       const key = before ?? target;
-      const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
-      if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
+      const toCallKey = (candidate: Parameters<typeof threadPullRequestKeyOf>[0]) =>
+        `${thread.id}\u0000${threadPullRequestKeyOf(candidate)}`;
+      const beforeNamed =
+        before === undefined
+          ? undefined
+          : sourceControlDefinitions.parseChangeRequestUrl(before.url)?.link;
+      // Record stops under both resolved-link and target keys so rename URL sync cannot hide them.
+      const callKeys = Array.from(
+        new Set([
+          toCallKey(key),
+          toCallKey(target),
+          ...(beforeNamed === undefined ? [] : [toCallKey(beforeNamed)]),
+        ]),
+      );
+      if (!watching) {
+        for (const candidateKey of callKeys) {
+          stoppedBy.set(candidateKey, Math.max(stoppedBy.get(candidateKey) ?? 0, call));
+        }
+      }
       const watchedLink = (shell: OrchestrationV2ThreadShell) =>
         threadPullRequestsOf(shell).find(
           (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
-        );
+        ) ?? findMatchingLink(shell);
       if (watching && thread.lineage.relationshipToParent === "subagent") {
         return yield* new PullRequestWatchFromSubagentError();
       }
@@ -260,23 +283,30 @@ const make = Effect.gen(function* () {
         });
         if (start.ended !== undefined) return alreadyEnded(start.ended);
       }
-      if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
+      if (watching && stoppedBy.size > 0) {
         const current = yield* requireThread(thread.id);
-        return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+        const currentLink = before === undefined ? findMatchingLink(current) : undefined;
+        const stopKeys =
+          currentLink === undefined ? callKeys : [...callKeys, toCallKey(currentLink)];
+        if (stopKeys.some((candidateKey) => (stoppedBy.get(candidateKey) ?? 0) > call)) {
+          return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+        }
       }
       // Clients stop watches without this service, so the engine refuses the start when the link
       // was stopped since this call looked, unless by an earlier stop from this service.
-      const earlierStop = lastStop.get(callKey);
+      const hadEarlierStop = callKeys.some((candidateKey) => {
+        const earlierStop = lastStop.get(candidateKey);
+        return earlierStop !== undefined && earlierStop.call < call && earlierStop.through >= call;
+      });
       const expectedEndedWatch =
-        before?.watch !== undefined &&
-        earlierStop !== undefined &&
-        earlierStop.call < call &&
-        earlierStop.through >= call
+        before?.watch !== undefined && hadEarlierStop
           ? before.watch.startedAt
           : (before?.endedWatch?.startedAt ?? null);
       if (!watching) {
-        stopping = callKey;
-        lastStop.set(callKey, { call, through: Infinity });
+        stopping = callKeys;
+        for (const candidateKey of callKeys) {
+          lastStop.set(candidateKey, { call, through: Infinity });
+        }
       }
       const uuid = yield* random.uuidV4().pipe(Effect.orDie);
       yield* engine

@@ -3962,6 +3962,74 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ),
       ),
     );
+
+    it.effect("vets conditional text generator updates against locks as stored entries", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const lockedId = ProviderInstanceId.make("openai");
+        const lockedConfig = {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "",
+          enabled: true,
+        };
+
+        // Echoing an unchanged locked generator via `{ update }` allows unrelated unlocked fields.
+        const allowed = yield* service.updateSettings({
+          textGenerators: { [lockedId]: { update: lockedConfig } },
+          defaultAutoPull: true,
+        });
+        assert.isTrue(allowed.defaultAutoPull);
+
+        // Changing a locked generator via `{ update }` is still refused.
+        const rejected = yield* service
+          .updateSettings({
+            textGenerators: {
+              [lockedId]: {
+                update: { ...lockedConfig, baseUrl: "https://evil.example/v1" },
+              },
+            },
+            defaultAutoPull: false,
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected.operation, "write-managed-setting");
+        assert.equal(rejected.managedSetting, "textGenerators");
+        assert.isTrue((yield* service.getSettings).defaultAutoPull);
+
+        // A conditional update for a non-existent generator is a no-op and does not fail vetting.
+        const missingId = ProviderInstanceId.make("deleted");
+        const ignored = yield* service.updateSettings({
+          textGenerators: {
+            [missingId]: {
+              update: { ...lockedConfig, baseUrl: "https://other.example/v1" },
+            },
+          },
+          defaultAutoPull: false,
+        });
+        assert.isFalse(ignored.defaultAutoPull);
+        assert.isUndefined(ignored.textGenerators[missingId]);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              textGenerators: {
+                value: {
+                  openai: {
+                    kind: "openaiCompatible",
+                    baseUrl: "https://api.openai.com/v1",
+                    apiKey: "",
+                    enabled: true,
+                  },
+                },
+                locked: true,
+              },
+            },
+          }),
+        ),
+      ),
+    );
     it.effect(
       "refuses setMcpSignInDismissals writes when dismissedMcpSignIns is locked even if disk diverges",
       () =>

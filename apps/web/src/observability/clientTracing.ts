@@ -110,7 +110,9 @@ async function applyClientTracingConfig(): Promise<void> {
             appAtomRegistry.subscribe(browserTraceUploadAtom, update, { immediate: true }),
           subscribePageHidden: (update) => {
             const hide = () => update(true);
-            const show = () => update(false);
+            const show = (event: PageTransitionEvent) => {
+              if (event.persisted) update(false);
+            };
             window.addEventListener("pagehide", hide);
             window.addEventListener("pageshow", show);
             return () => {

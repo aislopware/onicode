@@ -138,6 +138,10 @@ interface HarnessOptions {
     readonly reached: Deferred.Deferred<void>;
     readonly release: Deferred.Deferred<void>;
   };
+  readonly holdSummary?: {
+    readonly reached: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  };
   /** Holds every summary read until this many reads are in flight at once. */
   readonly holdReadsUntil?: number;
   readonly snoozedUntil?: string;
@@ -148,7 +152,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const reads = yield* Ref.make<ReadonlyArray<string>>([]);
-  const thread = options.thread === undefined ? makeThread([]) : options.thread;
+  const threadRef = yield* Ref.make<PullRequestTestThread | null>(
+    options.thread === undefined ? makeThread([]) : options.thread,
+  );
   const project = options.project === undefined ? makeProject() : options.project;
   let projectLookups = 0;
   const { holdReadsUntil } = options;
@@ -157,15 +163,17 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
-        Effect.succeed(
-          id === thread?.id
-            ? {
-                ...v2PullRequestThread(thread),
-                ...(options.snoozedUntil !== undefined && {
-                  snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
-                }),
-              }
-            : null,
+        Ref.get(threadRef).pipe(
+          Effect.map((thread) =>
+            id === thread?.id
+              ? {
+                  ...v2PullRequestThread(thread),
+                  ...(options.snoozedUntil !== undefined && {
+                    snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
+                  }),
+                }
+              : null,
+          ),
         ),
       dispatch: (command) =>
         Ref.update(commands, (recorded) => [...recorded, command]).pipe(
@@ -182,14 +190,21 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
             )
         ).pipe(Effect.as(project ?? undefined)),
       summary: (input) =>
-        (holdReadsUntil === undefined
+        (options.holdSummary === undefined
           ? Effect.void
-          : Effect.suspend(() =>
-              ++summaryReadCount >= holdReadsUntil
-                ? Deferred.succeed(readsArrived, undefined)
-                : Deferred.await(readsArrived),
+          : Deferred.succeed(options.holdSummary.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(options.holdSummary.release)),
             )
         ).pipe(
+          Effect.andThen(
+            holdReadsUntil === undefined
+              ? Effect.void
+              : Effect.suspend(() =>
+                  ++summaryReadCount >= holdReadsUntil
+                    ? Deferred.succeed(readsArrived, undefined)
+                    : Deferred.await(readsArrived),
+                ),
+          ),
           Effect.andThen(() =>
             options.readHangs !== undefined
               ? Deferred.succeed(options.readHangs, undefined).pipe(Effect.andThen(Effect.never))
@@ -232,6 +247,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   return {
     commands,
     reads,
+    setThread: (next: PullRequestTestThread | null) => Ref.set(threadRef, next),
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
     seedClientWatch: service.seedClientWatch,
@@ -513,6 +529,50 @@ describe("PullRequestWatchService", () => {
         },
       ]);
     }),
+  );
+
+  it.effect(
+    "does not start a duplicate watch when rename URL sync lands before a racing unwatch",
+    () =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const preSyncLink = makeLink(9, {
+          repository: "onicode/old-name",
+          url: "https://github.com/onicode/old-name/pull/9",
+          source: "agent",
+          headBranch: "feature",
+        });
+        const postSyncLink = {
+          ...preSyncLink,
+          url: "https://github.com/onicode/new-name/pull/9",
+        };
+        const harness = yield* makeHarness({
+          thread: makeThread([preSyncLink]),
+          holdSummary: { reached, release },
+        });
+
+        const watchFiber = yield* harness
+          .setWatching(true, { url: "https://github.com/onicode/new-name/pull/9" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+
+        // URL sync updates the existing link's URL, then unwatch resolves it to old-name.
+        yield* harness.setThread(makeThread([postSyncLink]));
+        yield* harness.setWatching(false, { url: "https://github.com/onicode/new-name/pull/9" });
+
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(watchFiber);
+        expect(result.watching).toBe(false);
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.watch",
+            repository: "onicode/old-name",
+            number: 9,
+            watching: false,
+          },
+        ]);
+      }),
   );
 
   it.effect("refuses a watch from a subagent thread, whose parent owns the pull request", () =>

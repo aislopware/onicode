@@ -9,6 +9,7 @@ import {
   getCloneDirectoryName,
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
+  projectSubdirectory,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
@@ -142,6 +143,29 @@ describe("add project shared logic", () => {
     expect(pick("C:\\Projects\\Repo", false)).toBe("C:\\Projects\\Repo\\");
     expect(pick("C:\\Projects", false)).toBe("C:\\Projects\\repo");
     expect(pick("/")).toBe("/repo");
+  });
+
+  it("derives repository-relative subdirectories across Windows separators, drive casing, and POSIX backslashes", () => {
+    expect(projectSubdirectory("/tmp/repo", "/tmp/repo/apps/web")).toBe("apps/web");
+    expect(projectSubdirectory("/tmp/repo/", "/tmp/repo/apps/web/")).toBe("apps/web");
+    expect(projectSubdirectory("/tmp/repo", "/tmp/repo")).toBe("");
+    expect(projectSubdirectory("/tmp/repo", "/tmp/repo-other/apps/web")).toBe("");
+    // Literal backslashes in POSIX directory names must not be rewritten to `/`.
+    expect(projectSubdirectory("/tmp/repo", "/tmp/repo/foo\\bar")).toBe("foo\\bar");
+    // Git on Windows reports forward slashes while workspace roots use backslashes and may differ in drive case.
+    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo\\Apps\\Web")).toBe(
+      "Apps/Web",
+    );
+    expect(projectSubdirectory("c:/Users/me/repo", "C:\\Users\\me\\repo\\apps\\web\\")).toBe(
+      "apps/web",
+    );
+    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo-other\\apps")).toBe("");
+    expect(projectSubdirectory("//server/share/repo", "\\\\server\\share\\repo\\apps\\web")).toBe(
+      "apps/web",
+    );
+    expect(projectSubdirectory("//SERVER/share/repo", "//server/share/repo/apps/web")).toBe(
+      "apps/web",
+    );
   });
 
   it("finds existing projects by normalized path in the target environment", () => {

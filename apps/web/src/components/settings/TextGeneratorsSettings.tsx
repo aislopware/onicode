@@ -195,15 +195,23 @@ export function TextGeneratorsSettings({
           providers={providers}
           onClose={() => setEditing(null)}
           onSave={(id, entry) =>
-            updateSettings(
-              // Older servers reject `{ update }`; they keep the plain upsert they always took.
-              {
-                textGenerators: {
-                  [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
+            new Promise<boolean>((resolve) => {
+              updateSettings(
+                // Older servers reject `{ update }`; they keep the plain upsert they always took.
+                {
+                  textGenerators: {
+                    [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
+                  },
                 },
-              },
-              { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
-            )
+                {
+                  onSaved: () => {
+                    rereadTextGeneratorModels(environmentId, id);
+                    resolve(true);
+                  },
+                  onFailed: () => resolve(false),
+                },
+              );
+            })
           }
           newId={(preset) => nextTextGeneratorId(preset.id, settings, providers)}
         />
@@ -293,7 +301,7 @@ function TextGeneratorWizard({
   readonly onSave: (
     id: ProviderInstanceId,
     entry: TextGeneratorConfig | TextGeneratorUpdate,
-  ) => void;
+  ) => Promise<boolean>;
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const messages = useMessages();
@@ -317,6 +325,13 @@ function TextGeneratorWizard({
   const [savedId, setSavedId] = useState<ProviderInstanceId | null>(
     editing === "new" ? null : editing.id,
   );
+  // A newly saved generator is not removed until the settings push has shown it once.
+  const [observedSavedId, setObservedSavedId] = useState<ProviderInstanceId | null>(
+    editing === "new" ? null : editing.id,
+  );
+  if (savedId !== null && observedSavedId !== savedId && Object.hasOwn(generators, savedId)) {
+    setObservedSavedId(savedId);
+  }
 
   // A saved literal key arrives redacted; sending the marker back keeps it.
   const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
@@ -341,7 +356,8 @@ function TextGeneratorWizard({
     : messages(preset.label);
 
   // Another client or an agent removed the saved generator; saving would add it back.
-  const removed = savedId !== null && !Object.hasOwn(generators, savedId);
+  const removed =
+    savedId !== null && observedSavedId === savedId && !Object.hasOwn(generators, savedId);
 
   const connect = async () => {
     if (!canConnect || checking || removed) return;
@@ -350,18 +366,30 @@ function TextGeneratorWizard({
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
     const result = await checkTextGeneratorConfig(environmentId, id, config.value);
-    setChecking(false);
     if ("failure" in result) {
+      setChecking(false);
       setCheckError(result.failure);
       return;
     }
     // A removal can land during the check, after this render read `generators`.
     const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    if (savedId !== null && latest !== null && !Object.hasOwn(latest.textGenerators, savedId)) {
+    if (
+      savedId !== null &&
+      observedSavedId === savedId &&
+      latest !== null &&
+      !Object.hasOwn(latest.textGenerators, savedId)
+    ) {
+      setChecking(false);
       return;
     }
-    onSave(id, savedId === null ? config.value : { update: config.value });
+    const saved = await onSave(id, savedId === null ? config.value : { update: config.value });
+    setChecking(false);
+    if (!saved) return;
     setSavedId(id);
+    const afterSave = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    if (afterSave !== null && Object.hasOwn(afterSave.textGenerators, id)) {
+      setObservedSavedId(id);
+    }
     setModelCount(result.models.length);
     setStep(1);
   };

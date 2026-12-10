@@ -21,6 +21,9 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
+  isNetworkPath,
+  isUncPath,
+  isWindowsDrivePath,
   newProjectFolderName,
 } from "@onicode/shared/path";
 import * as Arr from "effect/Array";
@@ -246,15 +249,41 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
   if (!repositoryRoot) return "";
+  const windows =
+    isWindowsDrivePath(repositoryRoot) ||
+    isUncPath(repositoryRoot) ||
+    isWindowsDrivePath(workspaceRoot) ||
+    isUncPath(workspaceRoot) ||
+    (isNetworkPath(repositoryRoot) && isNetworkPath(workspaceRoot));
+  if (windows) {
+    const normalizeWindows = (value: string) => {
+      let result = value.replaceAll("\\", "/");
+      while (result.length > 1 && result.endsWith("/")) {
+        result = result.slice(0, -1);
+      }
+      return result;
+    };
+    const root = normalizeWindows(repositoryRoot);
+    const workspace = normalizeWindows(workspaceRoot);
+    if (!root || !workspace) return "";
+    if (!workspace.toLowerCase().startsWith(root.toLowerCase())) return "";
+    const rest = workspace.slice(root.length);
+    return rest.startsWith("/") ? rest.slice(1) : "";
+  }
   let end = repositoryRoot.length;
-  while (end > 0 && (repositoryRoot[end - 1] === "/" || repositoryRoot[end - 1] === "\\")) {
+  while (end > 1 && repositoryRoot[end - 1] === "/") {
     end -= 1;
   }
   const prefix = repositoryRoot.slice(0, end);
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && (rest.startsWith("/") || rest.startsWith("\\"))
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
+  let workspace = workspaceRoot;
+  while (workspace.length > 1 && workspace.endsWith("/")) {
+    workspace = workspace.slice(0, -1);
+  }
+  if (prefix === "/") {
+    return workspace.startsWith("/") ? workspace.slice(1) : "";
+  }
+  const rest = workspace.slice(prefix.length);
+  return workspace.startsWith(prefix) && rest.startsWith("/") ? rest.slice(1) : "";
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {

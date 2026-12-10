@@ -53,6 +53,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       }
       yield* fileSystem.writeFileString(`${root}/orphan`, `#!${root}/missing-interpreter\n`);
       yield* fileSystem.chmod(`${root}/orphan`, 0o755);
+      yield* fileSystem.writeFileString(
+        `${root}/long-shebang`,
+        `#!/${"a".repeat(260)}\necho fallback\n`,
+      );
+      yield* fileSystem.chmod(`${root}/long-shebang`, 0o755);
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -124,6 +129,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           env: { PATH: `${root}/stale` },
         }),
         "a script whose interpreter is missing": ChildProcess.make(`${root}/orphan`, []),
+        "a script whose shebang crosses the 256-byte read boundary": ChildProcess.make(
+          `${root}/long-shebang`,
+          [],
+        ),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),

@@ -196,3 +196,11 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
     ]),
   ).toEqual(["Design", "Use Design"]);
 });
+
+it("splits text separated by an sr-only element instead of merging it", () => {
+  const text = '<div>alpha<h2 class="sr-only">hidden</h2>bravo</div>';
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "alpha",
+    "bravo",
+  ]);
+});
