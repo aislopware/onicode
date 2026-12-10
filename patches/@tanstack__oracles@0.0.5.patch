@@ -12,56 +12,52 @@ index 0e903fb..66a6611 100644
  import { replayConfig, oracleEnvName } from "./oracle-environment.js";
  import { recordOracleReplay } from "./oracle-replay-witness.js";
 diff --git a/oracle-gaps/capture-setup.mjs b/oracle-gaps/capture-setup.mjs
-index 48394b1..f32668b 100644
+index 62ba8df..e49c92b 100644
 --- a/oracle-gaps/capture-setup.mjs
 +++ b/oracle-gaps/capture-setup.mjs
-@@ -33,7 +33,7 @@ import { tmpdir } from 'node:os'
- import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
- import { fileURLToPath } from 'node:url'
+@@ -47,7 +47,7 @@ import {
+ } from 'node:path'
+ import { fileURLToPath, pathToFileURL } from 'node:url'
  import { threadId } from 'node:worker_threads'
 -import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
 +import { afterAll, beforeEach, chai, expect, inject, vi } from 'vite-plus/test'
- import { posix, writeWhole } from './paths.mjs'
- 
- const run =
+ import {
+   inputHash,
+   keepProperties,
 diff --git a/oracle-gaps/check.mjs b/oracle-gaps/check.mjs
-index 846c4f3..44f08c1 100644
+index 4fc3635..1415374 100644
 --- a/oracle-gaps/check.mjs
 +++ b/oracle-gaps/check.mjs
-@@ -338,12 +338,17 @@ export async function workspaceBundles(pkg) {
+@@ -450,10 +450,15 @@ export async function workspaceBundles(pkg) {
      }
    }
    if (linked.size === 0) return new Map()
 -  const requireVite = createRequire(
 -    createRequire(join(pkg, `package.json`)).resolve(`vite`),
 -  )
--  const esbuild = await import(
--    pathToFileURL(requireVite.resolve(`esbuild`)).href
--  )
+-  const esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
 +  let esbuild
 +  try {
 +    const requireVite = createRequire(
 +      createRequire(join(pkg, `package.json`)).resolve(`vite`),
 +    )
-+    esbuild = await import(
-+      pathToFileURL(requireVite.resolve(`esbuild`)).href
-+    )
++    esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
 +  } catch {
 +    return new Map()
 +  }
    // A package's one ESM entry: its `exports` for `.`, under `import`, else
    // `node` or `default`. A package with no `exports`, or one that also
    // exports a subpath (other than its manifest), has none.
-@@ -486,7 +491,7 @@ export async function openSession(pkg, pause = async () => {}) {
+@@ -692,7 +697,7 @@ export async function openSession(pkg, pause = noPause) {
    let createVitest
+   let resolved
    try {
-     ;({ createVitest } = await import(
--      pathToFileURL(requireTarget.resolve(`vitest/node`)).href
-+      pathToFileURL(requireTarget.resolve(`vite-plus/test/node`)).href
-     ))
+-    resolved = requireTarget.resolve(`vitest/node`)
++    resolved = requireTarget.resolve(`vite-plus/test/node`)
+     ;({ createVitest } = await warming(() => import(moduleUrlOf(resolved))))
    } catch (error) {
-     throw new Refusal(
-@@ -547,7 +552,7 @@ export async function openSession(pkg, pause = async () => {}) {
+     // Where Vitest resolved and whether that is a real path (a symbolic link's
+@@ -769,7 +774,7 @@ export async function openSession(pkg, pause = noPause) {
      writeFileSync(
        wrapper,
        `import { realpathSync } from 'node:fs'
@@ -70,22 +66,22 @@ index 846c4f3..44f08c1 100644
  // The path rule beside this wrapper, by which copies are keyed.
  import { posix } from './paths.mjs'
  ${
-@@ -735,7 +740,7 @@ export default async (env) => {
+@@ -1015,7 +1020,7 @@ export default async (env) => {
      let esbuild
      try {
        const requireVite = createRequire(
 -        createRequire(requireTarget.resolve(`vitest/node`)).resolve(`vite`),
 +        createRequire(requireTarget.resolve(`vite-plus/test/node`)).resolve(`vite`),
        )
-       esbuild = await import(pathToFileURL(requireVite.resolve(`esbuild`)).href)
+       esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
      } catch {
 diff --git a/package.json b/package.json
-index 25fcdca..d65fc5c 100644
+index b007478..c82fa28 100644
 --- a/package.json
 +++ b/package.json
-@@ -66,8 +66,7 @@
-     "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2"
-   },
+@@ -63,8 +63,7 @@
+     "!oracle-gaps/.scratch-*/**"
+   ],
    "peerDependencies": {
 -    "fast-check": "^4.0.0",
 -    "vitest": "^4.1.0 || ^5.0.0"
