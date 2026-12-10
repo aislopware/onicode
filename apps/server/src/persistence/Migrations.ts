@@ -165,6 +165,7 @@ import Migration0151 from "./Migrations/151_StripStoredToolOutputImageBytes.ts";
 import Migration0152 from "./Migrations/152_RepoBindings.ts";
 import Migration0153 from "./Migrations/153_ScheduledTaskMovedFrom.ts";
 import Migration0154 from "./Migrations/154_UnreadDelegatedSteerRecoveryIndex.ts";
+import Migration0155 from "./Migrations/155_RefreshLinkLabelSearchText.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -322,6 +323,7 @@ const migrationEntries = [
   [152, "RepoBindings", Migration0152],
   [153, "ScheduledTaskMovedFrom", Migration0153],
   [154, "UnreadDelegatedSteerRecoveryIndex", Migration0154],
+  [155, "RefreshLinkLabelSearchText", Migration0155],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -142,6 +142,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   InlineReviewThreads,
   PendingReviewCommentCard,
@@ -1190,6 +1191,7 @@ function PullRequestCodeTab({
   const beginComment = (
     range: SelectedLineRange | null,
     context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    explainInvalidSelection = false,
   ) => {
     if (!range || !canSelectLines || withheldRefetching) return;
     const item = context.item;
@@ -1206,7 +1208,10 @@ function PullRequestCodeTab({
     const anchor =
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
-    if (anchor === null) return;
+    if (anchor === null) {
+      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      return;
+    }
     const agentComment = onAddToAgentSelection
       ? buildDiffReviewComment({
           id: `pull-request-selection:${diffReviewSelectionId(item.id, range)}`,
@@ -1338,7 +1343,11 @@ function PullRequestCodeTab({
     enableGutterUtility: canSelectLines && !draftLocksSelection && !withheldRefetching,
     enableLineSelection: canSelectLines && !draftLocksSelection && !withheldRefetching,
     onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    // A gutter click also ends a selection, so only the selection explains a missing anchor.
+    onLineSelectionEnd: (
+      range: SelectedLineRange | null,
+      context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    ) => beginComment(range, context, true),
     onPostRender: (fileContainer: HTMLElement, instance: object) => {
       codeViewScroll.flush();
       codeViewReveal.flush();

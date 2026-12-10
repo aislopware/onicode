@@ -8199,3 +8199,18 @@ cfd39ab7a6	take	preserved Onicode ThreadDetailsIssueRows imports and oniFile set
 961e1a52ca	take	preserved Onicode imports in ChatView.browser.test.tsx
 b2b3ad7ae9	take	clean port
 0b85ee3f94	take	preserved Onicode useQuietThreadShell, remoteChild, currentSubagentModel provider switching, and environmentId clock skew props in SubagentRow/ThreadAgentsSheet/ThreadWorkflowGroup; merged 11 mobile i18n catalogs
+f6a887d202	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
+5ded2b0570	skip	T3 GitHub nightly GitHubProvider/allowPrerelease updater removed in Onicode (single-channel better-update GenericProvider)
+6dc3b556c4	take	kept fflate zipFixture (0 JSZip) and Onicode audio test in AttachmentFilePreview.browser.test.tsx
+ec48caeb71	take	preserved savingRef and pre-flight scope validation in persist while tracking savedSettings in runWrites
+86af6b7430	take	applied cleanly
+cee2f94c23	take	adopted upstream decodeSearchText/plainSearchText delimiter-stack parser over Onicode's MARKDOWN_LINK regex + linkText (handles code spans, nested images, escaped brackets, CR lines without backtracking); renumbered migration 134 -> 155_RefreshLinkLabelSearchText; updated Onicode recall query & ranker in ThreadSearch.ts
+fe49ba9a99	take	kept Onicode's @onicode/shared/String graphemeFloor over ad-hoc full-string Intl.Segmenter loop: O(1) fast path + bounded window around cut + consistent grapheme handling; took upstream flag regression test alongside Onicode's subject parity test
+07b41e8262	take	preserved Onicode agentComment/canCommentOnLines in PullRequestCodeTab and gated GuideExcerpt/GuideFileDiff toast on resolveDiffReviewAnchor === null
+1ec2e036c2	take	merged Anthropic Fast mode speed note into Onicode docs/user/providers-pi.md
+d910f0278a	take	applied cleanly (resolved import merge with boundedRedactedTail)
+59cd7d3233	take	applied cleanly
+dd76ed4f66	take	applied cleanly
+0351010386	take	preserved useSidebarProjectScope hook in Sidebar.tsx for React Compiler memoization and kept Onicode dock-badge test in ThreadNotificationCoordinator.badge.browser.test.ts
+34f2cfa9b3	take	kept Onicode's shellOptionValues (already handles zsh --emulate and multi-value bundles cleanly); took upstream zsh --emulate regression tests
+77dec7d02d	take	applied cleanly

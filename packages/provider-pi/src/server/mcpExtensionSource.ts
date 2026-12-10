@@ -15,6 +15,12 @@ export const ONICODE_PI_DEVICE_TOOLS_ENV = "ONICODE_PI_DEVICE_TOOLS";
 /** JSON object of the stdio MCP servers to register, keyed by server name. */
 export const ONICODE_STDIO_MCP_ENV = "ONICODE_STDIO_MCP";
 export const PI_ONI_SERVICE_TIER_COMMAND = "oni-service-tier";
+// Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
+export const PI_ANTHROPIC_FAST_MODE_MODELS = [
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-opus-5-5",
+] as const;
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -37,6 +43,7 @@ const DEVICE_TOOLS_ENV = ${JSON.stringify(ONICODE_PI_DEVICE_TOOLS_ENV)};
 const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(false).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(true).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
+const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
@@ -380,7 +387,7 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so Onicode sets one through this command before each turn.
-  // Only a tier the active model advertises is sent; Standard sends none.
+  // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier Onicode sends with provider requests",
@@ -442,11 +449,17 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
       }
     }
     const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
-    if (
+    const advertised =
       serviceTier !== undefined &&
       Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
-    ) {
+      tiers.some((tier) => tier?.id === serviceTier);
+    // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
+    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
+        replacement.speed = "fast";
+        changed = true;
+      }
+    } else if (advertised) {
       replacement.service_tier = serviceTier;
       changed = true;
     }
