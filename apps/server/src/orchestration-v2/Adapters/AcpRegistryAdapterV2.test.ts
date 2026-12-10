@@ -2595,6 +2595,67 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("settles an ACP v2 agent that reaches idle without echoing user_message", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 2,
+                info: { name: "compaction-agent", version: "1.0.0" },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/new",
+              result: { sessionId: CLAUDE_ROOT_SESSION },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Compaction did not finish." },
+          }),
+          claudeFrames.idle("end_turn"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: {},
+            },
+          },
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/compaction-agent" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("propagates later subagent_update title changes and clears to an attached card", () =>
     Effect.gen(function* () {
       const { update } = claudeFrames;

@@ -13828,7 +13828,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ) {
                         return;
                       }
-                      if (context.finalized || followsAgentWorkState) return;
+                      if (context.finalized) return;
+                      if (followsAgentWorkState) {
+                        // ACP v2 agents that skip the user_message echo still settle once prompt+idle complete.
+                        if (!context.workAccepted && !superseded() && agentWork?.state === "idle") {
+                          context.workAccepted = true;
+                          yield* settleIdleWork(context);
+                        }
+                        return;
+                      }
                       const settlePromptResult = Effect.gen(function* () {
                         if (context.finalized) return;
                         // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
