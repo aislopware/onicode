@@ -20,8 +20,10 @@ for n in $(seq "$first" "$last"); do
       fi
       docker rm -f "$name" >/dev/null 2>&1 || true
       # 3 runners on a 16-vCPU / 32 GB c3d-highcpu-16: each can burst to 6 vCPUs, capped at 10 GB.
+      # tmpfs /tmp keeps SQLite/git fsync-heavy test suites off network-attached Hyperdisk IOPS.
       docker run -d --name "$name" --hostname "gce-ci-$n" --restart unless-stopped \
         --stop-timeout 20 --network onicode-ci --dns-search=. \
+        --tmpfs /tmp:rw,exec,size=4g,mode=1777 \
         --cpus 6 --memory 10g --memory-swap 10g --pids-limit 8192 --shm-size 2g \
         --ulimit nofile=65536:65536 --log-opt max-size=10m --log-opt max-file=2 \
         -e RUNNER_NAME="gce-ci-$n" -e RUNNER_SHARD="$n" -v "$name:/home/runner" onicode-ci-runner:latest >/dev/null

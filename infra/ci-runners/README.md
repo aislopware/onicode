@@ -44,8 +44,9 @@ caches local avoids GCE network egress.
   on `docker.service` so Docker fails closed) blocking container traffic to the VPC, GCE metadata
   server (`169.254.169.254`), other Docker networks, and the host. Containers use Docker's embedded
   DNS via host `systemd-resolved` (so RFC 6761 `localhost.` resolves locally while direct container
-  traffic to `169.254.169.254` stays blocked), get no Docker socket, and are capped at 6 vCPUs / 10
-  GB RAM each.
+  traffic to `169.254.169.254` stays blocked), mount `/tmp` on `tmpfs` (4 GB) so SQLite/git
+  `fsync`-heavy server tests stay off network-attached Hyperdisk latency, get no Docker socket, and
+  are capped at 6 vCPUs / 10 GB RAM each.
 
 Setup on a fresh VM (`onicode-ci-1` for `1 3`, `onicode-ci-2` for `4 6`):
 
