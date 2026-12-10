@@ -2517,6 +2517,132 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("settles a legacy v1 initialize response with protocolVersion 2 on end_turn", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 2,
+                agentInfo: { name: "agy", version: "1.5.27" },
+                agentCapabilities: {},
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/new",
+              result: { sessionId: CLAUDE_ROOT_SESSION },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/agy" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const first = yield* session.until((event) => event.type === "turn.terminal");
+      assert.equal(
+        first.at(-1)?.type === "turn.terminal" ? first.at(-1)?.status : null,
+        "completed",
+      );
+      yield* session.runtime.startTurn(session.turnInput(2));
+      const second = yield* session.until((event) => event.type === "turn.terminal");
+      assert.equal(
+        second.at(-1)?.type === "turn.terminal" ? second.at(-1)?.status : null,
+        "completed",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("propagates later subagent_update title changes and clears to an attached card", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Review",
+            state: { state: "running" },
+          }),
+          update("child-1", {
+            sessionUpdate: "session_message",
+            messageId: "agent-1",
+            senderSessionId: CLAUDE_ROOT_SESSION,
+            recipientSessionId: "child-1",
+            content: [{ type: "text", text: "Review the code" }],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: "Verify",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            state: { state: "idle", stopReason: "end_turn" },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "subagent_update",
+            sessionId: "child-1",
+            title: null,
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/qoder-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const titles = events.flatMap((event) =>
+        event.type === "subagent.updated" ? [event.subagent.title] : [],
+      );
+      assert.deepEqual(titles, ["Review", "Verify", "Verify", null]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([
     { launch: "hermes acp", commandPath: "hermes", commandArgs: ["acp"] },

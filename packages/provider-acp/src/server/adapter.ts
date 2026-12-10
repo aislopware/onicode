@@ -3480,13 +3480,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }),
           );
         });
+        const isAcpV2Session = (setup: AcpSessionRuntime.AcpSessionRuntimeStartResult | null) =>
+          setup !== null &&
+          (setup.protocolGeneration ?? setup.initializeResult.protocolVersion) === 2;
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
-            setup.initializeResult.protocolVersion === 2;
+            isAcpV2Session(setup);
           postSettleContinuationEnabled =
             continuationRequests !== undefined &&
             readNegotiatedFlag(flavor.enablePostSettleContinuation, setup.initializeResult);
@@ -7133,10 +7136,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (yield* Ref.get(stoppedRunQuarantine)) return true;
             const known = nativeChildren.has(event.childSessionId);
             const child = nativeChild(event.childSessionId);
+            let titleChanged = false;
             if (event.type === "state") {
               // Only the announcement on the parent session sets ownership; a sender does not.
               child.parentSessionId = event.parentSessionId;
-              if (event.title !== undefined) child.title = event.title;
+              if (event.title !== undefined) {
+                child.title = event.title;
+                if (child.subagent !== undefined && child.subagent.task.title !== event.title) {
+                  child.subagent.task = { ...child.subagent.task, title: event.title };
+                  titleChanged = true;
+                }
+              }
               if (event.status !== undefined) {
                 child.activityUnset = false;
                 yield* setNativeChildState(child, event.status, event.result);
@@ -7154,6 +7164,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             if (context !== null) yield* syncNativeChildren(context);
             const owner = nativeChildOwner(event.childSessionId);
+            let publishedOwner = false;
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
               const sessionId = owner.subagent.childSessionId;
               if (
@@ -7161,11 +7172,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionId !== null &&
                 !hasWorkingDescendant(sessionId)
               ) {
+                if (titleChanged && owner === child) {
+                  owner.subagent.terminalStatusProjected = false;
+                }
                 yield* publishNativeChildStatus(owner, owner.status);
+                publishedOwner = true;
               } else if (acpSubagentStatusIsTerminal(owner.subagent.task.status)) {
                 if (context !== null) yield* syncNativeChildren(context);
                 else if (root !== null) yield* offerContinuationRun(root);
               }
+            }
+            if (
+              titleChanged &&
+              child.subagent !== undefined &&
+              child.owner !== undefined &&
+              !(publishedOwner && owner === child)
+            ) {
+              if (acpSubagentStatusIsTerminal(child.subagent.task.status)) {
+                child.subagent.terminalStatusProjected = false;
+              }
+              yield* publishNativeChildStatus(child, child.subagent.task.status);
             }
             return true;
           }
@@ -14388,10 +14414,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               startedAt,
               completed,
               itemOrdinals: new Map(),
-              outgoingPrompt:
-                (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
-                  ? promptParts?.prompt
-                  : undefined,
+              outgoingPrompt: isAcpV2Session(yield* Ref.get(activeSessionSetup))
+                ? promptParts?.prompt
+                : undefined,
               appContextOffered:
                 promptParts !== null &&
                 promptParts.appContextEntries.length > 0 &&

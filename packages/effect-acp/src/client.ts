@@ -77,6 +77,7 @@ export class AcpClient extends Context.Service<
   AcpClient,
   {
     readonly raw: AcpClientRaw;
+    readonly protocolGeneration: Effect.Effect<1 | 2 | undefined>;
     readonly agent: {
       readonly initialize: (
         payload: AcpSchema.InitializeRequest,
@@ -1101,6 +1102,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       request: transport.request,
       notify: transport.notify,
     },
+    protocolGeneration: Effect.sync(() => negotiatedProtocolGeneration),
     agent: {
       initialize: (payload) =>
         Effect.suspend(() => {

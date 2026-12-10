@@ -1181,6 +1181,7 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
+  readonly protocolGeneration?: 1 | 2;
   readonly sessionSetupResult:
     | EffectAcpSchema.ForkSessionResponse
     | EffectAcpSchema.LoadSessionResponse
@@ -2207,6 +2208,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const nextState = {
       sessionId,
       initializeResult: current.initializeResult,
+      ...(current.protocolGeneration === undefined
+        ? {}
+        : { protocolGeneration: current.protocolGeneration }),
       sessionSetupResult,
       modelConfigId: nextModelConfigId,
     } satisfies AcpStartedState;
@@ -2708,9 +2712,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
     yield* SubscriptionRef.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
 
+    const protocolGeneration = yield* acp.protocolGeneration;
     const nextState = {
       sessionId,
       initializeResult,
+      ...(protocolGeneration === undefined ? {} : { protocolGeneration }),
       sessionSetupResult,
       modelConfigId: extractModelConfigId(sessionSetupResult),
     } satisfies AcpStartedState;
