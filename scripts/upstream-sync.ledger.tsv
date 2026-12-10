@@ -8382,3 +8382,4 @@ b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 3e8c4de41a	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
 2541e5a6a8	take	Ported; used Onicode's graphemeFloor from @onicode/shared/String, kept @noble/hashes/legacy.js, and adapted JSZip -> TestArchive
 5f21365eea	take	Ported mobile/web/client-runtime changes (skipped apps/mobile-nitro/ which Onicode does not have); kept Onicode's reportDraftActivity, nowMinuteMs, and useServerConfig mock
+219872156c	take	Ported; adapted SidebarUpdatePill to Onicode's Electron-only layout keeping confirmDialog/requiredDialog mounted, and omitted upstream's nightly track switch from desktopUpdate.logic.ts
