@@ -8117,3 +8117,4 @@ a3e783441c	take	fix(web): provider environment variables keep a half-typed value
 9979fb07f9	take	fix(shared): Codex citations to web URLs keep their query and fragment (#52384)
 8553ca9006	take	kept Onicode pullRequestMarkdown.ts (openFence.indent + listItems stack already handles both cases in O(1)); took pullRequestMarkdown.test.ts cases and markdownChunks.ts line-start offset fix
 ede83afeb8	take	fix(server): webhook prompts read form fields whose names contain dots (#52387)
+e1971db017	take	fix(web): Environments map search finds machines when accents are omitted (#52392)
