@@ -1329,8 +1329,12 @@ it("answers memory, pending questions and issues from the sample's world", () =>
   });
   assert.deepEqual(failed({ memoryMust: { "global:*": ["zsh"] } }, row()), []);
   // Changing or deleting a global note from a repo requires explicit scope: "global".
-  assert.match(refusal("oni_memory_update", { name: "shell", body: "fish" }), /scope: "global"/);
-  assert.match(refusal("oni_memory_delete", { name: "shell" }), /scope: "global"/);
+  const unscopedGlobalUpdate = refusal("oni_memory_update", { name: "shell", body: "fish" });
+  const unscopedGlobalDelete = refusal("oni_memory_delete", { name: "shell" });
+  assert.match(unscopedGlobalUpdate, /scope: "global"/);
+  assert.match(unscopedGlobalDelete, /scope: "global"/);
+  assert.equal(refusalCode(unscopedGlobalUpdate), "invalid_arguments");
+  assert.equal(refusalCode(unscopedGlobalDelete), "invalid_arguments");
   assert.deepInclude(
     answer("oni_memory_update", { name: "shell", scope: "global", body: "zsh + starship" }),
     { scope: "global", name: "shell", created: false },

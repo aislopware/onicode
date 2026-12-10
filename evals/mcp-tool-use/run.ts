@@ -5969,7 +5969,7 @@ const REFUSAL_CODES: ReadonlyArray<readonly [RegExp, Contracts.OniErrorCode]> = 
   ],
   // MemoryService's `invalid` and `limit` errors reach scripts as `invalid_request`.
   [
-    /^(A note (needs|name is)|The (title|description) is longer|The body is larger|The note holds what looks like|This title gives no file name|The name `memory` belongs|This turn already changed|This scope holds)/,
+    /^(A note (needs|name is)|The (title|description) is longer|The body is larger|The note holds what looks like|This title gives no file name|The name `memory` belongs|This turn already changed|This scope holds)| is a global note shared across every repository\. Pass `scope: "global"` explicitly/,
     "invalid_arguments",
   ],
   [
