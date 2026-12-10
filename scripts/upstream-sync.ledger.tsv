@@ -8162,3 +8162,4 @@ ca905c2a81	take	kept both Onicode cgroup CPU pressure tests and upstream agents 
 c385c9f189	take	preserved it.effect.each([false, true]) in CodexAdapterV2.test.ts while adding phase-less replies test
 a19402f442	take	fix(server): webhook prompts and filters read form fields named with [] (#52482)
 551bf1fead	take	resolved trivial import conflict in provider-acp-registry/adapter.ts keeping openCodeCommandOutlivesPrompt; verified Antigravity+AcpRegistry 172/172 tests
+4662c5e38b	skip	Onicode does not ship via Scoop (no Scoop install docs in README.md or docs/user/install.md)
