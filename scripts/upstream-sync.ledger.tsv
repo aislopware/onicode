@@ -8360,3 +8360,4 @@ fb6bfb2bc0	take	fix(clients): a turn stopped mid-tool shows how long it ran inst
 d10afc58de	take	perf(web): clearing the composer no longer re-renders ChatView or churns empty draft refs (#52901)
 fa31574eb9	take	fix(web): toggling a text generator no longer brings back one removed meanwhile (#52921)
 ea1084d322	take	fix(composer): keep Onicode's stricter isLineReferenceQuery and add upstream test case (#52928)
+9dc0e2c507	take	fix(web): a pasted file chip keeps its own bytes beside a same-size edit (#52922)

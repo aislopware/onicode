@@ -1617,8 +1617,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options: { readonly onCapacityExceeded: (image: ComposerImageAttachment) => void },
   ) => addComposerDraftImages(attachmentDraftTarget, images, options);
 
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
+  const addComposerFilesToDraft = (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
+      ...options,
       appendReference: questionAttachmentTarget === null,
     });
 
