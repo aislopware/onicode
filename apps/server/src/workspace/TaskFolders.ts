@@ -1795,15 +1795,25 @@ const make = Effect.gen(function* () {
     "TaskFolders.removeWorktree",
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
+    const matchesFolder = Effect.fnUntraced(function* (folder: TaskFolder) {
+      return (
+        (yield* sameWorkspacePath(fileSystem, path, target, folder.root, hostPlatform)) ||
+        (yield* sameWorkspacePath(fileSystem, path, target, folder.projectPath, hostPlatform))
+      );
+    });
     const found = yield* store.findContaining(target);
     // A symlink alias or case/Unicode variant of the folder or its project checkout names the same folder.
-    const matchedTaskFolder =
-      found === null
-        ? null
-        : (yield* sameWorkspacePath(fileSystem, path, target, found.root, hostPlatform)) ||
-            (yield* sameWorkspacePath(fileSystem, path, target, found.projectPath, hostPlatform))
-          ? found
-          : null;
+    let matchedTaskFolder: TaskFolder | null =
+      found !== null && (yield* matchesFolder(found)) ? found : null;
+    if (matchedTaskFolder === null && found === null) {
+      // On case-insensitive volumes, SQLite's exact root lookup misses a differently cased root.
+      for (const folder of yield* store.list) {
+        if (yield* matchesFolder(folder)) {
+          matchedTaskFolder = folder;
+          break;
+        }
+      }
+    }
     if (matchedTaskFolder === null) {
       const removed: ReadonlyArray<WorkspacePathTarget> = [
         { path: target, followLeafSymlink: true },

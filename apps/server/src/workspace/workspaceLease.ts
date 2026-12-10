@@ -330,9 +330,17 @@ const resolveTargetIdentities = Effect.fnUntraced(function* (
   return [...new Set([lstatId, statId].filter((id): id is string => id !== null))];
 });
 
+const normalizeExactPath = (path: Path.Path, value: string, hostPlatform: NodeJS.Platform) => {
+  if (hostPlatform === "win32" || isWindowsAbsolutePath(value)) {
+    return path.sep === "\\" ? value.replaceAll("/", "\\") : value.replaceAll("\\", "/");
+  }
+  return hostPlatform === "darwin" ? value.normalize("NFC") : value;
+};
+
 /**
  * Whether `left` and `right` name the same workspace path, accounting for symlink aliases,
- * macOS Unicode normalization, Windows casing, and case-insensitive volumes via `dev:ino`.
+ * macOS Unicode normalization, and case-insensitive volumes via `dev:ino` (falling back to
+ * Windows case-folding only when filesystem identity is unavailable).
  */
 export const sameWorkspacePath = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -344,19 +352,24 @@ export const sameWorkspacePath = Effect.fnUntraced(function* (
   const resolvedLeft = path.resolve(left);
   const resolvedRight = path.resolve(right);
   if (
-    normalizePathForCompare(path, resolvedLeft, hostPlatform) ===
-    normalizePathForCompare(path, resolvedRight, hostPlatform)
+    normalizeExactPath(path, resolvedLeft, hostPlatform) ===
+    normalizeExactPath(path, resolvedRight, hostPlatform)
   ) {
     return true;
   }
-  if (isWslSharePath(left) || isWslSharePath(right)) return false;
+  if (isWslSharePath(left) || isWslSharePath(right)) {
+    return (
+      normalizePathForCompare(path, resolvedLeft, hostPlatform) ===
+      normalizePathForCompare(path, resolvedRight, hostPlatform)
+    );
+  }
   const [canonicalLeft, canonicalRight] = yield* Effect.all([
     canonicalize(fileSystem, path, resolvedLeft),
     canonicalize(fileSystem, path, resolvedRight),
   ]);
   if (
-    normalizePathForCompare(path, canonicalLeft, hostPlatform) ===
-    normalizePathForCompare(path, canonicalRight, hostPlatform)
+    normalizeExactPath(path, canonicalLeft, hostPlatform) ===
+    normalizeExactPath(path, canonicalRight, hostPlatform)
   ) {
     return true;
   }
@@ -364,12 +377,25 @@ export const sameWorkspacePath = Effect.fnUntraced(function* (
     statIdentity(fileSystem, resolvedLeft),
     statIdentity(fileSystem, resolvedRight),
   ]);
-  if (leftStat !== null && leftStat === rightStat) return true;
+  if (leftStat !== null && rightStat !== null) {
+    if (leftStat === rightStat) return true;
+    const [leftLstat, rightLstat] = yield* Effect.all([
+      lstatIdentity(fileSystem, resolvedLeft),
+      lstatIdentity(fileSystem, resolvedRight),
+    ]);
+    return leftLstat !== null && leftLstat === rightLstat;
+  }
   const [leftLstat, rightLstat] = yield* Effect.all([
     lstatIdentity(fileSystem, resolvedLeft),
     lstatIdentity(fileSystem, resolvedRight),
   ]);
-  return leftLstat !== null && leftLstat === rightLstat;
+  if (leftLstat !== null && rightLstat !== null) {
+    return leftLstat === rightLstat;
+  }
+  return (
+    normalizePathForCompare(path, canonicalLeft, hostPlatform) ===
+    normalizePathForCompare(path, canonicalRight, hostPlatform)
+  );
 });
 
 /**
