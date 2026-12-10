@@ -37,8 +37,7 @@ const DEVICE_TOOLS_ENV = ${JSON.stringify(ONICODE_PI_DEVICE_TOOLS_ENV)};
 const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(false).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(true).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
-const PI_SKILL_MENTION_PATTERN = /(^|\\s)\\$([^\\s]+)/gu;
-const PI_SKILL_SCRIPT_PUNCTUATION = new RegExp(${JSON.stringify(SCRIPT_PUNCTUATION.source)}, "u");
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\$((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
@@ -354,9 +353,8 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
     const blocks: string[] = [];
     for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
-      const token = match[2] ?? "";
-      const scriptEnd = token.search(PI_SKILL_SCRIPT_PUNCTUATION);
-      let end = scriptEnd < 0 ? token.length : scriptEnd;
+      const token = match[1] ?? "";
+      let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
       if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
