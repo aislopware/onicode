@@ -8364,3 +8364,4 @@ ea1084d322	take	fix(composer): keep Onicode's stricter isLineReferenceQuery and 
 2bfec65224	skip	Follow-up to skipped 88d1bb56a7: Onicode's markdownHeadingPiece + revealLinkedHeading already numbers repeated headings across chunks and resolves piece-local ids (oracle-tested)
 8de115dbd4	take	Ported cleanly
 9856991e89	take	Ported cleanly; updated pnpm-lock.yaml patch hash via vp i
+45030c57b2	take	Ported; extended BARE_CHAR and FILE_PATH_PATTERN lookbehind with \p{M}* to preserve Onicode's NFD combining-mark apostrophe fix

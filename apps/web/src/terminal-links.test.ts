@@ -139,6 +139,9 @@ describe("extractTerminalLinks", () => {
     ["see ~/Docs/cafe\u0301’s/plan.md:3", "~/Docs/cafe\u0301’s/plan.md:3"],
     ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
     ["See “https://example.com/cafe\u0301’s-page” here", "https://example.com/cafe\u0301’s-page"],
+    ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
+    ["see docs/cafe\u0301’s-notes.md:3", "docs/cafe\u0301’s-notes.md:3"],
+    ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
