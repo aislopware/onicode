@@ -557,6 +557,8 @@ export function makeAntigravityAcpAdapterFlavor(
       }
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      let startupCancelGeneration = 0;
+      const promptStartupPermit = yield* Semaphore.make(1);
       const pluginRoute =
         profileDirectory === undefined
           ? undefined
@@ -674,53 +676,72 @@ export function makeAntigravityAcpAdapterFlavor(
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
           const readiness = options.bridgeReadiness;
-          if (!pluginListed && pluginRoute !== undefined && readiness !== undefined) {
-            const stopped = yield* Deferred.make<void>();
-            stopProfileMcpWait = stopped;
-            const listed = yield* readiness
-              .awaitListed(input.threadId, pluginRoute.generation, PLUGIN_LISTING_TIMEOUT)
-              .pipe(
-                Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
-                Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
-              );
-            if (listed === undefined) {
-              if (promptOptions?.dispatched) {
-                yield* Deferred.succeed(promptOptions.dispatched, undefined);
-              }
-              return { stopReason: "cancelled" as const };
-            }
-            if (!listed) {
-              return yield* new EffectAcpErrors.AcpTransportError({
-                method: "session/prompt",
-                detail: "Antigravity did not load Onicode's tools within 20 s.",
-                cause: null,
-              });
-            }
-            pluginListed = true;
-            const replaced =
-              options.mcpSessions === undefined
-                ? undefined
-                : yield* options.mcpSessions.rotationListed(input.threadId);
-            if (replaced !== undefined && options.revokeProviderSession !== undefined) {
-              yield* options.revokeProviderSession(replaced);
-            }
-          }
-          if (
-            !profileMcpChecked &&
-            profileDirectory !== undefined &&
-            profileMcpLogFile !== undefined
-          ) {
-            const stopped = yield* Deferred.make<void>();
-            stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
-              profileMcpLogFile,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              Effect.provideService(Path.Path, options.path),
-              Effect.as(true),
-              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
-              Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+          const needsPluginWait =
+            !pluginListed && pluginRoute !== undefined && readiness !== undefined;
+          const needsProfileMcpWait =
+            !profileMcpChecked && profileDirectory !== undefined && profileMcpLogFile !== undefined;
+          if (needsPluginWait || needsProfileMcpWait) {
+            const enteredCancelGeneration = startupCancelGeneration;
+            const ready = yield* promptStartupPermit.withPermit(
+              Effect.gen(function* () {
+                if (startupCancelGeneration !== enteredCancelGeneration) {
+                  return false;
+                }
+                if (!pluginListed && pluginRoute !== undefined && readiness !== undefined) {
+                  const stopped = yield* Deferred.make<void>();
+                  stopProfileMcpWait = stopped;
+                  const listed = yield* readiness
+                    .awaitListed(input.threadId, pluginRoute.generation, PLUGIN_LISTING_TIMEOUT)
+                    .pipe(
+                      Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
+                      Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                    );
+                  if (listed === undefined) {
+                    return false;
+                  }
+                  if (!listed) {
+                    return yield* new EffectAcpErrors.AcpTransportError({
+                      method: "session/prompt",
+                      detail: "Antigravity did not load Onicode's tools within 20 s.",
+                      cause: null,
+                    });
+                  }
+                  pluginListed = true;
+                  const replaced =
+                    options.mcpSessions === undefined
+                      ? undefined
+                      : yield* options.mcpSessions.rotationListed(input.threadId);
+                  if (replaced !== undefined && options.revokeProviderSession !== undefined) {
+                    yield* options.revokeProviderSession(replaced);
+                  }
+                }
+                if (
+                  !profileMcpChecked &&
+                  profileDirectory !== undefined &&
+                  profileMcpLogFile !== undefined
+                ) {
+                  if (startupCancelGeneration !== enteredCancelGeneration) {
+                    return false;
+                  }
+                  const stopped = yield* Deferred.make<void>();
+                  stopProfileMcpWait = stopped;
+                  const profileReady = yield* waitForAntigravityProfileMcpServers(
+                    profileDirectory,
+                    profileMcpLogFile,
+                  ).pipe(
+                    Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                    Effect.provideService(Path.Path, options.path),
+                    Effect.as(true),
+                    Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+                    Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                  );
+                  if (!profileReady) {
+                    return false;
+                  }
+                  profileMcpChecked = true;
+                }
+                return startupCancelGeneration === enteredCancelGeneration;
+              }),
             );
             if (!ready) {
               // Stop came before the prompt reached agy, so its cancel had nothing to target.
@@ -729,16 +750,16 @@ export function makeAntigravityAcpAdapterFlavor(
               }
               return { stopReason: "cancelled" as const };
             }
-            profileMcpChecked = true;
           }
           reads.reset();
           return yield* runtime.prompt(payload, promptOptions);
         }),
-        cancel: Effect.suspend(() =>
-          stopProfileMcpWait === undefined
+        cancel: Effect.suspend(() => {
+          startupCancelGeneration += 1;
+          return stopProfileMcpWait === undefined
             ? Effect.void
-            : Deferred.succeed(stopProfileMcpWait, undefined),
-        ).pipe(Effect.andThen(runtime.cancel)),
+            : Deferred.succeed(stopProfileMcpWait, undefined);
+        }).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {

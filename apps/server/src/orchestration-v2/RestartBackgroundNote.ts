@@ -296,10 +296,13 @@ export function previousTurnInterruptedOnFailure(input: {
   readonly run: Pick<OrchestrationV2Run, "id" | "providerThreadId" | "userMessageId">;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly providerTurns: ReadonlyArray<
-    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status" | "promptDropped">
   >;
   /** Called only when an earlier started run on the provider thread failed. */
   readonly compactionMessageIds?: () => ReadonlySet<string>;
+  readonly attempts?: ReadonlyArray<
+    Pick<OrchestrationV2RunAttempt, "id" | "runId" | "providerThreadId">
+  >;
 }): boolean {
   const candidates = input.runs.filter((candidate) => candidate.id !== input.run.id);
   const hasFailed = candidates.some(
@@ -311,16 +314,55 @@ export function previousTurnInterruptedOnFailure(input: {
   if (!hasFailed) return false;
   const deferringMessageIds = input.compactionMessageIds?.();
   if (deferringMessageIds?.has(input.run.userMessageId)) return false;
+  const deliveredAttemptIds = new Set<string>();
+  for (const turn of input.providerTurns) {
+    if (turn.runAttemptId !== null && isDeliveredProviderTurn(turn)) {
+      deliveredAttemptIds.add(turn.runAttemptId);
+    }
+  }
+  const deliveredRunIds = new Set<string>();
+  if (input.attempts !== undefined) {
+    for (const attempt of input.attempts) {
+      if (
+        attempt.providerThreadId === input.run.providerThreadId &&
+        deliveredAttemptIds.has(attempt.id)
+      ) {
+        deliveredRunIds.add(attempt.runId);
+      }
+    }
+  }
+  const isDeliveryBoundary = (candidate: OrchestrationV2Run): boolean => {
+    if (candidate.activeAttemptId !== null && deliveredAttemptIds.has(candidate.activeAttemptId)) {
+      return true;
+    }
+    if (deliveredRunIds.has(candidate.id)) return true;
+    if (
+      latestProviderTurnForAttempt(input.providerTurns, candidate.activeAttemptId) !== undefined
+    ) {
+      return false;
+    }
+    return (
+      candidate.status !== "failed" &&
+      candidate.status !== "cancelled" &&
+      candidate.status !== "interrupted"
+    );
+  };
   const previous = latestStartedRun(
-    deferringMessageIds === undefined || deferringMessageIds.size === 0
-      ? candidates
-      : candidates.filter((candidate) => !deferringMessageIds.has(candidate.userMessageId)),
+    candidates.filter(
+      (candidate) =>
+        !(deferringMessageIds?.has(candidate.userMessageId) ?? false) &&
+        isDeliveryBoundary(candidate),
+    ),
     input.run.providerThreadId,
   );
+  const previousTurn =
+    previous === undefined
+      ? undefined
+      : latestProviderTurnForAttempt(input.providerTurns, previous.activeAttemptId);
   return (
     previous?.status === "failed" &&
-    latestProviderTurnForAttempt(input.providerTurns, previous.activeAttemptId)?.status ===
-      "interrupted"
+    previousTurn?.status === "interrupted" &&
+    isDeliveredProviderTurn(previousTurn)
   );
 }
 

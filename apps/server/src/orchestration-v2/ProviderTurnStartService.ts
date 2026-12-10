@@ -1686,6 +1686,7 @@ export const layer: Layer.Layer<
           run,
           runs: projection.runs,
           providerTurns,
+          attempts: projection.attempts,
           compactionMessageIds,
         })
           ? SERVER_FAILURE_INTERRUPT_NOTE

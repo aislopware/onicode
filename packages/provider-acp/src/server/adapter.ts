@@ -2516,6 +2516,8 @@ interface ActiveAcpTurn {
   promptWireSettled: Deferred.Deferred<void, never>;
   /** Opens on the first dispatch of the current unsettled prompt or its replacement. */
   promptDispatched: Deferred.Deferred<void, never>;
+  /** Opens once the turn's initial prompt has entered `runtime.prompt` (or immediately on continuation turns). */
+  readonly initialPromptEntered: Deferred.Deferred<void, never>;
   /** Frees the runtime for the next prompt while the agent still holds this one's response. */
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
@@ -13418,6 +13420,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             return yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
+                if (!(yield* Deferred.isDone(params.context.initialPromptEntered))) {
+                  yield* restore(
+                    Effect.raceFirst(
+                      Deferred.await(params.context.initialPromptEntered),
+                      Deferred.await(params.context.completed),
+                    ),
+                  );
+                }
                 let attempt: Deferred.Deferred<void, never> | undefined;
                 for (;;) {
                   if (isAborted()) break;
@@ -14300,6 +14310,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const completed = yield* Deferred.make<void, never>();
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
+            const initialPromptEntered = yield* Deferred.make<void, never>();
             const promptStarted = yield* Deferred.make<void, never>();
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
@@ -14383,6 +14394,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               workAccepted: false,
               promptWireSettled,
               promptDispatched,
+              initialPromptEntered,
               foregroundIdle: yield* Deferred.make<void>(),
               recordPromptDelivery: Effect.void,
               promptSequence: 0,
@@ -14596,6 +14608,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                 }),
               );
+              yield* Deferred.succeed(context.initialPromptEntered, undefined);
               return;
             }
             yield* publishActiveTurn;
@@ -14643,23 +14656,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* followPrompt(
               context,
               (superseded) =>
-                compactSession === undefined
+                (compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
                       () =>
-                        trackNativePromptWire(
-                          context,
-                          initialSequence,
-                          runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
-                        ),
+                        Effect.gen(function* () {
+                          const promptFiber = yield* trackNativePromptWire(
+                            context,
+                            initialSequence,
+                            runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                          ).pipe(Effect.forkChild({ startImmediately: true }));
+                          yield* Deferred.succeed(context.initialPromptEntered, undefined);
+                          return yield* Fiber.join(promptFiber);
+                        }),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
+                      Effect.andThen(Deferred.succeed(context.initialPromptEntered, undefined)),
                       Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
                       Effect.as({
                         stopReason: "end_turn",
                       } satisfies EffectAcpSchema.PromptResponse),
-                    ),
+                    )
+                ).pipe(Effect.ensuring(Deferred.succeed(context.initialPromptEntered, undefined))),
               {
                 generation: promptGeneration,
                 checkPromptOutcome,
@@ -16247,15 +16266,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                           preparedValue.allCancelledSettled,
                                         )));
                                     if (current.finalized || current.interrupted) {
-                                      if (
-                                        current.interrupted &&
-                                        !current.finalized &&
-                                        wireSettled
-                                      ) {
+                                      if (current.interrupted && !current.finalized) {
                                         yield* runRuntimeCallbackAtGeneration(
                                           generation,
                                           Effect.gen(function* () {
-                                            if (current.interrupted && !current.finalized) {
+                                            if (
+                                              current.interrupted &&
+                                              !current.finalized &&
+                                              (wireSettled ||
+                                                !hasActiveNativePromptUpTo(
+                                                  current,
+                                                  current.promptSequence,
+                                                ))
+                                            ) {
                                               yield* finalizeTurn(current, "interrupted");
                                             }
                                           }),
