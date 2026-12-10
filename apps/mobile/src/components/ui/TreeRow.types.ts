@@ -18,8 +18,15 @@ export interface TreeRowProps {
   readonly meta?: ReactNode;
   /** Below the title and meta lines, outside the band the controls center on. */
   readonly footer?: ReactNode;
-  /** Joins the parent row's connector. `last` is the parent's last child. */
-  readonly branch?: { readonly last: boolean; readonly active: boolean } | null;
+  /**
+   * Joins the parent row's connector. `last` is the parent's last child, and `trunkActive` is
+   * true when any later sibling has an active subtree.
+   */
+  readonly branch?: {
+    readonly last: boolean;
+    readonly active: boolean;
+    readonly trunkActive?: boolean;
+  } | null;
   /** The row has children: a stem runs from its leading mark to its bottom edge. */
   readonly stem?: { readonly active: boolean } | null;
   /** Without it the row does not open and shows no disclosure. */
@@ -33,9 +40,9 @@ export interface TreeRowProps {
 }
 
 export interface TreeBranchProps {
-  /** The level of the child row this branch holds. */
+  /** The level of the child row whose descendants this branch holds. */
   readonly level: number;
-  /** The child has later siblings, so the parent's trunk runs past this subtree. */
+  /** The child has later siblings, so the parent's trunk runs past its descendants. */
   readonly continues: boolean;
   /** The trunk leads to an active later sibling. */
   readonly active: boolean;

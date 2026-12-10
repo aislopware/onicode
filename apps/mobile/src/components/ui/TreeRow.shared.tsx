@@ -48,6 +48,11 @@ function TreeRowLeading(
   props: Pick<TreeRowProps, "leading" | "branch" | "stem"> & { readonly step: number },
 ) {
   const { branch, stem, step } = props;
+  const continues = branch != null && !branch.last;
+  const trunkActive = Boolean(branch?.trunkActive);
+  // Active branch followed only by inactive siblings: keep the upper run into its elbow active,
+  // then switch to the muted continuing trunk from the elbow's tangent down through the row.
+  const splitTrunk = continues && branch.active && !trunkActive;
   return (
     <View style={{ width: MARK, marginBottom: -PAD_Y }}>
       <View>
@@ -60,6 +65,18 @@ function TreeRowLeading(
           {ZERO_WIDTH_SPACE}
         </AppText>
         <View className="absolute inset-0 items-center justify-center">{props.leading}</View>
+        {splitTrunk ? (
+          <View
+            pointerEvents="none"
+            className={cn("absolute bottom-0", lineFill(false))}
+            style={{
+              left: MARK_CENTER - step,
+              width: 1,
+              top: "50%",
+              marginTop: -CORNER + HALF_STROKE,
+            }}
+          />
+        ) : null}
         {branch ? (
           <View
             pointerEvents="none"
@@ -72,8 +89,8 @@ function TreeRowLeading(
               borderLeftWidth: 1,
               borderBottomWidth: 1,
               borderBottomLeftRadius: CORNER,
-              // A later sibling's trunk already covers the straight run down from the row top.
-              ...(branch.last ? { top: -PAD_Y - HALF_STROKE } : { height: CORNER }),
+              // A full-row continuing trunk covers the straight run down when colors do not split.
+              ...(branch.last || splitTrunk ? { top: -PAD_Y - HALF_STROKE } : { height: CORNER }),
             }}
           />
         ) : null}
@@ -87,11 +104,27 @@ function TreeRowLeading(
           </View>
         ) : null}
       </View>
-      {stem ? (
+      {stem || splitTrunk ? (
+        <View pointerEvents="none" className="flex-1">
+          {splitTrunk ? (
+            <View
+              className={cn("absolute top-0 bottom-0", lineFill(false))}
+              style={{ left: MARK_CENTER - step, width: 1 }}
+            />
+          ) : null}
+          {stem ? (
+            <View
+              className={cn("absolute top-0 bottom-0", lineFill(stem.active))}
+              style={{ left: MARK_CENTER, width: 1 }}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {continues && !splitTrunk ? (
         <View
           pointerEvents="none"
-          className={cn("flex-1", lineFill(stem.active))}
-          style={{ marginLeft: MARK_CENTER, width: 1 }}
+          className={cn("absolute", lineFill(trunkActive))}
+          style={{ left: MARK_CENTER - step, width: 1, top: -PAD_Y, bottom: 0 }}
         />
       ) : null}
     </View>
