@@ -264,4 +264,43 @@ describe("MemoryToolkit handlers", () => {
         assert.isUndefined(normalTurn.agent?.humanSteered);
       }),
   );
+
+  it.effect("memory read skips projection run-message lookups on scheduled runs", () => {
+    const layer = McpToolAccess.HandlersLayer.layer(MemoryHandlersLayer).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("env:memory-scheduled"),
+            requestNamespace: "provider:memory-scheduled",
+            thread: {
+              threadId,
+              providerSessionId: "provider:memory-scheduled",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration" as const]),
+            issuedAt: 0,
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId, { activeRunId: runId })),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRunMessage: () => Effect.die("read must not query getRunMessage"),
+            getThreadRecords: () => Effect.die("read must not query getThreadRecords"),
+          }),
+          Layer.mock(MemoryService.MemoryService)({
+            agentRead: () => Effect.succeed({ notes: [], missing: ["checks"] }),
+          }),
+          Layer.mock(ThreadSearch.ThreadSearch)({}),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const toolkit = yield* MemoryToolkit;
+      const chunks = yield* toolkit
+        .handle("oni_memory_read", { names: ["checks"] })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      assert.isFalse(chunks.at(-1)?.isFailure, JSON.stringify(chunks.at(-1)));
+    }).pipe(Effect.provide(layer));
+  });
 });
