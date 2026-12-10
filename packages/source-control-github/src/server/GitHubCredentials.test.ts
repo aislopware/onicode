@@ -320,6 +320,7 @@ describe("GitHubCredentials", () => {
         ),
         Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
         Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/Users/dev")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { GH_TOKEN: "dotcom-only-token" })),
         Layer.provide(MacOsKeychain.layerConstant("locked")),
       );
       return Effect.gen(function* () {
@@ -368,6 +369,8 @@ describe("GitHubCredentials", () => {
         Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(FileSystem.layerNoop({})),
+        Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, {})),
       );
       return Effect.gen(function* () {
         const credentials = yield* GitHubCredentials.GitHubCredentials;
