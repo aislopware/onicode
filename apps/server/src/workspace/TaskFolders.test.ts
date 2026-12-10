@@ -707,6 +707,19 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       yield* remove(linkedFolder.root);
       assert.isFalse(yield* fileSystem.exists(linkedFolder.root));
       assert.isTrue(yield* fileSystem.exists(nonGit));
+
+      if (HostProcess.Platform.defaultValue() === "darwin") {
+        const cafeNfc = path.join(tmp, "caf\u00e9-plain");
+        const cafeNfdSub = path.join(tmp, "cafe\u0301-plain", "sub");
+        yield* run(api, "worktree", "add", "-q", "-b", "cafe-plain", cafeNfc);
+        yield* fileSystem.makeDirectory(cafeNfdSub, { recursive: true });
+        state.otherProjectRoots = [cafeNfdSub];
+        assert.include((yield* remove(cafeNfc).pipe(Effect.flip)).message, "still used");
+        assert.isTrue(yield* fileSystem.exists(cafeNfc));
+        state.otherProjectRoots = [];
+        yield* remove(cafeNfc);
+        assert.isFalse(yield* fileSystem.exists(cafeNfc));
+      }
     }),
   ),
 );

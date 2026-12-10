@@ -1799,14 +1799,16 @@ const make = Effect.gen(function* () {
     paths: ReadonlyArray<{ readonly path: string; readonly followLeafSymlink: boolean }>,
   ) {
     // A project added through a symbolic link into the worktree only matches once resolved.
-    const removedPaths = (yield* Effect.forEach(paths, removedPathForms)).flat();
+    const removedPaths = (yield* Effect.forEach(paths, removedPathForms)).flat().map(unicodeForm);
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
     for (const project of shells) {
       const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
       const inside = removedPaths.some((removedPath) =>
-        projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
+        projectPaths.some((projectPath) =>
+          isSameOrInsideProjectPath(removedPath, unicodeForm(projectPath)),
+        ),
       );
       if (inside) {
         return yield* new TaskFolderError({
