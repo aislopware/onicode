@@ -18717,6 +18717,7 @@
   "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
   "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
   "98353076b6cf5540": "Callback-Port, falls der Client mit einem registriert wurde",
+  "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
   "27b44316eab62b46": "Server hinzufügen",
   "8070e6c5eafe5b88": "Onicode hat bereits einen Server mit diesem Namen.",
   "d5ae1220fef464ca": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
@@ -21373,6 +21374,16 @@
       {
         "one": "Tag",
         "other": "Tage"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tag",
+        "other": "Tagen"
       }
     ]
   ],
