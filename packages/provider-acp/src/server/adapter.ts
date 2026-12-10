@@ -7203,6 +7203,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               titleChanged &&
               child.subagent !== undefined &&
               child.owner !== undefined &&
+              !acpSubagentStatusIsTerminal(child.subagent.task.status) &&
               !publishedInSync?.has(child) &&
               !(publishedOwner && owner === child)
             ) {
