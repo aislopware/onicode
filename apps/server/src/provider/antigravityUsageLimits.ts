@@ -6,6 +6,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { sortUsageWindows } from "@onicode/shared/usageLimits";
@@ -133,6 +134,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
+  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const accessGate = yield* Semaphore.make(1);
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
@@ -166,12 +168,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
     const keyringAllowed =
       input.authMethod === "oauth-personal" && (platform !== "linux" || status === "authenticated");
-    if (!hasProfileToken && !keyringAllowed) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+    const keychainStatus =
+      platform === "darwin"
+        ? readKeychainStatus
+        : Effect.succeed("unlocked" as MacOsKeychain.MacOsKeychainStatus);
+    if (!hasProfileToken) {
+      if (!keyringAllowed) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+      const currentKeychain = yield* keychainStatus;
+      if (currentKeychain !== "unlocked") {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: MacOsKeychain.macOsKeychainBlockedMessage(currentKeychain, "Antigravity limits"),
+        });
+      }
     }
     const executable = yield* input.executable;
     if (
@@ -235,7 +251,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       hasProfileToken &&
       result.exitCode !== 0 &&
       /please sign in/i.test(result.stderr) &&
-      keyringAllowed
+      keyringAllowed &&
+      (yield* keychainStatus) === "unlocked"
     ) {
       yield* fs.remove(usageTokenPath, { force: true });
       result = yield* runUsage(undefined);

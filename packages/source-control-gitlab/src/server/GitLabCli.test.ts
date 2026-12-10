@@ -9,6 +9,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { VcsProcessExitError, VcsProcessTimeoutError } from "@onicode/contracts";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import type * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
@@ -755,5 +756,96 @@ it.effect.each([
           env: stripped ? { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" } : {},
         }),
       );
+    }),
+);
+
+it.effect(
+  "blocks keyring-backed hosts on macOS when the login keychain is locked while allowing plaintext hosts",
+  () =>
+    Effect.gen(function* () {
+      const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
+        Effect.succeed(processOutput('{"username":"plain"}')),
+      );
+      const configYml = [
+        "hosts: # configured hosts",
+        "  gitlab.keyring.example.com:8443:",
+        "    use_keyring: 'true'",
+        "  gitlab.plain.example.com:",
+        "    token: glpat-plain",
+        "    use_keyring: false",
+      ].join("\n");
+      const glab = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(HostProcess.Platform, "darwin"),
+            Layer.succeed(HostProcess.HomeDirectory, "/Users/dev"),
+            Layer.succeed(HostProcess.Environment, {}),
+            MacOsKeychain.layerConstant("locked"),
+            FileSystem.layerNoop({
+              readFileString: (filePath) =>
+                filePath === "/Users/dev/Library/Application Support/glab-cli/config.yml"
+                  ? Effect.succeed(configYml)
+                  : Effect.fail(new Error("not found") as never),
+            }),
+            TestSourceControlHost.layer({ process: { run } }),
+          ),
+        ),
+      );
+      const error = yield* glab
+        .execute({ cwd: "/repo", host: "gitlab.keyring.example.com:8443", args: ["api", "user"] })
+        .pipe(Effect.flip);
+      assert.strictEqual(error._tag, "GitLabCliUnreachableError");
+      expect(error.detail).toContain("macOS login keychain is locked");
+      expect(run).not.toHaveBeenCalled();
+
+      const plain = yield* glab.execute({
+        cwd: "/repo",
+        host: "https://gitlab.plain.example.com/group/project/-/merge_requests/12",
+        args: ["api", "user"],
+      });
+      expect(plain.stdout).toBe('{"username":"plain"}');
+
+      const unconfigured = yield* glab.execute({
+        cwd: "/repo",
+        host: "gitea.internal",
+        args: ["api", "user"],
+      });
+      expect(unconfigured.stdout).toBe('{"username":"plain"}');
+      expect(run).toHaveBeenCalledTimes(2);
+    }),
+);
+
+it.effect(
+  "allows glab on macOS while locked when GITLAB_TOKEN is provided for the default host",
+  () =>
+    Effect.gen(function* () {
+      const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
+        Effect.succeed(processOutput('{"username":"dev"}')),
+      );
+      const glab = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(HostProcess.Platform, "darwin"),
+            Layer.succeed(HostProcess.HomeDirectory, "/Users/dev"),
+            Layer.succeed(HostProcess.Environment, {
+              GITLAB_HOST: "gitlab.example.com",
+              GITLAB_TOKEN: "env-token",
+            }),
+            MacOsKeychain.layerConstant("locked"),
+            FileSystem.layerNoop({
+              readFileString: () =>
+                Effect.succeed('hosts:\n  gitlab.example.com:\n    use_keyring: "true"\n'),
+            }),
+            TestSourceControlHost.layer({ process: { run } }),
+          ),
+        ),
+      );
+      const result = yield* glab.execute({
+        cwd: "/repo",
+        host: "gitlab.example.com",
+        args: ["api", "user"],
+      });
+      expect(result.stdout).toBe('{"username":"dev"}');
+      expect(run).toHaveBeenCalledTimes(1);
     }),
 );

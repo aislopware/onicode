@@ -22,6 +22,7 @@ import {
 import type { ProviderMaintenanceManagedAction } from "@onicode/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
@@ -72,6 +73,7 @@ import {
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
+  hasAntigravityProfileToken,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
@@ -469,6 +471,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
+    const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
@@ -663,6 +666,7 @@ export const AntigravityDriver: ProviderDriver<
         readonly includeDefaultCustomizations?: boolean;
         readonly addDirs?: ReadonlyArray<string>;
         readonly profileMcpLogFile?: string;
+        readonly forceFileTokenStorage?: boolean;
       },
     ): Effect.fn.Return<
       {
@@ -724,6 +728,25 @@ export const AntigravityDriver: ProviderDriver<
                 Effect.as(options.profileMcpLogFile),
                 Effect.orElseSucceed(() => undefined),
               );
+      let forceFileTokenStorage = options?.forceFileTokenStorage === true;
+      if (!forceFileTokenStorage && antigravityAuthUsesBrowser(auth.authMethod)) {
+        const hasProfileToken = yield* hasAntigravityProfileToken(profile.acpDirectory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        if (hasProfileToken) {
+          forceFileTokenStorage = true;
+        } else if (hostPlatform === "darwin") {
+          const keychainStatus = yield* readKeychainStatus;
+          if (keychainStatus !== "unlocked") {
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: `${MacOsKeychain.macOsKeychainBlockedMessage(keychainStatus, "Antigravity")} Or sign in to Antigravity in Settings.`,
+            });
+          }
+        }
+      }
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({
@@ -737,6 +760,7 @@ export const AntigravityDriver: ProviderDriver<
             : { includeDefaultCustomizations: options.includeDefaultCustomizations }),
           ...(options?.addDirs === undefined ? {} : { addDirs: options.addDirs }),
           logFile,
+          ...(forceFileTokenStorage ? { forceFileTokenStorage: true } : {}),
         }),
       };
     });
@@ -802,6 +826,7 @@ export const AntigravityDriver: ProviderDriver<
         readonly profileDirectory?: string;
         readonly isolated?: boolean;
         readonly includeDefaultCustomizations?: boolean;
+        readonly forceFileTokenStorage?: boolean;
       },
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -815,6 +840,7 @@ export const AntigravityDriver: ProviderDriver<
         profileDirectory: profileDirectoryOverride,
         isolated,
         includeDefaultCustomizations,
+        forceFileTokenStorage,
         addDirs,
         profileMcpLogFile,
         ...runtimeInput
@@ -830,6 +856,7 @@ export const AntigravityDriver: ProviderDriver<
             : { profileDirectory: profileDirectoryOverride }),
           ...(isolated === undefined ? {} : { isolated }),
           ...(includeDefaultCustomizations === undefined ? {} : { includeDefaultCustomizations }),
+          ...(forceFileTokenStorage === undefined ? {} : { forceFileTokenStorage }),
           ...(addDirs === undefined ? {} : { addDirs }),
           ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
         },
@@ -962,7 +989,9 @@ export const AntigravityDriver: ProviderDriver<
         ...(isolatedProfileDirectory === undefined
           ? {}
           : { profileDirectory: isolatedProfileDirectory, isolated: true }),
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        ...(input.onAuthorizationUrl
+          ? { onAuthorizationUrl: input.onAuthorizationUrl, forceFileTokenStorage: true }
+          : {}),
       });
       return {
         ...runtime,
@@ -995,7 +1024,9 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, {
+        forceFileTokenStorage: true,
+      });
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.

@@ -1148,6 +1148,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             cwd: profileDirectory,
             baseEnv: environment,
             includeDefaultCustomizations: false,
+            forceFileTokenStorage: true,
           }),
           cwd: profileDirectory,
           childProcessSpawner:

@@ -9,6 +9,7 @@ import {
   type SourceControlProviderKind,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -114,6 +115,9 @@ export function firstNonEmptyLine(text: string): Option.Option<string> {
 }
 
 export function detailFromCause(cause: unknown): Option.Option<string> {
+  if (isVcsProcessSpawnError(cause) && MacOsKeychain.isMacOsKeychainBlockedError(cause.cause)) {
+    return Option.some(cause.cause.message);
+  }
   if (cause instanceof Error && cause.message.trim().length > 0) {
     return Option.some(cause.message.trim());
   }

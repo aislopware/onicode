@@ -13,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
@@ -33,6 +34,9 @@ export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
 
 const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
+// Brief backoff after a CLI timeout or locked keychain so a stalled OS keyring cannot be stormed.
+const TIMEOUT_TTL = Duration.seconds(15);
+const KEYCHAIN_BLOCKED_TTL = Duration.seconds(2);
 
 export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh"]);
 export type GitHubCredentialSource = typeof GitHubCredentialSource.Type;
@@ -114,10 +118,18 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
   "GitHubCliFailedError",
-  { host: Schema.String, cause: Schema.Defect() },
+  {
+    host: Schema.String,
+    cause: Schema.Defect(),
+    keychainBlocked: Schema.optional(Schema.Boolean),
+    detail: Schema.optional(Schema.String),
+  },
 ) {
   override get message(): string {
-    return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
+    return (
+      this.detail ??
+      `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`
+    );
   }
 }
 
@@ -227,15 +239,26 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((error) =>
           error._tag === "VcsProcessSpawnError" &&
-          error.cause instanceof PlatformError.PlatformError &&
-          error.cause.reason._tag === "NotFound"
-            ? new GitHubCliMissingError({ host })
-            : // gh exits non-zero with "no oauth token" when it has no login for the host.
-              error._tag === "VcsProcessExitError"
-              ? new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) })
-              : error._tag === "VcsProcessTimeoutError"
-                ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-                : new GitHubCliFailedError({ host, cause: error }),
+          MacOsKeychain.isMacOsKeychainBlockedError(error.cause)
+            ? new GitHubCliFailedError({
+                host,
+                cause: error,
+                keychainBlocked: true,
+                detail: error.cause.message,
+              })
+            : error._tag === "VcsProcessSpawnError" &&
+                error.cause instanceof PlatformError.PlatformError &&
+                error.cause.reason._tag === "NotFound"
+              ? new GitHubCliMissingError({ host })
+              : // gh exits non-zero with "no oauth token" when it has no login for the host.
+                error._tag === "VcsProcessExitError"
+                ? new GitHubNotSignedInError({
+                    host,
+                    ...(account === undefined ? {} : { account }),
+                  })
+                : error._tag === "VcsProcessTimeoutError"
+                  ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
+                  : new GitHubCliFailedError({ host, cause: error }),
         ),
         Effect.map((output) => output.stdout.trim()),
         Effect.filterOrFail(
@@ -340,13 +363,18 @@ export const make = Effect.gen(function* () {
       Exit.isSuccess(exit)
         ? TOKEN_TTL
         : Exit.findErrorOption(exit).pipe(
-              Option.exists(
-                (error) =>
-                  error._tag === "GitHubCliFailedError" || error._tag === "GitHubCliTimeoutError",
-              ),
-            )
-          ? Duration.zero
-          : MISSING_TTL,
+            Option.match({
+              onNone: () => MISSING_TTL,
+              onSome: (error) =>
+                error._tag === "GitHubCliTimeoutError"
+                  ? TIMEOUT_TTL
+                  : error._tag === "GitHubCliFailedError"
+                    ? error.keychainBlocked === true
+                      ? KEYCHAIN_BLOCKED_TTL
+                      : Duration.zero
+                    : MISSING_TTL,
+            }),
+          ),
   });
 
   const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {

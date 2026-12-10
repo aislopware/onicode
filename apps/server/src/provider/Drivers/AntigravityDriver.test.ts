@@ -18,6 +18,7 @@ import {
   type ServerProvider,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -2437,5 +2438,51 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "uses file token storage when a profile token exists, fails fast when macOS Keychain is locked, and preserves unlocked Keychain sign-in",
+    () =>
+      Effect.gen(function* () {
+        const startCatalog = (h: Effect.Success<ReturnType<typeof makeHarness>>) =>
+          Effect.gen(function* () {
+            yield* h.instance.snapshot.refresh;
+            yield* h.refresh();
+            const acpLaunches = h.launches.filter(
+              (launch) => launch.agent && launch.args[0] === "acp",
+            );
+            expect(acpLaunches.length).toBeGreaterThan(0);
+            yield* h.assertClosed;
+            return acpLaunches.map((launch) => launch.forceFileStorage);
+          });
+
+        const withFileToken = yield* makeHarness({ signedIn: true }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(MacOsKeychain.layerConstant("unlocked")),
+        );
+        expect(yield* startCatalog(withFileToken)).toEqual(["1"]);
+
+        const lockedKeychain = yield* makeHarness({ signedIn: false }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(MacOsKeychain.layerConstant("locked")),
+        );
+        yield* lockedKeychain.instance.snapshot.refresh;
+        const lockedError = yield* Effect.flip(lockedKeychain.refresh());
+        expect(lockedError._tag).toBe("ProviderDriverError");
+        expect(lockedError.message).toContain("macOS login keychain is locked");
+        expect(
+          lockedKeychain.launches.filter((launch) => launch.agent && launch.args[0] === "acp"),
+        ).toEqual([]);
+        expect((yield* lockedKeychain.instance.snapshot.getSnapshot).auth.status).not.toBe(
+          "unauthenticated",
+        );
+        yield* lockedKeychain.assertClosed;
+
+        const unlockedKeychain = yield* makeHarness({ signedIn: false }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(MacOsKeychain.layerConstant("unlocked")),
+        );
+        expect(yield* startCatalog(unlockedKeychain)).toEqual([undefined]);
+      }),
   );
 });

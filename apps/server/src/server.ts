@@ -21,6 +21,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -581,6 +582,7 @@ const layerHttpServer = Layer.unwrap(
 );
 
 const layerPlatformServices = DocumentText.layer.pipe(
+  Layer.provideMerge(MacOsKeychain.layer),
   Layer.provideMerge(ProcessLauncher.layerServer),
   Layer.provideMerge(
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, layerFileSystem),

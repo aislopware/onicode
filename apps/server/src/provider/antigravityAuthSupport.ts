@@ -228,10 +228,23 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+export const hasAntigravityProfileToken = Effect.fn("hasAntigravityProfileToken")(function* (
+  acpDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of ANTIGRAVITY_TOKEN_FILE_NAMES) {
+    const info = yield* fs.stat(path.join(acpDirectory, name)).pipe(Effect.option);
+    if (Option.isSome(info) && info.value.type === "File") return true;
+  }
+  return false;
+});
+
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
+  options?: { readonly forceFileTokenStorage?: boolean },
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -257,6 +270,11 @@ function antigravityEnvironment(
     // SSH makes sign-in use `--login`, the code flow that also works for a remote client.
     ...(auth.authMethod === "oauth-personal"
       ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
+      : {}),
+    // Keeps agy off the OS keyring (avoiding macOS SecurityAgent prompts and profile cross-talk)
+    // when the profile holds its own token file or during interactive sign-in / validation.
+    ...(options?.forceFileTokenStorage === true && antigravityAuthUsesBrowser(auth.authMethod)
+      ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
       : {}),
     GEMINI_HOME: profile.geminiHome,
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
@@ -699,6 +717,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   /** Folders agy adds to the workspace, such as Onicode's skill view for the thread. */
   readonly addDirs?: ReadonlyArray<string>;
   readonly logFile?: string | undefined;
+  readonly forceFileTokenStorage?: boolean;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -720,6 +739,9 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile,
       input.baseEnv,
       input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+      input.forceFileTokenStorage === undefined
+        ? undefined
+        : { forceFileTokenStorage: input.forceFileTokenStorage },
     ),
     extendEnv: false,
   };
