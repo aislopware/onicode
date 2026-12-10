@@ -7,8 +7,15 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { DEFAULT_SERVER_SETTINGS, SecretProviderId, SecretProviderKind } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  SecretProviderKind,
+  VcsProcessTimeoutError,
+} from "@onicode/contracts";
 import type * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -272,4 +279,109 @@ describe("GitHubCredentials", () => {
       expect(calls).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "blocks keyring-backed hosts on macOS while locked, surfaces the message, caches briefly, and enforces per-host scoping",
+    () => {
+      vi.stubEnv("GH_TOKEN", "dotcom-only-token");
+      const calls: Array<ReadonlyArray<string>> = [];
+      const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
+        Effect.sync(() => {
+          calls.push(input.args);
+          return {
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: input.args[0] === "config" ? "personal\n" : "plaintext-gh-token\n",
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          };
+        });
+      const hostsYaml = [
+        "ghe-keyring.example.com:",
+        "    user: personal",
+        "    users:",
+        "        Personal:",
+        "ghe-plain.example.com:",
+        "    user: Personal",
+        "    users:",
+        "        Personal:",
+        "            oauth_token: gho_plain",
+      ].join("\n");
+      const layer = GitHubCredentials.layer.pipe(
+        Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          FileSystem.layerNoop({
+            readFileString: (filePath) =>
+              filePath === "/Users/dev/.config/gh/hosts.yml"
+                ? Effect.succeed(hostsYaml)
+                : Effect.fail(new Error("not found") as never),
+          }),
+        ),
+        Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/Users/dev")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { GH_TOKEN: "dotcom-only-token" })),
+        Layer.provide(MacOsKeychain.layerConstant("locked")),
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        // GH_TOKEN must not bypass the locked-keychain guard for an enterprise host.
+        const error = yield* Effect.flip(credentials.get("ghe-keyring.example.com"));
+        expect(error._tag).toBe("GitHubCliFailedError");
+        expect(error.message).toContain("macOS login keychain is locked");
+        // Second call hits the brief 2s keychain-blocked cache without spawning `gh config get` again.
+        const second = yield* Effect.flip(credentials.get("ghe-keyring.example.com"));
+        expect(second._tag).toBe("GitHubCliFailedError");
+        expect(calls).toEqual([["config", "get", "user", "--host", "ghe-keyring.example.com"]]);
+
+        // Plaintext host in the same hosts.yml still succeeds while Keychain is locked.
+        const plain = yield* credentials.get("ghe-plain.example.com");
+        expect(Redacted.value(plain.token)).toBe("plaintext-gh-token");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "caches GitHubCliTimeoutError briefly instead of retrying immediately in a loop",
+    () => {
+      let tokenAttempts = 0;
+      const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
+        input.args[0] === "config"
+          ? Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stdout: "personal\n",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            })
+          : Effect.suspend(() => {
+              tokenAttempts += 1;
+              return Effect.fail(
+                new VcsProcessTimeoutError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  timeoutMs: 10_000,
+                }),
+              );
+            });
+      const layer = GitHubCredentials.layer.pipe(
+        Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(FileSystem.layerNoop({})),
+        Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        expect((yield* Effect.flip(credentials.get("github.com")))._tag).toBe(
+          "GitHubCliTimeoutError",
+        );
+        expect((yield* Effect.flip(credentials.get("github.com")))._tag).toBe(
+          "GitHubCliTimeoutError",
+        );
+        expect(tokenAttempts).toBe(1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

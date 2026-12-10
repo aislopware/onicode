@@ -19,6 +19,7 @@ import {
 } from "@onicode/contracts";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { parseGitRemoteHost } from "@onicode/source-control-core/shared/definition";
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import {
@@ -179,10 +180,10 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
 /** GitLab or the network did not answer, a failure a later retry can outlast. */
 export class GitLabCliUnreachableError extends Schema.TaggedError<GitLabCliUnreachableError>()(
   "GitLabCliUnreachableError",
-  gitLabCliExecutionErrorContext,
+  { ...gitLabCliExecutionErrorContext, detailOverride: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    return "GitLab did not answer.";
+    return this.detailOverride ?? "GitLab did not answer.";
   }
 
   override get message(): string {
@@ -578,14 +579,189 @@ export const isDefaultHost = (host: string, environment: NodeJS.ProcessEnv) => {
 export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
   ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
 
+const GLAB_USE_KEYRING_TRUE = /^(?:"true"|'true'|true)(?:\s+#.*)?$/i;
+const GLAB_USE_KEYRING_FALSE = /^(?:"false"|'false'|false)(?:\s+#.*)?$/i;
+const GLAB_KEY_VALUE_LINE = /^(\s*)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^#\s].*?):(?:\s+(.*))?$/;
+
+function stripTrailingSlashes(value: string): string {
+  return value.replace(/[\\/]+$/, "");
+}
+
+function unquoteYamlKey(key: string): string {
+  const trimmed = key.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function normalizeGlabHost(value: string, apiScheme: "http" | "https"): string {
+  return hostOf(value, apiScheme) ?? value.trim().toLowerCase();
+}
+
+function glabConfigUsesKeyring(
+  content: string,
+  targetHost: string | undefined,
+  apiScheme: "http" | "https",
+): boolean {
+  const normalizedTarget =
+    targetHost !== undefined && targetHost.trim() !== ""
+      ? normalizeGlabHost(targetHost, apiScheme)
+      : undefined;
+  let inHosts = false;
+  let hostsIndent = -1;
+  let currentHost: string | undefined;
+  let hostIndent = -1;
+  let globalUseKeyring = false;
+  let anyHostUseKeyring = false;
+  let targetHostMatched = false;
+  let targetHostUseKeyring: boolean | undefined;
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const match = GLAB_KEY_VALUE_LINE.exec(rawLine);
+    if (!match) continue;
+    const indent = (match[1] ?? "").length;
+    const key = unquoteYamlKey(match[2] ?? "");
+    const value = (match[3] ?? "").trim();
+
+    if (inHosts && indent <= hostsIndent) {
+      inHosts = false;
+      currentHost = undefined;
+      hostIndent = -1;
+    }
+    if (!inHosts) {
+      if (key === "hosts" && (value === "" || value.startsWith("#"))) {
+        inHosts = true;
+        hostsIndent = indent;
+      } else if (key === "use_keyring") {
+        if (GLAB_USE_KEYRING_TRUE.test(value)) {
+          globalUseKeyring = true;
+        } else if (GLAB_USE_KEYRING_FALSE.test(value)) {
+          globalUseKeyring = false;
+        }
+      }
+      continue;
+    }
+    if (hostIndent === -1 || indent <= hostIndent) {
+      currentHost = normalizeGlabHost(key, apiScheme);
+      hostIndent = indent;
+      if (normalizedTarget !== undefined && currentHost === normalizedTarget) {
+        targetHostMatched = true;
+      }
+      continue;
+    }
+    if (key === "use_keyring") {
+      if (GLAB_USE_KEYRING_TRUE.test(value)) {
+        anyHostUseKeyring = true;
+        if (normalizedTarget !== undefined && currentHost === normalizedTarget) {
+          targetHostUseKeyring = true;
+        }
+      } else if (
+        GLAB_USE_KEYRING_FALSE.test(value) &&
+        normalizedTarget !== undefined &&
+        currentHost === normalizedTarget
+      ) {
+        targetHostUseKeyring = false;
+      }
+    }
+  }
+  if (normalizedTarget !== undefined) {
+    return targetHostMatched ? (targetHostUseKeyring ?? globalUseKeyring) : globalUseKeyring;
+  }
+  return anyHostUseKeyring || globalUseKeyring;
+}
+
+function hasEffectiveEnvironmentToken(
+  baseEnv: NodeJS.ProcessEnv,
+  overrides: NodeJS.ProcessEnv | undefined,
+): boolean {
+  return ENVIRONMENT_TOKEN_VARIABLES.some((name) => {
+    const value =
+      overrides !== undefined && Object.hasOwn(overrides, name) ? overrides[name] : baseEnv[name];
+    return Boolean(value?.trim());
+  });
+}
+
+function glabConfigPaths(
+  baseEnv: NodeJS.ProcessEnv,
+  overrides: NodeJS.ProcessEnv | undefined,
+  homeDirectory: string,
+): ReadonlyArray<string> {
+  const read = (name: string) =>
+    (overrides !== undefined && Object.hasOwn(overrides, name)
+      ? overrides[name]
+      : baseEnv[name]
+    )?.trim();
+  const glabConfigDir = read("GLAB_CONFIG_DIR");
+  if (glabConfigDir) return [`${stripTrailingSlashes(glabConfigDir)}/config.yml`];
+  const xdgConfigHome = read("XDG_CONFIG_HOME");
+  const home = stripTrailingSlashes(homeDirectory);
+  return [
+    ...(xdgConfigHome ? [`${stripTrailingSlashes(xdgConfigHome)}/glab-cli/config.yml`] : []),
+    `${home}/.config/glab-cli/config.yml`,
+    `${home}/Library/Application Support/glab-cli/config.yml`,
+  ];
+}
+
+/**
+ * On macOS, `glab` with `use_keyring: true` spawns `/usr/bin/security` with a 3s timeout on every
+ * command; while the login keychain is locked each call leaks a SecurityAgent prompt into securityd.
+ */
+export const readGlabMacOsKeychainBlockStatus = Effect.fn("GitLabCli.readMacOsKeychainBlockStatus")(
+  function* (
+    overrides: NodeJS.ProcessEnv | undefined,
+    targetHost: string | undefined,
+    readKeychainStatus: Effect.Effect<MacOsKeychain.MacOsKeychainStatus>,
+  ) {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "darwin") return null;
+    const environment = yield* HostProcess.Environment;
+    if (hasEffectiveEnvironmentToken(environment, overrides)) return null;
+    const status = yield* readKeychainStatus;
+    if (status === "unlocked") return null;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const apiScheme = apiSchemeOf(environment);
+    // Check every candidate config file so a leftover non-keyring file cannot mask an active keyring one.
+    for (const configPath of glabConfigPaths(environment, overrides, homeDirectory)) {
+      const content = yield* fileSystem
+        .readFileString(configPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (content !== undefined && glabConfigUsesKeyring(content, targetHost, apiScheme)) {
+        return status;
+      }
+    }
+    return null;
+  },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
   const apiScheme = apiSchemeOf(environment);
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost?.replace(/:\d+$/, "");
+
+  const keychainBlockStatus = (
+    overrides: NodeJS.ProcessEnv | undefined,
+    targetHost: string | undefined,
+  ) =>
+    readGlabMacOsKeychainBlockStatus(overrides, targetHost, readKeychainStatus).pipe(
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
 
   const environmentTokenFor = (namedHost: string) =>
     isDefaultHost(namedHost, environment) ? {} : WITHOUT_ENVIRONMENT_TOKEN;
@@ -629,69 +805,101 @@ export const make = Effect.gen(function* () {
   };
 
   // GitLab answers a signed-out read of a private project with the 404 of a missing one.
-  const signedIn = (cwd: string, host: string) =>
-    process
-      .run({
-        operation: "GitLabCli.authStatus",
-        command: "glab",
-        args: ["auth", "status", "--hostname", host],
-        cwd,
-        env: environmentTokenFor(host),
-        allowNonZeroExit: true,
-        timeoutMs: AUTH_STATUS_TIMEOUT_MS,
-      })
-      .pipe(
-        Effect.map((result) =>
-          parseGitLabAuthStatusHosts(`${result.stdout}\n${result.stderr}`).some(
-            (entry) =>
-              entry.account !== null && hostOf(entry.host, apiScheme) === hostOf(host, apiScheme),
-          ),
-        ),
-        Effect.orElseSucceed(() => true),
-      );
+  const signedIn = (cwd: string, host: string) => {
+    const env = environmentTokenFor(host);
+    return keychainBlockStatus(env, host).pipe(
+      Effect.flatMap((blockedStatus) =>
+        blockedStatus !== null
+          ? Effect.succeed(true)
+          : process
+              .run({
+                operation: "GitLabCli.authStatus",
+                command: "glab",
+                args: ["auth", "status", "--hostname", host],
+                cwd,
+                env,
+                allowNonZeroExit: true,
+                timeoutMs: AUTH_STATUS_TIMEOUT_MS,
+              })
+              .pipe(
+                Effect.map((result) =>
+                  parseGitLabAuthStatusHosts(`${result.stdout}\n${result.stderr}`).some(
+                    (entry) =>
+                      entry.account !== null &&
+                      hostOf(entry.host, apiScheme) === hostOf(host, apiScheme),
+                  ),
+                ),
+                Effect.orElseSucceed(() => true),
+              ),
+      ),
+    );
+  };
 
   const run = (
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) =>
     Effect.flatMap(environmentTokenForRun(input), (token) => {
-      // The error keeps no stderr, so an unreachable GitLab is recognised while stderr is at hand.
-      let unreachable = false;
-      return process
-        .run({
-          operation: "GitLabCli.execute",
-          command: "glab",
-          args: input.args,
-          cwd: input.cwd,
-          env: {
-            // glab may otherwise prefer a different checkout remote.
-            ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
-            ...token,
-          },
-          classifyFailure: (stderr) => {
-            const failureKind = classifyGlabFailure(stderr);
-            // Not found, sign-in and rate limits keep their meaning.
-            unreachable = failureKind === null && UNREACHABLE.test(stderr);
-            return failureKind;
-          },
-          notFoundDetail: "Merge request not found.",
-          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-          ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "VcsProcessTimeoutError" ||
-            (unreachable && error._tag === "VcsProcessExitError")
-              ? new GitLabCliUnreachableError({
-                  operation: "execute",
-                  command: "glab",
-                  cwd: input.cwd,
-                  cause: error,
-                })
-              : mapError(error),
-          ),
-        );
+      const env = {
+        // glab may otherwise prefer a different checkout remote.
+        ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+        ...token,
+      };
+      const targetHost = input.host ?? input.callerNamedHost;
+      return keychainBlockStatus(env, targetHost).pipe(
+        Effect.flatMap((blockedStatus) => {
+          if (blockedStatus !== null) {
+            const error = new MacOsKeychain.MacOsKeychainBlockedError({
+              status: blockedStatus,
+              subject: "GitLab CLI credentials",
+            });
+            return Effect.fail(
+              new GitLabCliUnreachableError({
+                operation: "execute",
+                command: "glab",
+                cwd: input.cwd,
+                cause: error,
+                detailOverride: error.message,
+              }),
+            );
+          }
+          // The error keeps no stderr, so an unreachable GitLab is recognised while stderr is at hand.
+          let unreachable = false;
+          return process
+            .run({
+              operation: "GitLabCli.execute",
+              command: "glab",
+              args: input.args,
+              cwd: input.cwd,
+              env,
+              classifyFailure: (stderr) => {
+                const failureKind = classifyGlabFailure(stderr);
+                // Not found, sign-in and rate limits keep their meaning.
+                unreachable = failureKind === null && UNREACHABLE.test(stderr);
+                return failureKind;
+              },
+              notFoundDetail: "Merge request not found.",
+              timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+              ...(input.maxOutputBytes === undefined
+                ? {}
+                : { maxOutputBytes: input.maxOutputBytes }),
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "VcsProcessTimeoutError" ||
+                (unreachable && error._tag === "VcsProcessExitError")
+                  ? new GitLabCliUnreachableError({
+                      operation: "execute",
+                      command: "glab",
+                      cwd: input.cwd,
+                      cause: error,
+                    })
+                  : mapError(error),
+              ),
+            );
+        }),
+      );
     });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>

@@ -1,8 +1,15 @@
-import { SourceControlProviderKind } from "@onicode/contracts";
-import * as Schema from "effect/Schema";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+  VcsProcessSpawnError,
+  type ChangeRequest,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { SourceControlProviderError, type ChangeRequest } from "@onicode/contracts";
+import * as Schema from "effect/Schema";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import {
   parseGitRemoteHost,
   unknownRemoteProvider as unknownHostProvider,
@@ -15,11 +22,14 @@ import * as SourceControlProvider from "@onicode/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  isMissingExecutable,
   matchFirst,
   parseCliHost,
+  probeSourceControlProvider,
   providerAuth,
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
+  type SourceControlManagedCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@onicode/source-control-core/server/discovery";
 import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
@@ -195,6 +205,125 @@ export const discovery = {
   installHint:
     "Install the GitLab command-line tool (`glab`) from https://gitlab.com/gitlab-org/cli or your package manager (for example `brew install glab`).",
 } satisfies SourceControlCliDiscoverySpec;
+
+class GitLabUnknownRemoteUnanswered extends Schema.TaggedError<GitLabUnknownRemoteUnanswered>()(
+  "GitLabUnknownRemoteUnanswered",
+  {},
+) {}
+
+export const makeDiscovery = Effect.gen(function* () {
+  const { process } = yield* SourceControlHost.SourceControlHost;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const environment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
+  const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
+
+  const targetHostFromArgs = (args: ReadonlyArray<string>): string | undefined => {
+    const index = args.indexOf("--hostname");
+    return index === -1 ? undefined : args[index + 1]?.trim() || undefined;
+  };
+
+  const guardedProcess: SourceControlHost.SourceControlHost["Service"]["process"] = {
+    run: (input) => {
+      if (input.args[0] === "--version") return process.run(input);
+      return GitLabCli.readGlabMacOsKeychainBlockStatus(
+        input.env,
+        targetHostFromArgs(input.args),
+        readKeychainStatus,
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(HostProcess.Environment, environment),
+        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.flatMap((blockedStatus) =>
+          blockedStatus !== null
+            ? Effect.fail(
+                new VcsProcessSpawnError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  cause: new MacOsKeychain.MacOsKeychainBlockedError({
+                    status: blockedStatus,
+                    subject: "GitLab CLI credentials",
+                  }),
+                }),
+              )
+            : process.run(input),
+        ),
+      );
+    },
+  };
+
+  return {
+    type: "managed-cli",
+    kind: discovery.kind,
+    label: discovery.label,
+    installHint: discovery.installHint,
+    probe: Effect.fn("GitLabSourceControlProvider.discovery")(function* (cwd: string) {
+      const probed = yield* probeSourceControlProvider({
+        cwd,
+        process: guardedProcess,
+        spec: discovery,
+      });
+      // When the keyless default probe is blocked by a locked keychain, an env token still works.
+      const defaultHost = GitLabCli.defaultHost(environment);
+      if (
+        probed.status === "available" &&
+        probed.auth.status === "unknown" &&
+        GitLabCli.hasEnvironmentToken(environment) &&
+        defaultHost !== undefined
+      ) {
+        const args = ["auth", "status", "--hostname", defaultHost];
+        const envAuth = yield* guardedProcess
+          .run({
+            operation: "source-control.discovery.auth",
+            command: discovery.executable,
+            args,
+            cwd,
+            env: discovery.probeEnv(args, environment),
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+            maxOutputBytes: 8_000,
+            appendTruncationMarker: true,
+          })
+          .pipe(
+            Effect.map(discovery.parseAuth),
+            Effect.orElseSucceed(() => undefined),
+          );
+        if (envAuth?.status === "authenticated") {
+          return { ...probed, auth: envAuth };
+        }
+      }
+      return probed;
+    }),
+    refineUnknownRemote: ({ cwd, context }) => {
+      const args = discovery.remoteRefinementArgs(context);
+      return guardedProcess
+        .run({
+          operation: "source-control.discovery.refine-unknown-remote",
+          command: discovery.executable,
+          args,
+          cwd,
+          env: discovery.probeEnv(args, environment),
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+          maxOutputBytes: 8_000,
+          appendTruncationMarker: true,
+        })
+        .pipe(
+          Effect.catchIf(isMissingExecutable, () => Effect.void),
+          Effect.flatMap((auth) => {
+            const provider =
+              auth === undefined ? null : discovery.refineUnknownRemote({ cwd, context, auth });
+            return provider === undefined
+              ? Effect.fail(new GitLabUnknownRemoteUnanswered())
+              : Effect.succeed(provider);
+          }),
+        );
+    },
+  } satisfies SourceControlManagedCliDiscoverySpec;
+});
 
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;

@@ -10,6 +10,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -612,6 +613,34 @@ describe("Antigravity usage limits", () => {
         expect(limits.unavailable).toBeUndefined();
         expect(yield* fs.exists(usageTokenPath)).toBe(false);
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "skips macOS Keychain fallback without spawning when the login keychain is locked",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-usage-locked-" });
+          let spawned = 0;
+          const spawner = ChildProcessSpawner.make(() => {
+            spawned += 1;
+            return Effect.die("must not spawn agy usage while macOS keychain is locked");
+          });
+          const usage = yield* makeAntigravityUsageProbe({
+            profileDirectory: root,
+            authMethod: "oauth-personal",
+            environment: { PATH: "/usr/bin:/bin" },
+            executable: Effect.succeed({ executablePath: "/fake/agy", version: "1.5.27" }),
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provide(MacOsKeychain.layerConstant("locked")),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const limits = yield* usage.probe;
+          expect(spawned).toBe(0);
+          expect(limits.unavailable?.reason).toBe("probeFailed");
+          expect(limits.unavailable?.message).toContain("keychain is locked");
+        }).pipe(Effect.scoped),
     );
   });
 });

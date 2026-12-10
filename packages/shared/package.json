@@ -767,6 +767,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./macosKeychain": {
+      "types": "./src/macosKeychain.ts",
+      "import": "./src/macosKeychain.ts"
     }
   },
   "scripts": {

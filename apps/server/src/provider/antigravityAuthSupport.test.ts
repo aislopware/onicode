@@ -22,6 +22,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  hasAntigravityProfileToken,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
@@ -188,6 +189,55 @@ describe("Antigravity process environment", () => {
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
+
+  it("sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE only for OAuth methods when requested", () => {
+    const spawnFor = (auth: AntigravityAuthConfig, forceFileTokenStorage: boolean) =>
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+        auth,
+        forceFileTokenStorage,
+      }).env ?? {};
+
+    expect(
+      spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" }, true)
+        .AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+    ).toBe("1");
+    expect(
+      spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" }, false)
+        .AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+    ).toBeUndefined();
+    expect(
+      spawnFor(
+        {
+          authMethod: "oauth-business",
+          apiKey: "",
+          gcpProject: "proj",
+          gcpLocation: "us-central1",
+        },
+        true,
+      ).AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+    ).toBe("1");
+    expect(
+      spawnFor(
+        { authMethod: "gemini-api-key", apiKey: "key", gcpProject: "", gcpLocation: "" },
+        true,
+      ).AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+    ).toBeUndefined();
+  });
+
+  it.effect("detects profile token files inside the ACP directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-token-check-" });
+      expect(yield* hasAntigravityProfileToken(dir)).toBe(false);
+      yield* fs.writeFileString(path.join(dir, "antigravity-oauth-token"), "{}");
+      expect(yield* hasAntigravityProfileToken(dir)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it("keeps the host TEMP and TMP on Windows, with Electron apps run as Node", () => {
     const windowsProfile: AntigravityProfile = {
