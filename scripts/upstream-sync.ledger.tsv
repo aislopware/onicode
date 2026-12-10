@@ -8041,3 +8041,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 039e02629a	take	show checkmark on active thread action option in command palette
 5a366da720	take	cancelling older queued remote follow-up stops only that run
 0684d4f470	take	adopted upstream over Onicode's revealedKey/activeCollapseKey workaround (a5ac82bee40): keeps collapsed groups collapsed while showing only the open thread row, removing render-time state machine
+0923c44090	take	scheduled tasks warm-cache compaction preserving Onicode latestExecutedRun, two-phase compactions lookup, and idleCompactionProviderThreadId

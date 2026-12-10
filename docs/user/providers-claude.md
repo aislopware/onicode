@@ -89,6 +89,8 @@ over 200,000 tokens. Each Claude provider's settings can override it:
   **When you return**. Switch the chip to **Keep** to keep the full history for that message.
 - **Never** skips idle compaction and Claude's resume prompt. **Auto-compact after**
   still applies, and you can still compact by hand.
+- **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run
+  when its next run comes after the cache expires. **Never** turns this off.
 
 ## Context, MCP servers and Claude Code settings
 
