@@ -60,7 +60,7 @@ export default defineRule({
             }
             return;
           }
-          if (method === "mock" && node.arguments.length >= 2) {
+          if ((method === "mock" || method === "doMock") && node.arguments.length >= 2) {
             const target = stringValue(node.arguments[0]);
             const factory = node.arguments[1];
             if (

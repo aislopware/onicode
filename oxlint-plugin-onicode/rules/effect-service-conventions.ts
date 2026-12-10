@@ -25,12 +25,13 @@ export default defineRule({
     type: "suggestion",
     docs: {
       description:
-        "Enforce mechanical Effect service conventions: namespace layer imports, inferred service shapes, Layer.succeed for pure layers, direct Schema.is predicates, and no manual withSpan in ws.ts.",
+        "Enforce mechanical Effect service conventions: namespace layer imports, Layer.succeed for pure layers, direct Schema.is predicates, and no manual withSpan in ws.ts.",
     },
   },
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
-    const isWsFile = filename.endsWith("/apps/server/src/ws.ts");
+    const isWsFile =
+      filename === "apps/server/src/ws.ts" || filename.endsWith("/apps/server/src/ws.ts");
     const pureMakeNames = new Set<string>();
 
     return {
@@ -48,7 +49,13 @@ export default defineRule({
         }
       },
       VariableDeclarator(node) {
+        const isTopLevel =
+          node.parent?.type === "VariableDeclaration" &&
+          (node.parent.parent?.type === "Program" ||
+            (node.parent.parent?.type === "ExportNamedDeclaration" &&
+              node.parent.parent.parent?.type === "Program"));
         if (
+          isTopLevel &&
           node.id.type === "Identifier" &&
           node.init?.type === "CallExpression" &&
           isMember(node.init.callee, "Effect", "succeed")

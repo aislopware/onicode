@@ -1,6 +1,13 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
-const RUN_METHODS = new Set(["runPromise", "runPromiseExit", "runSync", "runFork"]);
+const RUN_METHODS = new Set([
+  "runPromise",
+  "runPromiseExit",
+  "runSync",
+  "runSyncExit",
+  "runFork",
+  "runCallback",
+]);
 
 const MESSAGE =
   "Do not construct a ManagedRuntime or call Effect.run* inside server domain services. Return an Effect and let the process boundary run it.";

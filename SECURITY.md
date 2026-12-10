@@ -198,12 +198,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   client. A finding that needs none of these, or that yields a session, a
   credential, or code execution above the actor's grant, keeps its severity.
 - Check the reported commit against `main`. Reports often trail fixes.
-- Prove a finding with a failing test at the lowest layer that shows it, as
-  [Verifying](AGENTS.md#verifying) describes. Do not run a PoC against
+- Prove a finding with a failing test at the lowest layer that shows it. Do not run a PoC against
   `~/.onicode/userdata` or any live environment; use a dev server on seeded data.
 - Treat report attachments as untrusted. Extract them into an empty directory
   outside the worktree and read PoCs before running anything.
 - Fix confirmed findings rather than filing them. Keep advisory details out of
   public PRs until the fix ships.
-- When a boundary here changes, update this file and the internal doc that
-  explains it in the same PR.
+- When a boundary here changes, update this file in the same PR.

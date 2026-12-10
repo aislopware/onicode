@@ -483,14 +483,19 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            { paths: RESTRICTED_IMPORT_PATHS, patterns: RESTRICTED_GLOBAL_PATTERNS },
+          ],
+        },
       },
       {
         // The server and every client load a forge's shared definition, so a UI runtime
@@ -502,6 +507,7 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "react",
@@ -572,9 +578,32 @@ export default defineConfig({
           "eslint/no-restricted-imports": [
             "error",
             {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "gt-i18n",
+                  message:
+                    "Keep server messages locale-independent; localize copy in clients, not apps/server.",
+                },
+              ],
               patterns: [
                 ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "@onicode/source-control-*/client/*",
+                    "../client/*",
+                    "../../client/*",
+                    "../../../client/*",
+                  ],
+                  message:
+                    "A forge's client entry is UI-only; the server reads its `shared/definition`.",
+                },
+                {
+                  group: ["@onicode/shared/*Copy"],
+                  message:
+                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
+                },
                 {
                   group: ["**/observability/FeatureMetrics*", "./observability/FeatureMetrics*"],
                   message:
@@ -702,34 +731,6 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/desktop/src/boot.ts", "apps/desktop/src/main.ts"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: [
-                ...RESTRICTED_GLOBAL_PATTERNS,
-                {
-                  group: [
-                    "node-pty",
-                    "better-sqlite3",
-                    "@napi-rs/*",
-                    "sharp",
-                    "koffi",
-                    "ffi-napi",
-                    "keytar",
-                    "robotjs",
-                  ],
-                  message:
-                    "Keep native .node addons off the desktop main startup path so startup stays fast and portable.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
         files: ["apps/desktop/src/**"],
         excludeFiles: [
           "apps/desktop/src/electron/displayMediaClaims.ts",
@@ -742,6 +743,8 @@ export default defineConfig({
       {
         files: ["apps/desktop/src/**"],
         excludeFiles: [
+          "apps/desktop/src/boot.ts",
+          "apps/desktop/src/main.ts",
           "apps/desktop/src/window/DesktopApplicationMenu.ts",
           "apps/desktop/src/window/DesktopFrontendPicker.ts",
           "**/*.{test,spec}.{ts,tsx}",
@@ -757,6 +760,39 @@ export default defineConfig({
                   group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
                   message:
                     "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/desktop/src/boot.ts", "apps/desktop/src/main.ts"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
+                  message:
+                    "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
+                },
+                {
+                  group: [
+                    "node-pty",
+                    "better-sqlite3",
+                    "@napi-rs/*",
+                    "sharp",
+                    "koffi",
+                    "ffi-napi",
+                    "keytar",
+                    "robotjs",
+                  ],
+                  message:
+                    "Keep native .node addons off the desktop main startup path so startup stays fast and portable.",
                 },
               ],
             },
@@ -875,6 +911,7 @@ export default defineConfig({
             "error",
             {
               patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "../*",

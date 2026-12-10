@@ -7,19 +7,45 @@ const NO_AGENT_CALL_MESSAGE =
 const NO_RETRIES_MESSAGE =
   "Do not configure `retries` in scenarios: fix flakes rather than masking them.";
 
-const isTestCall = (callee: ESTree.Expression): boolean => {
+const isTestDeclaration = (node: ESTree.CallExpression): boolean => {
+  const callee = node.callee as ESTree.Expression;
   if (callee.type === "Identifier") return callee.name === "test";
   if (
     callee.type === "MemberExpression" &&
     !callee.computed &&
     callee.object.type === "Identifier" &&
     callee.object.name === "test" &&
-    callee.property.type === "Identifier" &&
-    (callee.property.name === "only" || callee.property.name === "skip")
+    callee.property.type === "Identifier"
   ) {
-    return true;
+    const name = callee.property.name;
+    if (name === "only") return true;
+    if (name === "skip" || name === "fixme" || name === "fail") {
+      // Runtime conditional `test.skip(condition, reason)` takes a non-string first arg or <=2 args without callback.
+      const firstArg = node.arguments[0];
+      const lastArg = node.arguments[node.arguments.length - 1];
+      return (
+        firstArg?.type === "Literal" &&
+        typeof firstArg.value === "string" &&
+        (lastArg?.type === "ArrowFunctionExpression" || lastArg?.type === "FunctionExpression")
+      );
+    }
   }
   return false;
+};
+
+const isPlaywrightConfigObject = (prop: ESTree.Node): boolean => {
+  const obj = prop.parent;
+  if (obj?.type !== "ObjectExpression") return false;
+  const call = obj.parent;
+  if (call?.type !== "CallExpression") return false;
+  const callee = call.callee as ESTree.Expression;
+  if (callee.type === "Identifier") return callee.name === "test";
+  return (
+    callee.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.object.type === "Identifier" &&
+    callee.object.name === "test"
+  );
 };
 
 export default defineRule({
@@ -35,11 +61,7 @@ export default defineRule({
 
     return {
       CallExpression(node) {
-        if (
-          isTestCall(node.callee as ESTree.Expression) &&
-          node.parent?.type === "ExpressionStatement" &&
-          node.parent.parent?.type === "Program"
-        ) {
+        if (isTestDeclaration(node)) {
           testCallCount += 1;
           if (testCallCount > 1) {
             context.report({ node, message: ONE_TEST_MESSAGE });
@@ -64,7 +86,8 @@ export default defineRule({
           node.key.name === "retries" &&
           node.value.type === "Literal" &&
           typeof node.value.value === "number" &&
-          node.value.value > 0
+          node.value.value > 0 &&
+          isPlaywrightConfigObject(node)
         ) {
           context.report({ node, message: NO_RETRIES_MESSAGE });
         }

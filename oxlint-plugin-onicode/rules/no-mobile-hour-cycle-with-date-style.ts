@@ -27,8 +27,12 @@ const hasHourCycle = (obj: ESTree.ObjectExpression) =>
     if (
       prop.type === "SpreadElement" &&
       prop.argument.type === "CallExpression" &&
-      prop.argument.callee.type === "Identifier" &&
-      prop.argument.callee.name === "hourCycleOption"
+      ((prop.argument.callee.type === "Identifier" &&
+        prop.argument.callee.name === "hourCycleOption") ||
+        (prop.argument.callee.type === "MemberExpression" &&
+          !prop.argument.callee.computed &&
+          prop.argument.callee.property.type === "Identifier" &&
+          prop.argument.callee.property.name === "hourCycleOption"))
     ) {
       return true;
     }

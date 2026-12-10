@@ -41,7 +41,7 @@ describe("web CSS theme selectors", () => {
           const lines = stripped.split(/\r?\n/);
           lines.forEach((line, index) => {
             if (line.trimStart().startsWith("@custom-variant ")) return;
-            if (/(?:^|[^\w-])\.dark(?:\b|[\s,:{.[>~+])/.test(line)) {
+            if (/(?:^|[^\w-])\.dark(?![\w-])/.test(line)) {
               violations.push(`${path.relative(webSrc, file)}:${index + 1}: ${line.trim()}`);
             }
           });

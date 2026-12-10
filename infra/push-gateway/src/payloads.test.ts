@@ -192,7 +192,7 @@ describe("push payloads at the contract's limits", () => {
       visited.add(node);
       const ast = node as Record<string, unknown>;
       const tag = typeof ast._tag === "string" ? ast._tag : undefined;
-      if (tag === "UnknownKeyword" || tag === "AnyKeyword") {
+      if (tag === "Unknown" || tag === "Any" || tag === "ObjectKeyword") {
         violations.push(`${path}: ${tag}`);
       }
       if (
