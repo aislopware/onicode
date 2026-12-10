@@ -8318,3 +8318,4 @@ bd59721bec	take	Ported cleanly
 9600475cbb	take	Ported; preserved Onicode off/cannotGenerateText guards in TextGeneration.ts and omitted consumeResetCredit in ClaudeDriver.ts
 8ce2e8ba62	take	Ported cleanly
 7bee1f3d47	take	Ported cleanly; kept onicode/no-unreasoned-state-sync
+e7252f0dc8	take	Ported; preserved collectComposerContextReferences import and full amount test list
