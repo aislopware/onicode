@@ -8322,3 +8322,4 @@ e7252f0dc8	take	Ported; preserved collectComposerContextReferences import and fu
 20691fd7b6	take	Ported; preserved OrchestratorProviderSelectionBusyError conflict mapping, Code Mode comment, Onicode agentContextBudget baseline, and omitted pruned evals README table
 94e9739bf3	take	Ported with Onicode branding
 846d4db502	take	Ported; remapped VIRTUAL_INTERFACE to packages/shared/src/hostClassification.ts, preserved isMachineLocalInterface and tailnet/IPv6 handling, and updated Onicode sysfs test fixture
+33111972ff	take	Ported cleanly
