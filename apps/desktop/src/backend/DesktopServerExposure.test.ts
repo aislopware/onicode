@@ -331,6 +331,7 @@ describe("DesktopServerExposure", () => {
     withHarness(
       {
         "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
+        "br-a1b2c3d4e5f6:0": [{ address: "172.19.0.1", family: "IPv4", internal: false }],
         "br-lan": [{ address: "192.168.10.20", family: "IPv4", internal: false }],
       },
       Effect.gen(function* () {
@@ -340,7 +341,7 @@ describe("DesktopServerExposure", () => {
         const change = yield* serverExposure.setMode("network-accessible");
         assert.equal(change.state.advertisedHost, "192.168.10.20");
       }),
-    ),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("advertises the NIC ahead of an isolated br-* bridge listed first", () =>

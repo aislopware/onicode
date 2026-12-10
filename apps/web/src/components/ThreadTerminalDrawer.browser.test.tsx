@@ -14,7 +14,9 @@ import {
 import * as Cause from "effect/Cause";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
+import type { GhosttyTheme } from "~/terminal/ghostty/core";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
+import { applyThemeCss } from "../themeCss";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -68,6 +70,7 @@ const fixture = vi.hoisted(() => ({
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   surfaceMounts: [] as HTMLElement[],
+  appliedThemes: [] as GhosttyTheme[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   runWrite: (_input?: {
@@ -95,6 +98,7 @@ const createFakeSurface = (): object =>
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
+      setTheme: (theme: GhosttyTheme) => fixture.appliedThemes.push(theme),
       // The real surface re-reports its measured grid.
       resendSize: () => {
         const size = fixture.reportedSize;
@@ -430,6 +434,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
+  fixture.appliedThemes = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
@@ -890,4 +895,39 @@ it("drops stale queued chunks on session reattach and terminal remount without s
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
+});
+
+it("updates the terminal theme on live custom-theme CSS edits and data-theme-id changes", async () => {
+  const { other: threadRef } = setup();
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      applyThemeCss(undefined);
+      delete document.documentElement.dataset.themeId;
+    },
+  };
+  await using screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  fixture.appliedThemes.length = 0;
+
+  applyThemeCss(
+    ":root { --terminal-background: rgb(17, 34, 51); --terminal-foreground: rgb(221, 238, 255); }",
+  );
+  expect(fixture.appliedThemes).toHaveLength(1);
+  expect(fixture.appliedThemes[0]?.background).toEqual({ r: 17, g: 34, b: 51 });
+  expect(fixture.appliedThemes[0]?.foreground).toEqual({ r: 221, g: 238, b: 255 });
+
+  fixture.appliedThemes.length = 0;
+  document.documentElement.dataset.themeId = "custom-preview";
+  await vi.waitFor(() => {
+    expect(fixture.appliedThemes).toHaveLength(1);
+  });
+
+  await screen.unmount();
+  fixture.appliedThemes.length = 0;
+  applyThemeCss(":root { --terminal-background: rgb(1, 2, 3); }");
+  expect(fixture.appliedThemes).toEqual([]);
 });

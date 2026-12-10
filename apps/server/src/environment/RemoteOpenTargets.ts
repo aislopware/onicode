@@ -1,8 +1,17 @@
 import { type RemoteOpenTarget } from "@onicode/contracts";
-import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
+import {
+  isLinkLocalIpv6Address,
+  isLocalLoopbackHost,
+  isMachineLocalInterface,
+  isTailnetHost,
+} from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
-import { readTailscaleSshEnabled, readTailscaleStatus } from "@onicode/tailscale";
+import {
+  isTailscaleInterface,
+  readTailscaleSshEnabled,
+  readTailscaleStatus,
+} from "@onicode/tailscale";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,11 +50,19 @@ export const make = Effect.gen(function* () {
     );
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
-    const hostAddresses = [...(yield* yield* HostProcess.Addresses)];
+    const platform = yield* HostProcess.Platform;
+    const networkInterfaces = yield* yield* HostProcess.NetworkInterfaces;
+    const interfaceEntries = Object.entries(networkInterfaces).flatMap(([name, entries]) =>
+      (entries ?? []).map((entry) => ({
+        name,
+        entry,
+        tailscale: isTailscaleInterface(name, entries),
+      })),
+    );
     // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
     const tailnetAddresses = new Set([
       ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
-      ...hostAddresses.filter(isTailnetHost),
+      ...interfaceEntries.map(({ entry }) => entry.address).filter(isTailnetHost),
     ]);
 
     const targets: Array<RemoteOpenTarget> = [];
@@ -68,8 +85,18 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const lanAddresses = hostAddresses.filter(
-      (address) => !isLocalLoopbackHost(address) && !tailnetAddresses.has(address),
+    const lanAddresses = new Set(
+      interfaceEntries
+        .filter(
+          ({ name, entry, tailscale }) =>
+            !entry.internal &&
+            !tailscale &&
+            !isLocalLoopbackHost(entry.address) &&
+            !isLinkLocalIpv6Address(entry.address) &&
+            !isMachineLocalInterface(name, entry.mac, platform) &&
+            !tailnetAddresses.has(entry.address),
+        )
+        .map(({ entry }) => entry.address),
     );
     if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 

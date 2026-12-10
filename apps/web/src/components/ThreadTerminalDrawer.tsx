@@ -117,6 +117,7 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
+import { subscribeThemeCss } from "../themeCss";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
@@ -410,6 +411,19 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     selectionBackground: terminalSelection,
     // WCAG AA and VS Code's default; shell configs often hardcode colors for one background.
     minimumContrast: 4.5,
+  };
+}
+
+export function observeAppThemeChanges(onThemeChange: () => void): () => void {
+  const observer = new MutationObserver(onThemeChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", "style", "data-theme-id"],
+  });
+  const unsubscribeCss = subscribeThemeCss(onThemeChange);
+  return () => {
+    observer.disconnect();
+    unsubscribeCss();
   };
 }
 
@@ -1261,16 +1275,13 @@ function TerminalSessionViewport({
         void sendTerminalInput(data, m(msg("Terminal write failed")));
       }
 
-      const themeObserver = new MutationObserver(() => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
-      });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "style"],
-      });
-      setupCleanups.push(() => themeObserver.disconnect());
+      setupCleanups.push(
+        observeAppThemeChanges(() => {
+          const activeTerminal = terminalRef.current;
+          if (!activeTerminal) return;
+          activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
+        }),
+      );
 
       const fitTimer = window.setTimeout(() => {
         const activeTerminal = terminalRef.current;

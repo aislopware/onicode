@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- replace the native OS lookup and sync its ESM bindings.
-import * as NodeModule from "node:module";
+import type * as NodeOS from "node:os";
 import { it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
@@ -9,17 +8,42 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { afterEach, describe, expect, vi } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 
 import * as RemoteOpenTargets from "./RemoteOpenTargets.ts";
 
-afterEach(() => {
-  vi.restoreAllMocks();
-  NodeModule.syncBuiltinESMExports();
-});
-
 const encoder = new TextEncoder();
 const LAN_ADDRESS = "192.168.10.20";
+
+const ipv4 = (
+  address: string,
+  options?: { readonly internal?: boolean; readonly mac?: string },
+): NodeOS.NetworkInterfaceInfo => ({
+  address,
+  netmask: "255.255.255.0",
+  family: "IPv4",
+  mac: options?.mac ?? "00:00:00:00:00:00",
+  internal: options?.internal ?? false,
+  cidr: `${address}/24`,
+});
+
+const ipv6 = (
+  address: string,
+  options?: { readonly internal?: boolean; readonly mac?: string },
+): NodeOS.NetworkInterfaceInfo => ({
+  address,
+  netmask: "ffff:ffff:ffff:ffff::",
+  family: "IPv6",
+  mac: options?.mac ?? "00:00:00:00:00:00",
+  internal: options?.internal ?? false,
+  scopeid: 0,
+  cidr: `${address}/64`,
+});
+
+const DEFAULT_INTERFACES: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]> = {
+  lo: [ipv4("127.0.0.1", { internal: true }), ipv6("::1", { internal: true })],
+  eth0: [ipv4(LAN_ADDRESS)],
+};
 
 const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
@@ -63,6 +87,7 @@ const layerNet = (input: {
   readonly ipv6: boolean;
   readonly tailnet?: boolean;
   readonly lan?: boolean;
+  readonly listeningHosts?: ReadonlySet<string>;
 }) =>
   Layer.succeed(NetService.NetService, {
     canListenOnHost: () => Effect.succeed(true),
@@ -70,7 +95,8 @@ const layerNet = (input: {
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
       Effect.succeed(
-        (host === "127.0.0.1" && input.ipv4) ||
+        input.listeningHosts?.has(host) === true ||
+          (host === "127.0.0.1" && input.ipv4) ||
           (host === "::1" && input.ipv6) ||
           ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
           ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true),
@@ -84,15 +110,17 @@ const resolveTargets = (input: {
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
+  readonly platform?: NodeJS.Platform;
+  readonly interfaces?: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
   ).pipe(
-    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Platform, input.platform ?? "linux"),
     Effect.provideService(HostProcess.Hostname, input.hostname),
     Effect.provideService(
-      HostProcess.Addresses,
-      Effect.succeed(new Set(["127.0.0.1", "::1", LAN_ADDRESS])),
+      HostProcess.NetworkInterfaces,
+      Effect.succeed(input.interfaces ?? DEFAULT_INTERFACES),
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
@@ -186,5 +214,67 @@ describe("RemoteOpenTargets", () => {
       });
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "oni-user" }]);
     }),
+  );
+
+  it.effect(
+    "does not advertise mDNS when sshd listens only on container/VM bridges, link-local IPv6, or a Tailscale adapter",
+    () =>
+      Effect.gen(function* () {
+        const noTailscale = { exitCode: 1, stdout: "" };
+        const interfaces: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]> = {
+          docker0: [ipv4("172.17.0.1")],
+          "br-3f2a1b4c5d6e:0": [ipv4("172.18.0.1")],
+          virbr0: [ipv4("192.168.122.1")],
+          tailscale0: [ipv4("100.64.1.2")],
+          eth0: [ipv6("fe80::1"), ipv6("febf::2"), ipv4(LAN_ADDRESS)],
+        };
+        const targets = yield* resolveTargets({
+          sshd: {
+            ipv4: false,
+            ipv6: false,
+            listeningHosts: new Set([
+              "172.17.0.1",
+              "172.18.0.1",
+              "192.168.122.1",
+              "100.64.1.2",
+              "fe80::1",
+              "febf::2",
+            ]),
+          },
+          tailscale: { status: noTailscale, prefs: noTailscale },
+          hostname: "bb-1",
+          username: "oni-user",
+          interfaces,
+        });
+        expect(targets).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "skips Windows host-only adapters while keeping host bridges and routable IPv6 for mDNS",
+    () =>
+      Effect.gen(function* () {
+        const noTailscale = { exitCode: 1, stdout: "" };
+        const windowsTargets = yield* resolveTargets({
+          platform: "win32",
+          sshd: { ipv4: false, ipv6: false, listeningHosts: new Set(["192.168.56.1"]) },
+          tailscale: { status: noTailscale, prefs: noTailscale },
+          hostname: "win-box",
+          username: "oni-user",
+          interfaces: {
+            "Ethernet 2": [ipv4("192.168.56.1", { mac: "0a:00:27:00:00:0a" })],
+          },
+        });
+        expect(windowsTargets).toEqual([]);
+
+        const ipv6Targets = yield* resolveTargets({
+          sshd: { ipv4: false, ipv6: false, listeningHosts: new Set(["2001:db8::5"]) },
+          tailscale: { status: noTailscale, prefs: noTailscale },
+          hostname: "bb-1",
+          username: "oni-user",
+          interfaces: { "br-lan": [ipv6("2001:db8::5")] },
+        });
+        expect(ipv6Targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "oni-user" }]);
+      }),
   );
 });

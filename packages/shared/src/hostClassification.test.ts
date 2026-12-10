@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import {
+  isLinkLocalIpv6Address,
+  isMachineLocalInterface,
+  isPublicFaviconHost,
+} from "./hostClassification.ts";
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
@@ -56,6 +60,40 @@ describe("isPublicFaviconHost", () => {
       "AIR.TAILE8BEA7.TS.NET",
     ]) {
       expect(isPublicFaviconHost(host), host).toBe(false);
+    }
+  });
+});
+
+describe("isMachineLocalInterface", () => {
+  it("classifies Docker bridges and their Linux labeled IPv4 aliases as machine-local", () => {
+    for (const name of [
+      "docker0",
+      "docker0:0",
+      "br-3f2a1b4c5d6e",
+      "br-3f2a1b4c5d6e:0",
+      "br-abcdef012345:alias",
+    ]) {
+      expect(isMachineLocalInterface(name, undefined, "linux"), name).toBe(true);
+    }
+  });
+
+  it("keeps non-Docker host bridges reachable", () => {
+    for (const name of ["br0", "br-lan", "br-lan:0", "br-3f2a1b4c5d6e1", "vmbr0", "eth0"]) {
+      expect(isMachineLocalInterface(name, undefined, "linux"), name).toBe(false);
+    }
+  });
+});
+
+describe("isLinkLocalIpv6Address", () => {
+  it("detects fe80::/10 link-local IPv6 addresses with or without zone or brackets", () => {
+    for (const host of ["fe80::1", "FE80::1%en0", "febf::2", "[fe80::1]", "fe9a:1::2"]) {
+      expect(isLinkLocalIpv6Address(host), host).toBe(true);
+    }
+  });
+
+  it("excludes non-link-local IPv6 and IPv4 addresses", () => {
+    for (const host of ["fe8::1", "fec0::1", "2001:db8::5", "fd7a:115c:a1e0::1", "192.168.1.1"]) {
+      expect(isLinkLocalIpv6Address(host), host).toBe(false);
     }
   });
 });

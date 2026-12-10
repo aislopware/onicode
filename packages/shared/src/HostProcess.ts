@@ -136,6 +136,13 @@ export class HostnameLookupError extends Schema.TaggedError<HostnameLookupError>
   }
 }
 
+/** Live snapshot of host network interfaces keyed by interface name. */
+export const NetworkInterfaces = Context.Reference<
+  Effect.Effect<NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>>
+>("@onicode/shared/HostProcess/NetworkInterfaces", {
+  defaultValue: () => Effect.sync(() => NodeOS.networkInterfaces()),
+});
+
 /** Includes hostname-resolved addresses absent from interfaces, such as Debian's 127.0.1.1 used by Firefox locks. */
 export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   "@onicode/shared/HostProcess/Addresses",
