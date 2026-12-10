@@ -8081,3 +8081,4 @@ ab09fdf39a	take	clean port
 dc171f0f29	take	keep (count: number) signature on UNIT_LABELS
 e3798e71f5	take	update existing web/mobile zh-CN agent keys including Onicode-rehashed equivalents; omit removed-surface keys
 af4f2c2d49	take	fix(client-runtime): Forgejo pull request links under a src/branch/ mount path open their own repository (#52308)
+bbcb990df6	take	fix(server): terminals on the macOS background service get a UTF-8 locale (#52317)
