@@ -111,6 +111,10 @@ const formatExitStatus = (child: NodeChildProcess.ChildProcess): string => {
   return "unknown status";
 };
 
+const isSandboxFatalStderr = (text: string): boolean =>
+  text.includes("No usable sandbox!") ||
+  (text.includes("SUID sandbox") && text.includes("--no-sandbox"));
+
 const openStderrSinkFd = (logPath: string, isUnix: boolean): number | undefined => {
   try {
     const flags = NodeFS.constants.O_CREAT | NodeFS.constants.O_WRONLY | NOFOLLOW;
@@ -324,9 +328,11 @@ const make = Effect.gen(function* () {
       readonly pid: number;
       readonly inheritStderr: boolean;
       readonly realLane: boolean;
+      readonly noSandbox: boolean;
     }) {
       const startedMs = yield* Clock.currentTimeMillis;
       const deadlineMs = startedMs + READY_TIMEOUT_MS;
+      let nextSandboxProbeMs = startedMs + 500;
 
       while (true) {
         const ver = yield* Effect.result(fetchVersion(options.base));
@@ -362,11 +368,24 @@ const make = Effect.gen(function* () {
         }
 
         const nowMs = yield* Clock.currentTimeMillis;
+        // On AppArmor/userns-restricted Linux hosts, ZygoteHostImpl::Init() can abort while the
+        // browser/crashpad process stays alive; detect the fatal sandbox banner and retry fast.
+        if (!options.noSandbox && !options.inheritStderr && nowMs >= nextSandboxProbeMs) {
+          nextSandboxProbeMs = nowMs + 500;
+          const tail = yield* readStderrTail(stderrLogPath, fs);
+          if (isSandboxFatalStderr(tail)) {
+            return yield* new BrowserLaunchError({
+              reason: `Chrome sandbox failed during startup${tail}`,
+              startupExit: true,
+            });
+          }
+        }
+
         if (nowMs >= deadlineMs) {
           const tail = options.inheritStderr ? "" : yield* readStderrTail(stderrLogPath, fs);
           return yield* new BrowserLaunchError({
             reason: `Chrome debug endpoint not responding after 20s${tail}`,
-            startupExit: false,
+            startupExit: !options.noSandbox && isSandboxFatalStderr(tail),
           });
         }
 
@@ -535,6 +554,7 @@ const make = Effect.gen(function* () {
         pid,
         inheritStderr: false,
         realLane: false,
+        noSandbox: options.noSandbox,
       });
 
       if (incognito) {
@@ -866,6 +886,7 @@ const make = Effect.gen(function* () {
             pid,
             inheritStderr,
             realLane: true,
+            noSandbox,
           });
 
           const browser = makeBrowserHandle({
