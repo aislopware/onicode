@@ -169,9 +169,20 @@ describe("idleCompactionWindow", () => {
     const switched = records(cache);
     switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
     expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
+    const modelSwitched = records(cache);
+    modelSwitched.thread = {
+      ...modelSwitched.thread,
+      modelSelection: { instanceId, model: "claude-sonnet-4-6" },
+    };
+    expect(idleCompactionWindow(modelSwitched, NOW_MS)).toBeNull();
     const compacted = records(cache);
     compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
     expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
+    const compactedWithArgs = records(cache);
+    compactedWithArgs.messages = [
+      { ...compactedWithArgs.messages[0]!, text: "/compact keep the API schema" },
+    ];
+    expect(idleCompactionWindow(compactedWithArgs, NOW_MS)).toBeNull();
     // Claude compacted on its own after the last usage report, and reported no new count.
     const autoCompacted = records(cache);
     const compaction = {

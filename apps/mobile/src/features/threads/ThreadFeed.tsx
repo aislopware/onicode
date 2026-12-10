@@ -4960,8 +4960,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {info.item.type === "message" &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.freshContext ? (
+          ((info.item.message.projectedItem?.item.type === "user_message" &&
+            info.item.message.projectedItem.item.freshContext) ||
+            info.item.pendingMessage?.freshContext === true) ? (
             <ThreadContextDivider
               label={gt`New session`}
               icon="arrow.clockwise"

@@ -106,7 +106,7 @@ import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { applyClaudePromptEffortPrefix } from "@onicode/shared/model";
+import { applyClaudePromptEffortPrefix, modelSelectionsEqual } from "@onicode/shared/model";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
@@ -17975,6 +17975,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return phase === undefined ? session : { ...session, startupPhase: phase };
           },
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
+          canReuseContextUsage: (previous, next) => {
+            const stripTurnOptions = (selection: ModelSelection) => ({
+              ...selection,
+              options: (selection.options ?? []).filter(
+                (option) =>
+                  option.id !== "effort" && option.id !== "fastMode" && option.id !== "ultracode",
+              ),
+            });
+            return modelSelectionsEqual(stripTurnOptions(previous), stripTurnOptions(next));
+          },
+          normalizeThreadLoadModelSelection: (selection) => {
+            const { options: selectionOptions, ...rest } = selection;
+            const loadOptions = selectionOptions?.filter(
+              (option) =>
+                option.id !== "effort" && option.id !== "fastMode" && option.id !== "ultracode",
+            );
+            return { ...rest, ...(loadOptions?.length ? { options: loadOptions } : {}) };
+          },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
           hasPendingBackgroundWork: Effect.gen(function* () {

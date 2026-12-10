@@ -26,17 +26,6 @@ import { delegatedTaskQuestionRequestId } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-const yieldToRuntime = Effect.yieldNow.pipe(
-  Effect.andThen(
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          setImmediate(resolve);
-        }),
-    ),
-  ),
-);
-
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
   {
@@ -259,6 +248,7 @@ export const layer: Layer.Layer<
               providerTurn?.status !== "running" && attempt?.status !== "running",
           ),
         );
+      if (yield* isSettled) return;
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
       yield* eventSink.stream({ threadId, afterSequence }).pipe(
@@ -429,26 +419,13 @@ export const layer: Layer.Layer<
             providerTurnId: loaded.providerTurn.id,
           });
 
-          for (let remaining = 1_000; remaining > 0; remaining -= 1) {
-            const { providerTurn, attempt } = yield* projections.getProviderControlContext(
-              input.threadId,
-              {
-                providerThreadId: input.providerThreadId,
-                providerTurnId: input.providerTurnId,
-                attemptId: input.interruptedAttemptId,
-              },
-            );
-            if (
-              providerTurn !== undefined &&
-              providerTurn.status !== "running" &&
-              attempt !== undefined &&
-              attempt.status !== "running"
-            ) {
-              return;
-            }
-            // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.
-            yield* yieldToRuntime;
-          }
+          // Event-driven wait so detached ingestion wakes immediately without busy-polling SQLite.
+          const settled = yield* awaitSettled(input.threadId, {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            attemptId: input.interruptedAttemptId,
+          }).pipe(Effect.timeoutOption("5 seconds"));
+          if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "restart",

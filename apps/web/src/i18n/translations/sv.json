@@ -12200,6 +12200,10 @@
   "1e18736c5a0b0c8f": ["på ", ["environment"]],
   "173bb3a942561a0e": "Ny session",
   "e068ab7312d3a55a": "Kontextöverlämning väntar",
+  "c5dde81ce2e5e1b4": "Session återställd",
+  "e560e8d578a3954a": "Forkad kontext",
+  "76a2353ff1f9dbde": "Sammanslagen forkkontext",
+  "a99ff37ac806ab6e": "Importerad kontext",
   "50f167ba2a9765f4": "Kontextöverlämning",
   "37c5c772522019f5": [
     "Skapade tråd · ",
@@ -12450,6 +12454,7 @@
   "0a58171324dc365f": "Kunde inte öppna förhandsvisningen",
   "d20f79d41609a48e": "Kodblock i chatten",
   "31b60d3150b19482": "Den här frågan kan inte ta emot bilagor.",
+  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "ae7c801438d57a3c": ["”", ["name"], "” kunde inte läsas som en bild."],
   "e6fe89c225496515": [
     "'",
@@ -12457,7 +12462,6 @@
     "' är inte en bildtyp som stöds. Bifoga GIF-, HEIC-, HEIF-, JPEG-, PNG- eller WebP-bilder."
   ],
   "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
-  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
   "c6ccb0295c76cfbb": ["Stor inklistring bifogad som ", ["name"]],
   "e21de5544877528d": [

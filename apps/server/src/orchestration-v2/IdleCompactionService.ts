@@ -81,10 +81,11 @@ export const make = Effect.gen(function* () {
           return;
         const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
         if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
-        // Reload after `findSettled` so a change to Never or provider toggle during the wait wins.
+        // Reload after `findSettled` so a change to Never, provider toggle, or active session wins.
         const freshSettings = yield* settings.getSettings;
+        const freshThread = yield* projections.getThread(threadId);
         const activeProviderThreadIds =
-          thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
+          freshThread.activeProviderThreadId === null ? [] : [freshThread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
           threadId,
           [
@@ -167,9 +168,9 @@ export const make = Effect.gen(function* () {
           createdBy: "agent",
           creationSource: "server",
           idleCompaction: "beforeCacheExpires",
-          ...(thread.activeProviderThreadId === null
+          ...(records.thread.activeProviderThreadId === null
             ? {}
-            : { idleCompactionProviderThreadId: thread.activeProviderThreadId }),
+            : { idleCompactionProviderThreadId: records.thread.activeProviderThreadId }),
           dispatchMode: { type: "start_immediately" },
         });
         return;

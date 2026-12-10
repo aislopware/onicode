@@ -12,7 +12,12 @@ import * as Effect from "effect/Effect";
 import { cancelledBeforeStart, neverStarted } from "./RestartBackgroundNote.ts";
 
 /** A fresh run that never reached a provider discarded nothing, also once a rollback rewound it. */
-export function startedFreshRun(run: OrchestrationV2Run): boolean {
+export function startedFreshRun(
+  run: Pick<
+    OrchestrationV2Run,
+    "freshContext" | "status" | "startedAt" | "restartContinuationOfRunId"
+  >,
+): boolean {
   return (
     run.freshContext === true &&
     run.status !== "queued" &&
@@ -21,72 +26,86 @@ export function startedFreshRun(run: OrchestrationV2Run): boolean {
   );
 }
 
+export interface PromptTurnItemIndex {
+  readonly firstPromptByRunId: ReadonlyMap<
+    RunId,
+    Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+  >;
+  readonly humanNonScheduledRunIds: ReadonlySet<RunId>;
+}
+
 // Collected in one pass: an hourly fresh-session schedule leaves thousands of fresh runs to check.
-// A command read loads the prompts of every fresh-context run.
-// A run's first message decides: a steering restart points the run at the steer instead.
-function scheduledRunIds(
+// A command read loads the prompts of every fresh-context run and the first run.
+// A run's first message decides its origin; a steering restart points the run at the steer instead.
+export function indexPromptTurnItems(
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
-): ReadonlySet<RunId> {
-  const first = new Map<RunId, OrchestrationV2TurnItem>();
+): PromptTurnItemIndex {
+  const firstPromptByRunId = new Map<
+    RunId,
+    Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+  >();
+  const humanNonScheduledRunIds = new Set<RunId>();
   for (const item of turnItems) {
     if (item.type !== "user_message" || item.runId === null) continue;
-    const held = first.get(item.runId);
-    if (held === undefined || item.ordinal < held.ordinal) first.set(item.runId, item);
-  }
-  return new Set(
-    Array.from(first).flatMap(([runId, item]) =>
-      item.type === "user_message" && item.scheduledTaskId !== undefined ? [runId] : [],
-    ),
-  );
-}
-
-/** A fresh-session schedule run starts a side conversation; the thread's own one continues past it. */
-export function isScheduledFreshRun(
-  run: Pick<OrchestrationV2Run, "freshContext" | "id">,
-  turnItems: OrchestrationV2ThreadProjection["turnItems"],
-): boolean {
-  return run.freshContext === true && scheduledRunIds(turnItems).has(run.id);
-}
-
-/** The schedule that sent the run's prompt, when one did. */
-export function scheduledRunTaskId(
-  run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
-  turnItems: OrchestrationV2ThreadProjection["turnItems"],
-): ScheduledTaskId | undefined {
-  // A steering restart replaces userMessageId; the run's first prompt still records its origin.
-  // A command read loads these prompts for every fresh-context run and the thread's first run.
-  let prompt: OrchestrationV2ThreadProjection["turnItems"][number] | undefined;
-  for (const item of turnItems) {
-    if (item.type !== "user_message") continue;
-    if (item.runId === run.id) {
-      if (prompt?.runId !== run.id || item.ordinal < prompt.ordinal) prompt = item;
-    } else if (prompt === undefined && item.messageId === run.userMessageId) {
-      prompt = item;
+    const held = firstPromptByRunId.get(item.runId);
+    if (held === undefined || item.ordinal < held.ordinal) {
+      firstPromptByRunId.set(item.runId, item);
+    }
+    if (item.createdBy === "user" && item.scheduledTaskId === undefined) {
+      humanNonScheduledRunIds.add(item.runId);
     }
   }
-  return prompt?.type === "user_message" ? prompt.scheduledTaskId : undefined;
+  return { firstPromptByRunId, humanNonScheduledRunIds };
 }
 
-/** Ordinals of fresh-session schedule runs: side conversations the thread's own one continues past. */
+/**
+ * The schedule that owns this thread when its first run was launched (without `freshContext`) by a
+ * task. On such a thread, each fresh run of that task starts the thread's next cycle rather than
+ * an isolated side conversation.
+ */
+function owningFreshScheduleId(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "freshContext">>,
+  promptIndex: PromptTurnItemIndex,
+): ScheduledTaskId | undefined {
+  const firstRun = runs.find((run) => run.ordinal === 1);
+  if (firstRun === undefined || firstRun.freshContext === true) return undefined;
+  return promptIndex.firstPromptByRunId.get(firstRun.id)?.scheduledTaskId;
+}
+
+/**
+ * Ordinals of isolated fresh-session schedule runs: side conversations the thread's own
+ * conversation continues past. Fresh runs of a thread's own launch schedule advance the thread's
+ * conversation instead of being isolated side runs.
+ */
 export function scheduledFreshRunOrdinals(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  promptIndex?: PromptTurnItemIndex,
 ): ReadonlySet<number> {
   const freshRuns = projection.runs.filter((run) => run.freshContext === true);
   if (freshRuns.length === 0) return new Set();
-  const runIds = scheduledRunIds(projection.turnItems);
-  return new Set(freshRuns.flatMap((run) => (runIds.has(run.id) ? [run.ordinal] : [])));
+  const indexed = promptIndex ?? indexPromptTurnItems(projection.turnItems);
+  const owningTaskId = owningFreshScheduleId(projection.runs, indexed);
+  const ordinals = new Set<number>();
+  for (const run of freshRuns) {
+    const taskId = indexed.firstPromptByRunId.get(run.id)?.scheduledTaskId;
+    if (taskId !== undefined && taskId !== owningTaskId) {
+      ordinals.add(run.ordinal);
+    }
+  }
+  return ordinals;
 }
 
 /** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
 export function contextBoundaryOrdinal(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  promptIndex?: PromptTurnItemIndex,
 ): number {
-  let scheduled: ReadonlySet<RunId> | undefined;
+  let scheduled: ReadonlySet<number> | undefined;
   let boundary = 0;
   for (const run of projection.runs) {
     if (!startedFreshRun(run) || run.ordinal <= boundary) continue;
-    scheduled ??= scheduledRunIds(projection.turnItems);
-    if (!scheduled.has(run.id)) {
+    scheduled ??= scheduledFreshRunOrdinals(projection, promptIndex);
+    if (!scheduled.has(run.ordinal)) {
       boundary = run.ordinal;
     }
   }
@@ -175,7 +194,7 @@ export function conversationRuns(
   };
 }
 
-/** The user messages of fresh runs: all the boundary and schedule checks read. */
+/** The user messages of fresh runs (plus Run 1 for schedule-ownership checks). */
 export const readFreshRunUserMessages = <E, R>(
   store: {
     readonly getThreadRecords: (
@@ -191,14 +210,15 @@ export const readFreshRunUserMessages = <E, R>(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, E, R> => {
   const freshRunIds = runs.flatMap((run) => (run.freshContext === true ? [run.id] : []));
-  return freshRunIds.length === 0
-    ? Effect.succeed([])
-    : store
-        .getThreadRecords(threadId, ["turnItems"], {
-          turnItemRunIds: freshRunIds,
-          turnItemTypes: ["user_message"],
-        })
-        .pipe(Effect.map(({ turnItems }) => turnItems));
+  if (freshRunIds.length === 0) return Effect.succeed([]);
+  const firstRun = runs.find((run) => run.ordinal === 1 && run.freshContext !== true);
+  const turnItemRunIds = firstRun === undefined ? freshRunIds : [firstRun.id, ...freshRunIds];
+  return store
+    .getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds,
+      turnItemTypes: ["user_message"],
+    })
+    .pipe(Effect.map(({ turnItems }) => turnItems));
 };
 
 /** A fresh send before a fork's first run supersedes its transfer, discarding the parent's context. */

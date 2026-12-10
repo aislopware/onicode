@@ -204,12 +204,11 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 
   // Detaching a stopped session removes it from the projection. The server still
   // hands off from saved app history, which needs the source provider thread but
-  // not its native ref.
+  // not its native ref (nor must its instance still match an uncommitted picker switch).
   return projection.providerThreads.some(
     (thread) =>
       thread.id === projection.thread.activeProviderThreadId &&
-      thread.appThreadId === projection.thread.id &&
-      thread.providerInstanceId === projection.thread.modelSelection.instanceId,
+      thread.appThreadId === projection.thread.id,
   );
 }
 

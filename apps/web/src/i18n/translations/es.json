@@ -12239,6 +12239,10 @@
   "1e18736c5a0b0c8f": ["en ", ["environment"]],
   "173bb3a942561a0e": "Sesión nueva",
   "e068ab7312d3a55a": "Traspaso de contexto pendiente",
+  "c5dde81ce2e5e1b4": "Sesión recuperada",
+  "e560e8d578a3954a": "Contexto bifurcado",
+  "76a2353ff1f9dbde": "Contexto de bifurcación fusionado",
+  "a99ff37ac806ab6e": "Contexto importado",
   "50f167ba2a9765f4": "Traspaso de contexto",
   "37c5c772522019f5": [
     "Hilo creado · ",
@@ -12499,6 +12503,7 @@
   "0a58171324dc365f": "No se pudo abrir la vista previa",
   "d20f79d41609a48e": "Bloque de código del chat",
   "31b60d3150b19482": "Esta pregunta no admite adjuntos.",
+  "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "ae7c801438d57a3c": ["'", ["name"], "' no se pudo leer como imagen."],
   "e6fe89c225496515": [
     "'",
@@ -12510,7 +12515,6 @@
     ["name"],
     "' es demasiado grande para adjuntarlo, incluso después de comprimirlo."
   ],
-  "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "d4e09351930b6f94": ["'", ["name"], "' está vacío o no se pudo leer."],
   "c6ccb0295c76cfbb": ["Texto pegado grande adjuntado como ", ["name"]],
   "e21de5544877528d": [

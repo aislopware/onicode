@@ -2763,10 +2763,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ))`;
 
     // Mirrors latestMainConversationRun and migration 131: a marked provider thread's runs, or,
-    // where the provider thread records no first run, a fresh run whose own first prompt a schedule
-    // sent.
+    // where the provider thread records no first run, a fresh run whose own first prompt a foreign
+    // schedule sent (excluding the schedule that launched the thread at ordinal 1).
     const runScheduledSession = (run: {
       readonly id: Statement.Fragment;
+      readonly threadId: Statement.Fragment;
       readonly providerThreadId: Statement.Fragment;
       readonly payloadJson: Statement.Fragment;
     }) => sql`COALESCE(
@@ -2787,7 +2788,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE prompt.run_id = ${run.id} AND prompt.type = 'user_message'
         ORDER BY prompt.ordinal
         LIMIT 1
-      ) IS NOT NULL THEN 1 ELSE 0 END
+      ) IS NOT NULL AND (
+        SELECT CASE WHEN json_valid(prompt.payload_json)
+          THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
+        FROM orchestration_v2_projection_turn_items AS prompt
+        WHERE prompt.run_id = ${run.id} AND prompt.type = 'user_message'
+        ORDER BY prompt.ordinal
+        LIMIT 1
+      ) IS NOT (
+        SELECT CASE WHEN json_valid(first_prompt.payload_json)
+          THEN json_extract(first_prompt.payload_json, '$.scheduledTaskId') END
+        FROM orchestration_v2_projection_runs AS first_run
+        INNER JOIN orchestration_v2_projection_turn_items AS first_prompt
+          ON first_prompt.run_id = first_run.run_id AND first_prompt.type = 'user_message'
+        WHERE first_run.thread_id = ${run.threadId}
+          AND first_run.ordinal = 1
+          AND COALESCE(CASE WHEN json_valid(first_run.payload_json)
+            THEN json_extract(first_run.payload_json, '$.freshContext') END, 0) <> 1
+        ORDER BY first_prompt.ordinal
+        LIMIT 1
+      ) THEN 1 ELSE 0 END
     )`;
 
     const providerThreadHasPendingBackgroundTasks = sql`CASE WHEN json_valid(payload_json)
@@ -3120,6 +3140,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${payloadJson},
                 ${runScheduledSession({
                   id: sql`${event.payload.id}`,
+                  threadId: sql`${event.payload.threadId}`,
                   providerThreadId: sql`${event.payload.providerThreadId}`,
                   payloadJson: sql`${payloadJson}`,
                 })}
@@ -3477,6 +3498,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   UPDATE orchestration_v2_projection_runs
                   SET scheduled_session = ${runScheduledSession({
                     id: sql.literal("orchestration_v2_projection_runs.run_id"),
+                    threadId: sql.literal("orchestration_v2_projection_runs.thread_id"),
                     providerThreadId: sql.literal(
                       "orchestration_v2_projection_runs.provider_thread_id",
                     ),
@@ -4736,7 +4758,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly started_at: string;
         }>`
           WITH latest AS (
-            SELECT run_id, ordinal, completed_at, provider_instance_id,
+            SELECT run_id, ordinal, completed_at, provider_instance_id, payload_json,
               json_extract(payload_json, '$.userMessageId') AS user_message_id,
               json_extract(payload_json, '$.startedAt') AS started_at
             FROM orchestration_v2_projection_runs
@@ -4753,6 +4775,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ), ordinal)) AS keep_from_ordinal
           FROM latest
           WHERE completed_at IS NOT NULL AND started_at IS NOT NULL
+            AND COALESCE(json_extract(latest.payload_json, '$.freshContext'), 0) <> 1
             AND (${targetProviderInstanceId ?? null} IS NULL OR provider_instance_id = ${targetProviderInstanceId ?? null})
             AND provider_instance_id = (
               SELECT json_extract(payload_json, '$.modelSelection.instanceId')
@@ -7031,10 +7054,57 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
               WHERE thread_id = ${threadId} AND scope_id IN ${sql.in(nodes.flatMap((node) => (node.checkpointScopeId === null ? [] : [node.checkpointScopeId])))} ORDER BY ordinal_within_parent ASC, scope_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeCheckpointScopePayload, threadId)));
-            const contextHandoffs = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_context_handoffs
-              WHERE thread_id = ${threadId} ORDER BY rowid ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
+            // Settled handoffs whose target run AND delivering run both completed never resend
+            // or retract their history; drop their multi-MB transcripts in SQL on non-v1_import
+            // threads (v1_import checks null runIds; failed targetRunId fork/merge-back handoffs
+            // and legacy deliveries without delivery.runId stay intact for recovery/retraction).
+            const contextHandoffs = yield* (
+              thread.historyOrigin === "v1_import"
+                ? sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+                    WHERE thread_id = ${threadId} ORDER BY rowid ASC
+                  `
+                : sql<PayloadRow>`
+                    SELECT CASE
+                      WHEN json_valid(payload_json) AND (
+                        json_extract(payload_json, '$.status') <> 'ready'
+                        OR (
+                          json_extract(payload_json, '$.delivery.status') IN ('injected', 'inline')
+                          AND EXISTS (
+                            SELECT 1 FROM orchestration_v2_projection_runs AS target_run
+                            WHERE target_run.thread_id = ${threadId}
+                              AND target_run.run_id = json_extract(payload_json, '$.targetRunId')
+                              AND target_run.status = 'completed'
+                          )
+                          AND (
+                            (
+                              json_extract(payload_json, '$.delivery.runId') IS NOT NULL
+                              AND EXISTS (
+                                SELECT 1 FROM orchestration_v2_projection_runs AS delivery_run
+                                WHERE delivery_run.thread_id = ${threadId}
+                                  AND delivery_run.run_id = json_extract(payload_json, '$.delivery.runId')
+                                  AND delivery_run.status = 'completed'
+                              )
+                            )
+                            OR (
+                              json_extract(payload_json, '$.delivery.runId') IS NULL
+                              AND NOT EXISTS (
+                                SELECT 1 FROM orchestration_v2_projection_runs AS other_run
+                                WHERE other_run.thread_id = ${threadId}
+                                  AND other_run.run_id <> ${runId}
+                                  AND other_run.status IN ('failed', 'interrupted', 'cancelled', 'starting', 'running', 'waiting')
+                              )
+                            )
+                          )
+                        )
+                      )
+                      THEN json_replace(json_remove(payload_json, '$.history'), '$.summaryText', '')
+                      ELSE payload_json
+                    END AS payload_json
+                    FROM orchestration_v2_projection_context_handoffs
+                    WHERE thread_id = ${threadId} ORDER BY rowid ASC
+                  `
+            ).pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
             // The fork into this thread and the transfers its handoffs came from, not the thousands of delegated results.
             const contextTransfers = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_context_transfers
@@ -7105,18 +7175,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
-            const conversation = yield* sql<{ present: number }>`
-              SELECT EXISTS(
-                SELECT 1 FROM orchestration_v2_projection_messages
-                WHERE thread_id = ${threadId} AND role = 'user'
-                    AND (lower(trim(${payloadField("payload_json", "$.text")}, ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
-                      OR ${payloadField("payload_json", "$.attachments", "json_array_length")} > 0)
-              ) AS present
-            `;
+            const loadedProvesConversation = messages.some(
+              (candidate) =>
+                candidate.role === "user" &&
+                (candidate.attachments.length > 0 ||
+                  candidate.text.trim().toLowerCase() !== "/compact"),
+            );
+            const hasConversation = loadedProvesConversation
+              ? true
+              : inheritsForkConversation({ thread, contextTransfers, contextHandoffs }) ||
+                (yield* sql<{ present: number }>`
+                  SELECT EXISTS(
+                    SELECT 1 FROM orchestration_v2_projection_messages
+                    WHERE thread_id = ${threadId} AND role = 'user'
+                        AND (lower(trim(${payloadField("payload_json", "$.text")}, ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
+                          OR ${payloadField("payload_json", "$.attachments", "json_array_length")} > 0)
+                  ) AS present
+                `)[0]?.present === 1;
             return {
-              hasConversation:
-                conversation[0]?.present === 1 ||
-                inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),
+              hasConversation,
               thread,
               runs,
               attempts,

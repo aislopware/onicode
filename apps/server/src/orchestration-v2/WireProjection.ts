@@ -508,13 +508,14 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ? { ...projected, diffStr: truncateDetail(diffStr) }
         : projected;
     }
-    case "subagent":
-      return {
-        ...item,
-        prompt: truncateDetail(item.prompt) ?? "",
-        progress: truncateDetail(item.progress),
-        result: item.result === null ? null : (truncateDetail(item.result) ?? null),
-      };
+    case "subagent": {
+      const prompt = truncateDetail(item.prompt) ?? "";
+      const progress = truncateDetail(item.progress);
+      const result = item.result === null ? null : (truncateDetail(item.result) ?? null);
+      return prompt === item.prompt && progress === item.progress && result === item.result
+        ? item
+        : { ...item, prompt, progress, result };
+    }
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
@@ -718,10 +719,10 @@ export function projectThreadProjectionForWire(
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),
     turnItems: projection.turnItems.map(project),
-    visibleTurnItems: projection.visibleTurnItems.map((row) => ({
-      ...row,
-      item: project(row.item),
-    })),
+    visibleTurnItems: projection.visibleTurnItems.map((row) => {
+      const item = project(row.item);
+      return item === row.item ? row : { ...row, item };
+    }),
   };
 }
 
@@ -733,12 +734,16 @@ export function projectDomainEventForWire(
       const payload = projectMessageForWire(event.payload);
       return payload === event.payload ? event : { ...event, payload };
     }
-    case "turn-item.updated":
-      return { ...event, payload: projectTurnItemForWire(event.payload) };
+    case "turn-item.updated": {
+      const payload = projectTurnItemForWire(event.payload);
+      return payload === event.payload ? event : { ...event, payload };
+    }
     case "context-handoff.updated":
       return { ...event, payload: projectContextHandoffForWire(event.payload) };
-    case "checkpoint.captured":
-      return { ...event, payload: projectRewindCheckpoint(event.payload) };
+    case "checkpoint.captured": {
+      const payload = projectRewindCheckpoint(event.payload);
+      return payload === event.payload ? event : { ...event, payload };
+    }
     case "run.created":
     case "run.updated": {
       const payload = projectRunForWire(event.payload);
