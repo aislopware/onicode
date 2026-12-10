@@ -452,7 +452,7 @@ describe("sidebar render isolation", () => {
     const rowRenders = () => vi.mocked(SortableThreadRow.type).mock.calls.length;
     const beforeOpen = rowRenders();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
-    const searchInput = page.getByPlaceholder("Search projects...");
+    const searchInput = page.getByPlaceholder("Search projects…");
     await expect.element(searchInput).toBeVisible();
 
     await vi.waitFor(() => {
@@ -524,7 +524,7 @@ describe("sidebar render isolation", () => {
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
-    const reopenedSearch = page.getByPlaceholder("Search projects...");
+    const reopenedSearch = page.getByPlaceholder("Search projects…");
     await expect.element(page.getByText("project-095")).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);

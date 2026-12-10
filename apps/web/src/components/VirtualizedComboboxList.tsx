@@ -171,7 +171,11 @@ function VirtualizedComboboxListInner({
   const estimatedContentHeight = items.length * estimatedItemSize + LIST_VERTICAL_PADDING * 2;
   const estimatedHeight = Math.min(estimatedContentHeight, MAX_LIST_HEIGHT);
   const [initialScrollIndex] = useState(() =>
-    initialSelectedIndex !== undefined && initialSelectedIndex > 0 && items.length > 5
+    (searchQuery ?? "").trim().length === 0 &&
+    initialSelectedIndex !== undefined &&
+    initialSelectedIndex > 0 &&
+    initialSelectedIndex < items.length &&
+    items.length > 5
       ? { index: initialSelectedIndex, viewPosition: 0.5 }
       : undefined,
   );

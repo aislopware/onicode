@@ -19,6 +19,7 @@ import {
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { isImeKeyDown } from "~/lib/imeKeyDown";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -292,10 +293,10 @@ export function SidebarProjectScopeMenu({
       >
         <ComboboxSearchInput
           aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
+          placeholder={gt`Search projects…`}
           value={menuState.query}
           onKeyDown={(event) => {
-            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+            if (event.defaultPrevented || isImeKeyDown(event.nativeEvent)) {
               return;
             }
             const scopeKey = combobox.getHighlightedKey();

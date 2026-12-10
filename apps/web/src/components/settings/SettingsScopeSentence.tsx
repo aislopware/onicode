@@ -16,6 +16,7 @@ import {
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { isImeKeyDown } from "../../lib/imeKeyDown";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
@@ -361,7 +362,7 @@ function ScopeMenu({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isImeKeyDown(event.nativeEvent)) return;
               const highlightedValue = combobox.getHighlightedKey();
               if (highlightedValue && isProjectPinShortcut(event, keybindings)) {
                 const option = optionByValue.get(highlightedValue);
