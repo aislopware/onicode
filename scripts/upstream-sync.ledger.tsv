@@ -8268,3 +8268,4 @@ a9c0721128	take	clean port
 fd04d1c296	take	clean port
 ce5da0e898	take	merged mayWaitOnFrame with Onicode hover guard; rebranded sessionId to oni-preview-page
 8af3f100b6	take	clean port
+06a4ce71e9	take	kept Onicode's graphemeFloor over upstream's Array.from + graphemeCutIndex: zero-allocation fast path already keeps modified emoji graphemes whole; ported regression test
