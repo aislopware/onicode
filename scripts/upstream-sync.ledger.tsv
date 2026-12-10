@@ -8301,3 +8301,4 @@ c5da0c1221	take	Ported; kept removed hostedPairing absent in useThreadActionMenu
 5693969761	take	Ported; used Onicode shared isImeKeyDown helper in ThreadWorkspaceDialog.tsx
 b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETTY_HOSTNAME escape test
 3564dca404	take	Ported; added setFrameCap to Onicode-only apps/mobile/src/features/browser/preview-stream.browser.test.ts mock
+46339565c5	take	Ported; remapped cloud/pinnedRuntime.ts to service/pinnedRuntime.ts with Onicode branding
