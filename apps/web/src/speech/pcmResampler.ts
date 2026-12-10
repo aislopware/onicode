@@ -16,8 +16,11 @@ export class PcmResampler {
   private readonly ratio: number;
 
   constructor(sampleRate: number) {
-    if (!(sampleRate > 0)) throw new Error("Invalid microphone sample rate.");
-    this.ratio = sampleRate / TARGET_RATE;
+    const ratio = sampleRate / TARGET_RATE;
+    if (!Number.isFinite(sampleRate) || sampleRate <= 0 || 1 + ratio <= 1) {
+      throw new Error("Invalid microphone sample rate.");
+    }
+    this.ratio = ratio;
     // The first interpolated sample lands on the first input sample.
     if (this.ratio < 1) this.phase = 1;
     this.coefficients = new Float64Array(sampleRate <= TARGET_RATE ? 1 : 63);

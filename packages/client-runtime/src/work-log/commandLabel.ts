@@ -1177,6 +1177,21 @@ function indexAfterShellRedirection(
   return tokens[index + 1] === undefined ? tokens.length + 1 : index + 2;
 }
 
+function skipShellRedirections(
+  tokens: ReadonlyArray<string>,
+  from: number,
+  redirections: ReadonlyMap<number, boolean>,
+): number | null {
+  let next = from;
+  while (next < tokens.length) {
+    const after = indexAfterShellRedirection(tokens, next, redirections);
+    if (after === null) break;
+    if (after > tokens.length) return null;
+    next = after;
+  }
+  return next;
+}
+
 // env -S splits on whitespace and unquoted `\_`, honours quotes and backslashes, and ignores the
 // rest after a `#` that starts a word; `;`, `|` and `&` stay literal.
 function envSplitStringWords(payload: string): string[] | null {
@@ -1240,17 +1255,35 @@ function serializeShellTokens(
 // util-linux `script [file] -c CMD` (options may follow the file) runs CMD in the
 // shell: returned as a string. BSD `script -q file command` returns the command's
 // index; requiring an option before the file avoids guessing at `script file`.
-function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
+function scriptWrappedCommand(
+  tokens: ReadonlyArray<string>,
+  index: number,
+  redirections: ReadonlyMap<number, boolean>,
+) {
   let fileIndex = 0;
-  for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
+  let sawOption = false;
+  for (let i = index + 1; i < tokens.length;) {
+    const nextIndex = skipShellRedirections(tokens, i, redirections);
+    if (nextIndex === null) return null;
+    i = nextIndex;
+    const token = tokens[i];
+    if (token === undefined) break;
     if (token.startsWith("--command=")) return token.slice("--command=".length);
-    if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
+    if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) {
+      const commandIndex = skipShellRedirections(tokens, i + 1, redirections);
+      return commandIndex === null ? null : (tokens[commandIndex] ?? null);
+    }
     const attachedCommand = /^-[adefkpqr]*c(.+)$/su.exec(token);
     if (attachedCommand) return attachedCommand[1]!;
-    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) continue;
-    if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
-    if (fileIndex) return fileIndex > index + 1 ? i : null;
+    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) {
+      if (!fileIndex) sawOption = true;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-")) return null;
+    if (fileIndex) return sawOption ? i : null;
     fileIndex = i;
+    i += 1;
   }
   return null;
 }
@@ -1259,14 +1292,22 @@ function transparentWrapperCommandIndex(
   wrapper: string,
   tokens: ReadonlyArray<string>,
   index: number,
+  redirections: ReadonlyMap<number, boolean>,
 ): number | null {
   if (wrapper === "bundle") {
-    return tokens[index + 1] === "exec" && tokens[index + 2] !== undefined ? index + 2 : null;
+    const subcommandIndex = skipShellRedirections(tokens, index + 1, redirections);
+    if (subcommandIndex === null || tokens[subcommandIndex] !== "exec") return null;
+    const targetIndex = skipShellRedirections(tokens, subcommandIndex + 1, redirections);
+    return targetIndex !== null && tokens[targetIndex] !== undefined ? targetIndex : null;
   }
 
   if (wrapper === "nohup") {
-    let targetIndex = index + 1;
-    if (tokens[targetIndex] === "--") targetIndex += 1;
+    let targetIndex = skipShellRedirections(tokens, index + 1, redirections);
+    if (targetIndex === null) return null;
+    if (tokens[targetIndex] === "--") {
+      targetIndex = skipShellRedirections(tokens, targetIndex + 1, redirections);
+      if (targetIndex === null) return null;
+    }
     const target = tokens[targetIndex];
     return target && !target.startsWith("-") ? targetIndex : null;
   }
@@ -1274,46 +1315,69 @@ function transparentWrapperCommandIndex(
   if (wrapper === "nice") {
     let targetIndex = index + 1;
     while (true) {
+      const nextIndex = skipShellRedirections(tokens, targetIndex, redirections);
+      if (nextIndex === null) return null;
+      targetIndex = nextIndex;
       const option = tokens[targetIndex];
-      if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+      if (option === "--") {
+        const afterDoubleDash = skipShellRedirections(tokens, targetIndex + 1, redirections);
+        return afterDoubleDash !== null && tokens[afterDoubleDash] ? afterDoubleDash : null;
+      }
       if (!option?.startsWith("-")) return option ? targetIndex : null;
       if (option === "-n" || option === "--adjustment") {
-        if (!/^[+-]?\d+$/u.test(tokens[targetIndex + 1] ?? "")) return null;
-        targetIndex += 2;
+        const valueIndex = skipShellRedirections(tokens, targetIndex + 1, redirections);
+        if (valueIndex === null || !/^[+-]?\d+$/u.test(tokens[valueIndex] ?? "")) return null;
+        targetIndex = valueIndex + 1;
       } else if (/^(?:(?:-n|--adjustment=)[+-]?|--?)\d+$/u.test(option)) targetIndex += 1;
       else return null;
     }
   }
 
   if (wrapper === "script") {
-    const target = scriptWrappedCommand(tokens, index);
+    const target = scriptWrappedCommand(tokens, index, redirections);
     return typeof target === "number" ? target : null;
   }
 
   if (wrapper === "arch") {
-    if (/^-(?:arm64|arm64e|i386|x86_64)$/u.test(tokens[index + 1] ?? "")) {
-      return tokens[index + 2] !== undefined ? index + 2 : null;
+    const firstIndex = skipShellRedirections(tokens, index + 1, redirections);
+    if (firstIndex === null) return null;
+    if (/^-(?:arm64|arm64e|i386|x86_64)$/u.test(tokens[firstIndex] ?? "")) {
+      const targetIndex = skipShellRedirections(tokens, firstIndex + 1, redirections);
+      return targetIndex !== null && tokens[targetIndex] !== undefined ? targetIndex : null;
     }
-    return tokens[index + 1] === "-arch" && tokens[index + 3] !== undefined ? index + 3 : null;
+    if (tokens[firstIndex] === "-arch") {
+      const archIndex = skipShellRedirections(tokens, firstIndex + 1, redirections);
+      if (archIndex === null || tokens[archIndex] === undefined) return null;
+      const targetIndex = skipShellRedirections(tokens, archIndex + 1, redirections);
+      return targetIndex !== null && tokens[targetIndex] !== undefined ? targetIndex : null;
+    }
+    return null;
   }
 
   if (wrapper === "timeout" || wrapper === "gtimeout") {
     let targetIndex = index + 1;
     while (true) {
+      const nextIndex = skipShellRedirections(tokens, targetIndex, redirections);
+      if (nextIndex === null) return null;
+      targetIndex = nextIndex;
       const option = tokens[targetIndex];
       if (option === "--") {
-        targetIndex += 1;
+        const afterDoubleDash = skipShellRedirections(tokens, targetIndex + 1, redirections);
+        if (afterDoubleDash === null) return null;
+        targetIndex = afterDoubleDash;
         break;
       }
       if (!option?.startsWith("-")) break;
-      if (/^(?:-[fpv]*[ks]|--(?:kill-after|signal))$/u.test(option)) targetIndex += 2;
-      else if (TIMEOUT_OPTION.test(option)) targetIndex += 1;
+      if (/^(?:-[fpv]*[ks]|--(?:kill-after|signal))$/u.test(option)) {
+        const valueIndex = skipShellRedirections(tokens, targetIndex + 1, redirections);
+        if (valueIndex === null || tokens[valueIndex] === undefined) return null;
+        targetIndex = valueIndex + 1;
+      } else if (TIMEOUT_OPTION.test(option)) targetIndex += 1;
       else return null;
     }
-    return /^(?:\d+(?:\.\d*)?|\.\d+)[smhd]?$/u.test(tokens[targetIndex] ?? "") &&
-      tokens[targetIndex + 1] !== undefined
-      ? targetIndex + 1
-      : null;
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)[smhd]?$/u.test(tokens[targetIndex] ?? "")) return null;
+    const commandIndex = skipShellRedirections(tokens, targetIndex + 1, redirections);
+    return commandIndex !== null && tokens[commandIndex] !== undefined ? commandIndex : null;
   }
 
   return null;
@@ -1666,16 +1730,7 @@ function wrappedShellCommandProgramName(
   afterOrGuard: boolean,
 ): string | null {
   let index = start;
-  const skipRedirections = (from: number): number | null => {
-    let next = from;
-    while (next < tokens.length) {
-      const after = indexAfterShellRedirection(tokens, next, redirections);
-      if (after === null) break;
-      if (after > tokens.length) return null;
-      next = after;
-    }
-    return next;
-  };
+  const skipRedirections = (from: number) => skipShellRedirections(tokens, from, redirections);
 
   if (wrapper === "command") {
     let isLookup = false;
@@ -2083,13 +2138,15 @@ function parseCommandProgramName(
       continue;
     }
     const scriptPayload =
-      isUnqualifiedToken && tokenProgram === "script" ? scriptWrappedCommand(tokens, index) : null;
+      isUnqualifiedToken && tokenProgram === "script"
+        ? scriptWrappedCommand(tokens, index, redirections)
+        : null;
     if (typeof scriptPayload === "string") {
       const program = shellPayloadProgram("posix", scriptPayload, depth, segmentsRemaining);
       if (program !== null) return program;
     }
     if (isUnqualifiedToken && tokenProgram) {
-      const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
+      const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index, redirections);
       if (targetIndex !== null) {
         const wrappedProgram = commandProgramNameInternal(
           serializeShellTokens(tokens, targetIndex, redirections),

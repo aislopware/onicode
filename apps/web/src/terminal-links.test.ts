@@ -107,19 +107,23 @@ describe("extractTerminalLinks", () => {
     ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
     ["voir «https://example.com/docs» ici", "https://example.com/docs"],
     ["More at https://example.com/docs… soon", "https://example.com/docs"],
+    ["see https://example.com/foo/\u0301’bar", "https://example.com/foo/\u0301"],
   ])("ends a link at a typographic quote or ellipsis in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
   it.each([
     ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
+    ["see ~/Docs/cafe\u0301’s/plan.md:3", "~/Docs/cafe\u0301’s/plan.md:3"],
     ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+    ["See “https://example.com/cafe\u0301’s-page” here", "https://example.com/cafe\u0301’s-page"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
+    expect(extractTerminalLinks("at s3://bucket/cafe\u0301’s/key")).toEqual([]);
   });
 
   it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
