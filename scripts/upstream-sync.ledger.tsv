@@ -8305,3 +8305,4 @@ b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETT
 55b977f806	take	Ported cleanly; kept onicode/no-unreasoned-state-sync
 88d1bb56a7	skip	kept Onicode's markdownHeadingPiece + revealLinkedHeading: faster O(text) scan without per-chunk wordsHast parsing, supports cross-chunk duplicate headings (oracle-tested), and FilePreviewPanel.browser.test.tsx already covers unmounted heading links
 f5aeb1efa5	take	Ported cleanly with Onicode branding
+27b40c6879	take	Ported cleanly; kept regression comment in LocalDeviceHost.test.ts
