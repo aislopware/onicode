@@ -195,6 +195,9 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+      const merged = registry.get(families.snapshotAtom(TARGET.environmentId))!;
+      expect(families.rowSequence(merged, child.id)).toBe(5);
+      expect(families.rowSequence(merged, parent.id)).toBeUndefined();
     }),
   );
 });

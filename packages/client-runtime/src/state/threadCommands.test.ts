@@ -8,6 +8,7 @@ import {
   MessageId,
   RunId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -120,7 +121,11 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
-  }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
+  }) => Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>;
+  readonly rowSequence?: (
+    snapshot: OrchestrationV2ShellSnapshot,
+    threadId: ThreadId,
+  ) => number | undefined;
 }) {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
@@ -214,7 +219,13 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),
   );
   const history = Atom.family(() => Atom.make<EnvironmentShellState["commandHistory"]>(undefined));
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom, history);
+  const commands = createThreadEnvironmentAtoms(
+    runtime,
+    snapshotAtom,
+    statusAtom,
+    history,
+    options?.rowSequence,
+  );
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
@@ -1005,7 +1016,10 @@ describe("settle and snooze while the environment is offline", () => {
         const changes = yield* Queue.unbounded<void>();
         const pulls = yield* Queue.unbounded<void>();
         let familyCalls = 0;
-        const firstFamilyReply = yield* Deferred.make<OrchestrationV2ThreadFamily, Error>();
+        const firstFamilyReply = yield* Deferred.make<
+          OrchestrationV2ThreadFamily,
+          OrchestrationV2GetShellSnapshotError
+        >();
         const familyStarted = yield* Deferred.make<void>();
         const live = yield* makeHarness({
           storage,
@@ -1067,6 +1081,7 @@ describe("settle and snooze while the environment is offline", () => {
         });
 
         const firstRequest = yield* Queue.take(live.requests);
+        expect(familyCalls).toBe(2);
         expect(firstRequest.command).toMatchObject({
           type: "thread.settle",
           threadId: THREAD_ID,
@@ -1097,6 +1112,232 @@ describe("settle and snooze while the environment is offline", () => {
         yield* nothingPending(live);
         expect(yield* queued(live)).toEqual([]);
         yield* expectNothingSent(live);
+      }),
+  );
+
+  it.effect(
+    "waits for seenSequence before dispatching a matching action on a lagging live tab",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const completedThread = {
+          ...SNAPSHOT.threads[0]!,
+          status: "completed" as const,
+          latestRunId: RunId.make("run-1"),
+          itemCount: 2,
+        };
+        const laggingSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [completedThread],
+        };
+        const queuedAtSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 5,
+          threads: [completedThread],
+        };
+        const pinnedLaterSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 6,
+          threads: [{ ...completedThread, pinnedAt: NOW, pinOrderKey: "a" }],
+        };
+
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+        });
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), laggingSnapshot);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), queuedAtSnapshot);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        expect(yield* queued(offline)).toHaveLength(1);
+
+        yield* changed;
+        // Even though thread state at seq 2 matches seq 5, live tab must wait for seq 5 before acting.
+        yield* expectNothingSent(live);
+        expect(yield* queued(live)).toHaveLength(1);
+
+        // Once live tab catches up to seq 6 where another client pinned the thread, it drops the stale settle.
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), pinnedLaterSnapshot);
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+        yield* expectNothingSent(live);
+      }),
+  );
+
+  it.effect(
+    "retries a transiently failed entry when another cross-tab entry requests an in-loop rerun",
+    () =>
+      Effect.gen(function* () {
+        const secondThreadId = ThreadId.make("thread-2");
+        const thirdThreadId = ThreadId.make("thread-3");
+        const makeThread = (id: ThreadId, title: string) => ({
+          ...SNAPSHOT.threads[0]!,
+          id,
+          title,
+          lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+        });
+        const secondThread = makeThread(secondThreadId, "Second thread");
+        const thirdThread = makeThread(thirdThreadId, "Third thread");
+        const fullSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [SNAPSHOT.threads[0]!, secondThread, thirdThread],
+        };
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        let familyAttempts = 0;
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+          family: () => {
+            familyAttempts++;
+            return familyAttempts === 1
+              ? Effect.fail(
+                  new OrchestrationV2GetShellSnapshotError({
+                    message: "transient family read failure",
+                  }),
+                )
+              : Effect.succeed({ snapshotSequence: 2, threads: [SNAPSHOT.threads[0]!] });
+          },
+        });
+        // THREAD_ID is trimmed to olderSettled on live tab so its first family read fails transiently.
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [secondThread, thirdThread],
+          olderSettled: {
+            before: "2026-09-12T00:00:00.000Z",
+            asOfSequence: 2,
+            counts: [{ projectId: ProjectId.make("project"), count: 1 }],
+          },
+        });
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), fullSnapshot);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        yield* Effect.exit(
+          offline.commands.settle.run(offline.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: secondThreadId },
+          }),
+        );
+
+        yield* changed;
+        // THREAD_ID failed family read once and was skipped; secondThreadId is now in flight.
+        const secondReq = yield* Queue.take(live.requests);
+        expect(secondReq.command).toMatchObject({
+          type: "thread.settle",
+          threadId: secondThreadId,
+        });
+        expect(familyAttempts).toBe(1);
+
+        // Another tab queues thirdThreadId while secondThreadId is mid-send.
+        yield* Effect.exit(
+          offline.commands.settle.run(offline.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: thirdThreadId },
+          }),
+        );
+        yield* changed;
+        yield* Deferred.succeed(secondReq.reply, { sequence: 3 });
+
+        // The in-loop rerun clears skipped entries so THREAD_ID is retried alongside thirdThreadId.
+        const nextReq1 = yield* Queue.take(live.requests);
+        expect(nextReq1.command).toMatchObject({ type: "thread.settle", threadId: THREAD_ID });
+        yield* Deferred.succeed(nextReq1.reply, { sequence: 4 });
+        const nextReq2 = yield* Queue.take(live.requests);
+        expect(nextReq2.command).toMatchObject({ type: "thread.settle", threadId: thirdThreadId });
+        yield* Deferred.succeed(nextReq2.reply, { sequence: 5 });
+
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "records rowSequence from merged family rows so a lower-sequence peer waits instead of discarding",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const olderRow = {
+          ...SNAPSHOT.threads[0]!,
+          status: "completed" as const,
+          latestRunId: RunId.make("run-1"),
+          itemCount: 2,
+        };
+        const newerRow = {
+          ...SNAPSHOT.threads[0]!,
+          status: "completed" as const,
+          latestRunId: RunId.make("run-2"),
+          itemCount: 4,
+        };
+        const offlineMergedSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 7,
+          threads: [newerRow],
+        };
+        const peerSnapshotAt7: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 7,
+          threads: [olderRow],
+        };
+        const peerSnapshotAt10: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [newerRow],
+        };
+
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+        });
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), peerSnapshotAt7);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({
+          connected: false,
+          storage,
+          rowSequence: (snapshot, threadId) =>
+            snapshot === offlineMergedSnapshot && threadId === THREAD_ID ? 10 : undefined,
+        });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), offlineMergedSnapshot);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        const [entry] = yield* queued(offline);
+        expect(entry?.seenSequence).toBe(10);
+
+        yield* changed;
+        // Peer at shell sequence 7 must wait for sequence 10 instead of discarding on mismatch.
+        yield* expectNothingSent(live);
+        expect(yield* queued(live)).toHaveLength(1);
+
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), peerSnapshotAt10);
+        const request = yield* Queue.take(live.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.settle",
+          threadId: THREAD_ID,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 11 });
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
       }),
   );
 

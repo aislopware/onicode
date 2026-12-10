@@ -169,6 +169,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  rowSequence?: (snapshot: OrchestrationV2ShellSnapshot, threadId: ThreadId) => number | undefined,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -628,6 +629,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:read-family",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
     }),
+    ...(rowSequence ? { rowSequence } : {}),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>

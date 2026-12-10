@@ -397,12 +397,14 @@ function MachineOverrideControls({
   environmentId,
   settingKey,
   overridden,
+  machineLabel,
   onSetMachineOverride,
   onResetToShared,
 }: {
   readonly environmentId: EnvironmentId;
   readonly settingKey: keyof ServerSettings;
   readonly overridden: boolean;
+  readonly machineLabel?: string | undefined;
   readonly onSetMachineOverride?: (
     environmentId: EnvironmentId,
     key: keyof ServerSettings,
@@ -468,7 +470,10 @@ function MachineOverrideControls({
   };
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border px-2 pt-2">
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-border px-2 pt-2">
+      {machineLabel ? (
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{machineLabel}</span>
+      ) : null}
       {overridden ? (
         <Button
           size="xs"
@@ -730,17 +735,8 @@ export function SettingInheritance({
           {groups.map((members) => {
             const first = members[0];
             if (!first) return null;
-            const {
-              id,
-              target,
-              machine,
-              layers,
-              winningLayer,
-              profileActive,
-              machineOverridden,
-              canOverrideLocally,
-              modelNotice,
-            } = first;
+            const { id, target, machine, layers, winningLayer, profileActive, modelNotice } = first;
+            const overrideableMembers = members.filter((member) => member.canOverrideLocally);
             const chain = (
               <ol role="list" className="text-sm">
                 {layers.map((layer) => (
@@ -856,15 +852,17 @@ export function SettingInheritance({
                     <span>{modelNotice}</span>
                   </p>
                 ) : null}
-                {canOverrideLocally ? (
+                {overrideableMembers.map((member) => (
                   <MachineOverrideControls
-                    environmentId={target.environmentId}
+                    key={member.id}
+                    environmentId={member.target.environmentId}
                     settingKey={key}
-                    overridden={machineOverridden}
+                    overridden={member.machineOverridden}
+                    machineLabel={members.length > 1 ? member.machineLabel : undefined}
                     {...(onSetMachineOverride ? { onSetMachineOverride } : {})}
                     {...(onResetToShared ? { onResetToShared } : {})}
                   />
-                ) : null}
+                ))}
                 {(() => {
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),
