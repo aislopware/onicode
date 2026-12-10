@@ -164,9 +164,14 @@ const normalizeServerSettings = (
     Effect.map(normalizeProviderInstances),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
-    // Code mode is always on and Onicode is the only MCP path; old clients' Labs switches read
-    // both as on and spring back.
-    Effect.map((next) => ({ ...next, codeMode: true, mcpGatewayEnabled: true })),
+    // Code mode, MCP, and linked environments are always on (unless policy disables links);
+    // old clients' Labs switches read them as on and spring back.
+    Effect.map((next) => ({
+      ...next,
+      codeMode: true,
+      mcpGatewayEnabled: true,
+      linkedEnvironmentsEnabled: true,
+    })),
     Effect.mapError(
       (cause) =>
         new ServerSettingsError({
@@ -504,7 +509,11 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
-  const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
+  const toTestEffective = (settings: ServerSettings): ServerSettings => ({
+    ...resolveTextGenerationProvider(settings),
+    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
+  });
+  const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(toTestEffective));
 
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
@@ -514,7 +523,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.flatMap(update),
         Effect.flatMap(normalizeServerSettings),
         Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
+        Effect.map(toTestEffective),
       ),
     );
 
@@ -1089,11 +1098,13 @@ const make = Effect.gen(function* () {
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
+  const toEffective = (settings: ServerSettings): ServerSettings => ({
+    ...resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
-    );
+    ),
+    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
+  });
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -1278,7 +1289,12 @@ const make = Effect.gen(function* () {
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
-    settings = { ...settings, codeMode: true, mcpGatewayEnabled: true };
+    settings = {
+      ...settings,
+      codeMode: true,
+      mcpGatewayEnabled: true,
+      linkedEnvironmentsEnabled: true,
+    };
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

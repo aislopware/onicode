@@ -385,7 +385,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect(
-    "reads the old Labs code-mode and MCP gateway switches as on, saved off or set off",
+    "reads the old Labs code-mode, MCP gateway, and linked-environments switches as on, saved off or set off",
     () =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
@@ -393,18 +393,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const service = yield* ServerSettingsModule.ServerSettingsService;
         yield* fs.writeFileString(
           config.settingsPath,
-          `{ "codeMode": false, "mcpGatewayEnabled": false }`,
+          `{ "codeMode": false, "mcpGatewayEnabled": false, "linkedEnvironmentsEnabled": false }`,
         );
         const saved = yield* service.getSettings;
         assert.isTrue(saved.codeMode);
         assert.isTrue(saved.mcpGatewayEnabled);
+        assert.isTrue(saved.linkedEnvironmentsEnabled);
         const updated = yield* service.updateSettings({
           codeMode: false,
           mcpGatewayEnabled: false,
+          linkedEnvironmentsEnabled: false,
         });
         assert.isTrue(updated.codeMode);
         assert.isTrue(updated.mcpGatewayEnabled);
+        assert.isTrue(updated.linkedEnvironmentsEnabled);
       }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "serves linkedEnvironmentsEnabled as false for lagging clients when policy disables links",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        assert.isFalse((yield* service.getSettings).linkedEnvironmentsEnabled);
+      }).pipe(
+        Effect.provide(
+          ServerSettingsModule.layerTest(
+            {},
+            {
+              organization: "Example Corp",
+              lockedSettings: [],
+              limits: { linkedEnvironments: false },
+            },
+          ),
+        ),
+      ),
   );
 
   it.effect("tells clients it reads idle compaction modes before any settings are saved", () =>

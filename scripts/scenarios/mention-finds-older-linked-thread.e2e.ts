@@ -35,7 +35,7 @@ const settle = Effect.fn("scenario.settle")(
   Effect.provide(NodeCrypto.layer),
 );
 
-/** Turns the Linked environments beta on for both servers and links the first to the second. */
+/** Links the first server to the second. */
 const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
   primaryOrigin: string,
   secondOrigin: string,
@@ -51,7 +51,7 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
   return link.environmentId;
 }, Effect.scoped);
 
-/** The primary server outlives the test, so the link and the beta go back to how they were. */
+/** The primary server outlives the test, so remove the link when done. */
 const unlinkEnvironment = Effect.fn("scenario.unlinkEnvironment")(function* (
   primaryOrigin: string,
   environmentId: EnvironmentId | undefined,
