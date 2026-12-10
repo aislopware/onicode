@@ -37,6 +37,9 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# Fix \\*.ts\n"))).toBe(
       "Fix \\*.ts",
     );
+    expect(
+      buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("Foo\\\nBar\n===\n")),
+    ).toBe("Foo Bar");
   });
 
   it("shows the unavailable placeholder when the only heading decodes to whitespace", () => {

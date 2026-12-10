@@ -11,8 +11,8 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function decodedHeading(node: PhrasingContent, source: string): string {
-  if (node.type === "text") return node.value;
+function headingNodeText(node: PhrasingContent, source: string, decodeText: boolean): string {
+  if (decodeText && node.type === "text") return node.value;
   if (node.type === "break") return "\n";
   const start = node.position?.start.offset ?? 0;
   const end = node.position?.end.offset ?? start;
@@ -21,15 +21,19 @@ function decodedHeading(node: PhrasingContent, source: string): string {
     ? node.children.reduceRight((text, child) => {
         const childStart = (child.position?.start.offset ?? start) - start;
         const childEnd = (child.position?.end.offset ?? start) - start;
-        return text.slice(0, childStart) + decodedHeading(child, source) + text.slice(childEnd);
+        return (
+          text.slice(0, childStart) +
+          headingNodeText(child, source, decodeText) +
+          text.slice(childEnd)
+        );
       }, original)
     : original;
 }
 
-function decodeHeadingTitle(node: Heading, source: string): string | null {
+function renderHeading(node: Heading, source: string, decodeText: boolean): string | null {
   return (
     node.children
-      .map((child) => decodedHeading(child, source))
+      .map((child) => headingNodeText(child, source, decodeText))
       .join("")
       .replace(/\s*\n\s*/g, " ")
       .trim() || null
@@ -46,16 +50,11 @@ function parsePlanHeadings(source: string, lines: readonly string[]) {
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
     const heading =
-      end > index
-        ? lines
-            .slice(index, end)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .join(" ")
-        : headingText(lines[index] ?? "");
-    const title = heading ? decodeHeadingTitle(node, source) : null;
+      end > index ? renderHeading(node, source, false) : headingText(lines[index] ?? "");
+    const title = heading ? renderHeading(node, source, true) : null;
     if (heading && title) {
       headings.push({ index, end, text: heading, title });
+      if (headings.length === 2) break;
     } else {
       emptyHeadingEnds.set(index, end);
     }

@@ -68,4 +68,9 @@ it("decodes backslash hard breaks in Setext plan headings without a stray backsl
   expect(proposedPlanTitle("Foo \\\nBar\n===\n\nBody")).toBe("Foo Bar");
   expect(proposedPlanTitle("**Foo\\\nBar**\n===\n\nBody")).toBe("**Foo Bar**");
   expect(proposedPlanTitle("Foo  \nBar\n===\n\nBody")).toBe("Foo Bar");
+  expect(displayedPlanMarkdown("Fix \\*.ts\\\n&amp; **R&amp;D**\n===\n")).toEqual({
+    title: "Fix *.ts & **R&D**",
+    titleMarkdown: "Fix \\*.ts &amp; **R&amp;D**",
+    markdown: "",
+  });
 });

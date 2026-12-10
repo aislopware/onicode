@@ -60,6 +60,12 @@ describe("truncate", () => {
       expect([hermesFloor("a\r\n\u0301", 2), hermesCeil("a\r\n\u0301", 2)]).toEqual([1, 3]);
       expect([hermesFloor("a\r\n\u0301", 3), hermesCeil("a\r\n\u0301", 3)]).toEqual([3, 3]);
       expect([hermesFloor("a\u200d\nb", 2), hermesCeil("a\u200d\nb", 2)]).toEqual([2, 2]);
+      // UAX #29 GB11: ZWJ does not join a following regional indicator, keeping flags whole and idempotent.
+      expect([hermesFloor("a\u200d🇻🇳", 2), hermesCeil("a\u200d🇻🇳", 2)]).toEqual([2, 2]);
+      expect([hermesFloor("a\u200d🇻🇳", 4), hermesCeil("a\u200d🇻🇳", 4)]).toEqual([2, 6]);
+      expect([hermesFloor("👩\u200d🇻🇳", 3), hermesCeil("👩\u200d🇻🇳", 3)]).toEqual([3, 3]);
+      expect([hermesFloor("👩\u200d🇻🇳", 5), hermesCeil("👩\u200d🇻🇳", 5)]).toEqual([3, 7]);
+      expect([hermesFloor("🇻\u200d🇳", 3), hermesCeil("🇻\u200d🇳", 3)]).toEqual([3, 3]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

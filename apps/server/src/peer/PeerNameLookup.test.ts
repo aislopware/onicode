@@ -334,6 +334,47 @@ it("latches cannotStart on permanent initial spawn errors but retries transient 
   }
 });
 
+it("ignores late spawn events from a detached worker so active respawn backoff is preserved", async () => {
+  let time = 1_000;
+  let spawnCalls = 0;
+  const firstChild = new NodeEvents.EventEmitter() as NodeChildProcess.ChildProcess;
+  Object.assign(firstChild, {
+    pid: 12345,
+    stdin: new NodeStream.PassThrough(),
+    stdout: new NodeStream.PassThrough(),
+    kill: () => true,
+  });
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    now: () => time,
+    spawn: (() => {
+      spawnCalls += 1;
+      return spawnCalls === 1 ? firstChild : makeFailedSpawnChild("EAGAIN");
+    }) as typeof NodeChildProcess.spawn,
+  });
+  try {
+    const firstLookup = resolver.lookup("localhost", { all: true, family: 4 });
+    resolver.close();
+    firstChild.emit("exit", 0, null);
+    await expect(firstLookup).rejects.toThrow();
+
+    // Second spawn fails transiently and starts a 5_000ms backoff window.
+    await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(spawnCalls).toBe(2);
+
+    // A late event from the already-detached first worker must not wipe the backoff.
+    firstChild.emit("spawn");
+    time += 2_000;
+    await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(spawnCalls).toBe(2);
+  } finally {
+    resolver.close();
+  }
+});
+
 it("leaves a name to the proxy when the request goes through one", async () => {
   const proxy = NodeHttp.createServer((request, response) => {
     response.end(`proxied ${request.url}`);
