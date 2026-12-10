@@ -27,6 +27,7 @@ import {
   scopedSettingFieldSource,
   scopedSettingsAreMixed,
   type SettingField,
+  settingFieldPaths,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
@@ -372,16 +373,8 @@ export function SettingsRow({
     : primaryCanWrite;
   const primaryManagedPolicy = useManagedPolicy(primaryEnvironmentId);
   // An administrator's lock on any target wins over every other reason a control is inert.
-  const settingFieldNames =
-    settingField === undefined
-      ? []
-      : typeof settingField === "string"
-        ? [settingField]
-        : settingField;
   const lockablePaths = [
-    ...settingKeys.flatMap((key) =>
-      settingFieldNames.length > 0 ? settingFieldNames.map((field) => `${key}.${field}`) : [key],
-    ),
+    ...settingKeys.flatMap((key) => settingFieldPaths(String(key), settingField)),
     ...managedPaths,
   ];
   const managedPolicies = context

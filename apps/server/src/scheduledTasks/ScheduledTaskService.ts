@@ -1628,6 +1628,12 @@ export const layer = Layer.effect(
                   ).pipe(Effect.as(ThreadId.make(active.threadId))),
                 );
 
+          // Pure interrupts (e.g. shutdown or pre-launch disconnect) route to releaseStuckRun
+          // instead of recording a failed run or dropping pending webhook deliveries.
+          if (Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)) {
+            return yield* Effect.failCause(result.cause);
+          }
+
           const runSucceeded = result._tag === "Success";
           if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
           const completedAt = yield* localNow;

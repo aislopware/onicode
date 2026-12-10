@@ -561,6 +561,13 @@ export function planScopedSettingsPatch(
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
 export type SettingField = string | readonly string[];
 
+/** Dot paths for a setting key scoped to `field` (or `[key]` when whole-key). */
+export function settingFieldPaths(key: string, field: SettingField | undefined): readonly string[] {
+  if (field === undefined) return [key];
+  const names = typeof field === "string" ? [field] : field;
+  return names.length > 0 ? names.map((name) => `${key}.${name}`) : [key];
+}
+
 /** A row's part of an object setting value; any other value comes back as is. */
 export function pickSettingField(value: unknown, field: SettingField | undefined): unknown {
   if (field === undefined || typeof value !== "object" || value === null) return value;

@@ -45,6 +45,7 @@ import {
   isProjectScopedSettingKey,
   overrideChangesField,
   pickSettingField,
+  settingFieldPaths,
 } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -626,8 +627,9 @@ export function SettingInheritance({
       ) ??
         false);
     const managedPolicy = environment.serverConfig.managedPolicy;
-    const managedPath = field ? `${String(key)}.${field}` : String(key);
-    const managedLocked = isManagedSettingPath(managedPolicy, managedPath);
+    const managedLocked = settingFieldPaths(String(key), field).some((path) =>
+      isManagedSettingPath(managedPolicy, path),
+    );
     const wholeKeyManagedLocked = isManagedSettingPath(managedPolicy, String(key));
     const syncContext: SettingInheritanceSyncContext | undefined =
       profileActive || managedLocked
