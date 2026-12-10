@@ -807,18 +807,18 @@ export const make = Effect.gen(function* () {
           yield* refreshReplayed(input.projectId);
         return yield* readCommitted(input.projectId);
       }
-      const existing = yield* readRow(input.projectId);
-      if (Option.isNone(existing)) {
-        return yield* new ProjectNotFoundError({ projectId: input.projectId });
-      }
-      const previousRoot = existing.value.workspaceRoot;
       if (input.workspaceRoot !== undefined) {
         yield* rejectUntrimmedWorkspaceRoot(input.projectId, input.workspaceRoot);
-        if (input.workspaceRoot !== previousRoot) {
-          yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
-        }
       }
       const commitUpdate = Effect.gen(function* () {
+        const existing = yield* readRow(input.projectId);
+        if (Option.isNone(existing)) {
+          return yield* new ProjectNotFoundError({ projectId: input.projectId });
+        }
+        const previousRoot = existing.value.workspaceRoot;
+        if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
+          yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+        }
         const workspaceRoot =
           input.workspaceRoot === undefined
             ? previousRoot
@@ -830,12 +830,11 @@ export const make = Effect.gen(function* () {
           yield* rejectUntrimmedWorkspaceRoot(input.projectId, workspaceRoot);
           yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
         }
-        const command = {
+        const baseCommand = {
           type: "project.meta.update",
           commandId: input.commandId,
           projectId: input.projectId,
           ...(input.title === undefined ? {} : { title: input.title }),
-          ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
           ...(input.defaultModelSelection === undefined
             ? {}
             : { defaultModelSelection: input.defaultModelSelection }),
@@ -849,6 +848,8 @@ export const make = Effect.gen(function* () {
           ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
           ...(input.archived === undefined ? {} : { archived: input.archived }),
         } as const;
+        const command =
+          input.workspaceRoot === undefined ? baseCommand : { ...baseCommand, workspaceRoot };
         // Checked against the row under the lock: an update that ran meanwhile may have moved the
         // project's folder or changed what it tracks.
         yield* commit(command, {
@@ -877,7 +878,11 @@ export const make = Effect.gen(function* () {
                 });
               }
             }
-            const root = command.workspaceRoot ?? current.workspaceRoot;
+            const effectiveCommand =
+              input.workspaceRoot !== undefined && workspaceRoot === current.workspaceRoot
+                ? baseCommand
+                : command;
+            const root = input.workspaceRoot !== undefined ? workspaceRoot : current.workspaceRoot;
             // Moving the project's folder re-checks the folders it keeps tracking.
             const untracked = new Set(
               (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
@@ -889,7 +894,7 @@ export const make = Effect.gen(function* () {
               tracking.length === 0 &&
               root === current.workspaceRoot
             )
-              return command;
+              return effectiveCommand;
             const listed: ReadonlyArray<ProjectTrackedFolder> =
               input.trackedFolders ?? current.trackedFolders;
             const kept = listed.filter(
@@ -907,13 +912,13 @@ export const make = Effect.gen(function* () {
               ],
               current.trackedFolders,
             );
-            return { ...command, trackedFolders };
+            return { ...effectiveCommand, trackedFolders };
           }),
           beforeCommit: writeProjectSettings(input.projectId, input, existing.value.scripts),
         });
-        return workspaceRoot;
+        return { previousRoot, workspaceRoot };
       });
-      const workspaceRoot =
+      const { previousRoot, workspaceRoot } =
         input.workspaceRoot === undefined
           ? yield* commitUpdate
           : yield* withProjectRegistrationReservation(
