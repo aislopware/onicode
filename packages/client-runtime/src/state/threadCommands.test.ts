@@ -1341,5 +1341,65 @@ describe("settle and snooze while the environment is offline", () => {
       }),
   );
 
+  it.effect(
+    "refreshes a lagging mounted family row via readFamily instead of waiting forever",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const threadRow = {
+          ...SNAPSHOT.threads[0]!,
+          status: "completed" as const,
+          latestRunId: RunId.make("run-1"),
+          itemCount: 2,
+        };
+        const liveMergedAt10WithMountedSeq7: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [threadRow],
+        };
+        const offlineAt10: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [threadRow],
+        };
+        let familyCalls = 0;
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+          rowSequence: (snapshot, threadId) =>
+            snapshot === liveMergedAt10WithMountedSeq7 && threadId === THREAD_ID ? 7 : undefined,
+          family: () => {
+            familyCalls++;
+            return Effect.succeed({ snapshotSequence: 10, threads: [threadRow] });
+          },
+        });
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), liveMergedAt10WithMountedSeq7);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), offlineAt10);
+        yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+        const [entry] = yield* queued(offline);
+        expect(entry?.seenSequence).toBe(10);
+
+        yield* changed;
+        const request = yield* Queue.take(live.requests);
+        expect(familyCalls).toBe(1);
+        expect(request.command).toMatchObject({
+          type: "thread.settle",
+          threadId: THREAD_ID,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 11 });
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+      }),
+  );
+
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
 });
