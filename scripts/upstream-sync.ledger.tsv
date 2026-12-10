@@ -8171,3 +8171,4 @@ ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun 
 b24897467e	take	ported cleanly (commandLabel.ts + test)
 f8635bb887	take	kept Onicode's borrowed-checkout test case in PullRequestMarkdown.browser.test.tsx
 dff0873264	take	ported cleanly (GitVcsDriver.ts + GitVcsDriverCore.ts + test)
+bd2e14ae8c	take	ported cleanly (useThreadFind.ts)
