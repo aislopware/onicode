@@ -8164,3 +8164,4 @@ a19402f442	take	fix(server): webhook prompts and filters read form fields named 
 551bf1fead	take	resolved trivial import conflict in provider-acp-registry/adapter.ts keeping openCodeCommandOutlivesPrompt; verified Antigravity+AcpRegistry 172/172 tests
 4662c5e38b	skip	Onicode does not ship via Scoop (no Scoop install docs in README.md or docs/user/install.md)
 1cf8a1356b	take	ported cleanly (useThreadFindNavigation.ts)
+3b0adc6ce9	take	kept Onicode's PLAIN_TEXT_CONTROLS (5b679ec49af) in packages/shared/src/terminalOutput.ts: already strips ESC ( B, ESC 8, 8-bit CSI, and 7/8-bit OSC; took 2 regression test cases in packages/shared/src/notebookOutput.test.ts
