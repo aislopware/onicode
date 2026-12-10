@@ -8113,3 +8113,4 @@ e65a054f6a	take	preserved addOpenCodeTokens and sanitizeOpenCodeTokens in stepTo
 da702423d2	take	fix(web): map the October 2006 DFXP namespace for EPUB captions (#52377)
 18735811e1	take	fix(web): notebooks and RTF files inside archives open as text (#52374)
 a3e783441c	take	fix(web): provider environment variables keep a half-typed value when another tab removes one above it (#52378)
+6843ab39b0	take	fix(web): an old MCP editor no longer overwrites a replacement server with the same name (#52388)
