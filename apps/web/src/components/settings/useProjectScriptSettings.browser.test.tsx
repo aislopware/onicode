@@ -8,7 +8,10 @@ import {
   ProjectId,
   type ProjectScript,
   type ResolvedKeybindingsConfig,
+  type ServerSettings,
+  type ServerSettingsPatch,
 } from "@onicode/contracts";
+import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -137,6 +140,7 @@ function setup(
   session.scopes = new Set(scopes);
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
+  commands.updateSettings.mockResolvedValue(AsyncResult.success(DEFAULT_SERVER_SETTINGS));
 }
 
 describe("useProjectScriptSettings", () => {
@@ -178,4 +182,47 @@ describe("useProjectScriptSettings", () => {
     });
     expect(commands.updateSettings).toHaveBeenCalledOnce();
   });
+
+  it.each(["delete", "reset"] as const)(
+    "removes the shortcut once when %s clears the action from every checkout",
+    async (change) => {
+      setup();
+      const checkouts = [ProjectId.make("checkout-a"), ProjectId.make("checkout-b")];
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: Object.fromEntries(
+          checkouts.map((id) => [id, { defaultProjectScripts: [lint] }]),
+        ),
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={checkouts.map((id) => ({
+            environmentId,
+            settings,
+            keybindings: lintBinding,
+            project: { id, scripts: [] },
+          }))}
+          onResult={(next) => (hook = next)}
+        />,
+      );
+
+      await act(async () => {
+        await (change === "delete"
+          ? hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null)
+          : hook!.persist(() => null));
+      });
+
+      expect(commands.updateSettings).toHaveBeenCalledTimes(2);
+      expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: expect.objectContaining({ command: "script.lint.run" }),
+      });
+    },
+  );
 });

@@ -147,23 +147,28 @@ export function useProjectScriptSettings(targets: readonly ProjectScriptTarget[]
     }
     savingRef.current = true;
     setSaving(true);
-    return runWrites(writes, scriptId, keybinding, onSettingsSaved).finally(() => {
+    return runWrites(transform, scriptId, keybinding, onSettingsSaved).finally(() => {
       savingRef.current = false;
       setSaving(false);
     });
   }
 
   async function runWrites(
-    writes: ReadonlyArray<ReturnType<typeof planWrite>>,
+    transform: (current: readonly ProjectScript[]) => readonly ProjectScript[] | null,
     scriptId: string | undefined,
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
-    for (const { target, current, nextScripts, patch } of writes) {
-      const { environmentId, settings, keybindings, project } = target;
+    const savedSettings = new Map<EnvironmentId, ServerSettings>();
+    for (const target of targets) {
+      const { environmentId, keybindings, project, settings: snapshot } = target;
+      let settings = savedSettings.get(environmentId) ?? snapshot;
+      const { current, nextScripts, patch } = planWrite({ ...target, settings }, transform);
       const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
       const result = await updateSettings({ environmentId, input: { patch } });
       if (result._tag === "Failure") return reportScriptFailure(result);
+      settings = result.value;
+      savedSettings.set(environmentId, settings);
       onSettingsSaved?.();
       const changedIds = scriptId
         ? [scriptId]
