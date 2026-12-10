@@ -1225,7 +1225,13 @@ const threadSendCommand = Command.make("send", {
               );
               const runId = thread.activeRunId ?? thread.latestRunId;
               if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
+                return yield* finishRun(tools, {
+                  threadId,
+                  runId,
+                  json: flags.json,
+                  followWakes,
+                  outputAsked: false,
+                });
               }
             }
             return yield* flags.json
