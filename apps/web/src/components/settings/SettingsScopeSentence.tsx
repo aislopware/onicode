@@ -77,6 +77,7 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/access",
   "/settings/sync",
   "/settings/about",
+  "/settings/open-source-licenses",
 ]);
 
 interface SettingsScopeMenuProps {
