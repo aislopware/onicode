@@ -156,7 +156,7 @@ jobs:
           if [ -n "${PR_BASE_SHA:-}" ]; then
             run_bg model-manifest bash -euo pipefail -c '
               git fetch --no-tags --depth=1 --filter=blob:none origin "$PR_BASE_SHA"
-              vp run model-manifest:check -- --base "$PR_BASE_SHA"
+              vp run model-manifest:check --base "$PR_BASE_SHA"
             '
             checks+=(model-manifest)
           fi

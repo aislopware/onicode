@@ -646,7 +646,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(runDocsCheck ? [command("docs", ["run", "docs:check"])] : []),
     ...(runModelManifestCheck
-      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--", "--base", base])]
+      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--base", base])]
       : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
