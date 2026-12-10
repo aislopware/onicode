@@ -74,7 +74,7 @@ describe("cua table", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("pins the 0.73.4 tool list per OS, including the run_script the daemon keeps", () =>
+  it.effect("pins the 0.73.7 tool list per OS, including the run_script the daemon keeps", () =>
     Effect.gen(function* () {
       const specs = yield* fixtureSpecs;
       expect(specs.macos).toHaveLength(63);
