@@ -8380,3 +8380,4 @@ d6f99606c1	take	Ported; integrated readParentInbox + stoppedByNotice into Onicod
 b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 56df309ba1	take	Ported cleanly
 3e8c4de41a	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
+2541e5a6a8	take	Ported; used Onicode's graphemeFloor from @onicode/shared/String, kept @noble/hashes/legacy.js, and adapted JSZip -> TestArchive

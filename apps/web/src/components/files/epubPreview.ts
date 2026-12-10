@@ -1,4 +1,5 @@
 import { sha1 } from "@noble/hashes/legacy.js";
+import { graphemeFloor } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
 import {
   archivePath,
@@ -190,12 +191,10 @@ const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
-const shortTitle = (value: string) =>
-  value
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
-    .replace(/[\uD800-\uDBFF]$/, "") || undefined;
+const shortTitle = (value: string) => {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.slice(0, graphemeFloor(normalized, 120)) || undefined;
+};
 
 // An epub:switch shows its first supported case, or else its default.
 const switchBranch = (node: XmlNode) =>
