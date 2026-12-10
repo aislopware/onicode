@@ -1915,11 +1915,13 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
   return patches.length === 0
     ? undefined
     : patches
-        .map(({ text, path }) =>
-          hasGitHeader && path !== undefined
-            ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n${text}`
-            : text,
-        )
+        .map(({ text, path }, index) => {
+          const section =
+            hasGitHeader && path !== undefined
+              ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n${text}`
+              : text;
+          return index < patches.length - 1 && !section.endsWith("\n") ? `${section}\n` : section;
+        })
         .join("\n");
 }
 

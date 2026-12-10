@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 
-import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { acpMcpContext, acpToolCallDiffPatch, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
 describe("acpMcpContext", () => {
   const endpoint = "http://127.0.0.1:3773/mcp";
@@ -69,5 +69,39 @@ describe("acpUnnamedTextEndsInsideCode", () => {
     expect(acpUnnamedTextEndsInsideCode("I'll search **/*.ts for usages.")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("Checking")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("")).toBe(false);
+  });
+});
+
+describe("acpToolCallDiffPatch", () => {
+  it("separates multi-file raw patches with an empty line even without trailing newlines", () => {
+    const patch = acpToolCallDiffPatch([
+      {
+        type: "diff",
+        patch: { text: "--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1 +1 @@\n-a\n+A" },
+      },
+      {
+        type: "diff",
+        patch: { text: "--- /repo/b.ts\n+++ /repo/b.ts\n@@ -1 +1 @@\n-b\n+B" },
+      },
+    ]);
+    expect(patch).toBe(
+      [
+        "--- /repo/a.ts",
+        "+++ /repo/a.ts",
+        "@@ -1 +1 @@",
+        "-a",
+        "+A",
+        "",
+        "--- /repo/b.ts",
+        "+++ /repo/b.ts",
+        "@@ -1 +1 @@",
+        "-b",
+        "+B",
+      ].join("\n"),
+    );
+  });
+
+  it("leaves a single raw patch without a trailing newline unchanged", () => {
+    expect(acpToolCallDiffPatch([{ type: "diff", patch: { text: "PATCH" } }])).toBe("PATCH");
   });
 });

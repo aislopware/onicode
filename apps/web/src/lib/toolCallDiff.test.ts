@@ -100,6 +100,67 @@ describe("toolCallDiff", () => {
       ],
       truncated: true,
     });
+    // A truncated ACP multi-file patch cut inside a later bare `--- ` header trims that dangling header.
+    for (const [sep, tail] of [
+      ["\n", "--- /w/cut.ts\n+++ /w/c"],
+      ["\r\n", "--- /w/cut.ts\r\n+++ /w/c"],
+      ["\n", "--- /w/cut"],
+      ["\n", "--- /w/cut.ts\n"],
+      ["\r\n", "--- /w/cut.ts\r\n"],
+      ["\n", "--- /w/cut.ts\n+"],
+      ["\n", "--- /w/cut.ts\n++"],
+      ["\n", "--- /w/cut.ts\n+++ /w/cut.ts\n@@ -1,3"],
+      ["\n", "diff --git"],
+    ] as const) {
+      const cutMulti = `--- /w/a.ts${sep}+++ /w/a.ts${sep}@@ -1 +1 @@${sep}-old${sep}+new${sep}${sep}${tail}${suffix}`;
+      const trimmed = toolCallDiff(
+        {
+          fileName: "/w/a.ts",
+          diffStr: cutMulti,
+          changes: [
+            { operation: "update", path: "/w/a.ts" },
+            { operation: "update", path: "/w/cut.ts" },
+          ],
+        },
+        "/w",
+      );
+      expect(trimmed.truncated).toBe(true);
+      expect(trimmed.patch).not.toContain("cut");
+      expect(trimmed.patch).not.toContain("diff --git");
+      const rendered = getRenderablePatch(trimmed.patch);
+      expect(rendered?.kind).toBe("files");
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      expect(rendered.files.map((file) => resolveFileDiffPath(file))).toEqual(["a.ts"]);
+    }
+    // A truncation inside an active hunk containing an unprefixed blank line + `--- ` is preserved.
+    const cutInHunk = [
+      "--- /w/a.ts",
+      "+++ /w/a.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "",
+      "--- /w/b.md",
+      "+++ /w/b.md",
+      "@@ -1,4 +1,4 @@",
+      " keep",
+      "",
+      "--- /w/x",
+    ].join("\n");
+    const keptHunk = toolCallDiff(
+      {
+        fileName: "/w/a.ts",
+        diffStr: `${cutInHunk}${suffix}`,
+        changes: [
+          { operation: "update", path: "/w/a.ts" },
+          { operation: "update", path: "/w/b.md" },
+        ],
+      },
+      "/w",
+    );
+    expect(keptHunk.truncated).toBe(true);
+    expect(keptHunk.patch).toContain("\n--- b.md\n+++ b.md\n");
+    expect(keptHunk.patch).toContain("\n\n--- /w/x");
   });
 
   it("names files under the workspace relative to it in headers only", () => {
@@ -155,6 +216,44 @@ describe("toolCallDiff", () => {
       "a.ts",
       "b.ts",
     ]);
+    // CRLF multi-file ACP patches also relativize every file header.
+    const acpCrlf = `--- ${root}/a.ts\r\n+++ ${root}/a.ts\r\n@@ -1 +1 @@\r\n-x\r\n+y\r\n\r\n--- ${root}/b.ts\r\n+++ ${root}/b.ts\r\n@@ -1 +1 @@\r\n-x\r\n+y\r\n`;
+    const relCrlf = toolCallDiff({ fileName: `${root}/a.ts`, diffStr: acpCrlf }, root).patch;
+    expect(relCrlf).toContain("\r\n--- b.ts\r\n+++ b.ts\r\n");
+    expect(paths(relCrlf)).toEqual(["a.ts", "b.ts"]);
+    // Quoted CRLF diff --git headers also relativize cleanly.
+    const gitCrlf = `diff --git "a/${root}/a b.ts" "b/${root}/a b.ts"\r\n--- "a/${root}/a b.ts"\r\n+++ "b/${root}/a b.ts"\r\n@@ -1 +1 @@\r\n-x\r\n+y\r\n`;
+    expect(
+      paths(toolCallDiff({ fileName: `${root}/a b.ts`, diffStr: gitCrlf }, root).patch),
+    ).toEqual(["a b.ts"]);
+    // An unprefixed blank context line inside a hunk before `--- `/`+++ ` lines is not a file header.
+    const inHunkMarkers = [
+      `--- ${root}/docs/notes.md`,
+      `+++ ${root}/docs/notes.md`,
+      "@@ -1,3 +1,3 @@",
+      " keep",
+      "",
+      `--- ${root}/x`,
+      `+++ ${root}/y`,
+      "",
+      `--- ${root}/docs/next.md`,
+      `+++ ${root}/docs/next.md`,
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "",
+    ].join("\n");
+    const relInHunk = toolCallDiff(
+      { fileName: `${root}/docs/notes.md`, diffStr: inHunkMarkers },
+      root,
+    ).patch;
+    expect(relInHunk).toContain(`\n\n--- ${root}/x\n+++ ${root}/y\n`);
+    expect(relInHunk).toContain("\n\n--- docs/next.md\n+++ docs/next.md\n");
+    // Multi-file patches without an empty separator line still relativize after the previous hunk ends.
+    const noBlankSeparator = `--- ${root}/a.ts\n+++ ${root}/a.ts\n@@ -1 +1 @@\n-x\n+y\n--- ${root}/b.ts\n+++ ${root}/b.ts\n@@ -1 +1 @@\n-a\n+b\n`;
+    expect(
+      toolCallDiff({ fileName: `${root}/a.ts`, diffStr: noBlankSeparator }, root).patch,
+    ).toContain("\n--- b.ts\n+++ b.ts\n");
     // Only where a name starts: a quoted name with a space before the root.
     expect(
       paths(toolCallDiff({ fileName: `${root}/docs ${root}/a.md`, diffStr: hunk }, root).patch),
