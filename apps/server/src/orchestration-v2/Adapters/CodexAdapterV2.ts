@@ -2274,6 +2274,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
+        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
         // Its shells carry each thread's ONICODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
