@@ -8374,3 +8374,5 @@ e43d3d18a9	take	Ported cleanly
 9e9bbb2eef	take	Ported cleanly
 d6f99606c1	take	Ported; integrated readParentInbox + stoppedByNotice into Onicode's ChildMessageSchema, reportedChildId, childAtWorkSinceReport, and unreceiptedIsUnread readUnreadWakingInboxMessage
 984c1485af	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
+397bc4c96f	take	Ported cleanly
+397bc4c96f	take	Ported test + doc; kept Onicode's rendersEmptyMarkdown(body) in visibleBody

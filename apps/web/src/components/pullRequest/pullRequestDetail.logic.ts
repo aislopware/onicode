@@ -539,10 +539,13 @@ export function groupPullRequestTimelineConversations(
   return rows;
 }
 
-/** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
+/**
+ * Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. Leading
+ * spaces stay: four of them open an indented code block, as on the host.
+ */
 export function visibleBody(body: string): string | null {
   // The first line's indentation can make it code, so only blank lines go from the start.
-  return rendersEmptyMarkdown(body) ? null : body.replace(/^\s*\n/, "").trimEnd();
+  return rendersEmptyMarkdown(body) ? null : body.replace(/^\s*\n/u, "").trimEnd();
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
