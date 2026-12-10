@@ -391,12 +391,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             if (!destinationHasBase) {
               if (readRouting().loadBalancingCandidates.includes(draft.environmentId)) {
                 // Destination lacks the user's explicit base: return to the origin machine instead of falling back.
+                carryFanoutSelections(latest, draft.environmentId);
                 setDraftThreadContext(draftId, {
                   projectRef: scopeProjectRef(draft.environmentId, draft.projectId),
                   environmentSelection: "auto",
                   loadBalancedEnvironmentId: draft.environmentId,
-                  envMode: effectiveEnvMode,
-                  startFromOrigin: latest.startFromOrigin,
+                  envMode: latest.workspaceExplicit ? latest.envMode : draft.envMode,
+                  startFromOrigin: latest.workspaceExplicit
+                    ? latest.startFromOrigin
+                    : draft.startFromOrigin,
                   branch: base,
                 });
               } else {

@@ -145,11 +145,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
       }
       // A >256-byte shebang crosses the read buffer boundary; skip pre-checking instead of
-      // rejecting the truncated prefix with NotFound (ENOENT).
+      // rejecting the truncated prefix with NotFound (ENOENT). On Linux, env handles ENOEXEC
+      // after spawn rather than failing at spawn time like libuv's execve.
       const longShebangOutcome = yield* outcome(ChildProcess.make(`${root}/long-shebang`, [])).pipe(
         Effect.provide(wrapped),
       );
-      expect(longShebangOutcome).not.toMatchObject({ reason: "NotFound" });
+      expect(longShebangOutcome).toEqual({ output: "" });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

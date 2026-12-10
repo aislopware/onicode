@@ -2,7 +2,6 @@
 import * as NodeBuffer from "node:buffer";
 import * as NodeNet from "node:net";
 
-import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -298,15 +297,16 @@ export const waitForTargetClosed = Effect.fn("discovery.waitForTargetClosed")(fu
   base: string,
   targetId: string,
 ) {
-  const deadline = (yield* Clock.currentTimeMillis) + TARGET_CLOSE_SETTLE_TIMEOUT_MS;
-  while (true) {
-    const gone = yield* listPageTargets(base).pipe(
-      Effect.map((targets) => !targets.some((target) => target.id === targetId)),
-      Effect.orElseSucceed(() => true),
-    );
-    if (gone || (yield* Clock.currentTimeMillis) >= deadline) return;
-    yield* Effect.sleep(Duration.millis(TARGET_CLOSE_SETTLE_INTERVAL_MS));
-  }
+  yield* Effect.gen(function* () {
+    while (true) {
+      const gone = yield* listPageTargets(base).pipe(
+        Effect.map((targets) => !targets.some((target) => target.id === targetId)),
+        Effect.orElseSucceed(() => true),
+      );
+      if (gone) return;
+      yield* Effect.sleep(Duration.millis(TARGET_CLOSE_SETTLE_INTERVAL_MS));
+    }
+  }).pipe(Effect.timeoutOption(Duration.millis(TARGET_CLOSE_SETTLE_TIMEOUT_MS)), Effect.asVoid);
 });
 
 /** Real web pages first, then blank and new-tab pages, then other pages, then extension and DevTools pages. */
