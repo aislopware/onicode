@@ -8100,3 +8100,4 @@ e48c159fa0	take	fix(shared): thread titles with | or $ no longer break their lin
 a7ea286f74	take	updated 73 matching + 5 Unicode-ellipsis keys in web zh.json and 20 matching keys in mobile zh.json; omitted removed T3 Connect / absent keys
 187fa2c77a	take	preserved controls.canDismiss and --color-sheet-solid
 b58d5486ab	take	take; resolved trivial import conflict in useComposerStash.browser.test.tsx preserving PROVIDER_SEND_TURN_MAX_ATTACHMENTS and useEffect
+02606fa6e1	take	fix(server): keep a finished delegate's process while a resumed native subagent runs (#52368)
