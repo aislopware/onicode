@@ -8095,3 +8095,4 @@ d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettin
 78d950acf0	take	fix(web): web terminal WASM rebuild accepts a relative Zig path (#52348)
 06d197ab25	take	fix(web): terminal WASM rebuild reuses a linked Ghostty worktree (#52349)
 c099901fd4	take	kept @onicode/client-runtime/composer-prompt-history import in chatViewSend.ts
+e48c159fa0	take	fix(shared): thread titles with | or $ no longer break their links (#52333)
