@@ -913,3 +913,48 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     branch: "origin/release/next",
   });
 });
+
+it("keeps a picked base when the user explicitly selects worktree while Auto balance reads destination defaults", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  resources.projects = resources.projects.map((project) => ({
+    ...project,
+    defaultThreadEnvMode: project.environmentId === b ? ("local" as const) : ("worktree" as const),
+  }));
+  resources.refs = [
+    { name: "main", current: true, isDefault: true, worktreePath: null },
+    {
+      name: "origin/release/next",
+      isRemote: true,
+      current: false,
+      isDefault: false,
+      worktreePath: null,
+    },
+  ];
+  const holdRefs = Promise.withResolvers<void>();
+  resources.beforeRefs.mockImplementation(() => holdRefs.promise);
+  store.setDraftThreadContext(draftId, {
+    envMode: "worktree",
+    branch: "origin/release/next",
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  resources.pickedEnvironmentId = b;
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  // User explicitly chooses worktree while the destination's local default and refs are still pending.
+  store.setDraftThreadContext(draftId, {
+    envMode: "worktree",
+    workspaceExplicit: true,
+  });
+  holdRefs.resolve();
+  await vi.waitFor(() => expect(resources.beforeRefs).toHaveBeenCalled());
+  await act(async () => {});
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    envMode: "worktree",
+    workspaceExplicit: true,
+    branch: "origin/release/next",
+  });
+});

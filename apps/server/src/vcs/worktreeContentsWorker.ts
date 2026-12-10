@@ -10,6 +10,8 @@ export async function removeWorktreeContents(worktreePath: string) {
     process.getBuiltinModule("node:fs")
   ).promises;
   for (const name of await fs.readdir(worktreePath)) {
-    if (name !== ".git") await fs.rm(NodePath.join(worktreePath, name), { recursive: true });
+    if (name !== ".git") {
+      await fs.rm(NodePath.join(worktreePath, name), { recursive: true, force: true });
+    }
   }
 }

@@ -224,12 +224,17 @@ function ScopeOptionLabel({
   );
 }
 
+interface ScopeOptionEntry {
+  readonly value: string;
+  readonly label: string;
+}
+
 function ScopeMenu({
   ariaLabel,
   icon,
   label,
   value,
-  optionValues,
+  optionEntries,
   getOptions,
   allOption,
   searchLabel,
@@ -239,7 +244,7 @@ function ScopeMenu({
   icon: ReactNode;
   label: string;
   value: string;
-  optionValues: readonly string[];
+  optionEntries: readonly ScopeOptionEntry[];
   getOptions: () => readonly ScopeOption[];
   allOption: ScopeOption | null;
   searchLabel: string;
@@ -256,7 +261,7 @@ function ScopeMenu({
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
-  const useCombobox = optionValues.length > 6;
+  const useCombobox = optionEntries.length > 6;
   const Trigger = useCombobox ? ComboboxTrigger : MenuTrigger;
   const trigger = (
     <Trigger
@@ -281,13 +286,17 @@ function ScopeMenu({
     : EMPTY_SCOPE_OPTIONS;
 
   if (useCombobox) {
-    // Keeping string values available while closed lets Base UI track selectedIndex before open
-    // without calling getOptions() or building row metadata while closed.
+    // Keeping values and labels available while closed lets Base UI track selectedIndex and
+    // run closed-trigger typeahead without calling getOptions() or building row metadata.
     const choiceValues: readonly string[] = hasPopupContent
       ? choices.map(getScopeOptionValue)
       : allOption
-        ? [allOption.value, ...optionValues]
-        : optionValues;
+        ? [allOption.value, ...optionEntries.map((entry) => entry.value)]
+        : optionEntries.map((entry) => entry.value);
+    const labelByValue: ReadonlyMap<string, string> = new Map([
+      ...(allOption ? [[allOption.value, allOption.label] as const] : []),
+      ...optionEntries.map((entry) => [entry.value, entry.label] as const),
+    ]);
     const optionByValue: ReadonlyMap<string, ScopeOption> = hasPopupContent
       ? new Map(choices.map((option) => [option.value, option] as const))
       : EMPTY_SCOPE_OPTION_MAP;
@@ -333,7 +342,9 @@ function ScopeMenu({
         autoHighlight
         virtualized
         open={open}
-        itemToStringLabel={(choiceValue) => optionByValue.get(choiceValue)?.label ?? choiceValue}
+        itemToStringLabel={(choiceValue) =>
+          optionByValue.get(choiceValue)?.label ?? labelByValue.get(choiceValue) ?? choiceValue
+        }
         value={selectedValue}
         onItemHighlighted={(choiceValue, eventDetails) => {
           combobox.onItemHighlighted(open, choiceValue, eventDetails);
@@ -557,7 +568,10 @@ function EnvironmentScopeMenu({
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }
-      optionValues={options.map((environment) => environment.environmentId)}
+      optionEntries={options.map((environment) => ({
+        value: environment.environmentId,
+        label: settingsScopeEnvironmentLabel(environment, environments),
+      }))}
       getOptions={() =>
         options.map((environment) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
@@ -616,7 +630,10 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
       }
       searchLabel={gt`Search checkouts`}
       allOption={{ value: ALL_CHECKOUTS_VALUE, label: gt`All checkouts` }}
-      optionValues={checkouts.map((member) => member.physicalProjectKey)}
+      optionEntries={checkouts.map((member) => ({
+        value: member.physicalProjectKey,
+        label: fileDisplayName(member.workspaceRoot),
+      }))}
       getOptions={() =>
         checkouts.map((member) => ({
           value: member.physicalProjectKey,
@@ -652,7 +669,10 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
       onChange={(next) => onChange(selectProjectAxis(value, next))}
       searchLabel={gt`Search projects`}
       allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
-      optionValues={filteredGroups.map((group) => group.projectKey)}
+      optionEntries={filteredGroups.map((group) => ({
+        value: group.projectKey,
+        label: group.displayName,
+      }))}
       getOptions={() => {
         const projects = filteredGroups.map((group) => ({
           group,

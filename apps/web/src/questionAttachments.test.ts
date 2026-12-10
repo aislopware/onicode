@@ -348,3 +348,36 @@ it("persists question voice drafts while pending and stops writing once resolved
   draft.commitStoredText("ignored after resolved announcement");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
 });
+
+it("routes late dictation for a cancelled question to the thread draft while keeping answers closed", () => {
+  const request = RuntimeRequestId.make("cancelled-voice-question");
+  const requestKey = userInputDraftKey(environmentId, threadId, request);
+  const question = {
+    id: "q1",
+    options: [{ label: "Option A", value: "a" }],
+  };
+  trackPendingUserInputRequest(environmentId, threadId, request);
+  const draft = createPendingUserInputVoicePersistentDraft({
+    environmentId,
+    threadId,
+    requestId: request,
+    question,
+    questionIndex: 0,
+    onOpen: vi.fn(),
+  });
+
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([{ id: request, status: "cancelled" }]);
+
+  expect(draft.retired()).toBe(true);
+  expect(draft.readStoredText()).toBe("");
+  draft.commitStoredText("late dictated answer");
+  expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft({ environmentId, threadId })?.prompt,
+  ).toBe("late dictated answer");
+  // Consumed once: subsequent reads treat the cancelled request as gone.
+  expect(draft.readStoredText()).toBeNull();
+});

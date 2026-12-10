@@ -52,29 +52,43 @@ export const usePendingUserInputAnswers = create<
 export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
 
 // Tracks pending question requests observed open so off-screen voice commits ignore requests
-// that resolved after the user switched threads.
+// that resolved after the user switched threads, while routing cancelled/expired ones to the draft.
 const trackedPendingUserInputRequests = new Set<string>();
+const unansweredPendingUserInputRequests = new Set<string>();
 
 export function trackPendingUserInputRequest(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   requestId: RuntimeRequestId,
 ): void {
-  trackedPendingUserInputRequests.add(userInputDraftKey(environmentId, threadId, requestId));
+  const key = userInputDraftKey(environmentId, threadId, requestId);
+  trackedPendingUserInputRequests.add(key);
+  unansweredPendingUserInputRequests.delete(key);
 }
 
 function pruneResolvedTrackedPendingRequests(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   pendingRequestIds: ReadonlyArray<string>,
+  unansweredRequestIds: ReadonlyArray<string>,
 ): void {
   const threadPrefix = JSON.stringify([environmentId, threadId]).slice(0, -1);
   const pendingKeys = new Set(
     pendingRequestIds.map((requestId) => userInputDraftKey(environmentId, threadId, requestId)),
   );
+  const unansweredKeys = new Set(
+    unansweredRequestIds.map((requestId) => userInputDraftKey(environmentId, threadId, requestId)),
+  );
   for (const key of trackedPendingUserInputRequests) {
     if (key.startsWith(threadPrefix) && !pendingKeys.has(key)) {
       trackedPendingUserInputRequests.delete(key);
+      if (unansweredKeys.has(key)) {
+        unansweredPendingUserInputRequests.add(key);
+        if (unansweredPendingUserInputRequests.size > 32) {
+          const oldest = unansweredPendingUserInputRequests.values().next().value;
+          if (oldest !== undefined) unansweredPendingUserInputRequests.delete(oldest);
+        }
+      }
     }
   }
 }
@@ -116,13 +130,28 @@ function readStoredPendingUserInputCustomAnswer(
   question: Pick<PendingUserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">,
 ): string | null {
   if (question.allowCustomAnswer === false) return null;
-  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return null;
   const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) {
+    return unansweredPendingUserInputRequests.has(requestKey) ? "" : null;
+  }
   const stored = usePendingUserInputAnswers.getState()[requestKey];
   if (stored && Object.hasOwn(stored, question.id)) {
     return stored[question.id]?.customAnswer ?? "";
   }
   return question.initialAnswer ?? "";
+}
+
+/** Text meant for a question that was cancelled or expired goes to the thread draft. */
+function returnLateAnswerToThreadDraft(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  text: string,
+): void {
+  const store = useComposerDraftStore.getState();
+  const target = scopeThreadRef(environmentId, threadId);
+  const currentPrompt = store.getComposerDraft(target)?.prompt ?? "";
+  const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, text);
+  if (nextPrompt !== currentPrompt) store.setPrompt(target, nextPrompt);
 }
 
 /** Writes a custom answer into the pending question store while the request is still pending. */
@@ -134,8 +163,12 @@ function writeStoredPendingUserInputCustomAnswer(
   customAnswer: string,
 ): boolean {
   if (question.allowCustomAnswer === false) return false;
-  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return false;
   const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) {
+    if (!unansweredPendingUserInputRequests.delete(requestKey)) return false;
+    returnLateAnswerToThreadDraft(environmentId, threadId, customAnswer);
+    return true;
+  }
   usePendingUserInputAnswers.setState((existing) => ({
     ...existing,
     [requestKey]: {
@@ -574,7 +607,12 @@ export function captureQuestionAnswerSend(input: {
 
 onThreadRequestsResolved(
   ({ environmentId, threadId, pendingRequestIds, unansweredRequestIds, settledRequestIds }) => {
-    pruneResolvedTrackedPendingRequests(environmentId, threadId, pendingRequestIds);
+    pruneResolvedTrackedPendingRequests(
+      environmentId,
+      threadId,
+      pendingRequestIds,
+      unansweredRequestIds,
+    );
     // Settled is one-way, and a later projection may no longer list an old request.
     const settledKey = scopedThreadKey(scopeThreadRef(environmentId, threadId));
     settledRequestsByThread.set(

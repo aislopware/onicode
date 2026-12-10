@@ -346,10 +346,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               latest.branch !== base
             )
               return;
-            const branch =
-              (resolvedWorkspace.envMode ?? draft.envMode) !== "worktree"
-                ? null
-                : (resolvedBase ?? base);
+            const effectiveEnvMode = latest.workspaceExplicit
+              ? latest.envMode
+              : (resolvedWorkspace.envMode ?? draft.envMode);
+            const branch = effectiveEnvMode !== "worktree" ? null : (resolvedBase ?? base);
             if (branch !== base)
               setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
           },
