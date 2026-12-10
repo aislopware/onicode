@@ -1,4 +1,6 @@
+import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -41,7 +43,8 @@ const reclaimPermissionsAtom = environmentAtomList(
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
 );
 
-const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+const formatGiB = (bytes: number, locale: string | undefined) =>
+  `${formatDecimal(bytes / 1024 ** 3, locale, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
 export function DatabaseStorageNotice({
@@ -50,6 +53,7 @@ export function DatabaseStorageNotice({
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const environmentIds = environments.map((environment) => environment.environmentId);
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
@@ -111,7 +115,7 @@ export function DatabaseStorageNotice({
         ) : (
           <SettingsRow
             key={environmentId}
-            title={gt`${{ amount: formatGiB(status.reclaimableBytes) }} on ${{ environment: label }}`}
+            title={gt`${{ amount: formatGiB(status.reclaimableBytes, locale) }} on ${{ environment: label }}`}
             description={<code className="select-text break-all">{status.compactCommand}</code>}
             control={
               <div className="flex flex-wrap items-center gap-1.5">
@@ -144,13 +148,14 @@ function ReclaimRow({
   readonly dismiss: ReactNode;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);
   const [confirming, setConfirming] = useState(false);
   const [requested, setRequested] = useState(false);
   // A failed repair reports back after the restart, which ends the wait.
   const restarting = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
-  const amount = formatGiB(status.reclaimableBytes);
+  const amount = formatGiB(status.reclaimableBytes, locale);
   const start = async () => {
     setConfirming(false);
     setRequested(true);
