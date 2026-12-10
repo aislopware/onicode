@@ -103,7 +103,18 @@ export function updateDeviceHosts(
   if (edited && byOriginalDestination && byOriginalDestination.label !== original.label) {
     throw new Error(m(msg("This device host no longer exists.")));
   }
-  const existing = byId ?? byOriginalDestination ?? (remove ? undefined : findDestination(host));
+  // Retrying a grouped edit after another machine already saved it under its own id is a no-op,
+  // while never matching an unrelated host that happens to share the new destination.
+  if (
+    !remove &&
+    edited &&
+    !byId &&
+    !byOriginalDestination &&
+    hosts.some((candidate) => candidate.label === host.label && sameDestination(candidate, host))
+  ) {
+    return hosts;
+  }
+  const existing = byId ?? byOriginalDestination;
   if (remove) return hosts.filter((candidate) => candidate.id !== existing?.id);
   return existing
     ? hosts.map((candidate) =>

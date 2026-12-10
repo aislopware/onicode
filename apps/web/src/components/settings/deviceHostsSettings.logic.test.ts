@@ -71,4 +71,46 @@ describe("device host changes across environments", () => {
     expect(deviceHostRemoved([[local], []], shared)).toBe(true);
     expect(deviceHostRemoved([], shared)).toBe(false);
   });
+
+  it("does not overwrite an unrelated host at the new destination when saving a stale edit", () => {
+    const original = {
+      kind: "ssh" as const,
+      id: "a",
+      label: "Old host",
+      target: "old.local",
+    };
+    const unrelated = {
+      kind: "ssh" as const,
+      id: "b",
+      label: "Prod",
+      target: "prod.local",
+    };
+    const edited = { ...original, target: "prod.local" };
+    expect(updateDeviceHosts([unrelated], edited, false, original)).toEqual([unrelated, edited]);
+  });
+
+  it("keeps a grouped edit retry idempotent without duplicating or clobbering another host", () => {
+    const original = {
+      kind: "ssh" as const,
+      id: "a",
+      label: "Mac mini",
+      target: "old.local",
+    };
+    const edited = {
+      kind: "ssh" as const,
+      id: "a",
+      label: "Mac Studio",
+      target: "new.local",
+    };
+    const alreadyUpdatedOnOtherEnv = {
+      kind: "ssh" as const,
+      id: "a2",
+      label: "Mac Studio",
+      target: "new.local",
+    };
+    expect(updateDeviceHosts([local, alreadyUpdatedOnOtherEnv], edited, false, original)).toEqual([
+      local,
+      alreadyUpdatedOnOtherEnv,
+    ]);
+  });
 });
