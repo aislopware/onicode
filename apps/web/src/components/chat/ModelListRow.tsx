@@ -170,7 +170,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
                 event.stopPropagation();
                 props.onToggleFavorite(props.instanceId, props.slug);
               }}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") event.stopPropagation();
+              }}
             >
               <StarIcon
                 aria-hidden="true"

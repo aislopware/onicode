@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
@@ -11,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
@@ -19,10 +21,12 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -38,6 +42,9 @@ const runId = RunId.make("run-1");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
+const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+  findSettled: () => Effect.succeed(null),
+});
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
@@ -334,6 +341,7 @@ describe("IdleCompactionService", () => {
                 if ((keys as ReadonlyArray<string>).includes("runs")) historyReads++;
                 return data;
               }),
+            getMessagesById: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
@@ -358,6 +366,7 @@ describe("IdleCompactionService", () => {
                 : {},
             }),
           }),
+          noScheduledTasks,
         );
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;
@@ -464,6 +473,7 @@ describe("IdleCompactionService", () => {
                   (message.runId !== null && options.messageRunIds.includes(message.runId)),
               ),
             }),
+          getMessagesById: () => Effect.succeed(new Map()),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({
@@ -471,6 +481,7 @@ describe("IdleCompactionService", () => {
             idleCompaction: "beforeCacheExpires",
           }),
         }),
+        noScheduledTasks,
       );
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
@@ -480,5 +491,285 @@ describe("IdleCompactionService", () => {
       }).pipe(Effect.provide(dependencies));
       expect(dispatched).toEqual([`server:idle-compact:idle-thread:run-${resumed ? 1 : 2}`]);
     }),
+  );
+
+  it.effect.each([
+    { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
+    { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
+    {
+      label: "after expiry, but its checkpoint is still capturing",
+      nextRunInMs: 2 * 60 * MINUTE_MS,
+      capturing: true,
+      dispatches: 0,
+    },
+    {
+      label: "after expiry, and its capture committed before the effect settled",
+      nextRunInMs: 2 * 60 * MINUTE_MS,
+      capturing: true,
+      captured: true,
+      dispatches: 1,
+    },
+    {
+      label: "in a fresh session",
+      nextRunInMs: 2 * 60 * MINUTE_MS,
+      threadMode: "fresh_session",
+      dispatches: 0,
+    },
+  ] as const)("compacts a scheduled run at once when its next run is $label", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const taskId = ScheduledTaskId.make("task-1");
+      const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        runs: base.runs.map((run) =>
+          "captured" in test ? { ...run, checkpointId: CheckpointId.make("checkpoint-1") } : run,
+        ),
+        messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue")
+              Deferred.doneUnsafe(done, Effect.void);
+          };
+          return span;
+        },
+      });
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("scheduled-completed"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: data.runs[0]!,
+          }),
+          dispatch: () =>
+            Effect.sync(() => {
+              dispatches++;
+              return { sequence: 1, storedEvents: [] };
+            }),
+          hasUnsettledCheckpointCapture: () => Effect.succeed("capturing" in test),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () =>
+            Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          findSettled: () =>
+            Effect.succeed({
+              id: taskId,
+              title: "Daily check",
+              prompt: "Check the build",
+              enabled: true,
+              schedule: { type: "interval", everyMs: test.nextRunInMs },
+              projectId: data.thread.projectId,
+              threadId,
+              threadMode: "threadMode" in test ? test.threadMode : "continue",
+              workspaceStrategy: { type: "root" },
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+              updatedAt: DateTime.formatIso(at()),
+              lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+              nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
+              lastRunStatus: "succeeded",
+              lastRunError: null,
+              runCount: 1,
+            }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+      expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+
+  it.effect(
+    "keeps a scheduled run's compaction under onReturn when an older run completes during findSettled and honors Never changes during that wait",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const taskId = ScheduledTaskId.make("task-1");
+        const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+        const earlierRun = base.runs[0]!;
+        const scheduledRunId = RunId.make("run-2");
+        const scheduledMessageId = MessageId.make("message-2");
+        const scheduledRun = {
+          ...earlierRun,
+          id: scheduledRunId,
+          ordinal: 2,
+          userMessageId: scheduledMessageId,
+        };
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          runs: [earlierRun, scheduledRun],
+          messages: [
+            base.messages[0]!,
+            {
+              ...base.messages[0]!,
+              id: scheduledMessageId,
+              runId: scheduledRunId,
+              scheduledTaskId: taskId,
+            },
+          ],
+          providerThreads: [{ ...base.providerThreads[0]!, lastRunOrdinal: 2 }],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const task = {
+          id: taskId,
+          title: "Daily check",
+          prompt: "Check the build",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 2 * 60 * MINUTE_MS },
+          projectId: data.thread.projectId,
+          threadId,
+          threadMode: "continue" as const,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+          updatedAt: DateTime.formatIso(at()),
+          lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+          nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
+          lastRunStatus: "succeeded" as const,
+          lastRunError: null,
+          runCount: 1,
+        };
+
+        const runScenario = (changeToOffDuringWait: boolean) =>
+          Effect.gen(function* () {
+            let idleMode: "onReturn" | "off" = "onReturn";
+            const dispatched: Array<string> = [];
+            const waitingInFindSettled = yield* Deferred.make<void>();
+            const releaseFindSettled = yield* Deferred.make<void>();
+            const done = yield* Deferred.make<void>();
+            const events = yield* Queue.unbounded<{
+              readonly id: EventId;
+              readonly type: "run.updated";
+              readonly threadId: ThreadId;
+              readonly runId: RunId;
+              readonly occurredAt: DateTime.Utc;
+              readonly payload: typeof earlierRun;
+            }>();
+            const tracer = Tracer.make({
+              span(options) {
+                const span = new Tracer.NativeSpan(options);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "IdleCompactionService.compactWhenDue") {
+                    Deferred.doneUnsafe(done, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const dependencies = Layer.mergeAll(
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                streamDomainEvents: Stream.fromQueue(events),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatched.push(command.commandId);
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+                hasUnsettledCheckpointCapture: () => Effect.succeed(false),
+              }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThread: () => Effect.succeed(data.thread),
+                getThreadRecords: () => Effect.succeed(data),
+                getMessagesById: () =>
+                  Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
+              }),
+              Layer.mock(ServerSettings.ServerSettingsService)({
+                getSettings: Effect.sync(() => ({
+                  ...DEFAULT_SERVER_SETTINGS,
+                  idleCompaction: idleMode,
+                })),
+              }),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+                findSettled: () =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(waitingInFindSettled, undefined);
+                    yield* Deferred.await(releaseFindSettled);
+                    return task;
+                  }),
+              }),
+            );
+            yield* Effect.gen(function* () {
+              const service = yield* IdleCompactionService.make;
+              yield* service.start();
+              yield* Queue.offer(events, {
+                id: EventId.make("scheduled-completed"),
+                type: "run.updated",
+                threadId,
+                runId: scheduledRunId,
+                occurredAt: at(),
+                payload: scheduledRun,
+              });
+              yield* Deferred.await(waitingInFindSettled);
+              // An older non-scheduled run updates late while the scheduled run waits.
+              yield* Queue.offer(events, {
+                id: EventId.make("earlier-completed"),
+                type: "run.updated",
+                threadId,
+                runId: earlierRun.id,
+                occurredAt: at(),
+                payload: earlierRun,
+              });
+              if (changeToOffDuringWait) {
+                idleMode = "off";
+              }
+              yield* Deferred.succeed(releaseFindSettled, undefined);
+              yield* Deferred.await(done);
+            }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+            return dispatched;
+          });
+
+        expect(yield* runScenario(false)).toEqual([
+          `server:idle-compact:${threadId}:${scheduledRunId}`,
+        ]);
+        expect(yield* runScenario(true)).toEqual([]);
+      }),
   );
 });

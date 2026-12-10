@@ -43,6 +43,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
+  exemptLongUploadsFromRequestTimeout,
   guardHttpResponseWriteErrors,
   keepIdleConnections,
   rejectRequestsUntilServing,
@@ -439,7 +440,9 @@ const layerHttpServer = Layer.unwrap(
         const baseServer = yield* NodeHttpServer.make(
           () => {
             const server = rejectRequestsUntilServing(
-              keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+              exemptLongUploadsFromRequestTimeout(
+                keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+              ),
               () => Ref.getUnsafe(migrationProgress.current),
             );
             if (config.tailnetOnly) {

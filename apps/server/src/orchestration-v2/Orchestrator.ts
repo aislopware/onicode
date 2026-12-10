@@ -15383,12 +15383,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
       modelSelection.instanceId,
     );
+    // Older clients strip fullSizeBytes on decode; retain authoritative server attachment metadata.
+    const existingAttachmentsById = new Map(
+      queuedMessage.attachments.map((attachment) => [attachment.id, attachment]),
+    );
+    const resolvedAttachments =
+      command.attachments === undefined
+        ? undefined
+        : command.attachments.map((attachment) => {
+            const existing = existingAttachmentsById.get(attachment.id);
+            return existing !== undefined && existing.type === attachment.type
+              ? existing
+              : attachment;
+          });
     const editProblem =
       queuedRun.outputSchema === undefined
         ? null
         : outputRequestProblem(queuedRun.outputSchema, {
             text: command.text,
-            attachments: command.attachments ?? queuedMessage.attachments,
+            attachments: resolvedAttachments ?? queuedMessage.attachments,
           });
     if (editProblem !== null) {
       return yield* new OrchestratorDispatchError({
@@ -15412,7 +15425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({
         text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
+        attachments: resolvedAttachments ?? queuedMessage.attachments,
       }) ||
         (yield* limitForbidsParkedSteer));
     if (editedRun !== queuedRun && !releasesSteer) {
@@ -15427,7 +15440,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
+      resolvedAttachments === undefined ? {} : { attachments: resolvedAttachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     const editedMessage = command.modelSelection === undefined ? queuedMessage : pinnedMessage;
     yield* emitEvent({

@@ -2,15 +2,21 @@ import {
   type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type ServerConfig,
 } from "@onicode/contracts";
 import {
-  clampFileAttachmentUploadBytes,
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@onicode/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@onicode/client-runtime/state/attachments";
 import { msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { AttachmentUploadState } from "../../lib/attachmentUploadState";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { isSvgAttachment } from "@onicode/shared/image";
@@ -21,7 +27,22 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
+  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+}
+
+/** The largest file this client may upload to the environment now; null when its server takes none. */
+export function environmentFileAttachmentBytes(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
 }
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
@@ -202,12 +223,37 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
   if (!input.supportsAttachmentUploads || input.maxFileAttachmentBytes === null) {
     return null;
   }
-  return clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+  return input.maxFileAttachmentBytes;
+}
+
+export function isFileUploadedToEnvironment(
+  file: {
+    readonly id?: string | undefined;
+    readonly uploadedAttachmentId?: string | undefined;
+    readonly uploadEnvironmentId?: EnvironmentId | undefined;
+  },
+  environmentId: EnvironmentId | undefined,
+  uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>,
+): boolean {
+  if (environmentId === undefined) return false;
+  if (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId) {
+    return true;
+  }
+  const upload = file.id !== undefined ? uploadsByImageId?.[file.id] : undefined;
+  return upload?.status === "ready" && upload.environmentId === environmentId;
 }
 
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
+    readonly files: ReadonlyArray<{
+      readonly id?: string | undefined;
+      readonly name: string;
+      readonly sizeBytes: number;
+      readonly uploadedAttachmentId?: string | undefined;
+      readonly uploadEnvironmentId?: EnvironmentId | undefined;
+    }>;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -223,7 +269,11 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  const oversizedFile = input.files.find(
+    (file) =>
+      file.sizeBytes > maxFileAttachmentBytes &&
+      !isFileUploadedToEnvironment(file, input.environmentId, input.uploadsByImageId),
+  );
   if (oversizedFile) {
     return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
   }

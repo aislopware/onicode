@@ -721,7 +721,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Stops the task there. A follow-up whose run there is still queued shares the thread with
-   * other runs, so only that run is cancelled; anything else is stopped as `stopThere` does.
+   * other runs, so only that run is cancelled, as is one too old to be listed that is not the
+   * thread's active run; anything else is stopped as `stopThere` does.
    * A run whose status cannot be read fails the stop rather than stopping the whole thread.
    */
   const stopTaskThere = (
@@ -740,21 +741,59 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map((read) =>
-          read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
-        ),
-        Effect.flatMap((queued) =>
-          queued
-            ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
-            : stopThere(scope, remote, key, reason, cancelQueued),
-        ),
+        Effect.flatMap((read) => {
+          const listed = read.recentRuns.find((run) => run.runId === runId);
+          const unlisted = read.thread.activeRunId !== runId && listed === undefined;
+          if (listed?.status !== "queued" && !unlisted) {
+            return stopThere(scope, remote, key, reason, cancelQueued);
+          }
+          return forwarding
+            .interruptThread(scope, remote.environmentId, {
+              threadId: remote.threadId,
+              runId,
+              ...(reason === undefined ? {} : { reason }),
+              clientRequestId: `${key}:${remote.threadId}`,
+            })
+            .pipe(
+              Effect.flatMap((interrupted) => {
+                // Older peers' run-scoped interrupt does not follow restart continuations;
+                // probe waitForThread when an unlisted run reports itself already terminal.
+                if (
+                  !unlisted ||
+                  interrupted.status === "interrupt_requested" ||
+                  interrupted.status === "no_active_run" ||
+                  interrupted.runId !== runId
+                ) {
+                  return Effect.void;
+                }
+                return forwarding
+                  .waitForThread(scope, remote.environmentId, {
+                    threadId: remote.threadId,
+                    runId,
+                    timeoutMs: 1,
+                  })
+                  .pipe(
+                    Effect.flatMap((waited) => {
+                      if (!waited.timedOut || waited.runId === null) return Effect.void;
+                      if (
+                        waited.status !== "queued" &&
+                        (waited.runId === read.thread.activeRunId || waited.runId === runId)
+                      ) {
+                        return stopThere(scope, remote, key, reason, cancelQueued);
+                      }
+                      return forwarding
+                        .interruptThread(scope, remote.environmentId, {
+                          threadId: remote.threadId,
+                          runId: waited.runId,
+                          ...(reason === undefined ? {} : { reason }),
+                          clientRequestId: `${key}:${remote.threadId}:${waited.runId}`,
+                        })
+                        .pipe(Effect.asVoid);
+                    }),
+                  );
+              }),
+            );
+        }),
       );
   };
 

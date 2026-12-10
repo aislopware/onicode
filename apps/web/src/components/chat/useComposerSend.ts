@@ -149,6 +149,7 @@ import {
   releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
+  useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -156,9 +157,12 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  environmentFileAttachmentBytes,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -209,10 +213,14 @@ function liveAttachmentCapabilities(
     supportsAttachmentUploads,
     fileBlockReason: fileAttachmentCapabilityBlockReason({
       files,
+      environmentId,
+      uploadsByImageId: useAttachmentUploadStore.getState().uploadsByImageId,
       attachmentUploadsCapabilityKnown: config !== null,
       supportsAttachmentUploads,
-      maxFileAttachmentBytes:
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+      maxFileAttachmentBytes: environmentFileAttachmentBytes(
+        config,
+        readPreparedConnection(environmentId),
+      ),
     }),
   };
 }

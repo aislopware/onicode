@@ -8037,3 +8037,23 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 133707cec7	take	preserved has-focus-visible:outline-ring-inset alongside isolate in SidebarThreadHeader.tsx
 4c0196b895	take	preserved #968 Code Mode instruction imports in packages/provider-pi/src/server/mcpExtensionSource.ts
 689f274589	take	omitted removed mobile-nitro/UsageLimits.tsx; adapted UsageLimitsPooled.tsx to Onicode #1012 sections (attaching ExternalUsageInfo once per driver) and ~/icons; regenerated Onicode i18n hash 0875eb0eff8fdd89 across 11 web locales
+39ec862ef7	take	Escape closes model picker from focused favorite star
+039e02629a	take	show checkmark on active thread action option in command palette
+5a366da720	take	cancelling older queued remote follow-up stops only that run
+0684d4f470	take	adopted upstream over Onicode's revealedKey/activeCollapseKey workaround (a5ac82bee40): keeps collapsed groups collapsed while showing only the open thread row, removing render-time state machine
+0923c44090	take	scheduled tasks warm-cache compaction preserving Onicode latestExecutedRun, two-phase compactions lookup, and idleCompactionProviderThreadId
+5ab5e461d3	take	settings scope search folds accents via foldSearchText
+8a14ea6402	take	CLI project remove explains --force for nonempty projects; adapted live-server test for ServerOwnership lock
+8b316f9f3c	take	direct 2 GiB file attachments on desktop and Tailscale; adapted layerWsRpc 6th param after unlockTransport, Relay-free http/routes, Cloudflare tunnel test, and desktop-only docs
+4b11b4d981	take	review comment cards apply theme diff colors and themeType
+f4d575a3e9	take	remapped cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts}: reconnect trickling update downloads
+c752475dc7	take	fade thread rows in and out of Working instead of sliding
+6996cda128	take	omitted removed mobile-nitro; relocated accented-search test to classic RN zipTree.test.ts
+4064057ba2	take	clean take
+03ac7994fb	take	updated index migration comment to 096
+34d8b4c0e5	take	preserved Android admitted/inputOnly guard in connectAndroid ws.onopen
+c629d6ab65	skip	kept Onicode's sshDeviceScript byte-offset fix and multibyte hub.log test (52cb648bac4): identical subarray(logStart) fix and regression test already on main
+ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, environmentCatalog import, installCrashReporting, onicode-client.db, and OniNativeControls
+0ee1426499	take	clean take
+e85c435113	take	re-measured agentContextBudget.json against Onicode baseline (mcpToolListJsonBytes 83572 -> 83501, -71B)
+8e85b3e2ad	take	clean take; verified Sidebar.browser.test.tsx React Compiler memo guard

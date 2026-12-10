@@ -1490,12 +1490,14 @@ describe("sidebar thread group collapse", () => {
       </SidebarProvider>,
     );
 
-    await expect.element(heading("active")).toHaveAttribute("aria-expanded", "true");
-    await expect.element(screen.getByText("snoozed-1")).toBeVisible();
-
-    // Explicitly collapsing the Active group still hides it.
-    await userEvent.click(heading("active"));
     await expect.element(heading("active")).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("snoozed-1")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("active-1");
+
+    // Expanding the collapsed Active group reveals the hidden sibling too.
+    await userEvent.click(heading("active"));
+    await expect.element(heading("active")).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("active-1")).toBeVisible();
   });
 
   it("keeps an explicit collapse across Active-to-Pinned moves and Snoozed shelf toggles", async () => {

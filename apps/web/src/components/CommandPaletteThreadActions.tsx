@@ -10,6 +10,7 @@ import {
 import { Atom } from "effect/reactivity";
 import {
   ArchiveIcon,
+  CheckIcon,
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
@@ -157,6 +158,13 @@ export function useCommandPaletteThreadActions(input: {
       kind: "action",
       ...(shortcutCommand ? { shortcutCommand } : {}),
       ...(item.checked !== undefined ? { checked: item.checked } : {}),
+      ...(item.checked
+        ? {
+            titleTrailingContent: (
+              <CheckIcon className="ms-auto size-4 shrink-0 text-muted-foreground" />
+            ),
+          }
+        : {}),
       run: () => menu.run(item.id),
     };
   };

@@ -927,6 +927,125 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("preserves stored attachment sizeBytes when an older client edits a queued run", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("runtime-project-queued-edit-size");
+      const threadId = ThreadId.make("runtime-thread-queued-edit-size");
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      yield* projects.create({
+        commandId: CommandId.make("runtime-queued-edit-size:project"),
+        projectId,
+        title: "Queued Edit Size",
+        workspaceRoot: "/tmp/runtime-queued-edit-size",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-queued-edit-size:thread"),
+        threadId,
+        projectId,
+        title: "Queued Edit Size",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      const runId = RunId.make("runtime-queued-edit-size:run");
+      const messageId = MessageId.make("runtime-queued-edit-size:message");
+      const actualSizeBytes = 60 * 1024 * 1024;
+      const retained = {
+        type: "file" as const,
+        id: "large-file-1",
+        name: "recording.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: actualSizeBytes,
+      };
+      const removed = {
+        type: "file" as const,
+        id: "removed-file-1",
+        name: "drop.txt",
+        mimeType: "text/plain",
+        sizeBytes: 12,
+      };
+      const added = {
+        type: "file" as const,
+        id: "added-file-1",
+        name: "new.txt",
+        mimeType: "text/plain",
+        sizeBytes: 34,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-queued-edit-size:run"),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("runtime-queued-edit-size:message"),
+            type: "message.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId,
+              runId,
+              nodeId: null,
+              role: "user",
+              text: "Original queued prompt",
+              attachments: [retained, removed],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      // Older mobile client dropped fullSizeBytes and resends retained capped at 50 MiB.
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("runtime-queued-edit-size:edit"),
+        threadId,
+        runId,
+        text: "Edited queued prompt",
+        attachments: [{ ...retained, sizeBytes: 50 * 1024 * 1024 }, added],
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const updated = projection.messages.find((message) => message.id === messageId);
+      assert.deepEqual(updated?.attachments, [retained, added]);
+    }),
+  );
+
   it.effect("waits for an in-flight thread update before planning deletion", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
