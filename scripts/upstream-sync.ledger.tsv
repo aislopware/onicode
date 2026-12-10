@@ -8109,3 +8109,4 @@ b8a1d09798	take	applied { optedOut: true } to ImportSelectionList Select none bu
 11da3d7c5b	take	applied renamed-repo URL link lookup while preserving Onicode readStart/checksPassed/headSha/seedClientWatch
 278266b660	take	fix(web): find skips the footnotes label only screen readers get (#52381)
 c5d8c12372	skip	--note removed hosted T3 Connect pairing flow in apps/web/src/routes/__root.tsx (not present in Onicode)
+e65a054f6a	take	preserved addOpenCodeTokens and sanitizeOpenCodeTokens in stepTokenUsage and session.step.ended/failed
