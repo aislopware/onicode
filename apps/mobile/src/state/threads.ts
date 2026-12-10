@@ -40,6 +40,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
+  threadFamilies.rowSequence,
 );
 // Each change re-renders the thread screen, and a phone pays for that in battery and heat.
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {

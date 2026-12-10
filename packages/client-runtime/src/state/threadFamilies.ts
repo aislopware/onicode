@@ -53,18 +53,23 @@ function threadFamilyRowsMissingFromShell(input: {
   readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly removedAt: ReadonlyMap<ThreadId, number>;
-}): ReadonlyArray<OrchestrationV2ThreadShell> {
+}): {
+  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly sequences: ReadonlyMap<ThreadId, number>;
+} {
   const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
   const missing: OrchestrationV2ThreadShell[] = [];
+  const sequences = new Map<ThreadId, number>();
   for (const family of input.families) {
     for (const thread of family.threads) {
       if (present.has(thread.id)) continue;
       if ((input.removedAt.get(thread.id) ?? -1) > family.snapshotSequence) continue;
       present.add(thread.id);
       missing.push(thread);
+      sequences.set(thread.id, family.snapshotSequence);
     }
   }
-  return missing;
+  return { threads: missing, sequences };
 }
 
 /**
@@ -210,12 +215,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-family-mount:${key}`));
   });
 
+  // Maps each merged snapshot to the family snapshotSequence of rows added outside the shell.
+  const rowSequences = new WeakMap<OrchestrationV2ShellSnapshot, ReadonlyMap<ThreadId, number>>();
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
       readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
       readonly merged: OrchestrationV2ShellSnapshot;
+      readonly sequences: ReadonlyMap<ThreadId, number>;
     } | null = null;
     return Atom.make((get): OrchestrationV2ShellSnapshot | null => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
@@ -237,7 +245,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
         arrayElementsEqual(previous.families, families);
       if (unchanged && previous !== null && previous.snapshot === snapshot) return previous.merged;
       let merged: OrchestrationV2ShellSnapshot;
+      let sequences: ReadonlyMap<ThreadId, number>;
       if (unchanged && previous !== null) {
+        sequences = previous.sequences;
         merged =
           previous.merged === previous.snapshot
             ? snapshot
@@ -248,19 +258,28 @@ export function createThreadFamilyAtoms<R, ER, E>(
           removedAt: state.removedAt,
           families,
         });
+        sequences = extras.sequences;
         merged =
-          extras.length === 0
+          extras.threads.length === 0
             ? snapshot
-            : { ...snapshot, threads: [...snapshot.threads, ...extras] };
+            : { ...snapshot, threads: [...snapshot.threads, ...extras.threads] };
       }
-      previous = { snapshot, removedAt: state.removedAt, families, merged };
+      if (sequences.size > 0) rowSequences.set(merged, sequences);
+      previous = { snapshot, removedAt: state.removedAt, families, merged, sequences };
       return merged;
     }).pipe(Atom.withLabel(`environment-snapshot-with-families:${environmentId}`));
   });
 
+  const rowSequence = (
+    snapshot: OrchestrationV2ShellSnapshot,
+    threadId: ThreadId,
+  ): number | undefined => rowSequences.get(snapshot)?.get(threadId);
+
   return {
     /** The shell snapshot plus the rows of every mounted family. */
     snapshotAtom,
+    /** Snapshot sequence of a merged family row, or undefined for rows supplied by the shell. */
+    rowSequence,
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),

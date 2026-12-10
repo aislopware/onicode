@@ -122,7 +122,13 @@ vi.mock("../../state/profileSync", () => ({
   repoBindingsListAtom: () => Atom.make([]),
   profileSyncEnvironment: {
     status: () => ({ kind: "profileSyncStatus" }),
-    environmentProfileIdMapAtom: () => Atom.make(new Map([[laptopEnvId, profileId]])),
+    environmentProfileIdMapAtom: () =>
+      Atom.make(
+        new Map([
+          [laptopEnvId, profileId],
+          [desktopEnvId, profileId],
+        ]),
+      ),
     setMachineOverride: { permissionAtom: () => trueAtom },
     resetToShared: { permissionAtom: () => trueAtom },
   },
@@ -345,10 +351,18 @@ describe("SettingInheritance with Profile Sync", () => {
       },
     };
 
-    const laptopEnv = makeEnvironment(laptopSettings, undefined, {
-      environmentId: laptopEnvId,
-      label: "MacBook Pro",
-    });
+    const onSetMachineOverride = vi.fn();
+    const laptopEnv = makeEnvironment(
+      laptopSettings,
+      {
+        organization: "Acme",
+        lockedSettings: ["sourceControlWritingStyle.mode"],
+      },
+      {
+        environmentId: laptopEnvId,
+        label: "MacBook Pro",
+      },
+    );
     const desktopSameEnv = makeEnvironment(desktopSameField, undefined, {
       environmentId: desktopEnvId,
       label: "Mac Studio",
@@ -364,6 +378,7 @@ describe("SettingInheritance with Profile Sync", () => {
         environments={[laptopEnv, desktopSameEnv]}
         keys={["sourceControlWritingStyle"]}
         field="followChangeRequestTemplates"
+        onSetMachineOverride={onSetMachineOverride}
       />,
     );
 
@@ -374,6 +389,14 @@ describe("SettingInheritance with Profile Sync", () => {
     );
 
     await expect.element(page.getByText("Same on all machines")).toBeVisible();
+    // Even though the group's first member is blocked by a sibling managed lock, the unlocked
+    // member still keeps its own machine-override action bound to its environmentId.
+    await expect.element(page.getByText("Mac Studio")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "This machine" }));
+    expect(onSetMachineOverride).toHaveBeenCalledExactlyOnceWith(
+      desktopEnvId,
+      "sourceControlWritingStyle",
+    );
 
     const desktopDiffEnv = makeEnvironment(desktopDifferentField, undefined, {
       environmentId: desktopEnvId,

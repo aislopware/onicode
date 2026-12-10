@@ -89,6 +89,11 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     entry: PendingThreadTriage,
   ) => Effect.Effect<unknown, SendError>;
   readonly readFamily: AtomCommand<Target<{ threadId: ThreadId }>, OrchestrationV2ThreadFamily, RE>;
+  /** Snapshot sequence of a row merged from a family read, when higher/separate from the shell. */
+  readonly rowSequence?: (
+    snapshot: OrchestrationV2ShellSnapshot,
+    threadId: ThreadId,
+  ) => number | undefined;
 }) {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
@@ -140,15 +145,30 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     waitingUnsubscribe.get(environmentId)?.();
     waitingUnsubscribe.delete(environmentId);
   };
+  const snapshotSequenceForThread = (
+    snapshot: OrchestrationV2ShellSnapshot | null,
+    threadId: ThreadId,
+  ): number | undefined =>
+    snapshot === null
+      ? undefined
+      : (input.rowSequence?.(snapshot, threadId) ?? snapshot.snapshotSequence);
   const waitForSnapshotSequence = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-    minSequence: number,
+    waitingTargets: ReadonlyMap<ThreadId, number>,
   ) => {
     clearWaiting(environmentId);
     const snapshotAtom = input.sourceSnapshotAtom(environmentId);
+    const ready = (snapshot: OrchestrationV2ShellSnapshot | null) => {
+      if (snapshot === null) return false;
+      for (const [threadId, minSequence] of waitingTargets) {
+        if ((snapshotSequenceForThread(snapshot, threadId) ?? -Infinity) >= minSequence)
+          return true;
+      }
+      return false;
+    };
     const unsubscribe = registry.subscribe(snapshotAtom, (snapshot) => {
-      if (snapshot === null || snapshot.snapshotSequence < minSequence) return;
+      if (!ready(snapshot)) return;
       clearWaiting(environmentId);
       if (registry.get(input.shellStatusAtom(environmentId)) !== "live") return;
       if (activeReplays.has(environmentId)) {
@@ -168,10 +188,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     clearWaiting(environmentId);
     activeReplays.set(environmentId, token);
     const skipped = new Set<CommandId>();
-    let pendingWaitSequence: number | undefined;
     yield* Effect.gen(function* () {
       while (true) {
-        pendingWaitSequence = undefined;
+        let retrySamePass = false;
+        const waitingTargets = new Map<ThreadId, number>();
         const entries = yield* read(registry);
         replayed.set(environmentId, new Set(entries.map((entry) => entry.commandId)));
         for (const entry of entries) {
@@ -192,21 +212,40 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           // change was being sent.
           const stored = yield* read(registry);
           if (!stored.some((current) => current.commandId === entry.commandId)) continue;
+          const shellSnapshot = shell();
           // A shell past the host's read may have changed or removed the row: replay with a new read.
-          if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
-            rerunNeeded.add(environmentId);
+          if (family && (shellSnapshot?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
+            retrySamePass = true;
             break;
           }
           // The shell may have trimmed the row while storage was read; the host may still have it.
-          if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined) {
-            rerunNeeded.add(environmentId);
+          if (
+            !family &&
+            find(shellSnapshot) === undefined &&
+            shellSnapshot?.olderSettled !== undefined
+          ) {
+            retrySamePass = true;
             break;
           }
-          const source = family?.value ?? shell();
-          const thread = find(source);
-          const laggingSnapshot =
+          const source = family?.value ?? shellSnapshot;
+          const sourceSequence = family
+            ? family.value.snapshotSequence
+            : snapshotSequenceForThread(shellSnapshot, entry.threadId);
+          // Wait for a lagging snapshot before deciding either to dispatch or to discard.
+          if (
             entry.seenSequence !== undefined &&
-            (source === null || source.snapshotSequence < entry.seenSequence);
+            (sourceSequence === undefined || sourceSequence < entry.seenSequence)
+          ) {
+            const existingMin = waitingTargets.get(entry.threadId);
+            waitingTargets.set(
+              entry.threadId,
+              existingMin === undefined
+                ? entry.seenSequence
+                : Math.min(existingMin, entry.seenSequence),
+            );
+            continue;
+          }
+          const thread = find(source);
           if (
             thread !== undefined &&
             matchesSeenState(thread, entry) &&
@@ -217,31 +256,31 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
               skipped.add(entry.commandId);
               continue;
             }
-          } else if (
-            laggingSnapshot &&
-            (thread === undefined || !matchesSeenState(thread, entry))
-          ) {
-            pendingWaitSequence =
-              pendingWaitSequence === undefined
-                ? entry.seenSequence
-                : Math.min(pendingWaitSequence, entry.seenSequence);
-            continue;
           }
           yield* forget(registry, entry.commandId);
         }
-        if (rerunNeeded.delete(environmentId)) continue;
+        if (rerunNeeded.delete(environmentId)) {
+          skipped.clear();
+          continue;
+        }
+        if (retrySamePass) continue;
+        const latestShell = registry.get(input.sourceSnapshotAtom(environmentId));
         if (
-          pendingWaitSequence !== undefined &&
-          (registry.get(input.sourceSnapshotAtom(environmentId))?.snapshotSequence ?? -Infinity) >=
-            pendingWaitSequence
+          waitingTargets.size > 0 &&
+          latestShell !== null &&
+          [...waitingTargets.entries()].some(
+            ([threadId, minSequence]) =>
+              (snapshotSequenceForThread(latestShell, threadId) ?? -Infinity) >= minSequence,
+          )
         ) {
+          skipped.clear();
           continue;
         }
         if (activeReplays.get(environmentId) === token) {
           activeReplays.delete(environmentId);
         }
-        if (pendingWaitSequence !== undefined) {
-          waitForSnapshotSequence(registry, environmentId, pendingWaitSequence);
+        if (waitingTargets.size > 0) {
+          waitForSnapshotSequence(registry, environmentId, waitingTargets);
         }
         break;
       }
@@ -409,7 +448,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
                 thread,
                 action,
                 queuedAt,
-                snapshot.snapshotSequence,
+                snapshotSequenceForThread(snapshot, threadId) ?? snapshot.snapshotSequence,
               ).pipe(
                 provideAtomRuntime(registry, input.runtime),
                 Effect.exit,
