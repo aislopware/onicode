@@ -406,7 +406,7 @@ patchedDependencies:
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.2: 4f2624b703a13e41f89aa25183761df9f40f1b22b3667aae3c6875a9e0d3e055
   micromark-extension-gfm-table@2.1.2: 2c12521ff3ac86c7e7b6e76d8b4d9470f6bcd8552c948d9dae00e37c9d33af45
-  micromark-extension-llm-math@3.1.0: bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b
+  micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.3: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   node-pty@1.2.0-beta.19: ef50360bede887399afa997f0803bb05c4c50b6ef238abc7e8a115ab5f0fe8c1
   react-native-gesture-handler@3.5.1: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
@@ -20899,7 +20899,7 @@ snapshots:
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.3
 
-  micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b):
+  micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -22358,7 +22358,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color
