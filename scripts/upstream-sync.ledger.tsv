@@ -8039,3 +8039,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 689f274589	take	omitted removed mobile-nitro/UsageLimits.tsx; adapted UsageLimitsPooled.tsx to Onicode #1012 sections (attaching ExternalUsageInfo once per driver) and ~/icons; regenerated Onicode i18n hash 0875eb0eff8fdd89 across 11 web locales
 39ec862ef7	take	Escape closes model picker from focused favorite star
 039e02629a	take	show checkmark on active thread action option in command palette
+5a366da720	take	cancelling older queued remote follow-up stops only that run
