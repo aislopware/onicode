@@ -8254,3 +8254,20 @@ ed2fccbf22	take	omitted @muse-code/sdk@1.4.6 patch and lockfile edits (Onicode i
 9911db7b8f	take	clean port
 89ac19476b	skip	scripts/smoke-desktop-app.ts removed with T3 release pipeline (see ledger 357fb754fa)
 6d1ccfd173	take	clean port
+761b15a3fc	take	resolved wordsHast.test.ts conflict keeping Onicode cases
+b667d4bdab	take	adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
+c10e2fd0a9	take	clean port
+370bbc56d6	take	resolved conflict preserving Onicode shellOptionValues
+d65a9e33d5	take	resolved embeddedScripts.test.ts conflict preserving Onicode cases
+4608c9be73	take	clean port
+a9c0721128	take	clean port
+61ee644f16	take	kept Onicode's @onicode/shared/String graphemeFloor over upstream's local Intl.Segmenter cutInstructions: zero-allocation fast path and single grapheme-boundary implementation
+5b31516f0b	take	clean port
+6bfcc253b2	take	updated HtmlPath description and ported path-to-html-fragment-file eval case (rebranded T3 -> Onicode)
+696788df38	take	clean port after resolving import block conflict (kept ~/icons)
+fd04d1c296	take	clean port
+ce5da0e898	take	merged mayWaitOnFrame with Onicode hover guard; rebranded sessionId to oni-preview-page
+8af3f100b6	take	clean port
+06a4ce71e9	take	kept Onicode's graphemeFloor over upstream's Array.from + graphemeCutIndex: zero-allocation fast path already keeps modified emoji graphemes whole; ported regression test
+6df378082e	take	clean port
+f86a1ae9ed	take	clean port; replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts

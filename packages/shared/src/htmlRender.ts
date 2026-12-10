@@ -356,7 +356,7 @@ function isHtmlRenderImageSource(src: string): boolean {
 function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
   if (typeof src !== "string" || !isHtmlRenderImageSource(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
-  // The page sends any alt text; never end the label on half an emoji.
+  // The page sends any alt text; never end the label inside a grapheme cluster.
   const label = trimmed.slice(0, graphemeFloor(trimmed, HTML_RENDER_MAX_TITLE_LENGTH));
   return { src, name: label || "Image" };
 }

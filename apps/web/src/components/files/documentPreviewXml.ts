@@ -149,7 +149,35 @@ export function text(node: XmlNode): string {
   if (node.name === "text:line-break") return "\n";
   // An XHTML line break, as in an EPUB heading or contents label, also separates words.
   if (node.name === "br") return "\n";
+  if (node.name === "ruby") return rubyText(node, text);
   return node.name === "#text" ? node.text : node.children.map(text).join("");
+}
+function isWrappedRubyReading(value: string): boolean {
+  const trimmed = value.trim();
+  return /^(?:\([^()]*\)|（[^（）]*）)$/u.test(trimmed);
+}
+
+// A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
+// brackets, as an <rp> fallback would, unless the book already gives brackets or <rp>.
+export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
+  const parts = node.children.filter((child) => child.name !== "#text" || child.text.trim());
+  const isRubyAnnotation = (sibling: XmlNode | undefined) =>
+    sibling?.name === "rt" || sibling?.name === "rtc";
+  const hasNonEmptyRp = (sibling: XmlNode | undefined) =>
+    sibling?.name === "rp" && part(sibling).trim().length > 0;
+  return node.children
+    .map((child) => {
+      if (child.name === "rtc" && child.children.some((grandchild) => grandchild.name === "rt")) {
+        return rubyText(child, part);
+      }
+      const value = part(child);
+      if (!isRubyAnnotation(child) || !value.trim() || isWrappedRubyReading(value)) return value;
+      const at = parts.indexOf(child);
+      const hasOpeningRp = hasNonEmptyRp(parts[at - 1]) && !isRubyAnnotation(parts[at - 2]);
+      const hasClosingRp = hasNonEmptyRp(parts[at + 1]) && !isRubyAnnotation(parts[at + 2]);
+      return hasOpeningRp || hasClosingRp ? value : `(${value})`;
+    })
+    .join("");
 }
 export function archivePath(base: string, href: string): string | null {
   if (/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(href)) return null;

@@ -23,6 +23,7 @@ import {
   type SecretRef,
   type ServerSettings,
 } from "@onicode/contracts";
+import { graphemeFloor } from "@onicode/shared/String";
 import { secretDestination } from "@onicode/shared/secretDestination";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as Cause from "effect/Cause";
@@ -58,6 +59,16 @@ import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts"
 import { backgroundSubagentRunId, readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
+// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
+function cutInstructions(text: string, limit: number) {
+  let end = 0;
+  for (let kept = 0; kept < limit && end < text.length; kept++) {
+    end += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1;
+  }
+  if (end >= text.length) return { text, truncated: false };
+  return { text: text.slice(0, graphemeFloor(text, end)), truncated: true };
+}
+
 export function preferences(settings: ServerSettings) {
   const {
     defaultThreadEnvMode,
@@ -66,7 +77,7 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
-  const characters = Array.from(sourceControlWritingStyle.customInstructions);
+  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -74,8 +85,8 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
-      customInstructions: characters.slice(0, 4000).join(""),
-      truncated: characters.length > 4000,
+      customInstructions: instructions.text,
+      truncated: instructions.truncated,
     },
   };
 }
