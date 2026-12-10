@@ -79,9 +79,30 @@ describe("detectComposerTrigger", () => {
     "Use /review ",
     "@app/_components/table.tsx:266-271???",
     "Check @terminal-1:12",
+    "Check @table.tsx:266.",
+    "Check @app/_components/table.tsx:266-271.",
+    "Check @table.tsx:266).",
+    "Check @table.tsx:266...",
+    "Check @table.tsx:266:10.",
+    "Check @table.tsx:266。",
   ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
+
+  it.each([
+    ["Check @foo:123.ts", "foo:123.ts"],
+    ["Check @foo:123.日本語", "foo:123.日本語"],
+    ["Check @foo:123/bar", "foo:123/bar"],
+    ["Check @foo:123/.", "foo:123/."],
+    ["Check @src/table.tsx", "src/table.tsx"],
+  ])("still detects a path trigger for %j", (text, query) => {
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query,
+      rangeStart: "Check ".length,
+      rangeEnd: text.length,
+    });
+  });
 
   it.each([
     ["", "", ""],

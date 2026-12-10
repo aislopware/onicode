@@ -253,9 +253,23 @@ describe("detectComposerTrigger", () => {
     "https://example.com/review",
     "Use /review ",
     "@app/_components/table.tsx:266-271???",
+    "Check @table.tsx:266.",
+    "Check @app/_components/table.tsx:266-271.",
   ])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
+
+  it.each([
+    ["Check @foo:123.ts", "foo:123.ts"],
+    ["Check @src/table.tsx", "src/table.tsx"],
+  ])("still detects a path trigger for %j", (text, query) => {
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query,
+      rangeStart: "Check ".length,
+      rangeEnd: text.length,
+    });
+  });
 
   it.each([
     "It costs $5",
