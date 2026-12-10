@@ -8058,3 +8058,4 @@ ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, env
 e85c435113	take	re-measured agentContextBudget.json against Onicode baseline (mcpToolListJsonBytes 83572 -> 83501, -71B)
 8e85b3e2ad	take	clean take; verified Sidebar.browser.test.tsx React Compiler memo guard
 421f549b27	take	kept Onicode's fatal binary/NUL decoding (ae69bde79d2) while adding upstream's GBK/CP949 legacy fallback
+a8bf05aca8	take	clean port
