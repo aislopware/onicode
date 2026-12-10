@@ -276,7 +276,7 @@ export function scopedSettingFieldSource(
   targets: readonly Pick<ScopedSettingsTarget, "environmentId" | "settings" | "sources">[],
   keys: readonly (keyof ServerSettings)[],
   environmentSettingsById: ReadonlyMap<EnvironmentId, ServerSettings>,
-  field: string | undefined,
+  field: SettingField | undefined,
 ): ScopedSettingSource {
   if (field === undefined) return scopedSettingsSource(targets, keys);
   const scoped = keys.filter(isProjectScopedSettingKey);
@@ -558,17 +558,37 @@ export function planScopedSettingsPatch(
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }
 
-/** A row that edits one field of an object setting resets only that field, keeping the rest of the override. */
+/** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
+export type SettingField = string | readonly string[];
+
+/** Dot paths for a setting key scoped to `field` (or `[key]` when whole-key). */
+export function settingFieldPaths(key: string, field: SettingField | undefined): readonly string[] {
+  if (field === undefined) return [key];
+  const names = typeof field === "string" ? [field] : field;
+  return names.length > 0 ? names.map((name) => `${key}.${name}`) : [key];
+}
+
+/** A row's part of an object setting value; any other value comes back as is. */
+export function pickSettingField(value: unknown, field: SettingField | undefined): unknown {
+  if (field === undefined || typeof value !== "object" || value === null) return value;
+  const record = value as Record<string, unknown>;
+  return typeof field === "string"
+    ? record[field]
+    : Object.fromEntries(field.map((name) => [name, record[name]]));
+}
+
+/** A row that edits fields of an object setting resets only those fields, keeping the rest of the override. */
 function clearProjectOverrideField(
   settings: ServerSettings,
   projectId: ProjectId,
   keys: readonly ProjectScopedServerSettingKey[],
-  field: string | undefined,
+  field: SettingField | undefined,
 ): ProjectSettingsOverrides | null {
   const current = settings.projectSettingsOverrides[projectId];
   if (field === undefined || current === undefined) {
     return clearProjectSettingsOverrides(settings, projectId, keys);
   }
+  const names = typeof field === "string" ? [field] : field;
   const next: Record<string, unknown> = { ...current };
   for (const key of keys) {
     const override = next[key];
@@ -578,9 +598,9 @@ function clearProjectOverrideField(
       override !== null &&
       typeof inherited === "object" &&
       inherited !== null &&
-      Object.hasOwn(inherited, field)
+      names.every((name) => Object.hasOwn(inherited, name))
     ) {
-      const kept = { ...override, [field]: (inherited as Record<string, unknown>)[field] };
+      const kept = { ...override, ...(pickSettingField(inherited, names) as object) };
       if (!Equal.equals(kept, inherited)) {
         next[key] = kept;
         continue;
@@ -595,7 +615,7 @@ export function planScopedSettingsClear(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly ProjectScopedServerSettingKey[],
-  field?: string,
+  field?: SettingField,
 ) {
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
@@ -624,21 +644,19 @@ export interface ProjectOverrideEntry {
 }
 
 /** For a row that edits one field of an object setting, an override counts only when that field differs. */
-function overrideChangesField(
+export function overrideChangesField(
   override: unknown,
   inherited: unknown,
-  field: string | undefined,
+  field: SettingField | undefined,
 ): boolean {
   if (field === undefined) return true;
-  const pick = (value: unknown) =>
-    typeof value === "object" && value !== null ? (value as Record<string, unknown>)[field] : value;
-  return !Equal.equals(pick(override), pick(inherited));
+  return !Equal.equals(pickSettingField(override, field), pickSettingField(inherited, field));
 }
 
 export function listProjectOverrides(
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly (keyof ServerSettings)[],
-  field?: string,
+  field?: SettingField,
 ): readonly ProjectOverrideEntry[] {
   const scoped = keys.filter(isProjectScopedSettingKey);
   if (scoped.length === 0) return [];
@@ -660,7 +678,7 @@ export function planProjectOverridesClear(
   environments: readonly ScopedSettingsEnvironment[],
   entries: readonly ProjectOverrideEntry[],
   keys: readonly ProjectScopedServerSettingKey[],
-  field?: string,
+  field?: SettingField,
 ) {
   const serverWrites = groupProjectOverrideWrites(environments, entries, (settings, projectId) => ({
     projectId,

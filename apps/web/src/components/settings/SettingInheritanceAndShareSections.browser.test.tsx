@@ -305,6 +305,19 @@ describe("SettingInheritance with Profile Sync", () => {
       .element(page.getByRole("button", { name: "This machine" }))
       .not.toBeInTheDocument();
 
+    await screen.rerender(
+      <SettingInheritance
+        state="environment"
+        summary="Set on the environment"
+        targets={[makeTarget(settings)]}
+        environments={[siblingLockedEnv]}
+        keys={["sourceControlWritingStyle"]}
+        field={["mode", "customInstructions"]}
+      />,
+    );
+
+    await expect.element(page.getByText("Managed policy (Acme)")).toBeVisible();
+
     const unlockedEnv = makeEnvironment(settings, {
       organization: "Acme",
       lockedSettings: [],

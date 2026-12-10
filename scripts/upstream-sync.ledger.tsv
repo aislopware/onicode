@@ -8170,3 +8170,15 @@ ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun 
 7e2d295073	take	normalized hidden chip/quote literals with .normalize('NFC') in userMessagePreview and preserved macOS NFD file name test coverage
 b24897467e	take	ported cleanly (commandLabel.ts + test)
 f8635bb887	take	kept Onicode's borrowed-checkout test case in PullRequestMarkdown.browser.test.tsx
+dff0873264	take	ported cleanly (GitVcsDriver.ts + GitVcsDriverCore.ts + test)
+bd2e14ae8c	take	ported cleanly (useThreadFind.ts)
+d6737b163a	take	adapted Onicode's Effect.uninterruptible in runTask to Effect.uninterruptibleMask so manual runNow still binds uninterruptibly on caller disconnect while scheduled/webhook runs stay interruptible on serviceScope shutdown
+ba03199508	take	ported cleanly (DiffPanel.tsx + diffFileActions.ts + test)
+94166cce9c	take	ported cleanly (ChunkedMarkdown.tsx + test)
+d337baa72b	take	preserved Onicode's bracketed FILE_LINK_LABEL_CHAR pattern in FILE_LINK_OPEN_REGEX while adding quote delimiters
+1daecefd82	take	preserved Onicode's syncContext param in SettingInheritance.tsx/test and expanded SettingField arrays in settingsLayout.tsx lockablePaths
+cc8599f901	take	kept Onicode's graphemeFloor/graphemeCeil boundedRedactedText in packages/provider-core/src/server/failure.ts (windowed O(1) Intl.Segmenter shared across head/tail truncation); took regression test in failure.test.ts
+f91f1dc379	take	ported cleanly (readAloudHighlight.ts)
+27103653ce	take	clean port
+238be88a4f	take	clean port
+efe80bd05b	take	clean port
