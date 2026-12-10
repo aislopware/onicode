@@ -16,7 +16,10 @@ import { resolvePendingHandoff } from "@onicode/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
+  offeredPromptSuggestion,
 } from "@onicode/client-runtime/state/thread-activity-announcement";
+import { orchestrationEnvironment } from "./orchestration";
+import { useEnvironmentQuery } from "./query";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -489,6 +492,28 @@ export function useThreadComposerState(input: {
           now,
         })
       : null;
+  // Older servers decode the missing setting as false, so true also proves the method exists.
+  const latestRun = selectedThread?.latestRun ?? null;
+  const promptSuggestionQuery = useEnvironmentQuery(
+    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+      ? orchestrationEnvironment.v2.promptSuggestion({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id },
+        })
+      : null,
+  );
+  // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
+  const promptSuggestion =
+    activeThreadBusy ||
+    isCompacting ||
+    queuedRunEdit !== null ||
+    selectedDraft.freshContext === true
+      ? null
+      : (offeredPromptSuggestion(
+          promptSuggestionQuery.data,
+          latestRun,
+          selectedThreadProjection?.projection.runs ?? [],
+        )?.text ?? null);
   const compactTokens =
     selectedDraft.freshContext === true
       ? null
@@ -1083,6 +1108,7 @@ export function useThreadComposerState(input: {
   const sendMessage = useStableCallback(onSendMessage);
   const sendCommand = useStableCallback(onSendCommand);
   return {
+    promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,

@@ -179,6 +179,8 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
+  /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+  readonly promptSuggestion?: string | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly bottomInset?: number;
@@ -599,13 +601,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  const offeredPromptSuggestion =
+    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
-    draftMessage,
+    draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
   );
   const showsCompactDictation = isVoiceInputPresented;
@@ -1150,11 +1154,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onChangeText={(text) => {
                     perfProbe?.key();
                     if (isSubmissionLocked) return;
-                    onChangeDraftMessage(text);
+                    // Mobile has no Tab key; a leading space has no other use in an empty draft.
+                    const acceptedSuggestion = offeredPromptSuggestion !== null && text === " ";
+                    const nextText = acceptedSuggestion ? offeredPromptSuggestion : text;
+                    onChangeDraftMessage(nextText);
+                    if (acceptedSuggestion) {
+                      const end = offeredPromptSuggestion.length;
+                      // UIKit places its caret after the typed space once this edit returns.
+                      requestAnimationFrame(() =>
+                        inputRef.current?.setSelection({ start: end, end }),
+                      );
+                    }
                     if (
                       !props.isDraft &&
                       !props.activeThreadBusy &&
-                      text.length > 0 &&
+                      nextText.length > 0 &&
                       selectedProviderStatus?.acceptsDraftActivity === true
                     ) {
                       reportDraftActivity(
@@ -1234,7 +1248,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     insertPaste();
                   }}
-                  placeholder={props.placeholder}
+                  placeholder={offeredPromptSuggestion ?? props.placeholder}
+                  placeholderHint={offeredPromptSuggestion === null ? undefined : gt`Space to use`}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) => {

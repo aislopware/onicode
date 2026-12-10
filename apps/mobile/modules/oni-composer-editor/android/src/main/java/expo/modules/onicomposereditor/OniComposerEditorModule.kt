@@ -192,6 +192,9 @@ class OniComposerEditorModule : Module() {
       Prop("placeholder") { view: OniComposerEditorView, placeholder: String ->
         view.setPlaceholder(placeholder)
       }
+      Prop("placeholderHint") { view: OniComposerEditorView, placeholderHint: String ->
+        view.setPlaceholderHint(placeholderHint)
+      }
       Prop("fontFamily") { view: OniComposerEditorView, fontFamily: String ->
         view.setFontFamily(fontFamily)
       }
