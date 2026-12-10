@@ -16,6 +16,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import { isNetworkPath } from "@onicode/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -193,11 +194,13 @@ export const make = Effect.gen(function* () {
 
   // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
   const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
-    Effect.uninterruptibleMask((restore) =>
-      restore(readLanes.take(1)).pipe(
-        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
-        Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
-      ),
+    Effect.acquireUseRelease(
+      Effect.forkDetach(readLanes.withPermit(Effect.uninterruptible(read))),
+      Fiber.join,
+      (fiber, exit) =>
+        Exit.hasInterrupts(exit)
+          ? Effect.asVoid(Effect.forkDetach(Fiber.interrupt(fiber)))
+          : Effect.void,
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
   const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {

@@ -22,8 +22,9 @@ export default Effect.gen(function* () {
       WHERE message_id > ${afterMessageId}
         AND streaming = 0
         AND payload_json LIKE '%](%'
-        AND json_valid(payload_json)
-        AND json_type(payload_json, '$.text') = 'text'
+        AND CASE
+          WHEN json_valid(payload_json) THEN json_type(payload_json, '$.text')
+        END = 'text'
       ORDER BY message_id
       LIMIT ${pageSize}
     `;

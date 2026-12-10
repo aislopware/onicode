@@ -60,10 +60,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         assert.isNull(searchText.get("plain"));
         assert.equal(searchText.get("unbalanced"), "See a]b.ts");
         assert.equal(searchText.get("issue"), "Fixed in Issue #42");
-        assert.equal(
-          searchText.get("quoted"),
-          "[Assistant quote](oni-citation://v1/not-a-citation) and [id].tsx",
-        );
+        assert.equal(searchText.get("quoted"), "Assistant quote and [id].tsx");
         assert.deepEqual(yield* indexed(sql, '"[id]_edit.tsx"'), ["route"]);
       }),
     );
