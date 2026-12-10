@@ -81,13 +81,19 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { insertInlineContextReference } from "./lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+} from "./lib/composerContextReferences";
 import {
   buildMessageContext,
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-import { threadContextRecord } from "@onicode/shared/composerContextReferences";
+import {
+  threadContextRecord,
+  toKindScopedComposerContextId,
+} from "@onicode/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
@@ -417,6 +423,125 @@ describe("composerDraftStore file attachments", () => {
     const files = store.getComposerDraft(threadRef)?.files;
     expect(files?.map((file) => file.id)).toEqual(["file-repicked"]);
     expect(files?.[0]?.file).not.toBeNull();
+    expect(files?.some(composerFileNeedsReattach)).toBe(false);
+  });
+
+  it("replaces a needs-reattach marker beside a same-key active file even with allowDuplicates at the cap", () => {
+    const store = useComposerDraftStore.getState();
+    const active: ComposerFileAttachment = {
+      type: "file",
+      id: "file-active",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["edits"], "notes.txt", { type: "text/plain" }),
+    };
+    const marker: ComposerFileAttachment = {
+      type: "file",
+      id: "file-marker",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: null,
+    };
+    const filler = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2 }, (_, index) => ({
+      type: "file" as const,
+      id: `filler-${index}`,
+      name: `filler-${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["x"], `filler-${index}.txt`, { type: "text/plain" }),
+    }));
+    store.addFiles(threadRef, [active, marker, ...filler], { allowDuplicates: true });
+    store.setPrompt(
+      threadRef,
+      formatInlineContextReference({
+        kind: "file",
+        contextId: toKindScopedComposerContextId("file", marker.id),
+        label: marker.name,
+      }),
+    );
+
+    const pasted: ComposerFileAttachment = {
+      type: "file",
+      id: "file-pasted",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+    };
+    const result = store.addFiles(threadRef, [pasted], { allowDuplicates: true });
+
+    expect(result).toEqual({ addedIds: [], committedIds: ["file-pasted"] });
+    const draft = store.getComposerDraft(threadRef);
+    expect(draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    expect(draft?.files.some(composerFileNeedsReattach)).toBe(false);
+    expect(draft?.files.slice(0, 2).map((file) => file.id)).toEqual(["file-active", "file-pasted"]);
+    expect(draft?.prompt).toContain(toKindScopedComposerContextId("file", "file-pasted"));
+    expect(draft?.prompt).not.toContain(toKindScopedComposerContextId("file", "file-marker"));
+  });
+
+  it("replaces a needs-reattach marker beside a same-key active file with allowDuplicates below the cap", () => {
+    const store = useComposerDraftStore.getState();
+    const active: ComposerFileAttachment = {
+      type: "file",
+      id: "file-active",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["edits"], "notes.txt", { type: "text/plain" }),
+    };
+    const marker: ComposerFileAttachment = {
+      type: "file",
+      id: "file-marker",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: null,
+    };
+    store.addFiles(threadRef, [active, marker], { allowDuplicates: true });
+
+    const pasted: ComposerFileAttachment = {
+      type: "file",
+      id: "file-pasted",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+    };
+    const result = store.addFiles(threadRef, [pasted], { allowDuplicates: true });
+
+    expect(result).toEqual({ addedIds: [], committedIds: ["file-pasted"] });
+    const files = store.getComposerDraft(threadRef)?.files;
+    expect(files?.map((file) => file.id)).toEqual(["file-active", "file-pasted"]);
+    expect(files?.some(composerFileNeedsReattach)).toBe(false);
+  });
+
+  it("replaces an earlier needs-reattach marker even when a same-key active file follows it", () => {
+    const store = useComposerDraftStore.getState();
+    const marker: ComposerFileAttachment = { ...makeFile("file-marker"), file: null };
+    const active = makeFile("file-active");
+    store.addFiles(threadRef, [marker]);
+    useComposerDraftStore.setState((state) => {
+      const key = Object.keys(state.draftsByThreadKey)[0]!;
+      const current = state.draftsByThreadKey[key]!;
+      return {
+        draftsByThreadKey: {
+          ...state.draftsByThreadKey,
+          [key]: {
+            ...current,
+            files: [marker, active],
+          },
+        },
+      };
+    });
+
+    const repicked = makeFile("file-repicked");
+    const result = store.addFiles(threadRef, [repicked]);
+
+    expect(result).toEqual({ addedIds: [], committedIds: ["file-repicked"] });
+    const files = store.getComposerDraft(threadRef)?.files;
+    expect(files?.map((file) => file.id)).toEqual(["file-repicked", "file-active"]);
     expect(files?.some(composerFileNeedsReattach)).toBe(false);
   });
 });
