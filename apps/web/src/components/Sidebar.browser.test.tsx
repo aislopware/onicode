@@ -525,7 +525,16 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects…");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    const selectedRow = page.getByRole("option", { name: "project-095" });
+    await expect.element(selectedRow).toBeVisible();
+    await vi.waitFor(() => {
+      const list = document.querySelector<HTMLElement>('[data-slot="combobox-list"]');
+      expect(list).not.toBeNull();
+      const listRect = list!.getBoundingClientRect();
+      const rowRect = selectedRow.element().getBoundingClientRect();
+      expect(rowRect.bottom).toBeGreaterThan(listRect.top);
+      expect(rowRect.top).toBeLessThan(listRect.bottom);
+    });
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 

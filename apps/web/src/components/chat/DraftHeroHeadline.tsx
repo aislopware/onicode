@@ -63,7 +63,6 @@ import { TriageDraftHero } from "./TriageDraftHero";
 
 const ADD_PROJECT_VALUE = "add-project";
 
-const EMPTY_STRING_LIST: readonly string[] = [];
 const EMPTY_PICKER_ENTRY_MAP: ReadonlyMap<string, SidebarProjectPickerEntry> = new Map();
 
 function identityKey(value: string) {
@@ -322,6 +321,9 @@ function DraftHeroProjectPicker({
   const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
+  const pickableGroupByKey: ReadonlyMap<string, SidebarProjectSnapshot> = new Map(
+    pickableGroups.map((group) => [group.projectKey, group] as const),
+  );
   const projectPickerEntries = hasPopupContent
     ? buildSidebarProjectPickerEntries({
         groups: pickableGroups,
@@ -337,13 +339,30 @@ function DraftHeroProjectPicker({
           !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
       )
     : [];
-  // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
-  // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
+  // Keep keys and names available while closed for Base UI selectedIndex and closed-trigger
+  // typeahead without building full picker entries until the popup opens.
+  const closedKeys: readonly string[] = hasPopupContent
+    ? []
+    : (() => {
+        const keys: string[] = [];
+        const includeGroup = (group: SidebarProjectSnapshot) =>
+          group.memberProjects.some(
+            (member) => !isScratchProject(member, scratchWorkspaceRootFor(member.environmentId)),
+          );
+        const activeGroup =
+          activeProjectKey.length > 0 ? pickableGroupByKey.get(activeProjectKey) : undefined;
+        if (activeGroup && includeGroup(activeGroup)) keys.push(activeGroup.projectKey);
+        for (const group of pickableGroups) {
+          if (group.projectKey !== activeProjectKey && includeGroup(group)) {
+            keys.push(group.projectKey);
+          }
+        }
+        keys.push(ADD_PROJECT_VALUE);
+        return keys;
+      })();
   const baseKeys: readonly string[] = hasPopupContent
     ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
-    : activeProjectKey.length > 0
-      ? [activeProjectKey]
-      : EMPTY_STRING_LIST;
+    : closedKeys;
 
   // Pinning from a row keeps rows in place while the picker is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
@@ -363,7 +382,9 @@ function DraftHeroProjectPicker({
   const labelForKey = (key: string) =>
     key === ADD_PROJECT_VALUE
       ? gt`Add project`
-      : (projectEntryByKey.get(key)?.group.displayName ?? key);
+      : (projectEntryByKey.get(key)?.group.displayName ??
+        pickableGroupByKey.get(key)?.displayName ??
+        key);
   const selectedKey =
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
@@ -380,10 +401,24 @@ function DraftHeroProjectPicker({
       onOpenAddProject();
       return;
     }
-    const entry = projectEntryByKey.get(key);
+    const entry =
+      projectEntryByKey.get(key) ??
+      (() => {
+        const group = pickableGroupByKey.get(key);
+        return group
+          ? buildSidebarProjectPickerEntries({
+              groups: [group],
+              preferredProjectRef: activeProjectRef,
+            })[0]
+          : undefined;
+      })();
     // Choosing its own group still moves a draft off an archived copy onto the open one.
     if (
       !entry ||
+      isScratchProject(
+        entry.targetProject,
+        scratchWorkspaceRootFor(entry.targetProject.environmentId),
+      ) ||
       (activeProjectRef !== null &&
         scopedProjectKey(
           scopeProjectRef(entry.targetProject.environmentId, entry.targetProject.id),

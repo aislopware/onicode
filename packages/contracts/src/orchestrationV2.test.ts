@@ -877,6 +877,8 @@ describe("withMessageSenderNote", () => {
     [thread, "", '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]'],
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
+    [thread, "$deploy, ship it", "$deploy, ship it"],
+    [thread, "$pdf:pdf.", "$pdf:pdf."],
     [thread, "/compact", "/compact"],
     [thread, "/Review now", "/Review now"],
     [thread, "$2spec draft", "$2spec draft"],
@@ -884,6 +886,16 @@ describe("withMessageSenderNote", () => {
       thread,
       "$25k left",
       '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$25k left',
+    ],
+    [
+      thread,
+      "$25k, left",
+      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$25k, left',
+    ],
+    [
+      thread,
+      "$HOME, is unset",
+      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$HOME, is unset',
     ],
     [
       thread,

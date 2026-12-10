@@ -121,6 +121,8 @@ function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
         />
       );
     }
+    // Wait for a known miss before previewing a member checkout's icon.
+    if (cached === undefined) break;
   }
   return (
     <ProjectFaviconFallback

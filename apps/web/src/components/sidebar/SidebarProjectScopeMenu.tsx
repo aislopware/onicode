@@ -41,7 +41,6 @@ import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
 
-const EMPTY_PROJECT_GROUP_MAP: ReadonlyMap<string, SidebarProjectSnapshot> = new Map();
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 function identityKey(value: string) {
@@ -108,16 +107,16 @@ export function SidebarProjectScopeMenu({
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
 
-  // Keeping string keys available while closed lets Base UI track selectedIndex before open
-  // without allocating row maps or search sets.
+  // Keeping string keys and group references available while closed lets Base UI track
+  // selectedIndex and run closed-trigger typeahead with display names before open.
   const baseKeys: readonly string[] = [
     ADD_PROJECT_SCOPE_ITEM_VALUE,
     ALL_PROJECTS_SCOPE_VALUE,
     ...scopeGroups.map((project) => project.projectKey),
   ];
-  const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = hasPopupContent
-    ? new Map(scopeGroups.map((project) => [project.projectKey, project] as const))
-    : EMPTY_PROJECT_GROUP_MAP;
+  const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = new Map(
+    scopeGroups.map((project) => [project.projectKey, project] as const),
+  );
 
   // Pinning from a row keeps rows in place while the menu is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
