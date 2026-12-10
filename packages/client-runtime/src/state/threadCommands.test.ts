@@ -1420,7 +1420,7 @@ describe("settle and snooze while the environment is offline", () => {
           snapshotSequence: 7,
           threads: [threadRow],
         };
-        const liveMountedSeq10Pinned: OrchestrationV2ShellSnapshot = {
+        const liveMountedSeq11Pinned: OrchestrationV2ShellSnapshot = {
           ...SNAPSHOT,
           snapshotSequence: 7,
           threads: [pinnedRow],
@@ -1502,8 +1502,8 @@ describe("settle and snooze while the environment is offline", () => {
               ? undefined
               : snapshot === liveMountedSeq7
                 ? 7
-                : snapshot === liveMountedSeq10Pinned
-                  ? 10
+                : snapshot === liveMountedSeq11Pinned
+                  ? 11
                   : undefined,
           family: () =>
             Deferred.succeed(familyStarted, undefined).pipe(
@@ -1517,10 +1517,11 @@ describe("settle and snooze while the environment is offline", () => {
         yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
         yield* changed2;
         yield* Deferred.await(familyStarted);
-        // While readFamily is in flight, the mounted row advances to seq 10 with a pin while shell stays at seq 7.
-        live2.registry.set(live2.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq10Pinned);
-        // Stale readFamily returns seq 8 without the pin — must NOT send settle; retry reads mounted seq 10 and drops it.
-        yield* Deferred.succeed(familyReply, { snapshotSequence: 8, threads: [threadRow] });
+        // While readFamily is in flight, the mounted row advances to seq 11 with a pin while shell stays at seq 7.
+        live2.registry.set(live2.snapshotAtom(ENVIRONMENT_ID), liveMountedSeq11Pinned);
+        // Stale readFamily returns seq 10 (satisfies seenSequence: 10) without the pin — only the
+        // mounted-row freshness check rejects it; retry reads mounted seq 11 and drops the settle.
+        yield* Deferred.succeed(familyReply, { snapshotSequence: 10, threads: [threadRow] });
         yield* nothingPending(live2);
         expect(yield* queued(live2)).toEqual([]);
         yield* expectNothingSent(live2);
