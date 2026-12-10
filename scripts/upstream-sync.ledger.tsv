@@ -8342,3 +8342,4 @@ a3fa5cc9e2	take	clean port
 abffe05545	take	preserved configuredNetworkAccess in codexTurnPermissions, 10s pause timeout, pinnedNativeMcpOff, pluginCopiesByThread/stopUnstartedSubagents, heldAppContext+rejectIfRetired+additionalContext rollback in startNativeTurn, and restore-based commit reactions in Orchestrator.ts
 5b66e03a79	take	kept Onicode's graphemeFloor in middle-truncate.tsx: @onicode/shared/String already handles Myanmar dependent vowel signs across all callers without duplicating Intl.Segmenter; ported test
 05f4e2562c	take	preserved Onicode currency amount test cases alongside new emphasis cases
+5c98b4877c	take	fix(client-runtime): preserve German nouns in tool-group summaries (#52862); adapted mobile threadActivity.ts
