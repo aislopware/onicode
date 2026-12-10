@@ -537,4 +537,115 @@ describe("watchAntigravityPromptOutcome", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "detects permission-denied turn aborts with cancelled siblings and large payloads",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "6e4a92f0-4a7d-4e58-9214-2fa84cc32b91";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const TOOL_CALL = 132;
+        const STATUS_DONE = 3;
+        const STATUS_CANCELLED = 6;
+        const STATUS_ERROR = 7;
+        let nextIndex = 0;
+        const appendSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+            for (const [type, status, payload] of steps)
+              insert.run(nextIndex++, type, status, payload);
+          } finally {
+            database.close();
+          }
+        };
+        const turn = (
+          steps: ReadonlyArray<readonly [number, number, Uint8Array]>,
+          result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
+        ) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            appendSteps(steps);
+            return failureOf(yield* check(result));
+          });
+        const input = Buffer.from("Inspect the spill file.");
+        const reply = Buffer.from("Calling tools.");
+        const deniedTail = Buffer.from(
+          'permission check failed for read_file "/state/code-mode-spills/other/0001.txt": user denied permission for read_file(/state/code-mode-spills/other/0001.txt)\nDo not attempt to circumvent this denial. Proceed without performing this action.',
+        );
+        // Error text sits past the 16 KiB head slice when tool input arguments are large.
+        const largeDeniedPayload = Buffer.concat([Buffer.alloc(24_000, 0x41), deniedTail]);
+        const cancelledSibling = Buffer.from("cancelled parallel run_code");
+
+        // Single denied tool with no following planner response.
+        const single = yield* turn([
+          [USER_INPUT, STATUS_DONE, input],
+          [PLANNER_RESPONSE, STATUS_DONE, reply],
+          [TOOL_CALL, STATUS_ERROR, deniedTail],
+        ]);
+        assert.equal(single?.failure.class, "permission_error");
+        assert.equal(single?.failure.code, "PERMISSION_DENIED_TURN_ABORT");
+        assert.equal(single?.failure.retryable, false);
+        assert.equal(single?.threadDisposition, "reusable");
+        assert.isString(single?.resumeWith);
+        assert.equal(single?.maxResumes, 2);
+        assert.isNull(single?.retryDelayMs);
+
+        // Denied tool with large payload followed by cancelled parallel sibling tool calls.
+        const withSiblings = yield* turn([
+          [USER_INPUT, STATUS_DONE, input],
+          [PLANNER_RESPONSE, STATUS_DONE, reply],
+          [TOOL_CALL, STATUS_ERROR, largeDeniedPayload],
+          [TOOL_CALL, STATUS_CANCELLED, cancelledSibling],
+          [TOOL_CALL, STATUS_CANCELLED, cancelledSibling],
+        ]);
+        assert.equal(withSiblings?.failure.code, "PERMISSION_DENIED_TURN_ABORT");
+        assert.equal(withSiblings?.threadDisposition, "reusable");
+        assert.isString(withSiblings?.resumeWith);
+
+        // When the model actually answered after the denial, the turn completed normally.
+        assert.isUndefined(
+          yield* turn([
+            [USER_INPUT, STATUS_DONE, input],
+            [PLANNER_RESPONSE, STATUS_DONE, reply],
+            [TOOL_CALL, STATUS_ERROR, deniedTail],
+            [PLANNER_RESPONSE, STATUS_DONE, Buffer.from("Proceeding without that file.")],
+          ]),
+        );
+
+        // A regular failed tool call (e.g. ENOENT or grep output) is not a permission-denied abort.
+        assert.isUndefined(
+          yield* turn([
+            [USER_INPUT, STATUS_DONE, input],
+            [PLANNER_RESPONSE, STATUS_DONE, reply],
+            [TOOL_CALL, STATUS_ERROR, Buffer.from("ENOENT: no such file or directory")],
+          ]),
+        );
+        assert.isUndefined(
+          yield* turn([
+            [USER_INPUT, STATUS_DONE, input],
+            [PLANNER_RESPONSE, STATUS_DONE, reply],
+            [TOOL_CALL, STATUS_ERROR, Buffer.from("grep: user denied permission: No such file")],
+          ]),
+        );
+        assert.isUndefined(
+          yield* turn([
+            [USER_INPUT, STATUS_DONE, input],
+            [PLANNER_RESPONSE, STATUS_DONE, reply],
+            [
+              TOOL_CALL,
+              STATUS_ERROR,
+              Buffer.from(": user denied permission before permission check failed for read_file"),
+            ],
+          ]),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

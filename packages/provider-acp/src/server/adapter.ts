@@ -545,7 +545,16 @@ interface AcpPromptOutcomeFailure {
   readonly resumeWith?: string;
   /** Maximum automatic resumes on this turn before failing (defaults to 1). */
   readonly maxResumes?: number;
+  /** Delay before resuming; `null` resumes immediately without exponential backoff. */
+  readonly retryDelayMs?: number | null;
 }
+
+export const ACP_PERMISSION_DENIED_TURN_ABORT_CODE = "PERMISSION_DENIED_TURN_ABORT";
+export const ACP_PERMISSION_DENIED_MAX_RESUMES = 2;
+export const acpPermissionDeniedResumePrompt = (source: "policy" | "user") =>
+  source === "user"
+    ? "The user denied the previous tool call, which interrupted the turn and cancelled any parallel tool calls in that step. Do not retry or circumvent the denied action; respond to the user or proceed without performing it."
+    : "The previous tool call was denied by permission policy, which interrupted the turn and cancelled any parallel tool calls in that step. Do not retry or circumvent the denied action; continue your work without it and complete your response.";
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
@@ -774,6 +783,11 @@ export interface AcpAdapterV2Flavor {
    * script's only approval and is never let through as Onicode's.
    */
   readonly ownsRunCodeApproval?: boolean;
+  /**
+   * The agent exits `session/prompt` with `end_turn` (no follow-up reply) after a `reject_once`
+   * permission response, so Onicode resumes or fails the turn instead of completing silently.
+   */
+  readonly abortsTurnOnPermissionDeny?: boolean;
   /**
    * Onicode's decision for a claimed request, run once when it is handled. Undefined leaves it to
    * `permissionDisposition`; `Ask` shows `card` and reports the person's answer to `onDecision`.
@@ -2518,6 +2532,15 @@ interface ActiveAcpTurn {
   recordPromptDelivery: Effect.Effect<void>;
   /** Number of automatic resumes sent after resumable outcome failures on this turn. */
   outcomeResumes: number;
+  /** Automatic resumes sent after permission-denial turn aborts on this turn. */
+  permissionDenyResumes: number;
+  /** Set after a `reject_once` response until subsequent planner output arrives in the same prompt. */
+  deniedPermissionInPrompt: {
+    readonly promptSequence: number;
+    readonly source: "policy" | "user";
+  } | null;
+  /** Set after an explicit user `Cancel` on a permission card until planner output arrives. */
+  cancelledPermissionInPrompt: number | null;
   outcomeResumeFiber: Fiber.Fiber<void> | undefined;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
@@ -9221,6 +9244,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             case "agent_message_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
+                if (text.length > 0) {
+                  context.deniedPermissionInPrompt = null;
+                }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
                   const reportedTaskIds = [...context.pendingInjectedReport];
@@ -9240,6 +9266,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             case "agent_thought_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
+                if (text.length > 0) {
+                  context.deniedPermissionInPrompt = null;
+                }
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
               break;
@@ -9254,6 +9283,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   return display === undefined ? [] : [display];
                 })
                 .join("\n");
+              if (update.sessionUpdate !== "user_message" && text.length > 0) {
+                context.deniedPermissionInPrompt = null;
+              }
               yield* replaceText(
                 context,
                 update.sessionUpdate === "user_message"
@@ -10605,8 +10637,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : ({ outcome: { outcome: "selected", optionId } } as const),
                     };
                   }
+                  const executingPromptSequence = (turn: ActiveAcpTurn): number => {
+                    const active = [...turn.activeNativePromptSequences].filter(
+                      (seq) => seq > turn.steerNowCancelledUpToSequence,
+                    );
+                    if (active.length > 0) return Math.min(...active);
+                    const live = [...turn.livePromptWireSequences].filter(
+                      (seq) => seq > turn.steerNowCancelledUpToSequence,
+                    );
+                    return live.length > 0 ? Math.min(...live) : turn.promptSequence;
+                  };
                   if (disposition === "deny") {
                     const optionId = selectPermissionOptionId(answerableParams, "decline");
+                    if (
+                      flavor.abortsTurnOnPermissionDeny === true &&
+                      optionId !== undefined &&
+                      context !== null &&
+                      params.sessionId === (yield* Ref.get(activeSessionId))
+                    ) {
+                      const promptSequence = Math.max(
+                        executingPromptSequence(context),
+                        context.promptSequence,
+                      );
+                      const existing =
+                        context.deniedPermissionInPrompt?.promptSequence === promptSequence
+                          ? context.deniedPermissionInPrompt
+                          : null;
+                      context.deniedPermissionInPrompt = {
+                        promptSequence,
+                        source: existing?.source === "user" ? "user" : "policy",
+                      };
+                    }
                     return {
                       _tag: "Immediate" as const,
                       response:
@@ -10621,6 +10682,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   return {
                     _tag: "Pending" as const,
+                    requestPromptSequence: executingPromptSequence(approvalContext),
                     pending: yield* beginApprovalRequest(
                       approvalContext,
                       params,
@@ -10666,6 +10728,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 requestId,
                 transportRequestId: pendingTransportRequestId,
               } = admitted.value.pending;
+              const requestPromptSequence = admitted.value.requestPromptSequence;
               const onDecision = admitted.value.onDecision;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
@@ -10714,7 +10777,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (onDecision !== undefined) yield* onDecision(decision);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
-                Effect.succeed(response),
+                Effect.gen(function* () {
+                  if (
+                    flavor.abortsTurnOnPermissionDeny === true &&
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                  ) {
+                    if (decision === "cancel") {
+                      context.cancelledPermissionInPrompt = Math.max(
+                        requestPromptSequence,
+                        context.promptSequence,
+                      );
+                    } else if (decision === "decline" && response.outcome.outcome === "selected") {
+                      context.deniedPermissionInPrompt = {
+                        promptSequence: Math.max(requestPromptSequence, context.promptSequence),
+                        source: "user",
+                      };
+                    }
+                  }
+                  return response;
+                }),
               );
               if (Option.isNone(checked)) return yield* Effect.never;
               yield* acknowledgeNativeResponse(handlerGeneration, pendingTransportRequestId);
@@ -12411,7 +12492,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
           if (!defersFinalizeForBackgroundWork) return;
-          if (!context.promptSettled || context.finalized || context.interrupted) return;
+          if (
+            !context.promptSettled ||
+            context.finalized ||
+            context.interrupted ||
+            context.outcomeResumeFiber !== undefined
+          ) {
+            return;
+          }
           if (hasDeferredBackgroundWork(context)) return;
           context.backgroundFinalizeGeneration += 1;
           const generation = context.backgroundFinalizeGeneration;
@@ -12422,6 +12510,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const stillCurrent = () =>
               !context.finalized &&
               !context.interrupted &&
+              context.outcomeResumeFiber === undefined &&
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
@@ -12431,7 +12520,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : false;
             // Decided under the callback permit, so an update or agent exit in progress settles
             // first; finished outside it, so updates in the finalization window still land.
-            const settledStatus = yield* runtimeCallbackPermit.withPermit(
+            const deferredOutcome = yield* runtimeCallbackPermit.withPermit(
               Effect.gen(function* () {
                 if (!stillCurrent()) return undefined;
                 if (pendingReply) {
@@ -12440,10 +12529,139 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* scheduleDeferredFinalize(context);
                   return undefined;
                 }
-                return claimTurnFinalization(context, context.promptSettledStatus ?? "completed");
+                const cancelledPermission =
+                  flavor.abortsTurnOnPermissionDeny === true &&
+                  context.cancelledPermissionInPrompt !== null &&
+                  context.promptSequence <= context.cancelledPermissionInPrompt;
+                if (cancelledPermission) {
+                  context.cancelledPermissionInPrompt = null;
+                  context.deniedPermissionInPrompt = null;
+                  const claimedStatus = claimTurnFinalization(context, "cancelled");
+                  return claimedStatus === undefined
+                    ? undefined
+                    : ({ status: claimedStatus, failure: undefined, options: undefined } as const);
+                }
+                const deniedAbort =
+                  flavor.abortsTurnOnPermissionDeny === true &&
+                  context.deniedPermissionInPrompt !== null &&
+                  context.promptSequence <= context.deniedPermissionInPrompt.promptSequence
+                    ? context.deniedPermissionInPrompt
+                    : null;
+                if (deniedAbort !== null) {
+                  context.deniedPermissionInPrompt = null;
+                  const failure = makeProviderFailure({
+                    class: "permission_error",
+                    message: `${flavor.runtimeHarness ?? "The agent"} stopped this turn after a tool permission was denied.`,
+                    code: ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
+                    retryable: false,
+                  });
+                  if (
+                    steersWithPrompt &&
+                    context.permissionDenyResumes < ACP_PERMISSION_DENIED_MAX_RESUMES
+                  ) {
+                    const attempt = context.permissionDenyResumes + 1;
+                    const resumeSequence = context.promptSequence;
+                    context.permissionDenyResumes = attempt;
+                    context.promptSettled = false;
+                    context.backgroundFinalizeGeneration += 1;
+                    const callbackGeneration = yield* Ref.get(runtimeCallbackGeneration);
+                    yield* reportProviderRetry({
+                      sessionId: context.nativeThreadId,
+                      failure,
+                      attempt,
+                      maxAttempts: ACP_PERMISSION_DENIED_MAX_RESUMES,
+                      retryDelayMs: null,
+                    });
+                    yield* cancelOutcomeResume(context);
+                    context.outcomeResumeFiber = yield* Effect.gen(function* () {
+                      const ready = yield* runRuntimeCallbackAtGeneration(
+                        callbackGeneration,
+                        Effect.sync(() => {
+                          if (
+                            context.finalized ||
+                            context.interrupted ||
+                            context.promptSequence !== resumeSequence
+                          ) {
+                            if (context.promptSequence === resumeSequence) {
+                              context.outcomeResumeFiber = undefined;
+                            }
+                            return false;
+                          }
+                          return true;
+                        }),
+                      );
+                      if (!Option.contains(ready, true)) return;
+                      yield* steerWithPrompt(
+                        {
+                          threadId: context.input.threadId,
+                          runId: context.input.runId,
+                          providerThread: context.input.providerThread,
+                          providerTurnId: context.providerTurnId,
+                          message: {
+                            ...context.input.message,
+                            text: acpPermissionDeniedResumePrompt(deniedAbort.source),
+                            attachments: [],
+                          },
+                        },
+                        false,
+                        resumeSequence,
+                      ).pipe(
+                        Effect.catchCause(() =>
+                          runRuntimeCallbackAtGeneration(
+                            callbackGeneration,
+                            Effect.gen(function* () {
+                              if (
+                                context.finalized ||
+                                context.interrupted ||
+                                context.promptSequence !== resumeSequence
+                              ) {
+                                return;
+                              }
+                              context.outcomeResumeFiber = undefined;
+                              yield* requireRuntimeRestart;
+                              yield* terminalizeOpenForegroundTools(context, "failed");
+                              yield* finalizeTurn(context, "failed", failure, {
+                                childTurnsContinue: hasSurvivingBackgroundWork(context),
+                                threadDisposition: "reusable",
+                              });
+                            }),
+                          ),
+                        ),
+                      );
+                    }).pipe(Effect.asVoid, Effect.forkIn(sessionScope, { startImmediately: true }));
+                    return undefined;
+                  }
+                  yield* requireRuntimeRestart;
+                  yield* terminalizeOpenForegroundTools(context, "failed");
+                  const claimedStatus = claimTurnFinalization(context, "failed");
+                  return claimedStatus === undefined
+                    ? undefined
+                    : ({
+                        status: claimedStatus,
+                        failure,
+                        options: {
+                          childTurnsContinue: hasSurvivingBackgroundWork(context),
+                          threadDisposition: "reusable" as const,
+                        },
+                      } as const);
+                }
+                const claimedStatus = claimTurnFinalization(
+                  context,
+                  context.promptSettledStatus ?? "completed",
+                );
+                return claimedStatus === undefined
+                  ? undefined
+                  : ({ status: claimedStatus, failure: undefined, options: undefined } as const);
               }),
             );
-            if (settledStatus !== undefined) yield* finishClaimedTurn(context, settledStatus);
+            if (deferredOutcome !== undefined) {
+              yield* finishClaimedTurn(
+                context,
+                deferredOutcome.status,
+                deferredOutcome.failure,
+                deferredOutcome.options,
+              );
+            }
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
@@ -13132,6 +13350,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
           readonly untrackedOrdinal?: { value: number };
           readonly bypassSteerNowGate?: Deferred.Deferred<void, never> | undefined;
+          readonly abortWhenSuperseded?: boolean;
         }) => {
           const isStillOwned = () =>
             params.trackedSteers.length === 0 ||
@@ -13142,7 +13361,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             params.context.finalized ||
             params.context.interrupted ||
             params.sequence <= params.context.steerNowCancelledUpToSequence ||
-            !isStillOwned();
+            !isStillOwned() ||
+            (params.abortWhenSuperseded === true &&
+              params.context.promptSequence !== params.sequence);
           let lastAttempt: Deferred.Deferred<void, never> | null = null;
           const clearLastAttempt = () => {
             for (const steer of params.trackedSteers) {
@@ -13355,10 +13576,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.timeoutOption(STEER_PENDING_REQUEST_RETRY_INTERVAL),
             );
             while (
-              !params.context.finalized &&
-              !params.context.interrupted &&
-              params.sequence > params.context.steerNowCancelledUpToSequence &&
-              isStillOwned() &&
+              !isAborted() &&
               [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
                 (pending) => pending.sessionId === params.context.nativeThreadId,
               )
@@ -13377,10 +13595,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 (error) =>
                   remainingRetries > 0 &&
                   flavor.isSteerBlockedByPendingRequestError?.(error) === true &&
-                  !params.context.interrupted &&
-                  !params.context.finalized &&
-                  params.sequence > params.context.steerNowCancelledUpToSequence &&
-                  isStillOwned(),
+                  !isAborted(),
                 () =>
                   Effect.gen(function* () {
                     clearLastAttempt();
@@ -13394,12 +13609,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
                     }
                     yield* waitForRootRequests;
-                    if (
-                      params.context.interrupted ||
-                      params.context.finalized ||
-                      params.sequence <= params.context.steerNowCancelledUpToSequence ||
-                      !isStillOwned()
-                    ) {
+                    if (isAborted()) {
                       return yield* new EffectAcpErrors.AcpTransportError({
                         method: "session/prompt",
                         detail: "Turn ended before the waiting prompt-steer could retry.",
@@ -13528,19 +13738,93 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           result.stopReason === "cancelled"
                             ? undefined
                             : yield* settle.checkPromptOutcome(result);
-                        const hiddenFailure = outcome === "completed" ? undefined : outcome;
+                        const cancelledPermission =
+                          context.cancelledPermissionInPrompt !== null &&
+                          sequence <= context.cancelledPermissionInPrompt;
+                        if (
+                          context.cancelledPermissionInPrompt !== null &&
+                          (cancelledPermission || sequence >= context.cancelledPermissionInPrompt)
+                        ) {
+                          context.cancelledPermissionInPrompt = null;
+                        }
+                        const deniedAbort =
+                          flavor.abortsTurnOnPermissionDeny === true &&
+                          !context.interrupted &&
+                          !cancelledPermission &&
+                          result.stopReason !== "cancelled" &&
+                          result.stopReason !== "refusal" &&
+                          result.stopReason !== "error" &&
+                          context.deniedPermissionInPrompt !== null &&
+                          sequence <= context.deniedPermissionInPrompt.promptSequence
+                            ? context.deniedPermissionInPrompt
+                            : null;
+                        if (
+                          context.deniedPermissionInPrompt !== null &&
+                          (deniedAbort !== null ||
+                            sequence >= context.deniedPermissionInPrompt.promptSequence)
+                        ) {
+                          context.deniedPermissionInPrompt = null;
+                        }
+                        const rawOutcomeFailure = outcome === "completed" ? undefined : outcome;
+                        const suppressedPermissionAbort =
+                          cancelledPermission &&
+                          rawOutcomeFailure?.failure.code === ACP_PERMISSION_DENIED_TURN_ABORT_CODE;
+                        const outcomeFailure = suppressedPermissionAbort
+                          ? undefined
+                          : rawOutcomeFailure;
+                        const cancelledByPermissionAbort =
+                          cancelledPermission &&
+                          flavor.abortsTurnOnPermissionDeny === true &&
+                          result.stopReason !== "refusal" &&
+                          result.stopReason !== "error";
+                        const hiddenFailure: AcpPromptOutcomeFailure | undefined =
+                          outcomeFailure !== undefined
+                            ? outcomeFailure.failure.code ===
+                                ACP_PERMISSION_DENIED_TURN_ABORT_CODE && deniedAbort !== null
+                              ? {
+                                  ...outcomeFailure,
+                                  resumeWith: acpPermissionDeniedResumePrompt(deniedAbort.source),
+                                }
+                              : outcomeFailure
+                            : deniedAbort !== null
+                              ? {
+                                  failure: makeProviderFailure({
+                                    class: "permission_error",
+                                    message: `${flavor.runtimeHarness ?? "The agent"} stopped this turn after a tool permission was denied.`,
+                                    code: ACP_PERMISSION_DENIED_TURN_ABORT_CODE,
+                                    retryable: false,
+                                  }),
+                                  threadDisposition: "reusable",
+                                  resumeWith: acpPermissionDeniedResumePrompt(deniedAbort.source),
+                                  maxResumes: ACP_PERMISSION_DENIED_MAX_RESUMES,
+                                  retryDelayMs: null,
+                                }
+                              : undefined;
                         const resumeWith = hiddenFailure?.resumeWith;
                         const maxResumes = Math.max(1, hiddenFailure?.maxResumes ?? 1);
+                        const isPermissionDeniedAbort =
+                          hiddenFailure?.failure.code === ACP_PERMISSION_DENIED_TURN_ABORT_CODE;
+                        const usedResumes = isPermissionDeniedAbort
+                          ? context.permissionDenyResumes
+                          : context.outcomeResumes;
                         if (
                           hiddenFailure !== undefined &&
                           resumeWith !== undefined &&
                           steersWithPrompt &&
-                          context.outcomeResumes < maxResumes
+                          usedResumes < maxResumes
                         ) {
-                          const attempt = context.outcomeResumes + 1;
-                          context.outcomeResumes = attempt;
+                          const attempt = usedResumes + 1;
+                          if (isPermissionDeniedAbort) {
+                            context.permissionDenyResumes = attempt;
+                          } else {
+                            context.outcomeResumes = attempt;
+                          }
                           const retryDelayMs =
-                            maxResumes > 1 ? Math.min(2_000 * 2 ** (attempt - 1), 30_000) : null;
+                            hiddenFailure.retryDelayMs !== undefined
+                              ? hiddenFailure.retryDelayMs
+                              : maxResumes > 1
+                                ? Math.min(2_000 * 2 ** (attempt - 1), 30_000)
+                                : null;
                           yield* reportProviderRetry({
                             sessionId: context.nativeThreadId,
                             failure: hiddenFailure.failure,
@@ -13562,9 +13846,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               settle.generation,
                               Effect.sync(() => {
                                 if (context.finalized || context.interrupted || superseded()) {
+                                  if (!superseded()) {
+                                    context.outcomeResumeFiber = undefined;
+                                  }
                                   return false;
                                 }
-                                context.outcomeResumeFiber = undefined;
                                 return true;
                               }),
                             );
@@ -13582,6 +13868,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 },
                               },
                               false,
+                              sequence,
                             ).pipe(
                               Effect.catchCause(() =>
                                 runRuntimeCallbackAtGeneration(
@@ -13589,6 +13876,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   Effect.gen(function* () {
                                     if (context.finalized || context.interrupted || superseded())
                                       return;
+                                    context.outcomeResumeFiber = undefined;
                                     yield* requireRuntimeRestart;
                                     yield* terminalizeOpenForegroundTools(context, "failed");
                                     yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
@@ -13616,7 +13904,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         const status =
                           failure !== undefined
                             ? "failed"
-                            : result.stopReason === "cancelled"
+                            : result.stopReason === "cancelled" || cancelledByPermissionAbort
                               ? context.interrupted
                                 ? "interrupted"
                                 : "cancelled"
@@ -13682,7 +13970,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           );
                           return;
                         }
-                        if (status === "cancelled") {
+                        if (status === "cancelled" && !cancelledPermission) {
                           // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                           context.promptSettled = true;
                           context.promptSettledStatus = status;
@@ -13775,6 +14063,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           retained.sequence > context.steerNowCancelledUpToSequence
                         ) {
                           context.supersededHealthySettlement = null;
+                          context.promptSequence = retained.sequence;
                           yield* settle.onBlockedSteerExhausted();
                           yield* Deferred.succeed(context.promptWireSettled, undefined);
                           yield* retained.settle;
@@ -13794,6 +14083,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (
                         !interrupted &&
                         (context.outcomeResumes > 0 ||
+                          context.permissionDenyResumes > 0 ||
                           flavor.restartRuntimeAfterPromptError?.(failure) === true)
                       ) {
                         yield* requireRuntimeRestart;
@@ -14101,6 +14391,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               pendingSteerRetryGates: new Map(),
               pendingSteerDispatchAttempts: new Set(),
               outcomeResumes: 0,
+              permissionDenyResumes: 0,
+              deniedPermissionInPrompt: null,
+              cancelledPermissionInPrompt: null,
               outcomeResumeFiber: undefined,
               promptSentAt: null,
               promptStarted,
@@ -14403,6 +14696,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          expectedPromptSequence?: number,
         ) {
           const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
             turnInput.message.text,
@@ -14442,6 +14736,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     driver,
                     detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                   });
+                }
+                if (
+                  expectedPromptSequence !== undefined &&
+                  context.promptSequence !== expectedPromptSequence
+                ) {
+                  return { _tag: "Superseded" as const };
                 }
                 if (context.steerNowSettlementGate !== null) {
                   return {
@@ -14484,6 +14784,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.gen(function* () {
                     if (context.finalized || context.interrupted) {
                       return { _tag: "Stopped" as const };
+                    }
+                    if (
+                      expectedPromptSequence !== undefined &&
+                      context.promptSequence !== expectedPromptSequence
+                    ) {
+                      return { _tag: "Superseded" as const };
                     }
                     if (context.steerNowSettlementGate !== null) {
                       return {
@@ -14648,6 +14954,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       trackedSteers,
                       resendGenerations,
                       untrackedOrdinal,
+                      abortWhenSuperseded: !trackSteer,
                     });
                     const abandonSteer = Effect.gen(function* () {
                       if (
@@ -14765,12 +15072,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Effect.ensuring(Deferred.succeed(steerSettled, undefined)),
                       Effect.forkIn(sessionScope),
                     );
-                    yield* cancelOutcomeResume(context);
+                    if (trackSteer) {
+                      yield* cancelOutcomeResume(context);
+                    } else {
+                      context.outcomeResumeFiber = undefined;
+                    }
                     yield* Deferred.succeed(released, undefined);
                     return { _tag: "Steered" as const };
                   }),
                 );
                 const steeredOutcome = Option.getOrUndefined(steered);
+                if (steeredOutcome?._tag === "Superseded") {
+                  return { _tag: "Superseded" as const };
+                }
                 if (steeredOutcome === undefined || steeredOutcome._tag === "Stopped") {
                   return { _tag: "Done" as const, fiber: undefined };
                 }
@@ -14864,6 +15178,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 };
               }),
             );
+            if (attempt._tag === "Superseded") {
+              return;
+            }
             if (attempt._tag === "RetryGate") {
               yield* Effect.raceFirst(
                 Deferred.await(attempt.gate),
@@ -16475,6 +16792,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
+                      yield* cancelOutcomeResume(context);
                       for (const gate of context.pendingSteerRetryGates.values()) {
                         yield* Deferred.succeed(gate, undefined);
                       }

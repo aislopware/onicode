@@ -56,6 +56,7 @@ import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -9654,5 +9655,841 @@ describe("AntigravityAdapterV2 command exits", () => {
       const terminal = events.findLast((event) => event.type === "turn.terminal");
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
+  it.effect(
+    "resumes immediately when a policy-denied read_file makes agy abort with end_turn, even if a pre-denial parallel tool completes",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const host = yield* ProviderHost.ProviderHost;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-perm-abort-policy");
+        const threadId = ThreadId.make("thread-antigravity-perm-abort-policy");
+        const otherThreadId = ThreadId.make("thread-antigravity-perm-abort-other");
+        const otherSpills = codeModeThreadDirs(host.paths.stateDir, otherThreadId).spills;
+        yield* fileSystem.makeDirectory(otherSpills, { recursive: true });
+        const otherSpillFile = path.join(otherSpills, "0001-exec-abc12345.txt");
+        yield* fileSystem.writeFileString(otherSpillFile, "secret from another thread");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        const promptTexts: Array<string> = [];
+        const permissionOutcomes: Array<EffectAcpSchema.RequestPermissionResponse> = [];
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ONICODE_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: (payload) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n");
+                    promptTexts.push(text);
+                    const send = (update: EffectAcpSchema.SessionUpdate) =>
+                      sessionUpdate === undefined
+                        ? Effect.die("the adapter must handle session updates")
+                        : sessionUpdate(
+                            normalizeAntigravitySessionUpdate({
+                              sessionId: "mock-session-1",
+                              update,
+                            }),
+                          );
+                    if (promptTexts.length === 1) {
+                      // A parallel call already announced before the denied read_file.
+                      yield* send({
+                        sessionUpdate: "tool_call",
+                        toolCallId: "call_parallel_ok",
+                        kind: "other",
+                        title: "Parallel call",
+                        status: "in_progress",
+                      });
+                      yield* send({
+                        sessionUpdate: "tool_call",
+                        toolCallId: "call_denied_read",
+                        kind: "read",
+                        title: `Read ${otherSpillFile}`,
+                        status: "pending",
+                        locations: [{ path: otherSpillFile }],
+                        rawInput: { Path: otherSpillFile },
+                      });
+                      const decision = yield* requestPermission!(
+                        {
+                          sessionId: "mock-session-1",
+                          toolCall: {
+                            toolCallId: "call_denied_read",
+                            kind: "read",
+                            title: `Read ${otherSpillFile}`,
+                            locations: [{ path: otherSpillFile }],
+                            rawInput: { Path: otherSpillFile },
+                          },
+                          options: [
+                            { optionId: "allow", name: "Allow", kind: "allow_once" },
+                            { optionId: "reject", name: "Deny", kind: "reject_once" },
+                          ],
+                        },
+                        { requestId: "perm-denied-read", method: "session/request_permission" },
+                      );
+                      permissionOutcomes.push(decision);
+                      // Pre-denial parallel tool completes right after denial; agy still aborts.
+                      yield* send({
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: "call_parallel_ok",
+                        status: "completed",
+                      });
+                      yield* send({
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: "call_denied_read",
+                        status: "failed",
+                        rawOutput: `permission check failed for read_file "${otherSpillFile}": user denied permission`,
+                      });
+                      return { stopReason: "end_turn" as const };
+                    }
+                    yield* send({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Continued without the denied file." },
+                    });
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-perm-policy"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now,
+            ordinal: 1,
+          }),
+        );
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+
+        assert.deepEqual(permissionOutcomes, [
+          { outcome: { outcome: "selected", optionId: "reject" } },
+        ]);
+        assert.lengthOf(promptTexts, 2, "denied turn abort must automatically resume");
+        assert.include(promptTexts[1]!, "permission policy");
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text.includes("Continued without the denied file."),
+          ),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "fails visibly with PERMISSION_DENIED_TURN_ABORT after exhausting permission-denial resumes",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const host = yield* ProviderHost.ProviderHost;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-perm-abort-exhausted");
+        const threadId = ThreadId.make("thread-antigravity-perm-abort-exhausted");
+        const otherSpills = codeModeThreadDirs(
+          host.paths.stateDir,
+          ThreadId.make("thread-antigravity-perm-abort-other-2"),
+        ).spills;
+        yield* fileSystem.makeDirectory(otherSpills, { recursive: true });
+        const otherSpillFile = path.join(otherSpills, "0001-exec-def67890.txt");
+        yield* fileSystem.writeFileString(otherSpillFile, "secret");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let promptCount = 0;
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ONICODE_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    promptCount += 1;
+                    yield* requestPermission!(
+                      {
+                        sessionId: "mock-session-1",
+                        toolCall: {
+                          toolCallId: `call_denied_${promptCount}`,
+                          kind: "read",
+                          title: `Read ${otherSpillFile}`,
+                          locations: [{ path: otherSpillFile }],
+                          rawInput: { Path: otherSpillFile },
+                        },
+                        options: [
+                          { optionId: "allow", name: "Allow", kind: "allow_once" },
+                          { optionId: "reject", name: "Deny", kind: "reject_once" },
+                        ],
+                      },
+                      {
+                        requestId: `perm-denied-${promptCount}`,
+                        method: "session/request_permission",
+                      },
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-perm-exhaust"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now,
+            ordinal: 1,
+          }),
+        );
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+
+        assert.equal(promptCount, 3, "initial prompt + 2 automatic resumes");
+        const terminal = events.at(-1);
+        if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+          return assert.fail("expected turn to fail instead of completing silently");
+        }
+        assert.equal(terminal.failure?.class, "permission_error");
+        assert.equal(terminal.failure?.code, "PERMISSION_DENIED_TURN_ABORT");
+        assert.equal(terminal.threadDisposition, "reusable");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "resumes after user Deny on approval card, does not resume after Cancel, and does not double-resume when agent already replies",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversationsDir, { recursive: true });
+        let stepIdx = 0;
+        const appendNativeStep = (stepType: number, status: number, payload: string) => {
+          const db = new NodeSqlite.DatabaseSync(path.join(conversationsDir, "mock-session-1.db"));
+          try {
+            db.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)").run(
+              stepIdx++,
+              stepType,
+              status,
+              Buffer.from(payload),
+            );
+          } finally {
+            db.close();
+          }
+        };
+        const instanceId = ProviderInstanceId.make("antigravity-perm-abort-user");
+        const threadId = ThreadId.make("thread-antigravity-perm-abort-user");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let outgoingResponse: ((requestId: string) => Effect.Effect<void>) | undefined;
+        let mode:
+          | "abort-on-deny"
+          | "reply-after-deny"
+          | "cancel"
+          | "cancel-status-6"
+          | "cancel-with-buffered-thought" = "abort-on-deny";
+        const promptTexts: Array<string> = [];
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          profileDirectory,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ONICODE_ACP_ANTIGRAVITY: "1" },
+              },
+              onOutgoingResponse: (requestId) =>
+                input.onOutgoingResponse?.(requestId) ?? Effect.void,
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  outgoingResponse = input.onOutgoingResponse;
+                }),
+              ),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: (payload) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n");
+                    promptTexts.push(text);
+                    const send = (update: EffectAcpSchema.SessionUpdate) =>
+                      sessionUpdate!(
+                        normalizeAntigravitySessionUpdate({
+                          sessionId: "mock-session-1",
+                          update,
+                        }),
+                      );
+                    const isResume = text.includes("The user denied");
+                    if (!isResume) {
+                      const requestId = `perm-cmd-${promptTexts.length}`;
+                      appendNativeStep(15, 3, "calling run_command");
+                      const decision = yield* requestPermission!(
+                        {
+                          sessionId: "mock-session-1",
+                          toolCall: {
+                            toolCallId: `call_cmd_${promptTexts.length}`,
+                            kind: "execute",
+                            title: "Run rm -rf /tmp/x",
+                            rawInput: { CommandLine: "rm -rf /tmp/x" },
+                          },
+                          options: [
+                            { optionId: "allow", name: "Allow", kind: "allow_once" },
+                            { optionId: "reject", name: "Deny", kind: "reject_once" },
+                          ],
+                        },
+                        {
+                          requestId,
+                          method: "session/request_permission",
+                        },
+                      );
+                      if (outgoingResponse !== undefined) {
+                        yield* outgoingResponse(requestId);
+                      }
+                      if (decision.outcome.outcome === "cancelled") {
+                        if (mode === "cancel-with-buffered-thought") {
+                          yield* send({
+                            sessionUpdate: "agent_thought_chunk",
+                            content: { type: "text", text: "buffered reasoning before abort" },
+                          });
+                        }
+                        if (mode === "cancel-status-6") {
+                          appendNativeStep(132, 6, "cancelled by user");
+                        } else {
+                          appendNativeStep(
+                            132,
+                            7,
+                            'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
+                          );
+                        }
+                        return { stopReason: "end_turn" as const };
+                      }
+                      appendNativeStep(
+                        132,
+                        7,
+                        'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
+                      );
+                      if (mode === "reply-after-deny") {
+                        appendNativeStep(15, 3, "Agent replied directly after deny.");
+                        yield* send({
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "Agent replied directly after deny." },
+                        });
+                      }
+                      return { stopReason: "end_turn" as const };
+                    }
+                    appendNativeStep(15, 3, "Understood, skipping that command.");
+                    yield* send({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Understood, skipping that command." },
+                    });
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-perm-user"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const takeUntilTerminal = (decision: "decline" | "cancel") =>
+          Effect.gen(function* () {
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "approval_request" &&
+                event.turnItem.status === "waiting"
+              ) {
+                yield* session
+                  .respondToRuntimeRequest({
+                    requestId: event.turnItem.requestId,
+                    decision,
+                  })
+                  .pipe(Effect.forkScoped({ startImmediately: true }));
+              }
+              if (event.type === "turn.terminal") return seen;
+            }
+          });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runOne = (ordinal: number, decision: "decline" | "cancel") =>
+          Effect.gen(function* () {
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                modelSelection,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            return yield* takeUntilTerminal(decision);
+          });
+
+        // 1) User clicks Deny and agy aborts with end_turn -> resumes with user-denial prompt.
+        mode = "abort-on-deny";
+        const turn1 = yield* runOne(1, "decline");
+        const terminal1 = turn1.at(-1);
+        assert.equal(
+          terminal1?.type === "turn.terminal" ? terminal1.status : undefined,
+          "completed",
+        );
+        assert.lengthOf(promptTexts, 2);
+        assert.include(promptTexts[1]!, "The user denied");
+
+        // 2) Future agy replies directly after Deny -> completes without resuming.
+        mode = "reply-after-deny";
+        const turn2 = yield* runOne(2, "decline");
+        const terminal2 = turn2.at(-1);
+        assert.equal(
+          terminal2?.type === "turn.terminal" ? terminal2.status : undefined,
+          "completed",
+        );
+        assert.lengthOf(promptTexts, 3);
+
+        // 3) User clicks Cancel -> cancels immediately without resuming (status=7 or status=6).
+        mode = "cancel";
+        const turn3 = yield* runOne(3, "cancel");
+        const terminal3 = turn3.at(-1);
+        assert.equal(
+          terminal3?.type === "turn.terminal" ? terminal3.status : undefined,
+          "cancelled",
+        );
+        assert.lengthOf(promptTexts, 4);
+
+        mode = "cancel-status-6";
+        const turn4 = yield* runOne(4, "cancel");
+        const terminal4 = turn4.at(-1);
+        assert.equal(
+          terminal4?.type === "turn.terminal" ? terminal4.status : undefined,
+          "cancelled",
+        );
+        assert.lengthOf(promptTexts, 5);
+
+        mode = "cancel-with-buffered-thought";
+        const turn5 = yield* runOne(5, "cancel");
+        const terminal5 = turn5.at(-1);
+        assert.equal(
+          terminal5?.type === "turn.terminal" ? terminal5.status : undefined,
+          "cancelled",
+        );
+        assert.lengthOf(promptTexts, 6);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps approval-card Cancel and Decline effective when an in-flight steer already superseded the owning prompt",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversationsDir, { recursive: true });
+        let stepIdx = 0;
+        const appendNativeStep = (stepType: number, status: number, payload: string) => {
+          const db = new NodeSqlite.DatabaseSync(path.join(conversationsDir, "mock-session-1.db"));
+          try {
+            db.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)").run(
+              stepIdx++,
+              stepType,
+              status,
+              Buffer.from(payload),
+            );
+          } finally {
+            db.close();
+          }
+        };
+        const instanceId = ProviderInstanceId.make("antigravity-perm-cancel-steer");
+        const threadId = ThreadId.make("thread-antigravity-perm-cancel-steer");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let outgoingResponse: ((requestId: string) => Effect.Effect<void>) | undefined;
+        let prompt1Entered = yield* Deferred.make<void>();
+        let steerDispatched = yield* Deferred.make<void>();
+        let permissionSettled = yield* Deferred.make<void>();
+        let turnPromptCount = 0;
+        let writeNativeLog = true;
+        const promptTexts: Array<string> = [];
+
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          profileDirectory,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ONICODE_ACP_ANTIGRAVITY: "1" },
+              },
+              onOutgoingResponse: (requestId) =>
+                input.onOutgoingResponse?.(requestId) ?? Effect.void,
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  outgoingResponse = input.onOutgoingResponse;
+                }),
+              ),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n");
+                    promptTexts.push(text);
+                    const index = ++turnPromptCount;
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (text.includes("The user denied")) {
+                      yield* sessionUpdate!(
+                        normalizeAntigravitySessionUpdate({
+                          sessionId: "mock-session-1",
+                          update: {
+                            sessionUpdate: "agent_message_chunk",
+                            content: { type: "text", text: "Recovered after steer denial." },
+                          },
+                        }),
+                      );
+                      return { stopReason: "end_turn" as const };
+                    }
+                    if (index === 1) {
+                      yield* Deferred.succeed(prompt1Entered, undefined);
+                      yield* Deferred.await(steerDispatched);
+                      if (writeNativeLog) {
+                        appendNativeStep(15, 3, "calling run_command");
+                      }
+                      const requestId = `perm-steer-${promptTexts.length}`;
+                      yield* requestPermission!(
+                        {
+                          sessionId: "mock-session-1",
+                          toolCall: {
+                            toolCallId: `call_steer_${promptTexts.length}`,
+                            kind: "execute",
+                            title: "Run rm -rf /tmp/x",
+                            rawInput: { CommandLine: "rm -rf /tmp/x" },
+                          },
+                          options: [
+                            { optionId: "allow", name: "Allow", kind: "allow_once" },
+                            { optionId: "reject", name: "Deny", kind: "reject_once" },
+                          ],
+                        },
+                        { requestId, method: "session/request_permission" },
+                      );
+                      if (outgoingResponse !== undefined) {
+                        yield* outgoingResponse(requestId);
+                      }
+                      if (writeNativeLog) {
+                        appendNativeStep(
+                          132,
+                          7,
+                          'permission check failed for run_command "rm -rf /tmp/x": user denied permission',
+                        );
+                      }
+                      yield* Deferred.succeed(permissionSettled, undefined);
+                      return { stopReason: "end_turn" as const };
+                    }
+                    yield* Deferred.succeed(steerDispatched, undefined);
+                    yield* Deferred.await(permissionSettled);
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-cancel-steer"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runSteeredDecision = (ordinal: number, decision: "cancel" | "decline") =>
+          Effect.gen(function* () {
+            prompt1Entered = yield* Deferred.make<void>();
+            steerDispatched = yield* Deferred.make<void>();
+            permissionSettled = yield* Deferred.make<void>();
+            turnPromptCount = 0;
+            const turnInput = makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              modelSelection,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            });
+            yield* session.startTurn(turnInput);
+            yield* Deferred.await(prompt1Entered);
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            const providerTurnId = yield* Effect.gen(function* () {
+              while (true) {
+                const event = yield* Queue.take(events);
+                seen.push(event);
+                if (event.type === "provider_turn.updated") {
+                  return event.providerTurn.id;
+                }
+              }
+            });
+            yield* session.steerTurn!({
+              threadId,
+              runId: turnInput.runId,
+              providerThread,
+              providerTurnId,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make(`message-steer-before-${decision}`),
+                text: "focus on the tests too",
+                attachments: [],
+              },
+            });
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "approval_request" &&
+                event.turnItem.status === "waiting"
+              ) {
+                yield* session
+                  .respondToRuntimeRequest({
+                    requestId: event.turnItem.requestId,
+                    decision,
+                  })
+                  .pipe(Effect.forkScoped({ startImmediately: true }));
+              }
+              if (event.type === "turn.terminal") return seen;
+            }
+          });
+
+        // 1) Cancel on prompt 1 while steer prompt 2 is live -> cancelled without resuming.
+        writeNativeLog = true;
+        const cancelEvents = yield* runSteeredDecision(1, "cancel");
+        const cancelTerminal = cancelEvents.at(-1);
+        assert.equal(
+          cancelTerminal?.type === "turn.terminal" ? cancelTerminal.status : undefined,
+          "cancelled",
+        );
+        assert.lengthOf(
+          promptTexts,
+          2,
+          "must not resume after Cancel even when superseded by steer",
+        );
+
+        // 2) Decline on prompt 1 while steer prompt 2 is live (without native SQLite log) -> resumes.
+        writeNativeLog = false;
+        const declineEvents = yield* runSteeredDecision(2, "decline");
+        const declineTerminal = declineEvents.at(-1);
+        assert.equal(
+          declineTerminal?.type === "turn.terminal" ? declineTerminal.status : undefined,
+          "completed",
+        );
+        assert.lengthOf(
+          promptTexts,
+          5,
+          "must recover after Decline across in-flight steer even without native-log fallback",
+        );
+        assert.include(promptTexts[4]!, "The user denied");
+      }).pipe(Effect.provide(layerSession)),
   );
 });
