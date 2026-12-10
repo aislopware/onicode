@@ -874,7 +874,6 @@ it.each([
       pendingUserInputs: [],
       composerContextRecords: new Map(),
       composerImages: [],
-      pendingThreadImportsRef: { current: new Map() },
       addComposerFilesToDraft: (
         files: Parameters<typeof store.addFiles>[1],
         options?: { readonly allowDuplicates?: boolean },
