@@ -16,6 +16,7 @@ import { msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { AttachmentUploadState } from "../../lib/attachmentUploadState";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { isSvgAttachment } from "@onicode/shared/image";
@@ -225,9 +226,34 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
   return input.maxFileAttachmentBytes;
 }
 
+export function isFileUploadedToEnvironment(
+  file: {
+    readonly id?: string | undefined;
+    readonly uploadedAttachmentId?: string | undefined;
+    readonly uploadEnvironmentId?: EnvironmentId | undefined;
+  },
+  environmentId: EnvironmentId | undefined,
+  uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>,
+): boolean {
+  if (environmentId === undefined) return false;
+  if (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId) {
+    return true;
+  }
+  const upload = file.id !== undefined ? uploadsByImageId?.[file.id] : undefined;
+  return upload?.status === "ready" && upload.environmentId === environmentId;
+}
+
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
+    readonly files: ReadonlyArray<{
+      readonly id?: string | undefined;
+      readonly name: string;
+      readonly sizeBytes: number;
+      readonly uploadedAttachmentId?: string | undefined;
+      readonly uploadEnvironmentId?: EnvironmentId | undefined;
+    }>;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -243,7 +269,11 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  const oversizedFile = input.files.find(
+    (file) =>
+      file.sizeBytes > maxFileAttachmentBytes &&
+      !isFileUploadedToEnvironment(file, input.environmentId, input.uploadsByImageId),
+  );
   if (oversizedFile) {
     return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
   }

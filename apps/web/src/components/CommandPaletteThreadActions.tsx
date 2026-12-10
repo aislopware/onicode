@@ -161,7 +161,7 @@ export function useCommandPaletteThreadActions(input: {
       ...(item.checked
         ? {
             titleTrailingContent: (
-              <CheckIcon className="ms-auto size-4 shrink-0 text-muted-foreground/70" />
+              <CheckIcon className="ms-auto size-4 shrink-0 text-muted-foreground" />
             ),
           }
         : {}),

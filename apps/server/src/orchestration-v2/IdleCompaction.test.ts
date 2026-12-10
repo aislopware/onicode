@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
@@ -610,5 +611,165 @@ describe("IdleCompactionService", () => {
       }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
     }),
+  );
+
+  it.effect(
+    "keeps a scheduled run's compaction under onReturn when an older run completes during findSettled and honors Never changes during that wait",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const taskId = ScheduledTaskId.make("task-1");
+        const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+        const earlierRun = base.runs[0]!;
+        const scheduledRunId = RunId.make("run-2");
+        const scheduledMessageId = MessageId.make("message-2");
+        const scheduledRun = {
+          ...earlierRun,
+          id: scheduledRunId,
+          ordinal: 2,
+          userMessageId: scheduledMessageId,
+        };
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          runs: [earlierRun, scheduledRun],
+          messages: [
+            base.messages[0]!,
+            {
+              ...base.messages[0]!,
+              id: scheduledMessageId,
+              runId: scheduledRunId,
+              scheduledTaskId: taskId,
+            },
+          ],
+          providerThreads: [{ ...base.providerThreads[0]!, lastRunOrdinal: 2 }],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const task = {
+          id: taskId,
+          title: "Daily check",
+          prompt: "Check the build",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 2 * 60 * MINUTE_MS },
+          projectId: data.thread.projectId,
+          threadId,
+          threadMode: "continue" as const,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+          updatedAt: DateTime.formatIso(at()),
+          lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+          nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
+          lastRunStatus: "succeeded" as const,
+          lastRunError: null,
+          runCount: 1,
+        };
+
+        const runScenario = (changeToOffDuringWait: boolean) =>
+          Effect.gen(function* () {
+            let idleMode: "onReturn" | "off" = "onReturn";
+            const dispatched: Array<string> = [];
+            const waitingInFindSettled = yield* Deferred.make<void>();
+            const releaseFindSettled = yield* Deferred.make<void>();
+            const done = yield* Deferred.make<void>();
+            const events = yield* Queue.unbounded<{
+              readonly id: EventId;
+              readonly type: "run.updated";
+              readonly threadId: ThreadId;
+              readonly runId: RunId;
+              readonly occurredAt: DateTime.Utc;
+              readonly payload: typeof earlierRun;
+            }>();
+            const tracer = Tracer.make({
+              span(options) {
+                const span = new Tracer.NativeSpan(options);
+                const end = span.end.bind(span);
+                span.end = (...args) => {
+                  end(...args);
+                  if (span.name === "IdleCompactionService.compactWhenDue") {
+                    Deferred.doneUnsafe(done, Effect.void);
+                  }
+                };
+                return span;
+              },
+            });
+            const dependencies = Layer.mergeAll(
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                streamDomainEvents: Stream.fromQueue(events),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatched.push(command.commandId);
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+                hasUnsettledCheckpointCapture: () => Effect.succeed(false),
+              }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThread: () => Effect.succeed(data.thread),
+                getThreadRecords: () => Effect.succeed(data),
+                getMessagesById: () =>
+                  Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
+              }),
+              Layer.mock(ServerSettings.ServerSettingsService)({
+                getSettings: Effect.sync(() => ({
+                  ...DEFAULT_SERVER_SETTINGS,
+                  idleCompaction: idleMode,
+                })),
+              }),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+                findSettled: () =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(waitingInFindSettled, undefined);
+                    yield* Deferred.await(releaseFindSettled);
+                    return task;
+                  }),
+              }),
+            );
+            yield* Effect.gen(function* () {
+              const service = yield* IdleCompactionService.make;
+              yield* service.start();
+              yield* Queue.offer(events, {
+                id: EventId.make("scheduled-completed"),
+                type: "run.updated",
+                threadId,
+                runId: scheduledRunId,
+                occurredAt: at(),
+                payload: scheduledRun,
+              });
+              yield* Deferred.await(waitingInFindSettled);
+              // An older non-scheduled run updates late while the scheduled run waits.
+              yield* Queue.offer(events, {
+                id: EventId.make("earlier-completed"),
+                type: "run.updated",
+                threadId,
+                runId: earlierRun.id,
+                occurredAt: at(),
+                payload: earlierRun,
+              });
+              if (changeToOffDuringWait) {
+                idleMode = "off";
+              }
+              yield* Deferred.succeed(releaseFindSettled, undefined);
+              yield* Deferred.await(done);
+            }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+            return dispatched;
+          });
+
+        expect(yield* runScenario(false)).toEqual([
+          `server:idle-compact:${threadId}:${scheduledRunId}`,
+        ]);
+        expect(yield* runScenario(true)).toEqual([]);
+      }),
   );
 });

@@ -57,6 +57,7 @@ import {
   refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
   startAttachmentUpload,
+  useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
@@ -163,6 +164,8 @@ async function submitQueuedRunEdit(input: {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
       const reason = fileAttachmentCapabilityBlockReason({
         files,
+        environmentId,
+        uploadsByImageId: useAttachmentUploadStore.getState().uploadsByImageId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads: config !== null,
         maxFileAttachmentBytes: environmentFileAttachmentBytes(

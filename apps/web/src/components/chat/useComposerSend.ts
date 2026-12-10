@@ -149,6 +149,7 @@ import {
   releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
+  useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -212,6 +213,8 @@ function liveAttachmentCapabilities(
     supportsAttachmentUploads,
     fileBlockReason: fileAttachmentCapabilityBlockReason({
       files,
+      environmentId,
+      uploadsByImageId: useAttachmentUploadStore.getState().uploadsByImageId,
       attachmentUploadsCapabilityKnown: config !== null,
       supportsAttachmentUploads,
       maxFileAttachmentBytes: environmentFileAttachmentBytes(

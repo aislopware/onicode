@@ -81,6 +81,8 @@ export const make = Effect.gen(function* () {
           return;
         const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
         if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
+        // Reload after `findSettled` so a change to Never or provider toggle during the wait wins.
+        const freshSettings = yield* settings.getSettings;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -109,12 +111,12 @@ export const make = Effect.gen(function* () {
             contextTransferStatuses: ["pending"],
           },
         );
-        const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
+        const recordsMode = resolveIdleCompaction(freshSettings, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
           (recordsMode !== "beforeCacheExpires" && nextRunMs === null) ||
           !resolveProjectProviderInstanceEnabled(
-            current,
+            freshSettings,
             records.thread.projectId,
             records.thread.providerInstanceId,
           )
@@ -180,14 +182,35 @@ export const make = Effect.gen(function* () {
   );
 
   const start = Effect.fn("IdleCompactionService.start")(function* () {
-    // Keyed by thread: a newer completed run replaces the waiting timer.
+    // Keyed by thread: a newer completed run replaces the waiting timer, while a late update for
+    // an older run must not interrupt a newer run's pending wait (e.g. findSettled under onReturn).
     const timers = yield* FiberMap.make<ThreadId>();
+    const activeByThread = new Map<ThreadId, { readonly ordinal: number }>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
-          : Effect.void,
-      ),
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        if (event.type !== "run.updated" || event.payload.status !== "completed") {
+          return Effect.void;
+        }
+        const active = activeByThread.get(event.threadId);
+        if (active !== undefined && event.payload.ordinal < active.ordinal) {
+          return Effect.void;
+        }
+        const entry = { ordinal: event.payload.ordinal };
+        activeByThread.set(event.threadId, entry);
+        return FiberMap.run(
+          timers,
+          event.threadId,
+          compactWhenDue(event.threadId, event.payload).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (activeByThread.get(event.threadId) === entry) {
+                  activeByThread.delete(event.threadId);
+                }
+              }),
+            ),
+          ),
+        );
+      }),
     );
   });
   return { start };
