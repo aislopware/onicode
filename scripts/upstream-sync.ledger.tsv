@@ -8165,3 +8165,4 @@ a19402f442	take	fix(server): webhook prompts and filters read form fields named 
 4662c5e38b	skip	Onicode does not ship via Scoop (no Scoop install docs in README.md or docs/user/install.md)
 1cf8a1356b	take	ported cleanly (useThreadFindNavigation.ts)
 3b0adc6ce9	take	kept Onicode's PLAIN_TEXT_CONTROLS (5b679ec49af) in packages/shared/src/terminalOutput.ts: already strips ESC ( B, ESC 8, 8-bit CSI, and 7/8-bit OSC; took 2 regression test cases in packages/shared/src/notebookOutput.test.ts
+ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun in packages/client-runtime/src/state/subagentRuntime.ts: already skips delegate_task on desktop & mobile; took deriveMessagesTimelineRows regression test in MessagesTimeline.logic.test.ts with onicode.delegate_task
