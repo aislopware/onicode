@@ -8358,3 +8358,4 @@ b46d2687dd	take	fix(web): Edit from here keeps a sent message's diff comments (#
 645bb86932	take	fix(server): content search during index warmup no longer loads huge files into memory (#52888)
 fb6bfb2bc0	take	fix(clients): a turn stopped mid-tool shows how long it ran instead of a second or two (#52794); adapted mobile threadActivity.{ts,test.ts}
 d10afc58de	take	perf(web): clearing the composer no longer re-renders ChatView or churns empty draft refs (#52901)
+fa31574eb9	take	fix(web): toggling a text generator no longer brings back one removed meanwhile (#52921)
