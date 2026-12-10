@@ -8205,3 +8205,4 @@ f6a887d202	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.tes
 ec48caeb71	take	preserved savingRef and pre-flight scope validation in persist while tracking savedSettings in runWrites
 86af6b7430	take	applied cleanly
 cee2f94c23	take	adopted upstream decodeSearchText/plainSearchText delimiter-stack parser over Onicode's MARKDOWN_LINK regex + linkText (handles code spans, nested images, escaped brackets, CR lines without backtracking); renumbered migration 134 -> 155_RefreshLinkLabelSearchText; updated Onicode recall query & ranker in ThreadSearch.ts
+fe49ba9a99	take	kept Onicode's @onicode/shared/String graphemeFloor over ad-hoc full-string Intl.Segmenter loop: O(1) fast path + bounded window around cut + consistent grapheme handling; took upstream flag regression test alongside Onicode's subject parity test

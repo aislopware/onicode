@@ -42,7 +42,7 @@ import {
   type VcsCreateWorktreeInput,
   type VcsRef,
 } from "@onicode/contracts";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { graphemeFloor } from "@onicode/shared/String";
 import { createLegacyTextEncodingDetector } from "@onicode/shared/filePreview";
 import {
   dedupeRemoteBranchesWithLocalMatches,
@@ -150,12 +150,7 @@ const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
 const truncateReviewSubject = (subject: string) =>
-  subject.slice(
-    0,
-    splitsSurrogatePair(subject, REVIEW_BRANCH_SUBJECT_LIMIT)
-      ? REVIEW_BRANCH_SUBJECT_LIMIT - 1
-      : REVIEW_BRANCH_SUBJECT_LIMIT,
-  );
+  subject.slice(0, graphemeFloor(subject, REVIEW_BRANCH_SUBJECT_LIMIT));
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
