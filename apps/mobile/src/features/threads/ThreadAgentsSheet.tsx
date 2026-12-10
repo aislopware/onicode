@@ -46,7 +46,7 @@ import {
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { SubagentMetadataSegments } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { agentBranchConnectors, resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -347,6 +347,7 @@ function AgentSubtree(props: {
   readonly tree: AgentTreeContext;
 }) {
   const { node, tree } = props;
+  const continues = props.branch != null && !props.branch.last;
   return (
     <>
       <AgentRow
@@ -363,7 +364,15 @@ function AgentSubtree(props: {
         tickSeconds={tree.tickSeconds}
         onOpen={tree.onOpen}
       />
-      <AgentBranches nodes={node.children} level={props.level + 1} tree={tree} />
+      {node.children.length > 0 ? (
+        <TreeBranch
+          level={props.level}
+          continues={continues}
+          active={props.branch?.trunkActive ?? false}
+        >
+          <AgentBranches nodes={node.children} level={props.level + 1} tree={tree} />
+        </TreeBranch>
+      ) : null}
     </>
   );
 }
@@ -373,24 +382,16 @@ function AgentBranches(props: {
   readonly level: number;
   readonly tree: AgentTreeContext;
 }) {
-  return props.nodes.map((child, index) => {
-    const next = props.nodes[index + 1];
-    return (
-      <TreeBranch
-        key={child.row.key}
-        level={props.level}
-        continues={next !== undefined}
-        active={next?.row.subtreeActive ?? false}
-      >
-        <AgentSubtree
-          node={child}
-          level={props.level}
-          branch={{ last: next === undefined, active: child.row.subtreeActive }}
-          tree={props.tree}
-        />
-      </TreeBranch>
-    );
-  });
+  const connectors = agentBranchConnectors(props.nodes.map((node) => node.row));
+  return props.nodes.map((child, index) => (
+    <AgentSubtree
+      key={child.row.key}
+      node={child}
+      level={props.level}
+      branch={connectors[index]!}
+      tree={props.tree}
+    />
+  ));
 }
 
 function AgentRow(props: {

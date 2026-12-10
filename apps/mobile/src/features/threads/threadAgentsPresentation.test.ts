@@ -14,6 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  agentBranchConnectors,
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
   workflowRail,
@@ -214,5 +215,48 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("agentBranchConnectors", () => {
+  it("highlights the continuing trunk across completed siblings whenever any later sibling is active", () => {
+    expect(
+      agentBranchConnectors([
+        { subtreeActive: false },
+        { subtreeActive: false },
+        { subtreeActive: true },
+      ]),
+    ).toEqual([
+      { last: false, active: false, trunkActive: true },
+      { last: false, active: false, trunkActive: true },
+      { last: true, active: true, trunkActive: false },
+    ]);
+  });
+
+  it("drops the trunk highlight after the last active sibling", () => {
+    expect(
+      agentBranchConnectors([
+        { subtreeActive: true },
+        { subtreeActive: false },
+        { subtreeActive: true },
+        { subtreeActive: false },
+      ]),
+    ).toEqual([
+      { last: false, active: true, trunkActive: true },
+      { last: false, active: false, trunkActive: true },
+      { last: false, active: true, trunkActive: false },
+      { last: true, active: false, trunkActive: false },
+    ]);
+  });
+
+  it("handles empty, single, and all-inactive sibling lists", () => {
+    expect(agentBranchConnectors([])).toEqual([]);
+    expect(agentBranchConnectors([{ subtreeActive: true }])).toEqual([
+      { last: true, active: true, trunkActive: false },
+    ]);
+    expect(agentBranchConnectors([{ subtreeActive: false }, { subtreeActive: false }])).toEqual([
+      { last: false, active: false, trunkActive: false },
+      { last: true, active: false, trunkActive: false },
+    ]);
   });
 });
