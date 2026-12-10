@@ -105,5 +105,8 @@ describe("graphemeFloor and graphemeCeil", () => {
     expect([graphemeFloor("a\u1000\u102Bb", 1), graphemeCeil("a\u1000\u102Bb", 1)]).toEqual([1, 1]);
     // Katakana with a combining voice mark (U+3099 < U+30A0) stays whole.
     expect([graphemeFloor("カ\u3099", 1), graphemeCeil("カ\u3099", 1)]).toEqual([0, 2]);
+    // Long trailing spacing/combining-mark runs do not scan past the cut index.
+    expect(graphemeFloor(`a\u1000${"\u102B".repeat(100_000)}`, 200)).toBe(1);
+    expect(graphemeFloor(`a${"\u0301".repeat(100_000)}`, 200)).toBe(0);
   });
 });
