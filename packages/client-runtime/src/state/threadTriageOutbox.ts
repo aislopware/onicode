@@ -199,9 +199,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           const find = (rows: OrchestrationV2ThreadFamily | null) =>
             rows?.threads.find((candidate) => candidate.id === entry.threadId);
           const shell = () => registry.get(input.sourceSnapshotAtom(environmentId));
+          const initialShell = shell();
+          const mountedRowSequence =
+            initialShell === null ? undefined : input.rowSequence?.(initialShell, entry.threadId);
+          const laggingMountedFamily =
+            mountedRowSequence !== undefined &&
+            entry.seenSequence !== undefined &&
+            mountedRowSequence < entry.seenSequence;
           const target = { environmentId, input: { threadId: entry.threadId } };
           const family =
-            find(shell()) === undefined && shell()?.olderSettled !== undefined
+            (find(initialShell) === undefined && initialShell?.olderSettled !== undefined) ||
+            laggingMountedFamily
               ? yield* Effect.exit(input.readFamily.run(registry, target))
               : undefined;
           if (family?._tag === "Failure") {

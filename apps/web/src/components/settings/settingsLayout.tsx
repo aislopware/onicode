@@ -374,15 +374,13 @@ export function SettingsRow({
     ...settingKeys.map((key) => (settingField ? `${key}.${settingField}` : key)),
     ...managedPaths,
   ];
+  const managedPolicies = context
+    ? context.connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy)
+    : [primaryManagedPolicy];
   const managedBy =
     lockablePaths.length === 0
       ? undefined
-      : (context
-          ? context.connectedEnvironments.map(
-              (environment) => environment.serverConfig?.managedPolicy,
-            )
-          : [primaryManagedPolicy]
-        ).find(
+      : managedPolicies.find(
           (policy) =>
             policy !== undefined &&
             lockablePaths.some((path) => isManagedSettingPath(policy, path)),
@@ -392,6 +390,12 @@ export function SettingsRow({
   const isProjectScope =
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
+  const wholeScopedKeyManaged =
+    scopedKeys.length > 0 &&
+    managedPolicies.some(
+      (policy) =>
+        policy !== undefined && scopedKeys.some((key) => isManagedSettingPath(policy, key)),
+    );
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
   const deviceReadOnly = isProjectScope && devicePreference;
   const mixed =
@@ -420,7 +424,8 @@ export function SettingsRow({
     deviceReadOnly ||
     managedBy !== undefined ||
     managed !== undefined ? null : isProjectScope && scopedKeys.length > 0 ? (
-      source === "project" || source === "mixed" ? (
+      (onResetOverride !== undefined || !wholeScopedKeyManaged) &&
+      (source === "project" || source === "mixed") ? (
         <SettingResetButton
           ariaLabel={
             typeof title === "string"
