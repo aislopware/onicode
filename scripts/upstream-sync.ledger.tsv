@@ -8128,3 +8128,4 @@ d49cf3f0d2	take	fix(server): an offline trace collector no longer pauses local b
 77c017e93c	take	widened asset path/url limits; kept AssetPreviewTypeValidationError import in assets.test.ts; skipIf non-linux on 3200B PATH_MAX test
 d682ee1a12	take	fix(web): page copies in the server browser work over plain http (#52379)
 0ef3ac91a0	take	used Onicode's useSidebarLinkedIssue + issueTitle in ThreadLinkedIssueBadgeControl; kept ThreadLinkBadge export for ThreadStatusIndicators.linkedPr.browser.test.tsx; kept isImeKeyDown import in SidebarThreadRow.tsx
+f6974e4045	take	fix(web): copying a file link's path works over plain http (#52413)
