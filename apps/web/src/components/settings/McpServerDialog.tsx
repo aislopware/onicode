@@ -117,6 +117,8 @@ function McpServerForm({
   const savingRef = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+  // Another client or an agent can remove the server while this is open, and saving would add it back.
+  const removed = mode.kind === "edit" && !names.has(mode.name);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
   const update = (patch: Partial<McpServerDraft>) =>
@@ -134,7 +136,7 @@ function McpServerForm({
   const submit = async () => {
     if (savingRef.current) return;
     setAttempted(true);
-    if (draftProblem(draft, taken) !== undefined) return;
+    if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
     savingRef.current = true;
@@ -412,6 +414,11 @@ function McpServerForm({
               {gt`Onicode doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
             </p>
           ) : null}
+          {removed ? (
+            <p role="alert" className="text-sm text-destructive-foreground">
+              <T>This MCP server no longer exists.</T>
+            </p>
+          ) : null}
           {failure !== null ? (
             <p role="alert" className="text-sm text-destructive-foreground">
               {failure}
@@ -423,7 +430,7 @@ function McpServerForm({
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" form={formId} disabled={saving} aria-busy={saving}>
+        <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
           {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
         </Button>
       </DialogFooter>
