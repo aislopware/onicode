@@ -1,7 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type EnvironmentSpeechModel } from "@onicode/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  EnvironmentId,
+  type EnvironmentSpeechModel,
+} from "@onicode/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   BearerConnectionTarget,
@@ -9,7 +16,11 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { installEnvironmentSpeechModel, startSpeechSynthesis } from "./environment.ts";
+import {
+  installEnvironmentSpeechModel,
+  startSpeechSynthesis,
+  transcribeCloudPcm,
+} from "./environment.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PREPARED: PreparedConnection = {
@@ -123,6 +134,65 @@ describe("startSpeechSynthesis", () => {
       );
       expect(error._tag).toBe("SpeechSynthesisError");
       expect(error.message).toBe("Download a local speech model in Settings → Voice.");
+    }),
+  );
+});
+
+describe("transcribeCloudPcm", () => {
+  it.effect("scales HTTP request timeout with audio length above the 130-second floor", () =>
+    Effect.gen(function* () {
+      let started = Deferred.makeUnsafe<void>();
+      let reply = Deferred.makeUnsafe<Response>();
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(started, undefined);
+          return HttpClientResponse.fromWeb(request, yield* Deferred.await(reply));
+        }),
+      );
+
+      // 6 minutes of 16 kHz mono Float32 PCM => 370s client timeout (6m + 10s margin).
+      const sixMinutesPcm = new Uint8Array(16_000 * Float32Array.BYTES_PER_ELEMENT * 6 * 60);
+      const longFiber = yield* transcribeCloudPcm(
+        SPEECH_PREPARED,
+        "openai",
+        sixMinutesPcm,
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 minutes");
+      expect(longFiber.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(reply, Response.json({ text: "long cloud transcript" }));
+      expect(yield* Fiber.join(longFiber)).toEqual({ text: "long cloud transcript" });
+
+      // 6-minute recording still times out once its full scaled budget (370s) elapses.
+      started = Deferred.makeUnsafe<void>();
+      reply = Deferred.makeUnsafe<Response>();
+      const timedOutLongFiber = yield* transcribeCloudPcm(
+        SPEECH_PREPARED,
+        "openai",
+        sixMinutesPcm,
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(Effect.flip, Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("370 seconds");
+      expect((yield* Fiber.join(timedOutLongFiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+
+      // Short recordings keep the 130-second timeout floor.
+      started = Deferred.makeUnsafe<void>();
+      reply = Deferred.makeUnsafe<Response>();
+      const shortPcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+      const shortFiber = yield* transcribeCloudPcm(
+        SPEECH_PREPARED,
+        "openai",
+        shortPcm,
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(Effect.flip, Effect.provideService(HttpClient.HttpClient, client), Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("130 seconds");
+      expect((yield* Fiber.join(shortFiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
     }),
   );
 });

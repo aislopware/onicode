@@ -29,6 +29,22 @@ import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environment
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+const CLOUD_TRANSCRIBE_SAMPLE_RATE = 16_000;
+const MIN_CLOUD_TRANSCRIBE_CLIENT_TIMEOUT_MS = 130_000;
+const CLOUD_TRANSCRIBE_CLIENT_MARGIN_MS = 10_000;
+
+function cloudTranscribeClientTimeoutMs(pcmByteLength: number): number {
+  const audioMs =
+    Number.isFinite(pcmByteLength) && pcmByteLength > 0
+      ? Math.ceil(
+          (pcmByteLength / Float32Array.BYTES_PER_ELEMENT / CLOUD_TRANSCRIBE_SAMPLE_RATE) * 1000,
+        )
+      : 0;
+  return Math.max(
+    MIN_CLOUD_TRANSCRIBE_CLIENT_TIMEOUT_MS,
+    audioMs + CLOUD_TRANSCRIBE_CLIENT_MARGIN_MS,
+  );
+}
 const isCloudSpeechError = Schema.is(CloudSpeechError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
@@ -185,7 +201,7 @@ export const transcribeCloudPcm = (
     prepared,
     method: "POST",
     canSend,
-    timeoutMs: 130_000,
+    timeoutMs: cloudTranscribeClientTimeoutMs(pcm.byteLength),
     path: (urls) => urls.transcribeCloud({ params: { provider }, query }),
     run: ({ client, headers }) =>
       client.transcribeCloud({

@@ -25,6 +25,7 @@ import { splitReadAloudSpans } from "@onicode/shared/read-aloud";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@onicode/shared/speech";
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
@@ -211,6 +212,18 @@ export type SpeechSynthesisPart =
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
+const CLOUD_TRANSCRIBE_SAMPLE_RATE = 16_000;
+// Transcription runs faster than real time, so long recordings scale timeout with audio length
+// above the 2-minute floor (matching AppleSpeech).
+const MIN_CLOUD_TRANSCRIBE_TIMEOUT_SECONDS = 2 * 60;
+
+function cloudTranscribeTimeout(pcmByteLength: number): Duration.Duration {
+  const seconds =
+    Number.isFinite(pcmByteLength) && pcmByteLength > 0
+      ? pcmByteLength / Float32Array.BYTES_PER_ELEMENT / CLOUD_TRANSCRIBE_SAMPLE_RATE
+      : 0;
+  return Duration.seconds(Math.max(MIN_CLOUD_TRANSCRIBE_TIMEOUT_SECONDS, seconds));
+}
 
 function wave(samples: Float32Array) {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
@@ -865,10 +878,10 @@ export const layer = Layer.effect(
             : corrected
         ).trim();
       },
-      (effect, provider) =>
+      (effect, provider, pcm) =>
         effect.pipe(
           Effect.timeoutOrElse({
-            duration: "2 minutes",
+            duration: cloudTranscribeTimeout(pcm.byteLength),
             orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
           }),
         ),

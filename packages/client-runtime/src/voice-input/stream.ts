@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
-/** Audio stays bounded while the environment acknowledges a small send window. */
+/** Streams PCM chunks in arrival order while the environment acknowledges a small in-flight window. */
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;
