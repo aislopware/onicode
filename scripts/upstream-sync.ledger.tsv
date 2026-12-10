@@ -8365,3 +8365,4 @@ ea1084d322	take	fix(composer): keep Onicode's stricter isLineReferenceQuery and 
 8de115dbd4	take	Ported cleanly
 9856991e89	take	Ported cleanly; updated pnpm-lock.yaml patch hash via vp i
 45030c57b2	take	Ported; extended BARE_CHAR and FILE_PATH_PATTERN lookbehind with \p{M}* to preserve Onicode's NFD combining-mark apostrophe fix
+4964fb9fff	take	Ported; preserved Onicode's linkLabelDepth wrapper and existing clipboard test cases

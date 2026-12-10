@@ -331,7 +331,11 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (anchor.hasAttribute("data-footnote-ref")) {
     return `[^${footnoteLabel(href) ?? serializeChildren(anchor, inTableCell)}]`;
   }
-  if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return serializeChildren(anchor, inTableCell);
+  // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
+  const fragment = href.startsWith("#");
+  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) {
+    return serializeChildren(anchor, inTableCell);
+  }
   linkLabelDepth += 1;
   let content: string;
   try {
@@ -342,7 +346,8 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
-  if (label !== content) return markdownAnchor(content, href, inTableCell);
+  // GFM never autolinks a bare fragment.
+  if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
