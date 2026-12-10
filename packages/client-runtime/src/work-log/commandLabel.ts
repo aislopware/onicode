@@ -770,6 +770,7 @@ type ShellCommandSplit = {
   readonly firstCommand: string;
   readonly remainingCommand: string | null;
   readonly separator: string | null;
+  readonly adjacentToSeparator?: boolean;
 };
 
 type Heredoc = {
@@ -1064,6 +1065,10 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
         separator: separator
           ? command.slice(separator.index, separator.index + separator.length)
           : "\n",
+        adjacentToSeparator:
+          separator !== null &&
+          commandBeforeHeredocs.length > 0 &&
+          !/\s/u.test(command[separator.index + separator.length] ?? ""),
       };
     }
     if (heredocs.length > 0) {
@@ -1076,13 +1081,15 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
 
     const firstCommand = commandWithoutShellComments(command, index, comments).trimStart();
-    let nextCommandIndex = index + (isDoubleOperator ? 2 : 1);
+    const separatorLength = isDoubleOperator ? 2 : 1;
+    let nextCommandIndex = index + separatorLength;
     while (/\s/u.test(command[nextCommandIndex] ?? "")) nextCommandIndex += 1;
     const nextCommand = command.slice(nextCommandIndex).trim();
     return {
       firstCommand,
       remainingCommand: nextCommand || null,
       separator: isDoubleOperator ? command.slice(index, index + 2) : character,
+      adjacentToSeparator: nextCommand.length > 0 && nextCommandIndex === index + separatorLength,
     };
   }
 
@@ -2280,11 +2287,12 @@ export function commandHighlightLanguage(command: string): "powershell" | "shell
 }
 
 function isPowerShellScript(command: string): boolean {
-  const callOperator = /^&(?!>)\s*\S/u;
+  const callOperator = /^&(?![>&])\s*\S/u;
   let rest: string | null = command.trim();
   if (callOperator.test(rest)) return true;
   for (let segment = 0; rest && segment < MAX_COMMAND_SEGMENTS; segment += 1) {
-    const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
+    const { firstCommand, remainingCommand, separator, adjacentToSeparator } =
+      splitFirstShellCommand(rest);
     const statement = firstCommand.trim();
     if (
       /^\$(?:env|global|local|script):/iu.test(statement) ||
@@ -2297,7 +2305,7 @@ function isPowerShellScript(command: string): boolean {
       remainingCommand &&
       callOperator.test(remainingCommand) &&
       // Bash case fallthrough `;&` / `;;&` leaves `&` directly after `;`.
-      !rest.endsWith(`;${remainingCommand}`)
+      !(separator === ";" && adjacentToSeparator)
     ) {
       return true;
     }

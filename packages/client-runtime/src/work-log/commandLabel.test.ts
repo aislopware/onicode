@@ -404,6 +404,10 @@ describe("commandHighlightLanguage", () => {
     ["&>>build.log make", "shellscript"],
     ["cd C:\\repo; & ./build.ps1", "powershell"],
     ["case $x in a) echo a;& b) echo b;; esac", "shellscript"],
+    ["case x in x) cat <<E;& y) echo;;\nE\nesac", "shellscript"],
+    ["case $x in\n a) cat <<EOF;&\nhi\nEOF\n b) echo b;;\nesac", "shellscript"],
+    ["&& npm test", "shellscript"],
+    ["echo a; && echo b", "shellscript"],
   ] as const)("detects %s as %s", (command, language) => {
     expect(commandHighlightLanguage(command)).toBe(language);
   });

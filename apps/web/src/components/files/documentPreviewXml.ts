@@ -152,16 +152,33 @@ export function text(node: XmlNode): string {
   if (node.name === "ruby") return rubyText(node, text);
   return node.name === "#text" ? node.text : node.children.map(text).join("");
 }
+function isWrappedRubyReading(value: string): boolean {
+  const trimmed = value.trim();
+  return /^(?:\([^()]*\)|（[^（）]*）)$/u.test(trimmed);
+}
+
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
-// brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.
+// brackets, as an <rp> fallback would, unless the book already gives brackets or <rp>.
 export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
   const parts = node.children.filter((child) => child.name !== "#text" || child.text.trim());
+  const hasNonEmptyRp = (sibling: XmlNode | undefined) =>
+    sibling?.name === "rp" && part(sibling).trim().length > 0;
   return node.children
     .map((child) => {
+      if (child.name === "rtc") {
+        if (child.children.some((grandchild) => grandchild.name === "rt")) {
+          return rubyText(child, part);
+        }
+        const value = part(child);
+        if (!value.trim() || isWrappedRubyReading(value)) return value;
+        return `(${value})`;
+      }
       const value = part(child);
-      if (child.name !== "rt" || !value.trim()) return value;
+      if (child.name !== "rt" || !value.trim() || isWrappedRubyReading(value)) return value;
       const at = parts.indexOf(child);
-      return parts[at - 1]?.name === "rp" || parts[at + 1]?.name === "rp" ? value : `(${value})`;
+      const hasOpeningRp = hasNonEmptyRp(parts[at - 1]) && parts[at - 2]?.name !== "rt";
+      const hasClosingRp = hasNonEmptyRp(parts[at + 1]);
+      return hasOpeningRp || hasClosingRp ? value : `(${value})`;
     })
     .join("");
 }
