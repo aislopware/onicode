@@ -128,6 +128,25 @@ const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
 }));
+const mediaAssetUrl = vi.hoisted(() => ({
+  resolve: undefined as ((path: string) => string) | undefined,
+}));
+vi.mock(import("../assets/assetUrls"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useAssetUrlState: (
+      environmentId: EnvironmentId | null,
+      resource: Parameters<typeof actual.useAssetUrlState>[1],
+      revision?: string | null,
+    ) => {
+      if (mediaAssetUrl.resolve && resource?._tag === "media-file") {
+        return { _tag: "Success" as const, url: mediaAssetUrl.resolve(resource.path) };
+      }
+      return actual.useAssetUrlState(environmentId, resource, revision);
+    },
+  };
+});
 vi.mock(import("../hooks/useTheme"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
@@ -451,6 +470,7 @@ it("tints a block formula while its words are spoken", async () => {
 
 function setup() {
   appearance.value = "light";
+  mediaAssetUrl.resolve = undefined;
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
@@ -928,6 +948,84 @@ describe("ChatMarkdown copy", () => {
     await using pasted = await renderText(text!);
     expect(pasted.container.querySelector("p")!.textContent).toBe(paragraph.textContent);
   });
+
+  const PIXEL =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+  function copiedMarkdown(container: HTMLElement): string | undefined {
+    const paragraph = container.querySelector("p")!;
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return chatMarkdownClipboardPayload(selection)?.text;
+  }
+
+  const imageSourceCases: ReadonlyArray<{
+    readonly label: string;
+    readonly markdown: string;
+    readonly copy: string;
+    readonly pastedCopy?: string;
+    readonly target?: string;
+    readonly theme?: "dark";
+  }> = [
+    {
+      label: "a literal character reference in a file name",
+      markdown: "See ![Shot](Q&amp;amp;A.png) now.",
+      copy: "![Shot](Q&amp;amp;A.png)",
+      target: "/tmp/project/Q&amp;A.png",
+    },
+    {
+      label: "an ordinary query ampersand in a URL",
+      markdown: "See ![Shot](https://example.com/a.png?a=1&b=2) now.",
+      copy: "![Shot](https://example.com/a.png?a=1&b=2)",
+    },
+    {
+      label: "a drive path with a space and parentheses",
+      markdown: String.raw`See ![Shot](<C:\My (Shots)\a.png>) now.`,
+      copy: String.raw`![Shot](<C:\My%20(Shots)\a.png>)`,
+      target: "C:/My (Shots)/a.png",
+    },
+    {
+      label: "a non-drive backslash in a theme image",
+      theme: "dark",
+      markdown: String.raw`See <picture><source media="(prefers-color-scheme: dark)" srcset="dir\.onicode\shot.png"><img src="fallback.png" alt="Shot"></picture> now.`,
+      copy: String.raw`![Shot](dir\\.onicode\\shot.png)`,
+      pastedCopy: "![Shot](dir%5C.onicode%5Cshot.png)",
+      target: String.raw`/tmp/project/dir\.onicode\shot.png`,
+    },
+  ];
+
+  it.each(imageSourceCases)(
+    "copies $label so the pasted image keeps its source",
+    async ({ markdown, copy, pastedCopy = copy, target, theme }) => {
+      setup();
+      if (theme !== undefined) appearance.value = theme;
+      const hostImageUrl = vi.fn((_path: string) => PIXEL);
+      mediaAssetUrl.resolve = hostImageUrl;
+      const threadRef = {
+        environmentId: EnvironmentId.make("workspace"),
+        threadId: ThreadId.make("thread"),
+      };
+      const renderImageMessage = (text: string) =>
+        render(<ChatMarkdown cwd="/tmp/project" threadRef={threadRef} text={text} />);
+      const copyAttribute = (container: HTMLElement) =>
+        container.querySelector("[data-markdown-copy]")?.getAttribute("data-markdown-copy");
+
+      await using screen = await renderImageMessage(markdown);
+      expect(copyAttribute(screen.container)).toBe(copy);
+      expect(copiedMarkdown(screen.container)).toBe(`See ${copy} now.`);
+
+      // Pasted back, the image still points at the same file.
+      await using pasted = await renderImageMessage(`See ${copy} now.`);
+      expect(copyAttribute(pasted.container)).toBe(pastedCopy);
+      expect(copiedMarkdown(pasted.container)).toBe(`See ${pastedCopy} now.`);
+      expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
+        target === undefined ? new Set() : new Set([target]),
+      );
+    },
+  );
 
   it.each([
     "See ![a\\*b\\*c](missing.png) now.",
