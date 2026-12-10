@@ -8307,3 +8307,4 @@ b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETT
 f5aeb1efa5	take	Ported cleanly with Onicode branding
 27b40c6879	take	Ported cleanly; kept regression comment in LocalDeviceHost.test.ts
 f7441453d5	take	Ported cleanly
+09f80c858b	take	Ported cleanly
