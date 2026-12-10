@@ -87,6 +87,19 @@ describe("device host changes across environments", () => {
     };
     const edited = { ...original, target: "prod.local" };
     expect(updateDeviceHosts([unrelated], edited, false, original)).toEqual([unrelated, edited]);
+
+    const sameLabelDifferentPort = { ...edited, id: "c", port: 2222 };
+    expect(updateDeviceHosts([sameLabelDifferentPort], edited, false, original)).toEqual([
+      sameLabelDifferentPort,
+      edited,
+    ]);
+
+    const duplicateDestination = { ...unrelated, id: "d", label: "Prod backup" };
+    expect(updateDeviceHosts([unrelated, duplicateDestination], edited, false, original)).toEqual([
+      unrelated,
+      duplicateDestination,
+      edited,
+    ]);
   });
 
   it("keeps a grouped edit retry idempotent without duplicating or clobbering another host", () => {
