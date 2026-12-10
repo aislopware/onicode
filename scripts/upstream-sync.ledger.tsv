@@ -8233,3 +8233,4 @@ dc589771d0	take	clean port
 ae184b7f27	take	clean port
 bbd550c77e	take	clean port
 d065b190e8	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
+88917e7d7b	take	kept Onicode's single-parse displayedPlanMarkdown/DisplayedPlan (added decoded title + authored titleMarkdown without extra remarkParse); adapted apps/web/src/proposedPlan.ts and test
