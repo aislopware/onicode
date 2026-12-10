@@ -528,7 +528,7 @@ export function onUnrestoredQuestionAttachments(
 const settledRequestsByThread = new Map<string, ReadonlySet<string>>();
 
 /** Whether the thread's last synchronized requests show this one as no longer waiting. */
-export function isUserInputRequestSettled(
+function isUserInputRequestSettled(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   requestId: string,
