@@ -240,6 +240,23 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
   return ensureBrowseDirectoryPath(isAnchored ? trimmed : `~/${trimmed}`);
 }
 
+/**
+ * A project can be rooted below its repository's top folder. The clone lands at the top,
+ * so this is the `/`-separated folder the project opens at once cloned ("" when none).
+ */
+export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
+  if (!repositoryRoot) return "";
+  let end = repositoryRoot.length;
+  while (end > 0 && (repositoryRoot[end - 1] === "/" || repositoryRoot[end - 1] === "\\")) {
+    end -= 1;
+  }
+  const prefix = repositoryRoot.slice(0, end);
+  const rest = workspaceRoot.slice(prefix.length);
+  return workspaceRoot.startsWith(prefix) && (rest.startsWith("/") || rest.startsWith("\\"))
+    ? rest.slice(1).replaceAll("\\", "/")
+    : "";
+}
+
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
   // Only a URL or `host:path` has a query or fragment; local paths keep `#` and `?`, and SCP

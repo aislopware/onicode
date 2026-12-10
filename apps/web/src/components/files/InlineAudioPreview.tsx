@@ -1,11 +1,12 @@
 import type { AssetResource, EnvironmentId } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { FileIcon } from "~/icons";
 
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 
@@ -18,6 +19,7 @@ export function InlineAudioPreview(props: {
   readonly copyMarkdown?: string;
   readonly onOpen?: () => void;
   readonly variant?: "chip" | "bubble";
+  readonly workspaceMutationId?: string | null | undefined;
 }) {
   const gt = useGT();
   const mimeType =
@@ -29,11 +31,31 @@ export function InlineAudioPreview(props: {
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
+  const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
+  const resource = props.resource;
   const asset = useAssetUrlState(
     playable && visible ? (props.environmentId ?? null) : null,
-    playable && visible ? (props.resource ?? null) : null,
+    playable && visible ? (resource ?? null) : null,
+    // Its own revision, so opening the file preview still re-mints and the chip sees a file
+    // replaced outside a turn.
+    workspaceMutationId !== undefined &&
+      (resource?._tag === "media-file" ||
+        resource?._tag === "workspace-file" ||
+        resource?._tag === "draft-workspace-file")
+      ? JSON.stringify(["inline-audio", workspaceMutationId])
+      : undefined,
   );
-  const src = visible ? (asset._tag === "Success" ? asset.url : props.src) : undefined;
+  const fileRevision = asset._tag === "Success" ? asset.fileRevision : undefined;
+  // A replaced file gets a new revision; it goes in the URL since two mints in the same
+  // millisecond sign identical URLs.
+  const src = !visible
+    ? undefined
+    : asset._tag !== "Success"
+      ? props.src
+      : fileRevision === undefined
+        ? asset.url
+        : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
@@ -108,7 +130,7 @@ export function InlineAudioPreview(props: {
         src={src ?? ""}
         revision={
           props.resource
-            ? JSON.stringify([props.environmentId, props.resource])
+            ? JSON.stringify([props.environmentId, props.resource, fileRevision ?? null])
             : (props.src ?? null)
         }
         failed={failed}

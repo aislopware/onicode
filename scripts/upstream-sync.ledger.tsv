@@ -8124,3 +8124,33 @@ a7eb885986	take	preserved Onicode projectOverrideWrites/groupProjectOverrideWrit
 c4b6bcde50	take	fix(server): Open with reports an editor launcher whose interpreter is missing (#52399)
 d49cf3f0d2	take	fix(server): an offline trace collector no longer pauses local browser traces (#52390)
 576546aa76	take	kept Onicode graphemeFloor(detail, 77) in OrchestratorMcpService.ts (already handles Myanmar dependent vowel signs); took regression test in OrchestratorMcpService.test.ts
+32638359e5	skip	kept Onicode's isFileUploadedToEnvironment (f3982af7738): covers both stamped uploadedAttachmentId and ready uploadsByImageId entries across ChatComposer, ComposerAttachmentStrip, composerAttachmentFiles, useComposerSend, and useQueuedRunEdit with stronger tests
+77c017e93c	take	widened asset path/url limits; kept AssetPreviewTypeValidationError import in assets.test.ts; skipIf non-linux on 3200B PATH_MAX test
+d682ee1a12	take	fix(web): page copies in the server browser work over plain http (#52379)
+0ef3ac91a0	take	used Onicode's useSidebarLinkedIssue + issueTitle in ThreadLinkedIssueBadgeControl; kept ThreadLinkBadge export for ThreadStatusIndicators.linkedPr.browser.test.tsx; kept isImeKeyDown import in SidebarThreadRow.tsx
+f6974e4045	take	fix(web): copying a file link's path works over plain http (#52413)
+3e9aa6f1f0	take	fix(web): a workflow file that breaks on disk no longer shows as saved and running (#52409)
+f36ceb826f	skip	removed hosted web app thread links (HOSTED_LINK / app.t3.codes intentionally absent in Onicode)
+4b2f05abc3	take	added Google backend to fx status/docs (kept #968 MCP hub note); updated 2 Onicode-only fx status tests for the 5th status probe
+e3243a70ca	take	fix(web): an open device host editor no longer brings back a host removed elsewhere (#52417); preserved #1015 Device Farm/EAS editors
+fd8f4dff2e	take	fix(web): an image too large to compress no longer takes the last attachment slot (#52411); adapted test to addComposerImagesToDraft
+587eb3d33d	take	omitted 3 removed mobile-nitro files and removed AgentAwarenessRelay.test.ts; mocked useQuietThreadShell in useHandoffProject.test.tsx; kept symlink/metrics tests in ProjectService.test.ts
+fca0b98622	take	fix(web): Copy as Markdown keeps merged table cells under their headers (#52427)
+746247a191	take	fix(web): opening a previewed file keeps a numeric suffix in its name (#52394)
+e7c31c045a	take	fix(client-runtime): keep quoted punctuation in workflow summaries (#52422)
+600a7d8f13	take	kept regex char-class escaping in composerInlineTokens.ts
+ed396b869f	take	clean
+1d11acd0a2	skip	kept Onicode's answerPendingQuestion guard (PR #1045 fe3d3000c36): already rejects questions.length > 1 and questions.length === 0 plus --output-schema with tests
+f2d77d5507	take	clean
+288b0ebb0a	take	kept Onicode preview test cases alongside upstream footnote test
+dab02f3b7a	take	clean
+33035c322f	take	clean
+4f51595e14	take	kept Onicode's graphemeFloor from @onicode/shared/String over local sliceWholeGraphemes; reused in sanitizeCommitSubject + took flag-truncation test
+490dbe454f	take	clean
+2180ccbbb1	take	clean
+194d3764ec	take	kept $LAUNCH_RUNNER in tunnel.ts wait_ready
+5ab8bf2b11	take	kept useThreadMediaVisible in mobile ThreadInlineFilePreview.tsx and playable/ContextChip/browserCanPlayAudio in web InlineAudioPreview.tsx
+a55e29c142	take	kept hasBranchNamed/resolveNewBranchName imports and boolean return in BranchToolbarBranchSelector.tsx
+8d604cdfa0	take	adopted upstream over Onicode's partial timeBase/visit guards in epubMedia.ts: rejects timeBase=clock and simplifies begin/end/dur validation
+e36c930a58	take	clean
+d0bac93c86	take	clean

@@ -27,7 +27,7 @@ To update a standalone install manually, run `fx upgrade` on the server's machin
 
 ## Backends, models, and effort
 
-fx can run models through several backends: Vercel AI Gateway, a Codex subscription, a Grok subscription, and any OpenAI-compatible endpoint you configure in fx's settings. In the model picker, fx's section lists each backend as its own row. Open a backend to see the models it offers, then pick one; the thread's current backend starts open. Search lists every backend's models together.
+fx can run models through several backends: Vercel AI Gateway, Google, a Codex subscription, a Grok subscription, and any OpenAI-compatible endpoint you configure in fx's settings. In the model picker, fx's section lists each backend as its own row. Open a backend to see the models it offers, then pick one; the thread's current backend starts open. Search lists every backend's models together.
 
 The backend is part of each thread's model choice, so two threads can run on different backends at the same time. Switching it in Onicode changes only that thread's fx session. It never changes the default `fx provider` sets for your terminal.
 
