@@ -8379,3 +8379,4 @@ d6f99606c1	take	Ported; integrated readParentInbox + stoppedByNotice into Onicod
 1be0ab78ab	skip	Onicode does not have FeedbackRequestCard (upstream T3 team feedback feature)
 b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 56df309ba1	take	Ported cleanly
+3e8c4de41a	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
