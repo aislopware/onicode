@@ -281,6 +281,7 @@ export const memoryActions = counter(
     ],
     outcome: ["ok", "hit", "empty", "failed"],
     actor: ["agent", "user"],
+    scope: ["project", "global"],
     errorCode: MemoryErrorCode.literals,
     source: ["claude", "codex"],
   },

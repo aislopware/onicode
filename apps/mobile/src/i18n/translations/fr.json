@@ -4043,6 +4043,22 @@
   "c293190e82375800": "Importée depuis Codex",
   "b80b9f86f2172c46": "Tous les projets",
   "850be5871b726e45": "Partout",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Note de mémoire globale enregistrée",
+        "other": [["count"], " notes de mémoire globale enregistrées"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [
+    ["count"],
+    " notes de mémoire enregistrées (mémoire globale : ",
+    ["globalCount"],
+    ")"
+  ],
   "bcc95f937afe5ba0": [
     [
       "count",

@@ -4023,6 +4023,22 @@
   "c293190e82375800": "Importada de Codex",
   "b80b9f86f2172c46": "Todos los proyectos",
   "850be5871b726e45": "En todos lados",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Nota de memoria global guardada",
+        "other": [["count"], " notas de memoria global guardadas"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [
+    ["count"],
+    " notas de memoria guardadas (",
+    ["globalCount"],
+    " de memoria global)"
+  ],
   "bcc95f937afe5ba0": [
     [
       "count",

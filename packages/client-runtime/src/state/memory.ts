@@ -419,7 +419,21 @@ export function memoryConsolidationProjectId(
 }
 
 /** The transcript chip for a row that saved notes. */
-export function memorySavedLabel(count: number, resolve: M = mFallback): string {
+export function memorySavedLabel(count: number, resolve: M = mFallback, globalCount = 0): string {
+  if (count > 0 && globalCount > 0) {
+    if (globalCount >= count) {
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Global memory saved`,
+            other: part`${{ count }} global memory notes saved`,
+          },
+        )}`,
+      );
+    }
+    return resolve(msg`${{ count }} memory notes saved (${{ globalCount }} global)`);
+  }
   return resolve(
     msg`${plural(
       { count },

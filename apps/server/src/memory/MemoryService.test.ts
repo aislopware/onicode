@@ -333,8 +333,28 @@ describe("MemoryService", () => {
           body: "Edited in the script.",
         });
         yield* memory.agentSave(exec, { ...note({ name: "scratch" }), scope: "global" });
-        // With no scope, a name the project lacks is the global note, as `agentRead` finds it.
-        const deleted = yield* memory.agentDelete(exec, { name: "scratch" });
+        // Reading still falls back to global, while mutating or deleting global requires explicit scope.
+        const readGlobal = yield* memory.agentRead(exec, { names: ["scratch"] });
+        assert.strictEqual(readGlobal.notes[0]?.scope, GLOBAL_SCOPE);
+        const unscopedUpdate = yield* memory
+          .agentUpdate(exec, { name: "scratch", body: "Accidental global edit." })
+          .pipe(Effect.flip);
+        assert.strictEqual(unscopedUpdate.code, "invalid");
+        assert.include(unscopedUpdate.message, 'scope: "global"');
+        const unscopedDelete = yield* memory
+          .agentDelete(exec, { name: "scratch" })
+          .pipe(Effect.flip);
+        assert.strictEqual(unscopedDelete.code, "invalid");
+        assert.include(unscopedDelete.message, 'scope: "global"');
+        // Read-only writers get refused immediately instead of a doomed `scope: "global"` hint.
+        const planUnscopedUpdate = yield* memory
+          .agentUpdate(agent({ interactionMode: "plan" }), {
+            name: "scratch",
+            body: "Plan edit.",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(planUnscopedUpdate.code, "refused");
+        const deleted = yield* memory.agentDelete(exec, { name: "scratch", scope: "global" });
         assert.strictEqual(deleted.scope, GLOBAL_SCOPE);
         const writes = yield* memory.takeExecWrites(ExecId.make("exec-1"));
         assert.deepStrictEqual(
@@ -381,11 +401,36 @@ describe("MemoryService", () => {
           ["run-focused-checks"],
         );
         assert.deepStrictEqual(metrics.counts, [
-          { action: "save", actor: "agent", outcome: "ok", value: "1" },
-          { action: "edit", actor: "agent", outcome: "ok", value: "1" },
-          { action: "save", actor: "agent", outcome: "ok", value: "1" },
-          { action: "delete", actor: "agent", outcome: "ok", value: "1" },
-          { action: "undo", actor: "user", outcome: "ok", value: "1" },
+          { action: "save", actor: "agent", outcome: "ok", scope: "project", value: "1" },
+          { action: "edit", actor: "agent", outcome: "ok", scope: "project", value: "1" },
+          { action: "save", actor: "agent", outcome: "ok", scope: "global", value: "1" },
+          { action: "recall", actor: "agent", outcome: "hit", value: "1" },
+          {
+            action: "edit",
+            actor: "agent",
+            outcome: "failed",
+            errorCode: "invalid",
+            scope: "global",
+            value: "1",
+          },
+          {
+            action: "delete",
+            actor: "agent",
+            outcome: "failed",
+            errorCode: "invalid",
+            scope: "global",
+            value: "1",
+          },
+          {
+            action: "edit",
+            actor: "agent",
+            outcome: "failed",
+            errorCode: "refused",
+            scope: "global",
+            value: "1",
+          },
+          { action: "delete", actor: "agent", outcome: "ok", scope: "global", value: "1" },
+          { action: "undo", actor: "user", outcome: "ok", scope: "project", value: "1" },
         ]);
         assert.deepStrictEqual(
           metrics.samples.map(([name, bytes, attributes]) => [name, bytes, attributes]),
@@ -626,7 +671,7 @@ describe("MemoryService", () => {
         assert.match(cut.note.body, /^# Memory\n- Fact 0: /);
         assert.match(cut.note.body, /\(Cut to fit a note\. The whole file is .*MEMORY\.md\.\)/);
         assert.deepStrictEqual(metrics.counts, [
-          { action: "import", outcome: "ok", source: "codex", value: "2" },
+          { action: "import", outcome: "ok", source: "codex", scope: "global", value: "2" },
         ]);
       }),
     ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));

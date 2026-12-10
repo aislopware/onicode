@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildAskOnicodeMemoryPrompt,
   memoryConsolidationProjectId,
+  memorySavedLabel,
   memoryUndoInputs,
   partitionMemoryScopes,
   searchMemoryScopes,
@@ -242,5 +243,13 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     expect(prompt).toContain("`bunx`");
     expect(prompt).toContain("acme/app");
     expect(prompt).toContain('`scope: "project"`');
+  });
+
+  it("distinguishes global memory saves in the transcript chip label", () => {
+    expect(memorySavedLabel(1)).toBe("Memory saved");
+    expect(memorySavedLabel(2)).toBe("2 memory notes saved");
+    expect(memorySavedLabel(1, undefined, 1)).toBe("Global memory saved");
+    expect(memorySavedLabel(2, undefined, 2)).toBe("2 global memory notes saved");
+    expect(memorySavedLabel(3, undefined, 1)).toBe("3 memory notes saved (1 global)");
   });
 });
