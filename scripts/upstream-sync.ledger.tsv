@@ -8274,3 +8274,4 @@ f86a1ae9ed	take	clean port; replaced new JSZip() with new TestArchive() in FileP
 74e7897565	skip	violates Onicode security boundary (onicode/no-custom-frontend-mutation & no-restricted-imports): custom frontend selection belongs exclusively to native DesktopApplicationMenu, never renderer IPC
 74003d7731	take	preserved Onicode linkLabelDepth guard while adding data-footnote-ref serialization before http/mailto check
 4b654e8ac1	take	preserved withAppServerDeadline and afterAcceptedPrompt in CodexAdapterV2.ts and kept both tests in CodexAdapterV2.test.ts
+410cd4d054	take	applied approval+form test table to existing test at line 3396 of OpenCode2AdapterV2.test.ts
