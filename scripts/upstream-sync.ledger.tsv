@@ -8201,3 +8201,4 @@ b2b3ad7ae9	take	clean port
 0b85ee3f94	take	preserved Onicode useQuietThreadShell, remoteChild, currentSubagentModel provider switching, and environmentId clock skew props in SubagentRow/ThreadAgentsSheet/ThreadWorkflowGroup; merged 11 mobile i18n catalogs
 f6a887d202	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
 5ded2b0570	skip	T3 GitHub nightly GitHubProvider/allowPrerelease updater removed in Onicode (single-channel better-update GenericProvider)
+6dc3b556c4	take	kept fflate zipFixture (0 JSZip) and Onicode audio test in AttachmentFilePreview.browser.test.tsx
