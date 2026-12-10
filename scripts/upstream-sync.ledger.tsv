@@ -8033,3 +8033,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 547a04bfef	take	omitted removed mobile-nitro/NewChatEnvironmentScreen.tsx; preserved explicit workspace selection alongside keepWorktreeBase in apps/mobile/src/state/use-composer-drafts.ts
 241d005b0c	take	clean
 591c753776	take	clean conflict resolution in worktreeRemoval.ts (replaced in-process rm with child-process removeContentsExceptGit + removeEmptyDirectory)
+5852a6b85b	take	resolved import conflict in auth/http.ts (Cause only, omitting unused Clock/DateTime)
