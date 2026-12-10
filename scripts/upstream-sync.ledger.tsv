@@ -8034,3 +8034,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 241d005b0c	take	clean
 591c753776	take	clean conflict resolution in worktreeRemoval.ts (replaced in-process rm with child-process removeContentsExceptGit + removeEmptyDirectory)
 5852a6b85b	take	resolved import conflict in auth/http.ts (Cause only, omitting unused Clock/DateTime)
+133707cec7	take	preserved has-focus-visible:outline-ring-inset alongside isolate in SidebarThreadHeader.tsx
