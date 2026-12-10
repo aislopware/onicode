@@ -111,22 +111,10 @@ interface ExistingLockInfo {
 }
 
 const inspectLockFile = async (path: string): Promise<ExistingLockInfo> => {
-  let stat: NodeFS.Stats;
-  try {
-    stat = await NodeFSP.lstat(path);
-  } catch (cause) {
-    if (errnoOf(cause) === "ENOENT") {
-      return { exists: false, isSymbolicLink: false, content: undefined, mtimeMs: undefined };
-    }
-    return { exists: true, isSymbolicLink: false, content: undefined, mtimeMs: undefined };
-  }
-  if (stat.isSymbolicLink()) {
-    return { exists: true, isSymbolicLink: true, content: undefined, mtimeMs: stat.mtimeMs };
-  }
   try {
     const handle = await NodeFSP.open(path, NodeFS.constants.O_RDONLY | NOFOLLOW);
     try {
-      const bytes = await handle.readFile();
+      const [stat, bytes] = await Promise.all([handle.stat(), handle.readFile()]);
       return {
         exists: true,
         isSymbolicLink: false,
@@ -136,8 +124,16 @@ const inspectLockFile = async (path: string): Promise<ExistingLockInfo> => {
     } finally {
       await handle.close();
     }
-  } catch {
-    return { exists: true, isSymbolicLink: false, content: undefined, mtimeMs: stat.mtimeMs };
+  } catch (cause) {
+    const code = errnoOf(cause);
+    if (code === "ENOENT") {
+      return { exists: false, isSymbolicLink: false, content: undefined, mtimeMs: undefined };
+    }
+    const stat = await NodeFSP.lstat(path).catch(() => undefined);
+    if (code === "ELOOP" || stat?.isSymbolicLink() === true) {
+      return { exists: true, isSymbolicLink: true, content: undefined, mtimeMs: stat?.mtimeMs };
+    }
+    return { exists: true, isSymbolicLink: false, content: undefined, mtimeMs: stat?.mtimeMs };
   }
 };
 

@@ -9,8 +9,10 @@ import {
   type JsonObject,
   at,
   booleanAt,
+  encodeJsLiteral,
   isJsonObject,
   numberAt,
+  quoteString,
   stringAt,
   toJsonText,
 } from "../cdp/json.ts";
@@ -41,7 +43,7 @@ const CAP_8K = 8_000;
 const CAP_12K = 12_000;
 const MAX_INLINE_LOG_LINES = 30;
 
-const encodeJsString = (value: string): string => JSON.stringify(value);
+const encodeJsString = (value: string): string => encodeJsLiteral(value);
 
 const parseJsonSafe = (raw: string): Json | undefined => {
   try {
@@ -584,12 +586,12 @@ export const runSee = Effect.fn("Tools.see")(function* (
           body = yield* offloadIfLarge(deps.artifacts, toJsonText(findObj), CAP_8K, "json");
           structuredData = parseJsonSafe(body) ?? findObj;
         } else if (matches.length === 0) {
-          body = `no actionable elements matched ${encodeJsString(args.find)}`;
+          body = `no actionable elements matched ${quoteString(args.find)}`;
         } else {
           body = matches
             .map(
               (match) =>
-                `[${match.ref}] ${match.role} ${encodeJsString(match.name)} (score=${match.score}${match.ctx ? `, in ${match.ctx}` : ""})`,
+                `[${match.ref}] ${match.role} ${quoteString(match.name)} (score=${match.score}${match.ctx ? `, in ${match.ctx}` : ""})`,
             )
             .join("\n");
         }

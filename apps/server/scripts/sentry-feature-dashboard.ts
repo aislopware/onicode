@@ -191,6 +191,14 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["providerKind", "outcome"],
     "categorical_bar",
   ),
+  widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, ["target", "outcome"]),
+  widget(
+    "OBU worker exits",
+    FeatureMetrics.browserUseWorkerExit,
+    ["target", "reason"],
+    "categorical_bar",
+  ),
+  widget("OBU Browser panel captures", FeatureMetrics.browserUsePanelCaptures, ["outcome"], "bar"),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

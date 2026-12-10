@@ -4,7 +4,15 @@ import * as Result from "effect/Result";
 
 import type { CdpSession } from "../cdp/CdpSession.ts";
 import { toObuWorkerError } from "../cdp/errors.ts";
-import { type Json, type JsonObject, at, booleanAt, isJsonObject, stringAt } from "../cdp/json.ts";
+import {
+  type Json,
+  type JsonObject,
+  at,
+  booleanAt,
+  encodeJsLiteral,
+  isJsonObject,
+  stringAt,
+} from "../cdp/json.ts";
 import { PAGE_SCRIPTS } from "../pageScripts.generated.ts";
 import { ObuWorkerError } from "../rpc/errors.ts";
 
@@ -35,7 +43,7 @@ const parseJsonString = (raw: string): Json | undefined => {
   }
 };
 
-const encodeJsString = (value: string): string => JSON.stringify(value);
+const encodeJsString = (value: string): string => encodeJsLiteral(value);
 
 /** Assembles `auto_extract.js` with all in-page site adapters and the JSON-LD fallback. */
 export const buildAutoExtractScript = (limit: number, postMarker: boolean): string => {

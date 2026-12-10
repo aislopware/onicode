@@ -61,3 +61,21 @@ export const toJsonText = (value: Json, space?: number): string =>
   JSON.stringify(sortKeys(value), null, space);
 
 export const decodeJsonText = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
+const UNSAFE_JS_LITERAL_CHARS: Readonly<Record<string, string>> = {
+  "<": "\\u003C",
+  ">": "\\u003E",
+  "/": "\\u002F",
+  "\u2028": "\\u2028",
+  "\u2029": "\\u2029",
+};
+
+/** Formats a string as a JSON-quoted literal for human-readable diagnostic messages. */
+export const quoteString = (value: string): string => JSON.stringify(value);
+
+/** Encodes a value as a JS literal with script- and line-breaking characters escaped. */
+export const encodeJsLiteral = (value: unknown): string =>
+  (JSON.stringify(value) ?? "undefined").replace(
+    /[<>/\u2028\u2029]/g,
+    (ch) => UNSAFE_JS_LITERAL_CHARS[ch] ?? ch,
+  );

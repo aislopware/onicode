@@ -5,7 +5,7 @@ import * as Result from "effect/Result";
 
 import type * as Alerts from "../browser/alerts.ts";
 import { toObuWorkerError } from "../cdp/errors.ts";
-import { at, isJsonObject, numberAt } from "../cdp/json.ts";
+import { at, encodeJsLiteral, isJsonObject, numberAt, quoteString } from "../cdp/json.ts";
 import type { Page } from "../page/model.ts";
 import type { ScreenshotClip } from "../page/perception/capture.ts";
 import { isUnansweredCapture } from "../page/refs.ts";
@@ -17,8 +17,8 @@ import { validateVisionArgs } from "./validate.ts";
 
 let marksSeq = 0;
 
-const encodeJsString = (value: string): string => JSON.stringify(value);
-const encodeJsonValue = (value: unknown): string => JSON.stringify(value);
+const encodeJsString = (value: string): string => encodeJsLiteral(value);
+const encodeJsonValue = (value: unknown): string => encodeJsLiteral(value);
 
 // Untraced: internal helper called inside Tools.vision span.
 const resolveCropClip = Effect.fnUntraced(function* (
@@ -92,7 +92,7 @@ const resolveCropClip = Effect.fnUntraced(function* (
     }
     return yield* new ObuWorkerError({
       code: "BAD_ARGUMENT",
-      message: `vision selector ${encodeJsString(options.selector)} matched no visible element`,
+      message: `vision selector ${quoteString(options.selector)} matched no visible element`,
       dispatched: "no",
     });
   }

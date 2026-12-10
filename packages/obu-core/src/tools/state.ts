@@ -8,8 +8,10 @@ import {
   type JsonObject,
   at,
   booleanAt,
+  encodeJsLiteral,
   isJsonObject,
   numberAt,
+  quoteString,
   stringAt,
 } from "../cdp/json.ts";
 import { utf8ByteLength } from "../cdp/utf8.ts";
@@ -37,7 +39,7 @@ interface CookieView {
   readonly session?: boolean;
 }
 
-const encodeJsString = (value: string): string => JSON.stringify(value);
+const encodeJsString = (value: string): string => encodeJsLiteral(value);
 
 const parseCookies = (reply: JsonObject): ReadonlyArray<CookieView> => {
   const raw = Array.isArray(reply.cookies) ? reply.cookies : [];
@@ -295,7 +297,7 @@ export const runState = Effect.fn("Tools.state")(function* (
           );
           if (beforeMatches.length === 0) {
             data = { name: op.name, deleted: false };
-            body = `no cookie ${encodeJsString(op.name)} matched; nothing deleted`;
+            body = `no cookie ${quoteString(op.name)} matched; nothing deleted`;
             break;
           }
           const delParams: Record<string, JsonObject[string]> = { name: op.name };
@@ -373,7 +375,7 @@ export const runState = Effect.fn("Tools.state")(function* (
           if (booleanAt(reply, "result", "value") !== true) {
             return yield* new ObuWorkerError({
               code: "DRIVER_ERROR",
-              message: `${storage}.setItem(${encodeJsString(op.name)}) failed verification`,
+              message: `${storage}.setItem(${quoteString(op.name)}) failed verification`,
               dispatched: "unknown",
             });
           }
@@ -392,7 +394,7 @@ export const runState = Effect.fn("Tools.state")(function* (
           if (booleanAt(reply, "result", "value") !== true) {
             return yield* new ObuWorkerError({
               code: "DRIVER_ERROR",
-              message: `${storage}.removeItem(${encodeJsString(op.name)}) failed verification`,
+              message: `${storage}.removeItem(${quoteString(op.name)}) failed verification`,
               dispatched: "unknown",
             });
           }

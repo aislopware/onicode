@@ -286,8 +286,15 @@ export const stageUploadFile = Effect.fn("Flatpak.stageUploadFile")(function* (
 
   const staged = yield* Effect.tryPromise({
     try: async () => {
-      const sourceStat = await NodeFSP.stat(sourcePath);
-      const data = await NodeFSP.readFile(sourcePath);
+      const srcHandle = await NodeFSP.open(sourcePath, "r");
+      let sourceStat: NodeFS.Stats;
+      let data: Buffer;
+      try {
+        sourceStat = await srcHandle.stat();
+        data = await srcHandle.readFile();
+      } finally {
+        await srcHandle.close();
+      }
       let slotDir = "";
       for (let attempt = 0; attempt < 32; attempt += 1) {
         uploadSeq += 1;

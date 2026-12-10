@@ -5,7 +5,14 @@ import { mapLocatorError } from "../actions/observe.ts";
 import type * as Alerts from "../browser/alerts.ts";
 import type { CdpSession } from "../cdp/CdpSession.ts";
 import { toObuWorkerError } from "../cdp/errors.ts";
-import { type Json, type JsonObject, at, isJsonObject, stringAt } from "../cdp/json.ts";
+import {
+  type Json,
+  type JsonObject,
+  at,
+  encodeJsLiteral,
+  isJsonObject,
+  stringAt,
+} from "../cdp/json.ts";
 import { utf8ByteLength } from "../cdp/utf8.ts";
 import { ObuWorkerError } from "../rpc/errors.ts";
 import {
@@ -21,7 +28,7 @@ const EVAL_TIMEOUT_MS = 30_000;
 
 const jsonEncodedSize = (value: Json): number => utf8ByteLength(JSON.stringify(value));
 
-const encodeJsString = (value: string): string => JSON.stringify(value);
+const encodeJsString = (value: string): string => encodeJsLiteral(value);
 
 const buildWrapperLadder = (js: string, hasRef: boolean): ReadonlyArray<string> => {
   const hasAwait = /\bawait\b/.test(js);

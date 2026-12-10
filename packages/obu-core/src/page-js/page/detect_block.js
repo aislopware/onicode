@@ -35,7 +35,7 @@ if(bl<1500&&(body.includes('blocked by network security')||body.includes('whoa t
 // reddit page ("Prove your humanity"). One humanized click passes it
 // (verified live); the solve grants `loid` and the wall does not return
 // for that profile. Host-gated so other sites' recaptchas stay untouched.
-if(bl<1500&&h.indexOf('reddit.com')>=0&&(q('.g-recaptcha')||q('iframe[src*=recaptcha]'))&&(t.includes('humanity')||body.includes('prove your humanity')))return 'reddit-humanity';
+if(bl<1500&&(h==='reddit.com'||h.endsWith('.reddit.com'))&&(q('.g-recaptcha')||q('iframe[src*=recaptcha]'))&&(t.includes('humanity')||body.includes('prove your humanity')))return 'reddit-humanity';
 // reCAPTCHA wall: needs BOTH the widget AND the "prove you're human"
 // phrasing on a SMALL page (a contact page with a recaptcha + an FAQ
 // mentioning robots is a normal page).

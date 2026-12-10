@@ -338,8 +338,9 @@ const openSseCollector = (port: number, token: string) => {
   const connected = new Promise<void>((resolve, reject) => {
     req.on("error", reject);
     req.on("response", (res) => {
-      if ((res.statusCode ?? 0) !== 200) {
-        reject(new Error(`SSE /v1/events returned status ${res.statusCode}`));
+      const statusCode = Number(res.statusCode ?? 0);
+      if (statusCode !== 200) {
+        reject(new Error(`SSE /v1/events returned status ${statusCode}`));
         return;
       }
       resolve();
@@ -630,8 +631,10 @@ async function runSmoke(): Promise<void> {
 }
 
 runSmoke().catch((err) => {
-  console.error(
-    `[smoke] FAILED: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+  const detail = (err instanceof Error ? (err.stack ?? err.message) : String(err)).replace(
+    /[\r\n]+/g,
+    " | ",
   );
+  console.error(`[smoke] FAILED: ${detail}`);
   process.exit(1);
 });

@@ -21,6 +21,7 @@ import {
   type JsonObject,
   at,
   booleanAt,
+  encodeJsLiteral,
   isJsonObject,
   numberAt,
   stringAt,
@@ -164,8 +165,8 @@ const REFUSAL_SET: ReadonlySet<string> = new Set<RefusalCode>([
 
 const decodeObservation = Schema.decodeUnknownEffect(Observation);
 
-const encodeArg = (value: unknown): string => JSON.stringify(value);
-const encodeSentinel = JSON.stringify(MATCHER_MISSING_SENTINEL);
+const encodeArg = (value: unknown): string => encodeJsLiteral(value);
+const encodeSentinel = encodeJsLiteral(MATCHER_MISSING_SENTINEL);
 
 const buildMatcherCallExpression = (method: string, arg: unknown): string =>
   `((m)=>m?m.${method}(${encodeArg(arg)}):${encodeSentinel})(globalThis[Symbol.for("oni.m")])`;
