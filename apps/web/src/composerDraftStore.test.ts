@@ -521,20 +521,7 @@ describe("composerDraftStore file attachments", () => {
     const store = useComposerDraftStore.getState();
     const marker: ComposerFileAttachment = { ...makeFile("file-marker"), file: null };
     const active = makeFile("file-active");
-    store.addFiles(threadRef, [marker]);
-    useComposerDraftStore.setState((state) => {
-      const key = Object.keys(state.draftsByThreadKey)[0]!;
-      const current = state.draftsByThreadKey[key]!;
-      return {
-        draftsByThreadKey: {
-          ...state.draftsByThreadKey,
-          [key]: {
-            ...current,
-            files: [marker, active],
-          },
-        },
-      };
-    });
+    store.addFiles(threadRef, [marker, active], { allowDuplicates: true });
 
     const repicked = makeFile("file-repicked");
     const result = store.addFiles(threadRef, [repicked]);
@@ -543,6 +530,75 @@ describe("composerDraftStore file attachments", () => {
     const files = store.getComposerDraft(threadRef)?.files;
     expect(files?.map((file) => file.id)).toEqual(["file-repicked", "file-active"]);
     expect(files?.some(composerFileNeedsReattach)).toBe(false);
+  });
+
+  it("still replaces a later needs-reattach marker in the same batch after an earlier file hits the cap", () => {
+    const store = useComposerDraftStore.getState();
+    const marker: ComposerFileAttachment = {
+      type: "file",
+      id: "file-marker",
+      name: "target.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: null,
+    };
+    const filler = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
+      type: "file" as const,
+      id: `filler-${index}`,
+      name: `filler-${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["x"], `filler-${index}.txt`, { type: "text/plain" }),
+    }));
+    store.addFiles(threadRef, [marker, ...filler]);
+
+    const overflow: ComposerFileAttachment = {
+      type: "file",
+      id: "file-overflow",
+      name: "overflow.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      file: new File(["new"], "overflow.txt", { type: "text/plain" }),
+    };
+    const replacement: ComposerFileAttachment = {
+      type: "file",
+      id: "file-replacement",
+      name: "target.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["fixed"], "target.txt", { type: "text/plain" }),
+    };
+    const result = store.addFiles(threadRef, [overflow, replacement]);
+
+    expect(result).toEqual({ addedIds: [], committedIds: ["file-replacement"] });
+    const files = store.getComposerDraft(threadRef)?.files;
+    expect(files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    expect(files?.[0]?.id).toBe("file-replacement");
+    expect(files?.some(composerFileNeedsReattach)).toBe(false);
+  });
+
+  it("keeps an existing needs-reattach marker intact when replaceReattachMarkers is false or incoming file also needs reattach", () => {
+    const store = useComposerDraftStore.getState();
+    const marker: ComposerFileAttachment = { ...makeFile("file-marker"), file: null };
+    store.addFiles(threadRef, [marker]);
+
+    const anotherMarker: ComposerFileAttachment = { ...makeFile("file-marker-2"), file: null };
+    expect(store.addFiles(threadRef, [anotherMarker])).toEqual({ addedIds: [], committedIds: [] });
+    expect(store.getComposerDraft(threadRef)?.files.map((file) => file.id)).toEqual([
+      "file-marker",
+    ]);
+
+    const restored = makeFile("file-restored");
+    expect(
+      store.addFiles(threadRef, [restored], {
+        allowDuplicates: true,
+        replaceReattachMarkers: false,
+      }),
+    ).toEqual({ addedIds: ["file-restored"], committedIds: ["file-restored"] });
+    expect(store.getComposerDraft(threadRef)?.files.map((file) => file.id)).toEqual([
+      "file-marker",
+      "file-restored",
+    ]);
   });
 });
 

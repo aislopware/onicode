@@ -360,7 +360,10 @@ export async function rewindToMessage(input: {
       }
     }
     store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
+    store.addFiles(draftTarget, restoredFiles, {
+      allowDuplicates: true,
+      replaceReattachMarkers: false,
+    });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {

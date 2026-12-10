@@ -549,6 +549,88 @@ describe("waitForRevertedMessage", () => {
     });
   });
 
+  it("restores a rewound file beside a same-key reattach marker without cross-binding or stale prompt", async () => {
+    const { state, projection } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("notes", { headers: { "Content-Type": "text/plain" } }),
+    );
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    const store = useComposerDraftStore.getState();
+    store.addFiles(
+      threadRef,
+      [
+        {
+          type: "file",
+          id: "draft-marker",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+          file: null,
+        },
+      ],
+      { appendReference: true },
+    );
+    const draftPrompt = store.getComposerDraft(threadRef)!.prompt;
+
+    const result = await rewindToMessage({
+      message: {
+        id: messageId,
+        role: "user",
+        runId: projection.messages[0]!.runId,
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: "Rewound turn",
+        attachments: [
+          {
+            type: "file",
+            id: "sent-att-1",
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 5,
+          },
+        ],
+      },
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () =>
+        AsyncResult.success({ relativeUrl: "/attachments/sent-att-1" }) as never,
+      revertThreadCheckpoint: async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    expect(result.error).toBeNull();
+    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
+    expect(result.prompt).toBe(draft.prompt);
+    expect(draft.prompt).toContain(draftPrompt);
+    expect(draft.files).toHaveLength(2);
+    expect(draft.files[0]).toMatchObject({ id: "draft-marker", file: null });
+    expect(draft.files[1]?.id).not.toBe("draft-marker");
+    expect(await draft.files[1]?.file?.text()).toBe("notes");
+  });
+
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
     const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});

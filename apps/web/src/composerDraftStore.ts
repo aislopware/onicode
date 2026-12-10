@@ -712,7 +712,11 @@ interface ComposerDraftStoreState {
   addFiles: (
     threadRef: ComposerThreadTarget,
     files: ComposerFileAttachment[],
-    options?: { allowDuplicates?: boolean; appendReference?: boolean },
+    options?: {
+      allowDuplicates?: boolean;
+      appendReference?: boolean;
+      replaceReattachMarkers?: boolean;
+    },
   ) => { addedIds: string[]; committedIds: string[] };
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
   /** Drops attachments another draft now holds: previews stay live, text and contexts stay put. */
@@ -3862,19 +3866,21 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const knownFileKeys = new Set(existing.files.map(composerFileDedupKey));
             const accepted: ComposerFileAttachment[] = [];
             const replacements = new Map<string, ComposerFileAttachment>();
+            const replaceReattachMarkers = options?.replaceReattachMarkers ?? true;
             for (const file of files) {
               const key = composerFileDedupKey(file);
               if (knownIds.has(file.id)) {
                 continue;
               }
-              const reattachMarker = composerFileNeedsReattach(file)
-                ? undefined
-                : existing.files.find(
-                    (candidate) =>
-                      composerFileNeedsReattach(candidate) &&
-                      !replacements.has(candidate.id) &&
-                      composerFileMatchesReattachMarker(candidate, file),
-                  );
+              const reattachMarker =
+                !replaceReattachMarkers || composerFileNeedsReattach(file)
+                  ? undefined
+                  : existing.files.find(
+                      (candidate) =>
+                        composerFileNeedsReattach(candidate) &&
+                        !replacements.has(candidate.id) &&
+                        composerFileMatchesReattachMarker(candidate, file),
+                    );
               if (reattachMarker) {
                 replacements.set(reattachMarker.id, file);
                 knownIds.add(file.id);
@@ -3888,7 +3894,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 existing.images.length + existing.files.length + accepted.length >=
                 PROVIDER_SEND_TURN_MAX_ATTACHMENTS
               ) {
-                break;
+                continue;
               }
               accepted.push(file);
               knownIds.add(file.id);
