@@ -36,6 +36,7 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -62,6 +63,7 @@ import {
   projectFolders,
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
+import { withProjectRegistrationReservation } from "../workspace/workspaceLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
@@ -225,6 +227,7 @@ export const make = Effect.gen(function* () {
   const terminals = yield* Effect.serviceOption(TerminalManager.TerminalManager);
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const hostPlatform = yield* HostProcess.Platform;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
@@ -740,38 +743,50 @@ export const make = Effect.gen(function* () {
       // `foo /` and `foo /.` resolve to `foo `, which normalizing may create.
       yield* rejectUntrimmedWorkspaceRoot(input.projectId, path.resolve(input.workspaceRoot));
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
-      const workspaceRoot = yield* normalizeWorkspaceRoot({
-        projectId: input.projectId,
-        workspaceRoot: input.workspaceRoot,
-        createIfMissing: input.createWorkspaceRootIfMissing ?? false,
-      });
-      yield* rejectUntrimmedWorkspaceRoot(input.projectId, workspaceRoot);
-      yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
-      const trackedFolders = yield* normalizeTrackedFolders(
-        input.projectId,
-        workspaceRoot,
-        input.trackedFolders ?? [],
+      const expandedWorkspaceRoot = path.resolve(
+        expandHomePath(input.workspaceRoot, yield* HostProcess.HomeDirectory),
       );
-      yield* commit(
-        {
-          type: "project.create",
-          commandId: input.commandId,
-          projectId: input.projectId,
-          title: input.title,
-          workspaceRoot,
-          ...(input.defaultModelSelection === undefined
-            ? {}
-            : { defaultModelSelection: input.defaultModelSelection }),
-          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-          trackedFolders,
-        },
-        {
-          beforeCommit: writeProjectSettings(input.projectId, {
-            // A new project has nothing to clear.
-            defaultModelSelection: input.defaultModelSelection ?? undefined,
-            scripts: input.scripts?.length === 0 ? undefined : input.scripts,
-          }),
-        },
+      const workspaceRoot = yield* withProjectRegistrationReservation(
+        fileSystem,
+        path,
+        expandedWorkspaceRoot,
+        Effect.gen(function* () {
+          const normalized = yield* normalizeWorkspaceRoot({
+            projectId: input.projectId,
+            workspaceRoot: input.workspaceRoot,
+            createIfMissing: input.createWorkspaceRootIfMissing ?? false,
+          });
+          yield* rejectUntrimmedWorkspaceRoot(input.projectId, normalized);
+          yield* rejectWorktreeContainer(input.projectId, normalized);
+          const trackedFolders = yield* normalizeTrackedFolders(
+            input.projectId,
+            normalized,
+            input.trackedFolders ?? [],
+          );
+          yield* commit(
+            {
+              type: "project.create",
+              commandId: input.commandId,
+              projectId: input.projectId,
+              title: input.title,
+              workspaceRoot: normalized,
+              ...(input.defaultModelSelection === undefined
+                ? {}
+                : { defaultModelSelection: input.defaultModelSelection }),
+              ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+              trackedFolders,
+            },
+            {
+              beforeCommit: writeProjectSettings(input.projectId, {
+                // A new project has nothing to clear.
+                defaultModelSelection: input.defaultModelSelection ?? undefined,
+                scripts: input.scripts?.length === 0 ? undefined : input.scripts,
+              }),
+            },
+          );
+          return normalized;
+        }),
+        hostPlatform,
       );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
@@ -803,98 +818,111 @@ export const make = Effect.gen(function* () {
           yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
         }
       }
+      const commitUpdate = Effect.gen(function* () {
+        const workspaceRoot =
+          input.workspaceRoot === undefined
+            ? previousRoot
+            : yield* normalizeWorkspaceRoot({
+                projectId: input.projectId,
+                workspaceRoot: input.workspaceRoot,
+              });
+        if (workspaceRoot !== previousRoot) {
+          yield* rejectUntrimmedWorkspaceRoot(input.projectId, workspaceRoot);
+          yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        }
+        const command = {
+          type: "project.meta.update",
+          commandId: input.commandId,
+          projectId: input.projectId,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
+          ...(input.defaultModelSelection === undefined
+            ? {}
+            : { defaultModelSelection: input.defaultModelSelection }),
+          ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
+          ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
+          ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
+          ...(input.defaultThreadEnvMode === undefined
+            ? {}
+            : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+          ...(input.archived === undefined ? {} : { archived: input.archived }),
+        } as const;
+        // Checked against the row under the lock: an update that ran meanwhile may have moved the
+        // project's folder or changed what it tracks.
+        yield* commit(command, {
+          refine: Effect.fnUntraced(function* (current) {
+            if (current === undefined || current.deletedAt !== null) return command;
+            if (input.expectedMissingWorkspaceRoot !== undefined) {
+              const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
+                Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
+                Effect.catch((error) =>
+                  Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+                ),
+              );
+              if (root === "unreadable") {
+                return yield* new ProjectInvalidError({
+                  projectId: input.projectId,
+                  detail: `Could not check the project directory: ${current.workspaceRoot}`,
+                });
+              }
+              if (
+                current.workspaceRoot !== input.expectedMissingWorkspaceRoot ||
+                root === "present"
+              ) {
+                return yield* new ProjectInvalidError({
+                  projectId: input.projectId,
+                  detail: "The project directory is available. Reopen the thread and try again.",
+                });
+              }
+            }
+            const root = command.workspaceRoot ?? current.workspaceRoot;
+            // Moving the project's folder re-checks the folders it keeps tracking.
+            const untracked = new Set(
+              (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
+            );
+            const tracking = input.trackFolders ?? [];
+            if (
+              input.trackedFolders === undefined &&
+              untracked.size === 0 &&
+              tracking.length === 0 &&
+              root === current.workspaceRoot
+            )
+              return command;
+            const listed: ReadonlyArray<ProjectTrackedFolder> =
+              input.trackedFolders ?? current.trackedFolders;
+            const kept = listed.filter(
+              (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+            );
+            const trackedFolders = yield* normalizeTrackedFolders(
+              input.projectId,
+              root,
+              [
+                ...kept,
+                ...tracking.filter(
+                  (folder) =>
+                    !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
+                ),
+              ],
+              current.trackedFolders,
+            );
+            return { ...command, trackedFolders };
+          }),
+          beforeCommit: writeProjectSettings(input.projectId, input, existing.value.scripts),
+        });
+        return workspaceRoot;
+      });
       const workspaceRoot =
         input.workspaceRoot === undefined
-          ? previousRoot
-          : yield* normalizeWorkspaceRoot({
-              projectId: input.projectId,
-              workspaceRoot: input.workspaceRoot,
-            });
-      if (workspaceRoot !== previousRoot) {
-        yield* rejectUntrimmedWorkspaceRoot(input.projectId, workspaceRoot);
-        yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
-      }
-      const command = {
-        type: "project.meta.update",
-        commandId: input.commandId,
-        projectId: input.projectId,
-        ...(input.title === undefined ? {} : { title: input.title }),
-        ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
-        ...(input.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: input.defaultModelSelection }),
-        ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
-        ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
-        ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
-        ...(input.defaultThreadEnvMode === undefined
-          ? {}
-          : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
-        ...(input.archived === undefined ? {} : { archived: input.archived }),
-      } as const;
-      // Checked against the row under the lock: an update that ran meanwhile may have moved the
-      // project's folder or changed what it tracks.
-      yield* commit(command, {
-        refine: Effect.fnUntraced(function* (current) {
-          if (current === undefined || current.deletedAt !== null) return command;
-          if (input.expectedMissingWorkspaceRoot !== undefined) {
-            const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
-              Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
-              Effect.catch((error) =>
-                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
-              ),
+          ? yield* commitUpdate
+          : yield* withProjectRegistrationReservation(
+              fileSystem,
+              path,
+              path.resolve(expandHomePath(input.workspaceRoot, yield* HostProcess.HomeDirectory)),
+              commitUpdate,
+              hostPlatform,
             );
-            if (root === "unreadable") {
-              return yield* new ProjectInvalidError({
-                projectId: input.projectId,
-                detail: `Could not check the project directory: ${current.workspaceRoot}`,
-              });
-            }
-            if (
-              current.workspaceRoot !== input.expectedMissingWorkspaceRoot ||
-              root === "present"
-            ) {
-              return yield* new ProjectInvalidError({
-                projectId: input.projectId,
-                detail: "The project directory is available. Reopen the thread and try again.",
-              });
-            }
-          }
-          const root = command.workspaceRoot ?? current.workspaceRoot;
-          // Moving the project's folder re-checks the folders it keeps tracking.
-          const untracked = new Set(
-            (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
-          );
-          const tracking = input.trackFolders ?? [];
-          if (
-            input.trackedFolders === undefined &&
-            untracked.size === 0 &&
-            tracking.length === 0 &&
-            root === current.workspaceRoot
-          )
-            return command;
-          const listed: ReadonlyArray<ProjectTrackedFolder> =
-            input.trackedFolders ?? current.trackedFolders;
-          const kept = listed.filter(
-            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
-          );
-          const trackedFolders = yield* normalizeTrackedFolders(
-            input.projectId,
-            root,
-            [
-              ...kept,
-              ...tracking.filter(
-                (folder) =>
-                  !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
-              ),
-            ],
-            current.trackedFolders,
-          );
-          return { ...command, trackedFolders };
-        }),
-        beforeCommit: writeProjectSettings(input.projectId, input, existing.value.scripts),
-      });
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }

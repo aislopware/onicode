@@ -47,6 +47,10 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  findProjectInsideWorkspaceTargets,
+  withWorkspaceRemovalReservation,
+} from "../workspace/workspaceLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -1418,4 +1422,211 @@ it.effect(
       });
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.live(
+  "create and workspaceRoot update coordinate with worktree removal across descendant subdirectories",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "onicode-project-race-" });
+      const worktreeRoot = path.join(tmp, "wt-remove");
+      const subForCreate = path.join(worktreeRoot, "packages", "create-sub");
+      const worktreeRootForUpdate = path.join(tmp, "wt-update");
+      const subForUpdate = path.join(worktreeRootForUpdate, "packages", "update-sub");
+      const initialDir = path.join(tmp, "initial-project");
+      yield* fileSystem.makeDirectory(subForCreate, { recursive: true });
+      yield* fileSystem.makeDirectory(subForUpdate, { recursive: true });
+      yield* fileSystem.makeDirectory(initialDir, { recursive: true });
+
+      const realWorkspacePaths = yield* WorkspacePaths.WorkspacePaths.pipe(
+        Effect.provide(WorkspacePaths.layer),
+      );
+      const fsRoot = path.parse(tmp).root;
+      let onRootLstat: (() => void) | null = null;
+      const observedFs: FileSystem.FileSystem = {
+        ...fileSystem,
+        lstat: (target) =>
+          fileSystem.lstat(target).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (target === fsRoot && onRootLstat !== null) {
+                  const notify = onRootLstat;
+                  onRootLstat = null;
+                  notify();
+                }
+              }),
+            ),
+          ),
+      };
+      let normalizeCount = 0;
+      const service = yield* ProjectService.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, observedFs),
+        Effect.provideService(WorkspacePaths.WorkspacePaths, {
+          ...realWorkspacePaths,
+          normalizeWorkspaceRoot: (root, opts) =>
+            Effect.sync(() => {
+              normalizeCount += 1;
+            }).pipe(Effect.andThen(realWorkspacePaths.normalizeWorkspaceRoot(root, opts))),
+        }),
+      );
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+
+      // 1) Removal holds the worktree root: concurrent create on a subdirectory blocks at the
+      // boundary before normalizeWorkspaceRoot, then fails once removal deletes the worktree.
+      const removalHeld = yield* Deferred.make<void>();
+      const finishRemoval = yield* Deferred.make<void>();
+      const removalFiber = yield* withWorkspaceRemovalReservation(
+        fileSystem,
+        path,
+        [{ path: worktreeRoot, followLeafSymlink: true }],
+        Effect.gen(function* () {
+          yield* Deferred.succeed(removalHeld, undefined);
+          yield* Deferred.await(finishRemoval);
+          yield* fileSystem.remove(worktreeRoot, { recursive: true });
+        }),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(removalHeld);
+
+      const createReachedBoundary = yield* Deferred.make<void>();
+      onRootLstat = () => {
+        Deferred.doneUnsafe(createReachedBoundary, Effect.void);
+      };
+      const createFiber = yield* service
+        .create({
+          commandId: CommandId.make("command:race:create-during-removal"),
+          projectId: ProjectId.make("project:race-create"),
+          title: "Race create",
+          workspaceRoot: subForCreate,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(createReachedBoundary);
+      yield* Effect.yieldNow;
+      assert.equal(normalizeCount, 0);
+
+      yield* Deferred.succeed(finishRemoval, undefined);
+      yield* Fiber.join(removalFiber);
+      const createErr = yield* Fiber.join(createFiber).pipe(Effect.flip);
+      assert.equal(normalizeCount, 1);
+      assert.equal(createErr._tag, "ProjectOperationError");
+      if (createErr._tag === "ProjectOperationError") {
+        assert.equal(createErr.operation, "normalize-workspace");
+        assert.instanceOf(createErr.cause, WorkspacePaths.WorkspaceRootNotExistsError);
+      }
+      assert.isTrue(Option.isNone(yield* service.getById(ProjectId.make("project:race-create"))));
+
+      // 2) Same guarantee for ProjectService.update relocating workspaceRoot into a worktree subdir.
+      const existingId = ProjectId.make("project:race-update");
+      yield* service.create({
+        commandId: CommandId.make("command:race:seed"),
+        projectId: existingId,
+        title: "Existing",
+        workspaceRoot: initialDir,
+      });
+
+      const updateRemovalHeld = yield* Deferred.make<void>();
+      const finishUpdateRemoval = yield* Deferred.make<void>();
+      const updateRemovalFiber = yield* withWorkspaceRemovalReservation(
+        fileSystem,
+        path,
+        [{ path: worktreeRootForUpdate, followLeafSymlink: true }],
+        Effect.gen(function* () {
+          yield* Deferred.succeed(updateRemovalHeld, undefined);
+          yield* Deferred.await(finishUpdateRemoval);
+          yield* fileSystem.remove(worktreeRootForUpdate, { recursive: true });
+        }),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(updateRemovalHeld);
+
+      const normalizeBeforeUpdate = normalizeCount;
+      const updateReachedBoundary = yield* Deferred.make<void>();
+      onRootLstat = () => {
+        Deferred.doneUnsafe(updateReachedBoundary, Effect.void);
+      };
+      const updateFiber = yield* service
+        .update({
+          commandId: CommandId.make("command:race:relocate-during-removal"),
+          projectId: existingId,
+          workspaceRoot: subForUpdate,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(updateReachedBoundary);
+      yield* Effect.yieldNow;
+      assert.equal(normalizeCount, normalizeBeforeUpdate);
+
+      yield* Deferred.succeed(finishUpdateRemoval, undefined);
+      yield* Fiber.join(updateRemovalFiber);
+      const updateErr = yield* Fiber.join(updateFiber).pipe(Effect.flip);
+      assert.equal(normalizeCount, normalizeBeforeUpdate + 1);
+      assert.equal(updateErr._tag, "ProjectOperationError");
+      if (updateErr._tag === "ProjectOperationError") {
+        assert.equal(updateErr.operation, "normalize-workspace");
+        assert.instanceOf(updateErr.cause, WorkspacePaths.WorkspaceRootNotExistsError);
+      }
+      assert.equal(Option.getOrThrow(yield* service.getById(existingId)).workspaceRoot, initialDir);
+
+      // 3) Reverse direction: a worktree removal arriving while ProjectService.create is in flight
+      // blocks at the boundary until create commits, then observes the newly registered project.
+      const reverseRoot = path.join(tmp, "wt-reverse");
+      const reverseSub = path.join(reverseRoot, "nested");
+      yield* fileSystem.makeDirectory(reverseSub, { recursive: true });
+      const createEntered = yield* Deferred.make<void>();
+      const releaseCreate = yield* Deferred.make<void>();
+      const gatedService = yield* ProjectService.make.pipe(
+        Effect.provideService(WorkspacePaths.WorkspacePaths, {
+          ...realWorkspacePaths,
+          normalizeWorkspaceRoot: (root, opts) =>
+            realWorkspacePaths
+              .normalizeWorkspaceRoot(root, opts)
+              .pipe(
+                Effect.tap(() =>
+                  Deferred.succeed(createEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseCreate)),
+                  ),
+                ),
+              ),
+        }),
+      );
+      const gatedCreateFiber = yield* gatedService
+        .create({
+          commandId: CommandId.make("command:race:create-before-removal"),
+          projectId: ProjectId.make("project:race-reverse"),
+          title: "Reverse race",
+          workspaceRoot: reverseSub,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(createEntered);
+
+      const removalReachedBoundary = yield* Deferred.make<void>();
+      onRootLstat = () => {
+        Deferred.doneUnsafe(removalReachedBoundary, Effect.void);
+      };
+      let removalBodyEntered = false;
+      const checkFiber = yield* withWorkspaceRemovalReservation(
+        observedFs,
+        path,
+        [{ path: reverseRoot, followLeafSymlink: true }],
+        Effect.gen(function* () {
+          removalBodyEntered = true;
+          const shells = yield* projectStore.listShells();
+          return yield* findProjectInsideWorkspaceTargets(
+            fileSystem,
+            path,
+            [{ path: reverseRoot, followLeafSymlink: true }],
+            shells,
+          );
+        }),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(removalReachedBoundary);
+      yield* Effect.yieldNow;
+      assert.isFalse(removalBodyEntered);
+
+      yield* Deferred.succeed(releaseCreate, undefined);
+      yield* Fiber.join(gatedCreateFiber);
+      const matched = yield* Fiber.join(checkFiber);
+      assert.isTrue(removalBodyEntered);
+      assert.isNotNull(matched);
+      assert.equal(matched?.id, ProjectId.make("project:race-reverse"));
+    }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
 );

@@ -1,3 +1,5 @@
+import * as HostProcess from "@onicode/shared/HostProcess";
+import { isWindowsAbsolutePath, isWslSharePath } from "@onicode/shared/path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -235,3 +237,396 @@ export const withCheckoutSwitchReservationOrElse = <A, E, R, A2, E2, R2>(
 
 /** Waits out overlapping restores and ref switches; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+export interface WorkspacePathTarget {
+  readonly path: string;
+  /**
+   * True when the operation follows a leaf symlink (affecting its target); false when it only
+   * unlinks the symlink entry without touching the referent.
+   */
+  readonly followLeafSymlink: boolean;
+}
+
+const normalizePathForCompare = (
+  path: Path.Path,
+  value: string,
+  hostPlatform: NodeJS.Platform,
+  caseInsensitiveDarwin = false,
+): string => {
+  if (hostPlatform === "win32" || isWindowsAbsolutePath(value)) {
+    const folded = value.toLowerCase();
+    return path.sep === "\\" ? folded.replaceAll("/", "\\") : folded.replaceAll("\\", "/");
+  }
+  if (hostPlatform === "darwin") {
+    const normalized = value.normalize("NFC");
+    return caseInsensitiveDarwin ? normalized.toLowerCase() : normalized;
+  }
+  return value;
+};
+
+const containsPath = (
+  path: Path.Path,
+  parent: string,
+  child: string,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): boolean =>
+  contains(
+    path,
+    normalizePathForCompare(path, parent, hostPlatform),
+    normalizePathForCompare(path, child, hostPlatform),
+  );
+
+const fileIdentity = (info: FileSystem.File.Info): string | null =>
+  Option.match(info.ino, {
+    onNone: () => null,
+    onSome: (ino) => (ino === 0n ? null : `${info.dev}:${ino}`),
+  });
+
+const statIdentity = (fileSystem: FileSystem.FileSystem, target: string) =>
+  fileSystem.stat(target).pipe(
+    Effect.map(fileIdentity),
+    Effect.orElseSucceed(() => null),
+  );
+
+const lstatIdentity = (fileSystem: FileSystem.FileSystem, target: string) =>
+  fileSystem.lstat(target).pipe(
+    Effect.map(fileIdentity),
+    Effect.orElseSucceed(() => null),
+  );
+
+// Untraced: per-path fs probes invoked inside traced TaskFolders, ProjectService, and StorageCleanup spans.
+const resolveTargetPathForms = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: WorkspacePathTarget,
+) {
+  const resolved = path.resolve(target.path);
+  // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
+  if (isWslSharePath(target.path)) return [resolved];
+  const isLink = yield* fileSystem.readLink(resolved).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!target.followLeafSymlink && isLink) {
+    const parentReal = yield* canonicalize(fileSystem, path, path.dirname(resolved));
+    return [...new Set([resolved, path.join(parentReal, path.basename(resolved))])];
+  }
+  const real = yield* canonicalize(fileSystem, path, resolved);
+  if (!isLink) return [...new Set([resolved, real])];
+  const parentReal = yield* canonicalize(fileSystem, path, path.dirname(resolved));
+  return [...new Set([resolved, path.join(parentReal, path.basename(resolved)), real])];
+});
+
+const resolveTargetIdentities = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: WorkspacePathTarget,
+) {
+  if (isWslSharePath(target.path)) return [] as ReadonlyArray<string>;
+  const resolved = path.resolve(target.path);
+  const lstatId = yield* lstatIdentity(fileSystem, resolved);
+  if (!target.followLeafSymlink) return lstatId === null ? [] : [lstatId];
+  const statId = yield* statIdentity(fileSystem, resolved);
+  return [...new Set([lstatId, statId].filter((id): id is string => id !== null))];
+});
+
+/**
+ * Whether `left` and `right` name the same workspace path, accounting for symlink aliases,
+ * macOS Unicode normalization, Windows casing, and case-insensitive volumes via `dev:ino`.
+ */
+export const sameWorkspacePath = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  left: string,
+  right: string,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+) {
+  const resolvedLeft = path.resolve(left);
+  const resolvedRight = path.resolve(right);
+  if (
+    normalizePathForCompare(path, resolvedLeft, hostPlatform) ===
+    normalizePathForCompare(path, resolvedRight, hostPlatform)
+  ) {
+    return true;
+  }
+  if (isWslSharePath(left) || isWslSharePath(right)) return false;
+  const [canonicalLeft, canonicalRight] = yield* Effect.all([
+    canonicalize(fileSystem, path, resolvedLeft),
+    canonicalize(fileSystem, path, resolvedRight),
+  ]);
+  if (
+    normalizePathForCompare(path, canonicalLeft, hostPlatform) ===
+    normalizePathForCompare(path, canonicalRight, hostPlatform)
+  ) {
+    return true;
+  }
+  const [leftStat, rightStat] = yield* Effect.all([
+    statIdentity(fileSystem, resolvedLeft),
+    statIdentity(fileSystem, resolvedRight),
+  ]);
+  if (leftStat !== null && leftStat === rightStat) return true;
+  const [leftLstat, rightLstat] = yield* Effect.all([
+    lstatIdentity(fileSystem, resolvedLeft),
+    lstatIdentity(fileSystem, resolvedRight),
+  ]);
+  return leftLstat !== null && leftLstat === rightLstat;
+});
+
+/**
+ * Returns the first project whose workspace root is one of `targets` or lies inside one, matching
+ * without trimming whitespace and using `dev:ino` ancestor identity for case-insensitive volumes.
+ */
+export const findProjectInsideWorkspaceTargets = Effect.fnUntraced(function* <
+  TProject extends { readonly workspaceRoot: string },
+>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  targets: ReadonlyArray<WorkspacePathTarget>,
+  projects: ReadonlyArray<TProject>,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+) {
+  if (targets.length === 0 || projects.length === 0) return null;
+  const removedForms = (yield* Effect.forEach(targets, (target) =>
+    resolveTargetPathForms(fileSystem, path, target),
+  )).flat();
+  const removedIdentities = new Set(
+    (yield* Effect.forEach(targets, (target) =>
+      resolveTargetIdentities(fileSystem, path, target),
+    )).flat(),
+  );
+  const ancestorMatches = new Map<string, boolean>();
+  const hasRemovedAncestor = Effect.fnUntraced(function* (candidate: string) {
+    const chain: string[] = [];
+    let current = candidate;
+    let matched = false;
+    while (true) {
+      const cached = ancestorMatches.get(current);
+      if (cached !== undefined) {
+        matched = cached;
+        break;
+      }
+      chain.push(current);
+      const id = yield* lstatIdentity(fileSystem, current);
+      if (id !== null && removedIdentities.has(id)) {
+        matched = true;
+        break;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    for (const entry of chain) ancestorMatches.set(entry, matched);
+    return matched;
+  });
+  for (const project of projects) {
+    const projectForms = yield* resolveTargetPathForms(fileSystem, path, {
+      path: project.workspaceRoot,
+      followLeafSymlink: true,
+    });
+    if (
+      removedForms.some((removedForm) =>
+        projectForms.some((projectForm) =>
+          containsPath(path, removedForm, projectForm, hostPlatform),
+        ),
+      )
+    ) {
+      return project;
+    }
+    if (removedIdentities.size === 0 || isWslSharePath(project.workspaceRoot)) continue;
+    for (const projectForm of projectForms) {
+      if (yield* hasRemovedAncestor(projectForm)) return project;
+    }
+  }
+  return null;
+});
+
+interface WorkspacePathSnapshot {
+  readonly forms: ReadonlyArray<string>;
+  readonly identities: ReadonlySet<string>;
+  readonly ancestorIdentities: ReadonlySet<string>;
+}
+
+interface WorkspaceBoundaryReservation {
+  readonly kind: "project-registration" | "workspace-removal";
+  readonly entries: ReadonlyArray<WorkspacePathSnapshot>;
+}
+
+const workspaceBoundaryReservations = new Set<WorkspaceBoundaryReservation>();
+let workspaceBoundaryReleased = Deferred.makeUnsafe<void>();
+
+const collectAncestorIdentities = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  forms: ReadonlyArray<string>,
+) {
+  const identities = new Set<string>();
+  const visited = new Set<string>();
+  for (const form of forms) {
+    let current = form;
+    while (!visited.has(current)) {
+      visited.add(current);
+      const id = yield* lstatIdentity(fileSystem, current);
+      if (id !== null) identities.add(id);
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  return identities;
+});
+
+const snapshotBoundaryReservation = Effect.fnUntraced(function* (
+  kind: WorkspaceBoundaryReservation["kind"],
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  targets: ReadonlyArray<WorkspacePathTarget>,
+) {
+  const entries = yield* Effect.forEach(targets, (target) =>
+    Effect.gen(function* () {
+      const forms = yield* resolveTargetPathForms(fileSystem, path, target);
+      const identities = new Set(yield* resolveTargetIdentities(fileSystem, path, target));
+      const ancestorIdentities = isWslSharePath(target.path)
+        ? new Set<string>()
+        : yield* collectAncestorIdentities(fileSystem, path, forms);
+      for (const id of identities) ancestorIdentities.add(id);
+      return { forms, identities, ancestorIdentities } satisfies WorkspacePathSnapshot;
+    }),
+  );
+  return { kind, entries } satisfies WorkspaceBoundaryReservation;
+});
+
+const containsBoundaryPath = (
+  path: Path.Path,
+  parent: string,
+  child: string,
+  hostPlatform: NodeJS.Platform,
+) =>
+  contains(
+    path,
+    normalizePathForCompare(path, parent, hostPlatform, true),
+    normalizePathForCompare(path, child, hostPlatform, true),
+  );
+
+const boundaryEntriesOverlap = (
+  path: Path.Path,
+  hostPlatform: NodeJS.Platform,
+  a: WorkspacePathSnapshot,
+  b: WorkspacePathSnapshot,
+): boolean => {
+  for (const fa of a.forms) {
+    for (const fb of b.forms) {
+      if (
+        containsBoundaryPath(path, fa, fb, hostPlatform) ||
+        containsBoundaryPath(path, fb, fa, hostPlatform)
+      ) {
+        return true;
+      }
+    }
+  }
+  for (const id of a.identities) {
+    if (b.ancestorIdentities.has(id)) return true;
+  }
+  for (const id of b.identities) {
+    if (a.ancestorIdentities.has(id)) return true;
+  }
+  return false;
+};
+
+const boundaryConflicts = (
+  path: Path.Path,
+  hostPlatform: NodeJS.Platform,
+  a: WorkspaceBoundaryReservation,
+  b: WorkspaceBoundaryReservation,
+): boolean =>
+  (a.kind !== "project-registration" || b.kind !== "project-registration") &&
+  a.entries.some((entryA) =>
+    b.entries.some((entryB) => boundaryEntriesOverlap(path, hostPlatform, entryA, entryB)),
+  );
+
+const releaseWorkspaceBoundary = (reservation: WorkspaceBoundaryReservation) => {
+  if (!workspaceBoundaryReservations.delete(reservation)) return;
+  const released = workspaceBoundaryReleased;
+  workspaceBoundaryReleased = Deferred.makeUnsafe<void>();
+  Deferred.doneUnsafe(released, Effect.void);
+};
+
+// Coordinates project registration/relocation against worktree/task-folder removal across
+// ancestor, descendant, symlink, and case-insensitive paths. Separate from workspace leases so
+// registering a subdirectory collides with removing a parent worktree without lock cycles.
+const withWorkspaceBoundaryReservation = <A, E, R>(
+  kind: WorkspaceBoundaryReservation["kind"],
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  targets: ReadonlyArray<WorkspacePathTarget>,
+  effect: Effect.Effect<A, E, R>,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): Effect.Effect<A, E, R> => {
+  if (targets.length === 0) return effect;
+  return Effect.uninterruptibleMask((restore) => {
+    let heldReservation: WorkspaceBoundaryReservation | null = null;
+    const acquire: Effect.Effect<void> = Effect.gen(function* () {
+      while (heldReservation === null) {
+        const candidate = yield* restore(
+          snapshotBoundaryReservation(kind, fileSystem, path, targets),
+        );
+        let gate: Deferred.Deferred<void> | null = null;
+        for (const held of workspaceBoundaryReservations) {
+          if (boundaryConflicts(path, hostPlatform, held, candidate)) {
+            gate = workspaceBoundaryReleased;
+            break;
+          }
+        }
+        if (gate === null) {
+          workspaceBoundaryReservations.add(candidate);
+          heldReservation = candidate;
+        } else {
+          yield* restore(Deferred.await(gate));
+        }
+      }
+    });
+    return acquire.pipe(
+      Effect.andThen(restore(effect)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (heldReservation === null) return;
+          releaseWorkspaceBoundary(heldReservation);
+          heldReservation = null;
+        }),
+      ),
+    );
+  });
+};
+
+/** Waits out overlapping worktree removals while a project registers or relocates its folder. */
+export const withProjectRegistrationReservation = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  workspaceRoot: string,
+  effect: Effect.Effect<A, E, R>,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): Effect.Effect<A, E, R> =>
+  withWorkspaceBoundaryReservation(
+    "project-registration",
+    fileSystem,
+    path,
+    [{ path: workspaceRoot, followLeafSymlink: true }],
+    effect,
+    hostPlatform,
+  );
+
+/** Excludes overlapping project registrations and removals while checking and deleting worktrees. */
+export const withWorkspaceRemovalReservation = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  targets: ReadonlyArray<WorkspacePathTarget>,
+  effect: Effect.Effect<A, E, R>,
+  hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): Effect.Effect<A, E, R> =>
+  withWorkspaceBoundaryReservation(
+    "workspace-removal",
+    fileSystem,
+    path,
+    targets,
+    effect,
+    hostPlatform,
+  );

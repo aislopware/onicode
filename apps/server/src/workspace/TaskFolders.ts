@@ -20,7 +20,6 @@ import {
   type WorktreeLayoutCommandKind,
   ONICODE_PROJECT_FILE_NAME,
 } from "@onicode/contracts";
-import { isSameOrInsideProjectPath, isWslSharePath } from "@onicode/shared/path";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -57,7 +56,14 @@ import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
-import { canonicalize, withWorkspaceLease, withWorkspaceLeases } from "./workspaceLease.ts";
+import {
+  findProjectInsideWorkspaceTargets,
+  sameWorkspacePath,
+  withWorkspaceLease,
+  withWorkspaceLeases,
+  withWorkspaceRemovalReservation,
+  type WorkspacePathTarget,
+} from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
@@ -1764,58 +1770,24 @@ const make = Effect.gen(function* () {
     return yield* removeLocked(taskFolder, input);
   });
 
-  // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-  const withRealPath = (value: string) =>
-    isWslSharePath(value)
-      ? Effect.succeed([value])
-      : fileSystem.realPath(value).pipe(
-          Effect.map((real) => [value, real]),
-          Effect.orElseSucceed(() => [value]),
-        );
-
-  const removedPathForms = (entry: {
-    readonly path: string;
-    readonly followLeafSymlink: boolean;
-  }) =>
-    entry.followLeafSymlink || isWslSharePath(entry.path)
-      ? withRealPath(entry.path)
-      : fileSystem.readLink(entry.path).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((isLink) => {
-            if (!isLink) return withRealPath(entry.path);
-            // Cleanup only unlinks plain symlinks, so their referent is never deleted.
-            return fileSystem.realPath(path.dirname(entry.path)).pipe(
-              Effect.map((realParent) => [
-                entry.path,
-                path.join(realParent, path.basename(entry.path)),
-              ]),
-              Effect.orElseSucceed(() => [entry.path]),
-            );
-          }),
-        );
-
   const assertUnusedByProjects = Effect.fnUntraced(function* (
-    paths: ReadonlyArray<{ readonly path: string; readonly followLeafSymlink: boolean }>,
+    paths: ReadonlyArray<WorkspacePathTarget>,
   ) {
-    // A project added through a symbolic link into the worktree only matches once resolved.
-    const removedPaths = (yield* Effect.forEach(paths, removedPathForms)).flat().map(unicodeForm);
     const shells = yield* projects
       .listShells()
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
-    for (const project of shells) {
-      const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
-      const inside = removedPaths.some((removedPath) =>
-        projectPaths.some((projectPath) =>
-          isSameOrInsideProjectPath(removedPath, unicodeForm(projectPath)),
-        ),
-      );
-      if (inside) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: `The worktree is still used by the project "${project.title}".`,
-        });
-      }
+    const project = yield* findProjectInsideWorkspaceTargets(
+      fileSystem,
+      path,
+      paths,
+      shells,
+      hostPlatform,
+    );
+    if (project !== null) {
+      return yield* new TaskFolderError({
+        operation: "remove",
+        detail: `The worktree is still used by the project "${project.title}".`,
+      });
     }
   });
 
@@ -1824,27 +1796,33 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    // A symlink alias of the folder or its project checkout names the same folder.
+    // A symlink alias or case/Unicode variant of the folder or its project checkout names the same folder.
     const matchedTaskFolder =
       found === null
         ? null
-        : yield* Effect.forEach([target, found.root, found.projectPath], (candidate) =>
-            canonicalize(fileSystem, path, candidate),
-          ).pipe(
-            Effect.map(([canonicalTarget, root, projectPath]) =>
-              canonicalTarget === root || canonicalTarget === projectPath ? found : null,
-            ),
-          );
+        : (yield* sameWorkspacePath(fileSystem, path, target, found.root, hostPlatform)) ||
+            (yield* sameWorkspacePath(fileSystem, path, target, found.projectPath, hostPlatform))
+          ? found
+          : null;
     if (matchedTaskFolder === null) {
+      const removed: ReadonlyArray<WorkspacePathTarget> = [
+        { path: target, followLeafSymlink: true },
+      ];
       // Under the lease a turn start in it takes, as for a whole task folder.
       return yield* withWorkspaceLease(
         fileSystem,
         path,
         target,
-        assertUnusedByProjects([{ path: target, followLeafSymlink: true }]).pipe(
-          Effect.andThen(
-            git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force }),
+        withWorkspaceRemovalReservation(
+          fileSystem,
+          path,
+          removed,
+          assertUnusedByProjects(removed).pipe(
+            Effect.andThen(
+              git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force }),
+            ),
           ),
+          hostPlatform,
         ),
       );
     }
@@ -1870,19 +1848,29 @@ const make = Effect.gen(function* () {
             return { removed: [], kept: [] } satisfies TaskFolderRemoval;
           // A checkout added before the leases were taken needs its own lease first.
           if (checkoutsOf(taskFolder).join("\0") !== expected) return taskFolder;
-          yield* assertUnusedByProjects([
+          const removed: ReadonlyArray<WorkspacePathTarget> = [
             { path: taskFolder.root, followLeafSymlink: false },
             { path: taskFolder.projectPath, followLeafSymlink: taskFolder.projectIsWorktree },
             ...taskFolder.repositories.map((entry) => ({
               path: entry.worktreePath,
               followLeafSymlink: true,
             })),
-          ]);
-          return yield* removeLocked(taskFolder, {
-            force: input.force,
-            forget: true,
-            projectCommands: input.projectCommands,
-          });
+          ];
+          return yield* withWorkspaceRemovalReservation(
+            fileSystem,
+            path,
+            removed,
+            assertUnusedByProjects(removed).pipe(
+              Effect.andThen(
+                removeLocked(taskFolder, {
+                  force: input.force,
+                  forget: true,
+                  projectCommands: input.projectCommands,
+                }),
+              ),
+            ),
+            hostPlatform,
+          );
         }),
       );
       if ("removed" in attempt) removal = attempt;

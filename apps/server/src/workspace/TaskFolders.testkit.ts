@@ -43,6 +43,8 @@ export interface TaskFoldersTestState {
   onApprovalRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
+  /** Runs when project shells are listed during worktree removal checks. */
+  onListShells?: Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -155,13 +157,19 @@ export const layerTaskFoldersWithGit = (
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () => Effect.succeedSome(project()),
           listShells: () =>
-            Effect.sync(() =>
-              [state.workspaceRoot, ...(state.otherProjectRoots ?? [])].map((workspaceRoot) => ({
-                ...project(),
-                id: taskFoldersTestProjectId,
-                title: workspaceRoot.split(/[\\/]/).at(-1)!,
-                workspaceRoot,
-              })),
+            Effect.suspend(() => state.onListShells ?? Effect.void).pipe(
+              Effect.andThen(
+                Effect.sync(() =>
+                  [state.workspaceRoot, ...(state.otherProjectRoots ?? [])].map(
+                    (workspaceRoot) => ({
+                      ...project(),
+                      id: taskFoldersTestProjectId,
+                      title: workspaceRoot.split(/[\\/]/).at(-1)!,
+                      workspaceRoot,
+                    }),
+                  ),
+                ),
+              ),
             ),
           findActiveByWorkspaceRoot: (workspaceRoot) =>
             Effect.succeed(

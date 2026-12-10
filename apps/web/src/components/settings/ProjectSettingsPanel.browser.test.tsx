@@ -23,6 +23,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -142,9 +143,11 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { draftFanoutSelectionsAtom } from "../chat/draftFanoutSelections";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
+import { initializeI18n } from "../../i18n/initializeI18n";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -592,5 +595,48 @@ describe("project settings scope", () => {
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
+  });
+
+  it("re-translates reset scratch project labels when the settings locale changes", async () => {
+    setup();
+    const [first] = state.projects;
+    state.projects = [
+      {
+        ...first!,
+        id: ProjectId.make("scratch-reset"),
+        title: "No project",
+        hasCustomTitle: true,
+        isScratch: true,
+        repositoryIdentity: null,
+      },
+    ];
+    function SettingsGroupLabels() {
+      const groups = useSettingsProjectGroups();
+      return groups.map((group) => <p key={group.projectKey}>{group.displayName}</p>);
+    }
+
+    initializeI18n();
+    using _locale = {
+      [Symbol.dispose]() {
+        initializeI18n();
+      },
+    };
+    const labels = <SettingsGroupLabels />;
+    await using screen = await render(
+      <GTProvider locale="en" translations={{}}>
+        {labels}
+      </GTProvider>,
+      { locale: false },
+    );
+    await expect.element(page.getByText("No project")).toBeVisible();
+
+    const deTranslations = await getTranslationsSnapshot("de");
+    await screen.rerender(
+      <GTProvider locale="de" translations={deTranslations}>
+        {labels}
+      </GTProvider>,
+    );
+
+    await expect.element(page.getByText("Kein Projekt")).toBeVisible();
   });
 });
