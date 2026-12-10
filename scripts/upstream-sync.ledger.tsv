@@ -8092,3 +8092,4 @@ d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettin
 68ef84a78f	take	kept new TestArchive() (zero JSZip) in FilePreviewPanel.test.ts
 7e4326257b	take	clean port
 79676c0743	take	clean port
+78d950acf0	take	fix(web): web terminal WASM rebuild accepts a relative Zig path (#52348)
