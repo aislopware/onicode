@@ -176,6 +176,12 @@ export const isPublicFaviconHost = (host: string): boolean => {
   return true;
 };
 
+export const isLinkLocalIpv6Address = (host: string): boolean => {
+  const normalized = normalizeHostname(host).split("%", 1)[0] ?? "";
+  const ipv6 = parseIpv6Address(normalized);
+  return ipv6 !== null && (ipv6[0]! & 0xffc0) === 0xfe80;
+};
+
 export const isWildcardHost = (host: string | undefined): boolean =>
   host === "0.0.0.0" || host === "::" || host === "[::]";
 
@@ -192,7 +198,7 @@ export const formatHostForUrl = (host: string): string =>
  * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
  */
 const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
+  /^(docker|br-[0-9a-f]{12}(?::|$)|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
 
 // VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
 const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;

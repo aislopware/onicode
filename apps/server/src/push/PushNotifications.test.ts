@@ -1,7 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ApplicationProjectMetaUpdatedEvent,
+  type ApplicationStoredEvent,
   AuthSessionId,
   EnvironmentId,
+  EventId,
   type PushActivityRelayRequest,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
@@ -22,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -30,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
@@ -166,8 +171,12 @@ const setup = Effect.fn(function* (options?: {
   const messages: Array<PushMessage> = [];
   let publishCount = 0;
   const threads = new Map<ThreadId, OrchestrationV2ThreadShell>([[THREAD, shell()]]);
+  const projectTitles = new Map<ProjectId, string>([[PROJECT, "onicode"]]);
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const pulls = yield* Queue.unbounded<void>();
+  const projectEvents = yield* Queue.unbounded<ApplicationStoredEvent>();
+  const projectPulls = yield* Queue.unbounded<void>();
+  let projectSequence = 0;
 
   const stored = yield* Layer.build(
     PushDevices.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
@@ -259,17 +268,32 @@ const setup = Effect.fn(function* (options?: {
         }),
       }),
       Layer.mock(ProjectService.ProjectService)({
-        getById: () =>
-          Effect.succeedSome({
-            id: PROJECT,
-            title: "onicode",
-            workspaceRoot: "/workspace",
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: EPOCH,
-            updatedAt: EPOCH,
-            deletedAt: null,
+        getById: (projectId) =>
+          Effect.sync(() => {
+            const title = projectTitles.get(projectId);
+            return title === undefined
+              ? Option.none()
+              : Option.some({
+                  id: projectId,
+                  title,
+                  workspaceRoot: "/workspace",
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: EPOCH,
+                  updatedAt: EPOCH,
+                  deletedAt: null,
+                });
           }),
+      }),
+      Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+        latestApplicationSequence: Effect.succeed(0),
+        streamProjectedApplicationEvents: ({ project, filter }) =>
+          Stream.fromEffectRepeat(
+            Queue.offer(projectPulls, undefined).pipe(Effect.andThen(Queue.take(projectEvents))),
+          ).pipe(
+            Stream.filter((event) => filter?.(event) ?? true),
+            Stream.map(project),
+          ),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getAgentAwarenessSnapshot: (threadId) =>
@@ -325,6 +349,7 @@ const setup = Effect.fn(function* (options?: {
     );
     yield* service.start().pipe(Scope.provide(running));
     yield* Queue.take(pulls);
+    yield* Queue.take(projectPulls);
     yield* service.drain;
     return service;
   });
@@ -361,6 +386,35 @@ const setup = Effect.fn(function* (options?: {
     yield* emit(overrides, type, payload);
     yield* push.drain;
   });
+  /** Renames a project or emits another project metadata update, waiting for the service to act. */
+  const updateProjectMeta = Effect.fn(function* (input: {
+    readonly projectId?: ProjectId;
+    readonly title?: string;
+  }) {
+    const projectId = input.projectId ?? PROJECT;
+    if (input.title !== undefined) projectTitles.set(projectId, input.title);
+    projectSequence += 1;
+    const event: ApplicationProjectMetaUpdatedEvent = {
+      sequence: projectSequence,
+      eventId: EventId.make(`project-event-${projectSequence}`),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      type: "project.meta-updated",
+      occurredAt: EPOCH,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      payload: {
+        projectId,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        updatedAt: EPOCH,
+      },
+    };
+    yield* Queue.offer(projectEvents, event);
+    yield* Queue.take(projectPulls);
+    yield* push.drain;
+  });
   const register = Effect.fn(function* (
     request = registration(),
     deviceId = PHONE,
@@ -378,6 +432,7 @@ const setup = Effect.fn(function* (options?: {
     sql,
     emit,
     change,
+    updateProjectMeta,
     register,
     restart,
     taken,
@@ -1768,6 +1823,115 @@ describe("PushNotifications", () => {
         yield* push.drain;
         assert.strictEqual(publishCount(), countBeforeBackoff);
         assert.strictEqual(reports.length, reportsBeforeBackoff);
+      }),
+  );
+
+  it.effect(
+    "refreshes projectTitle on iOS Live Activities, Android ongoing notifications, and relayed hub cards without re-alerting after a project rename",
+    () =>
+      Effect.gen(function* () {
+        const iosPhone = "device-ios-rename" as PushDeviceId;
+        const hubPhone = "device-hub-rename" as PushDeviceId;
+        const {
+          push,
+          change,
+          updateProjectMeta,
+          register,
+          taken,
+          messages,
+          reports,
+          publishCount,
+        } = yield* setup({ hubCovers: () => [hubPhone] });
+
+        const waitingThread = THREAD;
+        const activeThread = ThreadId.make("thread-active");
+        const completedThread = ThreadId.make("thread-completed");
+        yield* change({ id: waitingThread, pendingRuntimeRequest: approval });
+        yield* change({ id: activeThread, status: "running", title: "Run tests" });
+        yield* change({
+          id: completedThread,
+          status: "completed",
+          title: "Finished build",
+          latestRunCompletedAt: DateTime.makeUnsafe(0),
+        });
+
+        // Android ongoing notification
+        yield* register(registration());
+        // iOS Live Activity with an active update token
+        yield* register(
+          registration({
+            platform: "ios",
+            label: "iPhone",
+            liveActivityStart: grant("start"),
+          }),
+          iosPhone,
+        );
+        yield* push.registerLiveActivity({
+          caller: callerOf(SESSION),
+          deviceId: iosPhone,
+          grant: grant("update"),
+        });
+        yield* push.drain;
+        // Device backed by a linked environment's hub card
+        yield* register(
+          registration({
+            preferences: {
+              notifyOnApproval: true,
+              notifyOnInput: true,
+              notifyOnCompletion: true,
+              notifyOnFailure: true,
+              activity: true,
+              activityHub: EnvironmentId.make("env-hub"),
+            },
+          }),
+          hubPhone,
+        );
+        // Move past the 1-second iOS Live Activity pacing window.
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+
+        taken();
+        messages.length = 0;
+        const reportsBefore = reports.length;
+
+        // Non-title project metadata updates (e.g. pin/folders) must not publish.
+        const publishesBeforeMeta = publishCount();
+        yield* updateProjectMeta({});
+        assert.strictEqual(publishCount(), publishesBeforeMeta);
+        assert.deepStrictEqual(taken(), []);
+
+        // Renaming an unrelated project must not publish.
+        yield* updateProjectMeta({ projectId: ProjectId.make("project-other"), title: "other" });
+        assert.strictEqual(publishCount(), publishesBeforeMeta);
+        assert.deepStrictEqual(taken(), []);
+
+        // Renaming the tracked project updates all three surfaces without re-alerting.
+        yield* updateProjectMeta({ title: "onicode-renamed" });
+        const deliveries = taken();
+        assert.deepStrictEqual(
+          deliveries.map(({ alert }) => alert),
+          [undefined, undefined],
+        );
+        const androidMsg = messages.find((m) => m.deviceId === PHONE);
+        const iosMsg = messages.find((m) => m.deviceId === iosPhone);
+        for (const msg of [androidMsg, iosMsg]) {
+          assert.isDefined(msg?.activity?.state);
+          assert.isUndefined(msg?.notification);
+          const rows = msg?.activity?.state?.activities ?? [];
+          assert.strictEqual(rows.length, 3);
+          assert.deepStrictEqual(
+            rows.map((row) => row.projectTitle),
+            ["onicode-renamed", "onicode-renamed", "onicode-renamed"],
+          );
+        }
+        // Pure project rename stays low-priority on iOS.
+        assert.isUndefined(iosMsg?.activity?.urgent);
+        // Relayed hub card receives the updated projectTitle for all tracked threads.
+        assert.strictEqual(reports.length, reportsBefore + 1);
+        assert.deepStrictEqual(
+          reports.at(-1)?.request.threads.map((thread) => thread.projectTitle),
+          ["onicode-renamed", "onicode-renamed", "onicode-renamed"],
+        );
       }),
   );
 });

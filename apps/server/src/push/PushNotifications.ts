@@ -2,10 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  type ApplicationProjectMetaUpdatedEvent,
+  type ApplicationStoredEvent,
   type AuthSessionId,
   type EnvironmentId,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
+  type ProjectId,
   type PushDevice,
   type PushDeviceId,
   type PushActivityRelayRequest,
@@ -48,10 +51,12 @@ import {
   pushNotificationForState,
 } from "@onicode/shared/pushActivity";
 import { graphemeFloor } from "@onicode/shared/String";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
@@ -68,6 +73,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -220,6 +226,19 @@ const TRACKED_EVENTS: ReadonlySet<string> = new Set([
   "provider-thread.updated",
 ] satisfies ReadonlyArray<OrchestrationV2DomainEvent["type"]>);
 
+const isProjectRenameEvent = (
+  stored: ApplicationStoredEvent,
+): stored is ApplicationProjectMetaUpdatedEvent =>
+  !("event" in stored) &&
+  stored.type === "project.meta-updated" &&
+  stored.payload.title !== undefined;
+
+const PROJECT_STREAM_RETRY = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
+
 /** The origin a gateway is addressed by, or null for a URL no delivery may go to. */
 export function pushGatewayOrigin(value: string): string | null {
   if (!URL.canParse(value)) return null;
@@ -260,6 +279,8 @@ const shownAs = (state: AgentAwarenessState | undefined | null) =>
 
 type Work =
   | { readonly _tag: "thread"; readonly threadId: ThreadId }
+  /** Re-project tracked threads of a renamed project so phone activities update `projectTitle`. */
+  | { readonly _tag: "project"; readonly projectId: ProjectId }
   /**
    * Bring devices up to date, resending to `deviceId` even what it was already sent.
    * `noCard` when that device just registered showing no card of this environment.
@@ -353,6 +374,7 @@ const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const relay = yield* PushActivityRelay.PushActivityRelay;
   const scope = yield* Effect.scope;
   const environmentId = yield* serverEnvironment.getEnvironmentId;
@@ -369,6 +391,7 @@ const make = Effect.gen(function* () {
   // With no device registered nothing is tracked, so an idle install does no work per event.
   let tracking = false;
   const states = new Map<ThreadId, AgentAwarenessState>();
+  const threadProjects = new Map<ThreadId, ProjectId>();
   const confirmDeadlines = new Map<ThreadId, number>();
   /** What each thread shown under another asks, and the listed thread that shows it. */
   const childRequests = new Map<
@@ -494,6 +517,7 @@ const make = Effect.gen(function* () {
     tracking = true;
     const snapshot = yield* threads.getAgentAwarenessSnapshot();
     states.clear();
+    threadProjects.clear();
     confirmDeadlines.clear();
     childRequests.clear();
     // The snapshot holds listed threads only, and their rows show what the others ask.
@@ -504,13 +528,17 @@ const make = Effect.gen(function* () {
     for (const thread of snapshot.threads) {
       if (thread.archivedAt !== null) continue;
       const state = yield* project(thread);
-      if (state !== null) states.set(thread.id, state);
+      if (state !== null) {
+        states.set(thread.id, state);
+        threadProjects.set(thread.id, thread.projectId);
+      }
     }
   });
 
   const stopTracking = Effect.sync(() => {
     tracking = false;
     states.clear();
+    threadProjects.clear();
     confirmDeadlines.clear();
     childRequests.clear();
     delivered.clear();
@@ -821,7 +849,10 @@ const make = Effect.gen(function* () {
   ) {
     const { label } = yield* serverEnvironment.getDescriptor;
     for (const [threadId, state] of states) {
-      if (isExpiredTerminal(state, now)) states.delete(threadId);
+      if (isExpiredTerminal(state, now)) {
+        states.delete(threadId);
+        threadProjects.delete(threadId);
+      }
     }
     const own = [...states.values()];
     const shown = pushActivityState({ title: label, states: own, nowMs: now });
@@ -1157,8 +1188,13 @@ const make = Effect.gen(function* () {
             nowMs: now,
           });
 
-    if (next === null) states.delete(threadId);
-    else states.set(threadId, next);
+    if (next === null) {
+      states.delete(threadId);
+      threadProjects.delete(threadId);
+    } else {
+      states.set(threadId, next);
+      if (thread !== undefined) threadProjects.set(threadId, thread.projectId);
+    }
     if (kind === null && shownAs(previous) === shownAs(next)) return null;
     activityStale = true;
     const notification =
@@ -1174,6 +1210,7 @@ const make = Effect.gen(function* () {
   });
 
   const queuedThreads = new Set<ThreadId>();
+  const queuedProjects = new Set<ProjectId>();
   const flushPendingAlerts = Effect.gen(function* () {
     while (pendingAlerts.length > 1) {
       const alert = pendingAlerts.shift()!;
@@ -1192,7 +1229,21 @@ const make = Effect.gen(function* () {
           const alert = yield* processThread(work.threadId);
           if (alert !== null) pendingAlerts.push(alert);
           // Threads that change together cost each device one activity update, not one each.
-          if (queuedThreads.size > 0) return;
+          if (queuedThreads.size > 0 || queuedProjects.size > 0) return;
+          return yield* flushPendingAlerts;
+        }
+        case "project": {
+          queuedProjects.delete(work.projectId);
+          if (!tracking) return;
+          const matchingThreads: Array<ThreadId> = [];
+          for (const [threadId, projectId] of threadProjects) {
+            if (projectId === work.projectId) matchingThreads.push(threadId);
+          }
+          for (const threadId of matchingThreads) {
+            const alert = yield* processThread(threadId);
+            if (alert !== null) pendingAlerts.push(alert);
+          }
+          if (queuedThreads.size > 0 || queuedProjects.size > 0) return;
           return yield* flushPendingAlerts;
         }
         case "end":
@@ -1242,10 +1293,17 @@ const make = Effect.gen(function* () {
   );
   enqueue = (work) =>
     Effect.suspend(() => {
-      if (work._tag !== "thread") return worker.enqueue(work);
-      // One queued read covers every event a thread emits before it runs.
-      if (queuedThreads.has(work.threadId)) return Effect.void;
-      queuedThreads.add(work.threadId);
+      if (work._tag === "thread") {
+        // One queued read covers every event a thread emits before it runs.
+        if (queuedThreads.has(work.threadId)) return Effect.void;
+        queuedThreads.add(work.threadId);
+        return worker.enqueue(work);
+      }
+      if (work._tag === "project") {
+        if (queuedProjects.has(work.projectId)) return Effect.void;
+        queuedProjects.add(work.projectId);
+        return worker.enqueue(work);
+      }
       return worker.enqueue(work);
     }).pipe(Effect.uninterruptible);
 
@@ -1402,6 +1460,31 @@ const make = Effect.gen(function* () {
           tracking && changesPushActivity(event)
             ? enqueue({ _tag: "thread", threadId: event.threadId })
             : Effect.void,
+        ),
+      );
+      yield* forkParked(
+        Stream.runForEach(
+          Stream.unwrap(
+            Effect.map(applicationEvents.latestApplicationSequence, (afterSequence) =>
+              applicationEvents.streamProjectedApplicationEvents({
+                afterSequence,
+                filter: isProjectRenameEvent,
+                project: (stored) => ({
+                  sequence: stored.sequence,
+                  projectId: isProjectRenameEvent(stored) ? stored.aggregateId : null,
+                }),
+              }),
+            ),
+          ).pipe(
+            Stream.tapCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("push notifications project event stream failed", { cause }),
+            ),
+            Stream.retry(PROJECT_STREAM_RETRY),
+          ),
+          ({ projectId }) =>
+            tracking && projectId !== null ? enqueue({ _tag: "project", projectId }) : Effect.void,
         ),
       );
       // Devices registered before a restart get the current picture, with nothing to alert about.

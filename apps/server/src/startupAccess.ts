@@ -164,9 +164,9 @@ const resolveHeadlessConnectionHost = (
     return normalizeHost(host);
   }
 
-  // The private-network filter keeps non-Docker `br-*` bridges, and an isolated one can be listed
-  // before the NIC. Unfiltered, a host bridge must stay ahead of `docker0`.
-  const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
+  // Non-Docker `br-*` bridges can be isolated and may be listed before the NIC;
+  // unfiltered, a non-machine-local host bridge still beats `docker0` via `!machineLocal` below.
+  const isLastResort = (name: string) => name.startsWith("br-");
   const entries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
     .flatMap(([name, list]) =>
