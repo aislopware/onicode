@@ -80,19 +80,30 @@ const PREPEND_CHAR =
 const CONTROL_CHAR = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
 const EXTENDER_CHAR = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 
+function isReferenceBreakControl(cp: number): boolean {
+  if (cp === 0x200c || cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe007f)) return false;
+  const ch = String.fromCodePoint(cp);
+  return CONTROL_CHAR.test(ch) && !PREPEND_CHAR.test(ch) && !EXTENDER_CHAR.test(ch);
+}
+
 function referenceClusterBoundaries(text: string): Array<number> {
   const boundaries: Array<number> = [0];
+  let prevLastPoint: number | undefined;
   for (const seg of fullSegmenter.segment(text)) {
     const start = seg.index;
     const end = start + seg.segment.length;
     const firstPoint = seg.segment.codePointAt(0);
     const startsWithMark =
       firstPoint !== undefined && UNICODE_MARK.test(String.fromCodePoint(firstPoint));
-    if (start > 0 && startsWithMark) {
+    const prevWasBreakControl =
+      prevLastPoint !== undefined && isReferenceBreakControl(prevLastPoint);
+    if (start > 0 && startsWithMark && !prevWasBreakControl) {
       boundaries[boundaries.length - 1] = end;
     } else {
       boundaries.push(end);
     }
+    const segPoints = Array.from(seg.segment);
+    prevLastPoint = segPoints.at(-1)?.codePointAt(0);
   }
   return boundaries;
 }
@@ -123,14 +134,7 @@ function referenceTrimCutPrefix(prefix: string, next: string): string {
   const trimmed = prefix.trimEnd();
   const after = trimmed.length < prefix.length ? prefix.slice(trimmed.length) : next;
   const cp = after.codePointAt(0);
-  const firstAfter = cp === undefined ? "" : String.fromCodePoint(cp);
-  if (
-    !firstAfter ||
-    (CONTROL_CHAR.test(firstAfter) &&
-      !PREPEND_CHAR.test(firstAfter) &&
-      !EXTENDER_CHAR.test(firstAfter) &&
-      firstAfter !== "\u200d")
-  ) {
+  if (cp === undefined || isReferenceBreakControl(cp)) {
     return trimmed;
   }
   const chars = Array.from(trimmed);

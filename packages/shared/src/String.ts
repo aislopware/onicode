@@ -5,7 +5,12 @@ const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const PREPEND =
   /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u0D4E\u{110BD}\u{110CD}\u{111C2}\u{111C3}\u{113D1}\u{1193F}\u{11941}\u{11A84}-\u{11A89}\u{11D46}\u{11F02}]/u;
 const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
-const ZWJ = "\u200d";
+// UAX #29 GB4/GB5 (Control | CR | LF): excludes Extend (ZWNJ, tag chars, EXTENDER), ZWJ, and Prepend.
+const isBreakControl = (cp: number) => {
+  if (cp === 0x200c || cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe007f)) return false;
+  const ch = String.fromCodePoint(cp);
+  return CONTROL.test(ch) && !PREPEND.test(ch) && !EXTENDER.test(ch);
+};
 // UAX #29 GB9c: an Indic consonant after a virama joins the previous consonant's cluster.
 const CONJUNCT_LINKER = /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D]/u;
 const CONJUNCT_CONSONANT =
@@ -53,10 +58,15 @@ const isConjunctLinked = (text: string, at: number) => {
 };
 const joinsPrevious = (text: string, at: number) => {
   const point = text.codePointAt(at) ?? 0;
+  const prevPoint = text.codePointAt(codePointStart(text, at - 1)) ?? 0;
+  // UAX #29 GB3: CR × LF
+  if (point === 0x0a && prevPoint === 0x0d) return true;
+  // UAX #29 GB4 & GB5: (Control | CR | LF) ÷ and ÷ (Control | CR | LF)
+  if (isBreakControl(prevPoint) || isBreakControl(point)) return false;
   return (
     point === 0x200c ||
     point === 0x200d ||
-    text.charCodeAt(at - 1) === 0x200d ||
+    prevPoint === 0x200d ||
     // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
     point === 0x0e33 ||
     point === 0x0eb3 ||
@@ -72,8 +82,7 @@ export function trimCutPrefix(prefix: string, next: string): string {
   const trimmed = prefix.trimEnd();
   const after = trimmed.length < prefix.length ? prefix.slice(trimmed.length) : next;
   const cp = after.codePointAt(0);
-  const c = cp === undefined ? "" : String.fromCodePoint(cp);
-  if (!c || (CONTROL.test(c) && !PREPEND.test(c) && !EXTENDER.test(c) && c !== ZWJ)) return trimmed;
+  if (cp === undefined || isBreakControl(cp)) return trimmed;
   let end = trimmed.length;
   while (end > 0) {
     const ch = Array.from(trimmed.slice(Math.max(0, end - 2), end)).at(-1) ?? "";
@@ -115,6 +124,16 @@ function segmentClusterAt(
   }
 }
 
+const joinsMarkBackward = (text: string, at: number) =>
+  at > 0 &&
+  isUnicodeMark(text, at) &&
+  !isBreakControl(text.codePointAt(codePointStart(text, at - 1)) ?? 0);
+
+const joinsMarkForward = (text: string, at: number) =>
+  at < text.length &&
+  isUnicodeMark(text, at) &&
+  !isBreakControl(text.codePointAt(codePointStart(text, at - 1)) ?? 0);
+
 /** Start of the user-perceived character holding `text[index]`, for `0 < index < length`. */
 function graphemeStart(text: string, index: number): number {
   // Cluster start depends only on context through the code point at `index`, never trailing text.
@@ -122,21 +141,22 @@ function graphemeStart(text: string, index: number): number {
   const segments = graphemes();
   if (segments === null) {
     let start = codePointStart(prefix, index);
+    while (start > 0 && joinsPrevious(prefix, start)) start = codePointStart(prefix, start - 1);
     if (isRegionalIndicator(prefix, start)) {
       let run = start;
       while (isRegionalIndicator(prefix, run - 2)) run -= 2;
       if ((start - run) % 4 !== 0) start -= 2;
-      return start;
     }
-    while (start > 0 && joinsPrevious(prefix, start)) start = codePointStart(prefix, start - 1);
     return start;
   }
   let { start } = segmentClusterAt(segments, prefix, index);
-  while (start > 0 && isUnicodeMark(prefix, start)) {
-    while (start > 0 && isUnicodeMark(prefix, start)) {
+  // UAX #29 leaves some spacing marks (such as Myanmar U+102B) in their own cluster; keep them
+  // with their base without crossing GB4 control/CR/LF boundaries, matching the fallback above.
+  while (joinsMarkBackward(prefix, start)) {
+    while (joinsMarkBackward(prefix, start)) {
       start = codePointStart(prefix, start - 1);
     }
-    if (start === 0) break;
+    if (start === 0 || isUnicodeMark(prefix, start)) break;
     const previous = segmentClusterAt(segments, prefix, start).start;
     if (previous >= start) break;
     start = previous;
@@ -144,36 +164,28 @@ function graphemeStart(text: string, index: number): number {
   return start;
 }
 
-/** Bounds of the user-perceived character holding `text[index]`, for `0 < index < length`. */
-function graphemeAt(text: string, index: number): { start: number; end: number } {
+/** End of the user-perceived character starting at `start < index` and holding `text[index]`. */
+function graphemeEnd(text: string, index: number, start: number): number {
   const segments = graphemes();
   if (segments === null) {
-    let start = codePointStart(text, index);
-    if (isRegionalIndicator(text, start)) {
-      let run = start;
-      while (isRegionalIndicator(text, run - 2)) run -= 2;
-      if ((start - run) % 4 !== 0) start -= 2;
-      return { start, end: start + (isRegionalIndicator(text, start + 2) ? 4 : 2) };
-    }
-    while (start > 0 && joinsPrevious(text, start)) start = codePointStart(text, start - 1);
-    let end = codePointEnd(text, start);
+    let end =
+      isRegionalIndicator(text, start) && isRegionalIndicator(text, start + 2)
+        ? start + 4
+        : codePointEnd(text, start);
     while (end < text.length && joinsPrevious(text, end)) end = codePointEnd(text, end);
-    return { start, end };
+    return end;
   }
-  let { start, end } = segmentClusterAt(segments, text, index);
-  // UAX #29 leaves some spacing marks (such as Myanmar U+102B) in their own cluster; keep them
-  // with their base, matching the fallback above.
-  while (start > 0 && isUnicodeMark(text, start)) {
-    const previous = segmentClusterAt(segments, text, codePointStart(text, start - 1)).start;
-    if (previous >= start) break;
-    start = previous;
+  let { end } = segmentClusterAt(segments, text, index);
+  while (joinsMarkForward(text, end)) {
+    let lastMark = end;
+    while (joinsMarkForward(text, end)) {
+      lastMark = end;
+      end = codePointEnd(text, end);
+    }
+    const next = segmentClusterAt(segments, text, lastMark).end;
+    if (next > end) end = next;
   }
-  while (end < text.length && isUnicodeMark(text, end)) {
-    const next = segmentClusterAt(segments, text, end).end;
-    if (next <= end) break;
-    end = next;
-  }
-  return { start, end };
+  return end;
 }
 
 // Nothing below U+0300, in Katakana (U+30A0..U+30FF), or in basic Han (U+4E00..U+9FFF)
@@ -201,8 +213,8 @@ export function graphemeCeil(text: string, index: number): number {
   if (index <= 0) return 0;
   if (index >= text.length) return text.length;
   if (surelySplits(text, index)) return index;
-  const { start, end } = graphemeAt(text, index);
-  return start < index ? end : index;
+  const start = graphemeStart(text, index);
+  return start < index ? graphemeEnd(text, index, start) : index;
 }
 
 /** `text` trimmed to at most `maxLength` code points plus "...", never inside a character. */

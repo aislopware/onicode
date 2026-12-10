@@ -1,6 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The test serves a plain HTTP proxy.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
+import * as NodeStream from "node:stream";
 
 import { expect, it } from "@effect/vitest";
 
@@ -186,6 +189,148 @@ it("stops the worker process when idle and starts a new one on the next lookup",
     expect(secondPid).not.toBe(firstPid);
   } finally {
     resolver.close();
+  }
+});
+
+const makeFailedSpawnChild = (code: string): NodeChildProcess.ChildProcess => {
+  const fake = new NodeEvents.EventEmitter() as NodeChildProcess.ChildProcess;
+  const stdin = new NodeStream.PassThrough();
+  const stdout = new NodeStream.PassThrough();
+  Object.assign(fake, {
+    pid: undefined,
+    stdin,
+    stdout,
+    kill: () => false,
+  });
+  queueMicrotask(() => {
+    fake.emit("error", Object.assign(new Error(`spawn ${code}`), { code }));
+  });
+  return fake;
+};
+
+it("backs off and respawns the worker after a transient respawn failure following idle shutdown", async () => {
+  const exited = Promise.withResolvers<number | undefined>();
+  let time = 1_000;
+  let spawnCalls = 0;
+  let failNextSpawnWith: string | undefined;
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    idleTimeoutMs: 50,
+    now: () => time,
+    spawn: ((...args: Parameters<typeof NodeChildProcess.spawn>) => {
+      spawnCalls += 1;
+      if (failNextSpawnWith !== undefined) {
+        const code = failNextSpawnWith;
+        failNextSpawnWith = undefined;
+        return makeFailedSpawnChild(code);
+      }
+      return NodeChildProcess.spawn(...args);
+    }) as typeof NodeChildProcess.spawn,
+    onWorkerExit: (pid) => {
+      exited.resolve(pid);
+    },
+  });
+  try {
+    await resolver.lookup("localhost", { all: true, family: 4 });
+    const firstPid = resolver.pid();
+    expect(firstPid).toBeTypeOf("number");
+    expect(spawnCalls).toBe(1);
+
+    expect(await exited.promise).toBe(firstPid);
+    expect(resolver.pid()).toBeUndefined();
+
+    // Transient EAGAIN on respawn falls back in-process without latching permanently.
+    failNextSpawnWith = "EAGAIN";
+    const duringFailure = await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(duringFailure.map((found) => found.family)).toContain(4);
+    expect(resolver.pid()).toBeUndefined();
+    expect(spawnCalls).toBe(2);
+
+    // During backoff, lookups stay on in-process fallback without thrashing spawn.
+    time += 4_999;
+    const duringBackoff = await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(duringBackoff.map((found) => found.family)).toContain(4);
+    expect(spawnCalls).toBe(2);
+
+    // Once backoff elapses, the worker respawns cleanly.
+    time += 1;
+    const recovered = await resolver.lookup("localhost", { all: true, family: 4 });
+    expect(recovered.map((found) => found.family)).toContain(4);
+    expect(spawnCalls).toBe(3);
+    expect(resolver.pid()).toBeTypeOf("number");
+    expect(resolver.pid()).not.toBe(firstPid);
+  } finally {
+    resolver.close();
+  }
+});
+
+it("latches cannotStart on permanent initial spawn errors but retries transient initial errors with capped exponential backoff", async () => {
+  let time = 0;
+  let permanentCalls = 0;
+  const permanent = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    now: () => time,
+    spawn: (() => {
+      permanentCalls += 1;
+      return makeFailedSpawnChild("ENOENT");
+    }) as typeof NodeChildProcess.spawn,
+  });
+  try {
+    const first = await permanent.lookup("localhost", { all: true, family: 4 });
+    expect(first.map((found) => found.family)).toContain(4);
+    expect(permanentCalls).toBe(1);
+
+    // Even long after max backoff, permanent initial failure stays latched.
+    time += 10 * 60_000;
+    const later = await permanent.lookup("localhost", { all: true, family: 4 });
+    expect(later.map((found) => found.family)).toContain(4);
+    expect(permanentCalls).toBe(1);
+  } finally {
+    permanent.close();
+  }
+
+  let transientTime = 0;
+  let transientCalls = 0;
+  let remainingFailures = 5;
+  const transient = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "win32",
+    now: () => transientTime,
+    spawn: ((...args: Parameters<typeof NodeChildProcess.spawn>) => {
+      transientCalls += 1;
+      if (remainingFailures > 0) {
+        remainingFailures -= 1;
+        return makeFailedSpawnChild("ENOMEM");
+      }
+      return NodeChildProcess.spawn(...args);
+    }) as typeof NodeChildProcess.spawn,
+  });
+  try {
+    // Failure 1 -> 5s, 2 -> 10s, 3 -> 20s, 4 -> 40s, 5 -> 60s (capped).
+    for (const expectedDelay of [5_000, 10_000, 20_000, 40_000, 60_000]) {
+      const before = transientCalls;
+      await transient.lookup("localhost", { all: true, family: 4 });
+      expect(transientCalls).toBe(before + 1);
+      transientTime += expectedDelay - 1;
+      await transient.lookup("localhost", { all: true, family: 4 });
+      expect(transientCalls).toBe(before + 1);
+      transientTime += 1;
+    }
+
+    // 6th attempt succeeds and spawns a real worker.
+    await transient.lookup("localhost", { all: true, family: 4 });
+    expect(transientCalls).toBe(6);
+    expect(transient.pid()).toBeTypeOf("number");
+  } finally {
+    transient.close();
   }
 });
 
