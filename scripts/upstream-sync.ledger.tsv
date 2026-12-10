@@ -8136,3 +8136,4 @@ e3243a70ca	take	fix(web): an open device host editor no longer brings back a hos
 fd8f4dff2e	take	fix(web): an image too large to compress no longer takes the last attachment slot (#52411); adapted test to addComposerImagesToDraft
 587eb3d33d	take	omitted 3 removed mobile-nitro files and removed AgentAwarenessRelay.test.ts; mocked useQuietThreadShell in useHandoffProject.test.tsx; kept symlink/metrics tests in ProjectService.test.ts
 fca0b98622	take	fix(web): Copy as Markdown keeps merged table cells under their headers (#52427)
+746247a191	take	fix(web): opening a previewed file keeps a numeric suffix in its name (#52394)
