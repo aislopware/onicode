@@ -51,10 +51,9 @@ import {
 import {
   captureQuestionAnswerSend,
   changeQuestionAttachmentPreparation,
-  isUserInputRequestSettled,
+  hasActiveVoiceInputForQuestionRequest,
   moveDraftAttachments,
   questionAttachmentDraftId,
-  returnLateAnswerToThreadDraft,
   setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -242,52 +241,6 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
     )(useAttachmentUploadStore.getState()),
     selectQuestionPreparations(keys)(useQuestionAttachmentPreparation.getState()),
   );
-}
-
-/** A question's typed answer as the answers store holds it, for dictation off its composer. */
-export function storedPendingAnswerText(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly pendingUserInput: PendingUserInput;
-  readonly questionId: string;
-}) {
-  const { pendingUserInput, questionId } = input;
-  const requestKey = userInputDraftKey(
-    input.environmentId,
-    input.threadId,
-    pendingUserInput.requestId,
-  );
-  const question = pendingUserInput.questions.find((entry) => entry.id === questionId);
-  const settled = () =>
-    isUserInputRequestSettled(input.environmentId, input.threadId, pendingUserInput.requestId);
-  return {
-    settled,
-    read: (): string | null =>
-      question === undefined || question.allowCustomAnswer === false
-        ? null
-        : (seedUserInputDraftAnswers(
-            pendingUserInput.questions,
-            usePendingUserInputAnswers.getState()[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
-          )[questionId]?.customAnswer ?? ""),
-    commit: (text: string) => {
-      if (question === undefined || question.allowCustomAnswer === false) return;
-      if (settled()) {
-        returnLateAnswerToThreadDraft(input.environmentId, input.threadId, text);
-        return;
-      }
-      usePendingUserInputAnswers.setState((existing) => ({
-        ...existing,
-        [requestKey]: {
-          ...existing[requestKey],
-          [questionId]: setPendingUserInputCustomAnswer(
-            question,
-            existing[requestKey]?.[questionId],
-            text,
-          ),
-        },
-      }));
-    },
-  };
 }
 
 function makePendingCustomAnswerSetter(input: {
@@ -740,6 +693,17 @@ export function usePendingThreadRequests(input: {
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
     if (activePendingProgress.isLastQuestion) {
+      if (
+        activeThreadId &&
+        hasActiveVoiceInputForQuestionRequest(
+          environmentId,
+          activeThreadId,
+          activePendingUserInput.requestId,
+          activePendingUserInput.questions,
+        )
+      ) {
+        return;
+      }
       if (activePendingResolvedAnswers) {
         void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
       }
