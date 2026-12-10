@@ -8045,3 +8045,4 @@ edc1b8e482	take	adopted upstream over Onicode's storedPendingAnswerText/returnLa
 5ab5e461d3	take	settings scope search folds accents via foldSearchText
 8a14ea6402	take	CLI project remove explains --force for nonempty projects; adapted live-server test for ServerOwnership lock
 8b316f9f3c	take	direct 2 GiB file attachments on desktop and Tailscale; adapted layerWsRpc 6th param after unlockTransport, Relay-free http/routes, Cloudflare tunnel test, and desktop-only docs
+4b11b4d981	take	review comment cards apply theme diff colors and themeType
