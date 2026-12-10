@@ -8149,3 +8149,4 @@ dab02f3b7a	take	clean
 490dbe454f	take	clean
 2180ccbbb1	take	clean
 194d3764ec	take	kept  in tunnel.ts wait_ready
+5ab8bf2b11	take	kept useThreadMediaVisible in mobile ThreadInlineFilePreview.tsx and playable/ContextChip/browserCanPlayAudio in web InlineAudioPreview.tsx
