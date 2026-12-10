@@ -163,6 +163,7 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title text, project name, font, and rename state change the rendered breadcrumb widths that measure() reads from the DOM.
   }, [activeProjectName, activeThreadTitle, parentThreadLink, interfaceFont, isRenamingTitle]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
