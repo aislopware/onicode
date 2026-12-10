@@ -1,10 +1,12 @@
 import { MessagesSquareIcon } from "~/icons";
 import { createPortal } from "react-dom";
 
+import { usePortalContainer } from "../ui/portal-container";
 import { useThreadContextDragGhost } from "./threadContextDrag";
 
 export function ThreadContextDragGhost() {
   const ghost = useThreadContextDragGhost();
+  const portalContainer = usePortalContainer();
   if (ghost === null) return null;
   return createPortal(
     <div
@@ -20,6 +22,6 @@ export function ThreadContextDragGhost() {
         </span>
       ) : null}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

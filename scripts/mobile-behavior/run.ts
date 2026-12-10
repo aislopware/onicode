@@ -184,7 +184,9 @@ const command = Command.make(
   }, Effect.scoped),
 );
 
-Command.run(command, { version: "0.0.0" }).pipe(
-  Effect.provide([NodeServices.layer, NodeCrypto.layer]),
-  NodeRuntime.runMain,
-);
+if (import.meta.main) {
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+    NodeRuntime.runMain,
+  );
+}

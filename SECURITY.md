@@ -5,10 +5,7 @@ describes.
 
 The rest of this file is for agents and maintainers auditing Onicode or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
-crosses, and what is intended. The reasoning behind each boundary lives in
-[environment auth](docs/internals/04_environment-auth.md) and
-[remote environments](docs/internals/05_remote.md); read those before reporting in
-their area.
+crosses, and what is intended.
 
 ## The model in one paragraph
 
@@ -57,7 +54,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    provider environment/URLs, custom theme CSS, or relay endpoints) running on
    a receiver without local human approval under its owning scopes; or agents
    (`oni.sync.*`) approving, admitting, removing members, or configuring relays
-   rather than staying strictly read-only plus reconcile.
+   rather than staying strictly read-only plus reconcile; an agent bypassing
+   whole-script approval for `run_code` (or auto-approving it via an allowlist,
+   or elevating an MCP App via server-owned `_meta`); or a push-gateway delivery
+   exceeding its attested app, sealed grant, or closed `PushMessage` contract.
 3. **Mode or policy escalation.** An agent, outside agent, MCP client, or peer
    link acting above its runtime-mode ceiling, `linkOrigin`, `oni-mode-limit`
    header, or managed policy.
@@ -78,9 +78,18 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 7. **Client-side code execution.** Untrusted content running script in the
    desktop renderer or the mobile app, or with access to preload or IPC; or
    script execution or open redirect on the server-served `/oauth/mcp/*`
-   consent page.
+   consent page; or `PanelCdpHost` / browser automation leaking across tab
+   isolation, escaping its CDP method allowlist, or misattributing `fromSurface`.
 8. **Filesystem writes escaping workspace path rules.** Reads are separate:
-   `filesystem:read` intentionally covers the whole OS account.
+   `filesystem:read` intentionally covers the whole OS account. Workspace HTML
+   preview tokens may read sibling assets inside their signed subfolder only
+   after canonicalizing symlinks inside that root.
+9. **Local-only host execution & capture switches.** `remoteDesktopHostEnabled`
+   must stay device-local (never synced or toggled remotely, and WebRTC uses
+   direct peer/tailnet paths without public STUN/TURN); push-hook scripts,
+   worktree layout commands, and `run_code` scripts require explicit human
+   approval on the executing machine, with approval digests excluding volatile
+   metadata only where the executed payload is invariant.
 
 ## Intended, not vulnerabilities
 
@@ -171,7 +180,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
-- Desktop preview tunnel: [`preview/LoopbackTunnel.ts`](apps/desktop/src/preview/LoopbackTunnel.ts) refuses local clients without the run's proxy credentials, except on ports the user forwarded, which any of the user's apps may reach by design (on Linux and macOS only this OS user's; on Windows any local user's); [`preview/PreviewTunnel.ts`](apps/server/src/preview/PreviewTunnel.ts) requires `terminal:operate` and dials loopback only
+- Desktop preview tunnel: [`preview/LoopbackTunnel.ts`](apps/desktop/src/preview/LoopbackTunnel.ts) refuses local clients without the run's proxy credentials, except on ports the user forwarded, which any of the user's apps may reach by design (on Linux and macOS only this OS user's; on Windows any local user's); [`preview/PreviewTunnel.ts`](apps/server/src/preview/PreviewTunnel.ts) requires `terminal:operate`, dials loopback only without silently falling back on failure, treats wildcard host allowances as routing rather than a firewall, and refuses tailnet-forwarded loopback spoofing
+- Browser panel & code mode: [`browserUse/PanelCdpHost.ts`](apps/desktop/src/preview/PanelCdpHost.ts) (tab isolation, CDP allowlist, `fromSurface`); [`codeMode/CodeModeRunner.ts`](apps/server/src/codeMode/CodeModeRunner.ts) (whole-script approval, no always-allow, `--no-env-file`, `--no-orphans`)
+- Push gateway: [`infra/push-gateway/cloudflare.config.ts`](infra/push-gateway/cloudflare.config.ts) & [`infra/push-gateway/src/payloads.ts`](infra/push-gateway/src/payloads.ts) (stateless worker, App Attest / Play Integrity device attestation, grant revocation, session-owned devices, closed `PushMessage` schema)
 - Cross-environment profile sync: [`profileSync/ProfileCrypto.ts`](apps/server/src/profileSync/ProfileCrypto.ts), [`profileSync/ProfileMembership.ts`](apps/server/src/profileSync/ProfileMembership.ts), [`profileSync/ProfileTransport.ts`](apps/server/src/profileSync/ProfileTransport.ts), [`profileSync/ProfileRelay.ts`](apps/server/src/profileSync/ProfileRelay.ts), [`profileSync/ProfileProjector.ts`](apps/server/src/profileSync/ProfileProjector.ts), [`profileSync/ProfileSyncService.ts`](apps/server/src/profileSync/ProfileSyncService.ts), [`profileSync/DesktopProfilePipe.ts`](apps/desktop/src/profileSync/DesktopProfilePipe.ts)
 - Bitwarden secret provider transport gate: [`packages/secret-provider-bitwarden/src/server/driver.ts`](packages/secret-provider-bitwarden/src/server/driver.ts)
 
@@ -201,12 +212,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   client. A finding that needs none of these, or that yields a session, a
   credential, or code execution above the actor's grant, keeps its severity.
 - Check the reported commit against `main`. Reports often trail fixes.
-- Prove a finding with a failing test at the lowest layer that shows it, as
-  [Verifying](AGENTS.md#verifying) describes. Do not run a PoC against
+- Prove a finding with a failing test at the lowest layer that shows it. Do not run a PoC against
   `~/.onicode/userdata` or any live environment; use a dev server on seeded data.
 - Treat report attachments as untrusted. Extract them into an empty directory
   outside the worktree and read PoCs before running anything.
 - Fix confirmed findings rather than filing them. Keep advisory details out of
   public PRs until the fix ships.
-- When a boundary here changes, update this file and the internal doc that
-  explains it in the same PR.
+- When a boundary here changes, update this file in the same PR.

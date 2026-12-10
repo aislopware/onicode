@@ -11,7 +11,7 @@
     "files": [
       {
         "path": "AGENTS.md",
-        "description": "Repository architecture, conventions, and multi-surface rules"
+        "description": "Repository layout, safety rules, and verification commands"
       },
       {
         "path": "SECURITY.md",
@@ -22,43 +22,31 @@
           "apps/server/src/tailnet/**",
           "apps/server/src/assets/**",
           "apps/server/src/peer/**",
-          "apps/server/src/policy/**"
-        ]
-      },
-      {
-        "path": "docs/internals/01_architecture.md",
-        "description": "Orchestration and architectural boundaries",
-        "scope": [
-          "apps/server/src/orchestration-v2/**",
-          "apps/server/src/checkpointing/**",
-          "packages/contracts/src/**"
-        ]
-      },
-      {
-        "path": "docs/internals/02_effect-services.md",
-        "description": "Effect service rules",
-        "scope": ["apps/**/*.ts", "packages/**/*.ts", "infra/**/*.ts"]
-      },
-      {
-        "path": "docs/internals/04_environment-auth.md",
-        "description": "Auth, MCP, tailnet identity, and filesystem boundaries",
-        "scope": [
-          "apps/server/src/auth/**",
-          "apps/server/src/mcp/**",
-          "apps/server/src/tailnet/**",
-          "apps/server/src/assets/**",
-          "apps/server/src/workspace/**"
-        ]
-      },
-      {
-        "path": "docs/internals/05_remote.md",
-        "description": "Remote routes, peer links, SSH, remote desktop, and preview tunnels",
-        "scope": [
-          "apps/server/src/peer/**",
-          "apps/server/src/environment/**",
+          "apps/server/src/policy/**",
+          "apps/server/src/publicAccess/**",
+          "apps/server/src/profileSync/**",
+          "apps/server/src/workspace/**",
+          "apps/server/src/scheduledTasks/**",
+          "apps/server/src/codeMode/**",
+          "apps/server/src/browserUse/**",
+          "apps/server/src/preview/**",
           "apps/server/src/remoteDesktop/**",
-          "packages/ssh/**",
-          "packages/tailscale/**"
+          "apps/server/src/push/**",
+          "apps/server/src/environment/**",
+          "apps/server/src/ssh/**",
+          "apps/server/src/tailscale/**",
+          "apps/server/src/ws.ts",
+          "apps/server/src/http.ts",
+          "apps/desktop/src/app/DesktopCustomFrontend.ts",
+          "apps/desktop/src/window/DesktopFrontendPicker.ts",
+          "apps/desktop/src/preview/**",
+          "apps/desktop/src/profileSync/**",
+          "infra/push-gateway/**",
+          "packages/secret-provider-bitwarden/**",
+          "packages/contracts/src/auth.ts",
+          "packages/contracts/src/clientRpcPermissions.ts",
+          "packages/contracts/src/profileSync.ts",
+          "packages/contracts/src/pushGateway.ts"
         ]
       }
     ]

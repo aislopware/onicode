@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@onicode/contracts";
-import { Cause } from "effect";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

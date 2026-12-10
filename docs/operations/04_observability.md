@@ -45,7 +45,7 @@ vp run dev
 - **Service names are fixed:** `onicode-server` (backend), `onicode-desktop` (Electron main, traces/logs only), and `onicode-renderer` (UI), all carrying `onicode.release.channel` (`stable` or `dev`). `OTEL_SERVICE_NAME` is ignored—distinguish installs with `OTEL_RESOURCE_ATTRIBUTES` (e.g. `deployment.environment.name=staging`).
 - **Kill switches:** `ONICODE_OTEL_SDK_DISABLED` (outranks `OTEL_SDK_DISABLED`, accepts standard boolean spellings; `OTEL_SDK_DISABLED` only accepts `true`) disables all OTLP export in server and desktop while keeping local traces and stdout intact. `OTEL_{TRACES,METRICS,LOGS}_EXPORTER=none` disables a single signal unless overridden by `ONICODE_OTLP_*_URL`.
 - **Trace tuning:** `ONICODE_TRACE_FILE`, `ONICODE_TRACE_MAX_BYTES`, `ONICODE_TRACE_MAX_FILES`, `ONICODE_TRACE_MIN_LEVEL`, `ONICODE_TRACE_TIMING_ENABLED`.
-- **Instrumentation rules:** Trace operation boundaries via `Effect.fn("Service.operation")` (see [Effect services](../internals/02_effect-services.md)). Put high-cardinality IDs/paths on span attributes, never on metric labels.
+- **Instrumentation rules:** Trace operation boundaries via `Effect.fn("Service.operation")`. Put high-cardinality IDs/paths on span attributes, never on metric labels.
 
 ## Error reports (Sentry)
 

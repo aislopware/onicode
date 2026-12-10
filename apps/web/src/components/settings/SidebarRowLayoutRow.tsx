@@ -38,6 +38,7 @@ import { ProviderInstanceId } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
+import { usePortalContainer } from "../ui/portal-container";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
@@ -195,6 +196,7 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
+  const portalContainer = usePortalContainer();
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
   );
@@ -430,7 +432,7 @@ function SidebarRowLayoutEditor({
         <DragOverlay className="pointer-events-none" dropAnimation={null} zIndex={100}>
           {draggedToken ? <ItemChip token={draggedToken} lifted /> : null}
         </DragOverlay>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </DndContext>
   );

@@ -45,6 +45,11 @@ const cachedInclude = await cachedTestInclude();
 
 const RESTRICTED_IMPORT_PATHS = [
   {
+    name: "effect",
+    message:
+      'Import Effect modules as namespaces from `effect/*` subpaths (e.g. `import * as Effect from "effect/Effect"`).',
+  },
+  {
     name: "lucide-react",
     message:
       "Import icons from ~/icons, which draws them with Hugeicons. Add a missing icon there under its Lucide name.",
@@ -54,6 +59,12 @@ const RESTRICTED_IMPORT_PATHS = [
     importNames: ["FlatList"],
     message:
       "Use LegendList from @legendapp/list/react-native, with renderScrollComponent={NativeScrollView} in a screen. Pass whatever renderItem reads through extraData: rows only re-render when their item or extraData changes.",
+  },
+  {
+    name: "react-native-reanimated",
+    importNames: ["withRepeat"],
+    message:
+      "DISABLE_COMMIT_PAUSING_MECHANISM is enabled on mobile; continuous withRepeat starves JS commits. Use React Native Animated with useNativeDriver: true.",
   },
   {
     name: "@onicode/client-runtime",
@@ -76,6 +87,13 @@ const RESTRICTED_IMPORT_PATHS = [
     importNames: ["RefreshControl"],
     message:
       "Use RefreshControl from src/components/ui/RefreshControl: Android bottom sheets own the pull at the top, so it steps aside there.",
+  },
+];
+
+const RESTRICTED_GLOBAL_PATTERNS = [
+  {
+    group: ["**/.repos/**", ".repos/**"],
+    message: "`.repos/` contains vendored read-only references; never import from it.",
   },
 ];
 
@@ -320,9 +338,14 @@ export default defineConfig({
       "typescript/unbound-method": "off",
       "eslint/no-restricted-imports": [
         "error",
-        { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+          patterns: RESTRICTED_GLOBAL_PATTERNS,
+        },
       ],
+      "onicode/effect-service-conventions": "error",
       "onicode/no-global-process-runtime": "error",
+      "onicode/no-gt-extraction-reexport": "error",
       "onicode/no-inline-schema-compile": "error",
       "onicode/no-low-value-comments": "error",
       "onicode/no-manual-effect-runtime-in-tests": "error",
@@ -351,7 +374,10 @@ export default defineConfig({
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
           "packages/provider-testing/**",
         ],
-        rules: { "onicode/prefer-effect-fn": "off" },
+        rules: {
+          "onicode/effect-service-conventions": "off",
+          "onicode/prefer-effect-fn": "off",
+        },
       },
       {
         // The server, desktop main process, and scripts have no UI language; tests compare with
@@ -457,14 +483,22 @@ export default defineConfig({
             "error",
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
             },
           ],
         },
       },
       {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: RESTRICTED_IMPORT_PATHS,
+              patterns: [...RESTRICTED_GLOBAL_PATTERNS, ...RESTRICTED_UI_VARIANT_PATTERNS],
+            },
+          ],
+        },
       },
       {
         // The server and every client load a forge's shared definition, so a UI runtime
@@ -476,6 +510,7 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "react",
@@ -509,8 +544,17 @@ export default defineConfig({
           "eslint/no-restricted-imports": [
             "error",
             {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "gt-i18n",
+                  message:
+                    "Keep server messages locale-independent; localize copy in clients, not apps/server.",
+                },
+              ],
               patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "@onicode/source-control-*/client/*",
@@ -520,6 +564,411 @@ export default defineConfig({
                   ],
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
+                },
+                {
+                  group: ["@onicode/shared/*Copy"],
+                  message:
+                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/server/src/ws.ts", "apps/server/src/http.ts"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "gt-i18n",
+                  message:
+                    "Keep server messages locale-independent; localize copy in clients, not apps/server.",
+                },
+              ],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "@onicode/source-control-*/client/*",
+                    "../client/*",
+                    "../../client/*",
+                    "../../../client/*",
+                  ],
+                  message:
+                    "A forge's client entry is UI-only; the server reads its `shared/definition`.",
+                },
+                {
+                  group: ["@onicode/shared/*Copy"],
+                  message:
+                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
+                },
+                {
+                  group: ["**/observability/FeatureMetrics*", "./observability/FeatureMetrics*"],
+                  message:
+                    "Record feature metrics in domain services rather than transport handlers (ws.ts, http.ts).",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "apps/server/src/**",
+          "packages/provider-*/src/server.ts",
+          "packages/provider-*/src/server/**",
+          "packages/source-control-*/src/server/**",
+        ],
+        excludeFiles: [
+          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/testkit/**",
+          "apps/server/src/cli/**",
+          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+          "apps/server/src/process/launchedChild.ts",
+          "apps/server/src/codeMode/backgroundExecOracleDriver.ts",
+          "packages/provider-cursor/src/server/CursorAgentSdkWorker.ts",
+        ],
+        rules: {
+          "onicode/no-effect-run-in-services": "error",
+        },
+      },
+      {
+        files: ["apps/server/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
+        rules: {
+          "onicode/no-claude-run-code-allowlist": "error",
+        },
+      },
+      {
+        files: ["packages/contracts/src/**/*.ts", "packages/devicefarm-contracts/src/**/*.ts"],
+        excludeFiles: [
+          "**/*.{test,spec}.ts",
+          // Legacy contract files predating the wire-defect ratchet; never add new files here.
+          "packages/contracts/src/acpRegistry.ts",
+          "packages/contracts/src/agentSessions.ts",
+          "packages/contracts/src/agentSignIn.ts",
+          "packages/contracts/src/agentTools.ts",
+          "packages/contracts/src/assets.ts",
+          "packages/contracts/src/chatAttachment.ts",
+          "packages/contracts/src/checkpointDiff.ts",
+          "packages/contracts/src/codeMode.ts",
+          "packages/contracts/src/device.ts",
+          "packages/contracts/src/editor.ts",
+          "packages/contracts/src/filesystem.ts",
+          "packages/contracts/src/git.ts",
+          "packages/contracts/src/instructions.ts",
+          "packages/contracts/src/issue.ts",
+          "packages/contracts/src/keybindings.ts",
+          "packages/contracts/src/mcpApps.ts",
+          "packages/contracts/src/orchestrationDispatch.ts",
+          "packages/contracts/src/orchestrationV2.ts",
+          "packages/contracts/src/peerLink.ts",
+          "packages/contracts/src/preview.ts",
+          "packages/contracts/src/previewAutomation.ts",
+          "packages/contracts/src/profileSync.ts",
+          "packages/contracts/src/project.ts",
+          "packages/contracts/src/provider.ts",
+          "packages/contracts/src/providerSession.ts",
+          "packages/contracts/src/providerSetup.ts",
+          "packages/contracts/src/pullRequest.ts",
+          "packages/contracts/src/readAloud.ts",
+          "packages/contracts/src/scheduledTask.ts",
+          "packages/contracts/src/secretRequest.ts",
+          "packages/contracts/src/server.ts",
+          "packages/contracts/src/settings.ts",
+          "packages/contracts/src/skills.ts",
+          "packages/contracts/src/sourceControl.ts",
+          "packages/contracts/src/terminal.ts",
+          "packages/contracts/src/threadSearch.ts",
+          "packages/contracts/src/usage.ts",
+          "packages/contracts/src/vcs.ts",
+          "packages/contracts/src/workspaceFolders.ts",
+        ],
+        rules: {
+          "onicode/no-wire-defect-cause": "error",
+        },
+      },
+      {
+        files: ["packages/provider-*/src/server.ts", "packages/provider-*/src/server/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "gt-i18n",
+                  message:
+                    "Keep server messages locale-independent; localize copy in clients, not provider server code.",
+                },
+              ],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: ["**/apps/server/**", "onicode", "onicode/*", "onicode/**"],
+                  message: "Provider packages must not import apps/server.",
+                },
+                {
+                  group: ["@onicode/shared/*Copy"],
+                  message:
+                    "Keep server messages locale-independent; `@onicode/shared/*Copy` modules are client-only.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "packages/provider-*/src/client.ts",
+          "packages/provider-*/src/settings.ts",
+          "packages/provider-*/src/client/**",
+        ],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "node:*",
+                    "./server",
+                    "./server.ts",
+                    "./server/**",
+                    "../server",
+                    "../server/**",
+                    "../../server/**",
+                    "@onicode/provider-*/server",
+                    "@onicode/provider-*/server/**",
+                    "effect/FileSystem",
+                    "effect/process",
+                    "effect/process/**",
+                    "@effect/platform-node",
+                    "@effect/platform-node/**",
+                  ],
+                  message:
+                    "Provider client modules bundle into web and mobile; keep Node and server code in src/server/.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/desktop/src/**"],
+        excludeFiles: [
+          "apps/desktop/src/electron/displayMediaClaims.ts",
+          "**/*.{test,spec}.{ts,tsx}",
+        ],
+        rules: {
+          "onicode/no-direct-display-media-handler": "error",
+        },
+      },
+      {
+        files: ["apps/desktop/src/**"],
+        excludeFiles: [
+          "apps/desktop/src/app/DesktopCustomFrontend.ts",
+          "apps/desktop/src/settings/DesktopAppSettings.ts",
+          "apps/desktop/src/window/DesktopApplicationMenu.ts",
+          "apps/desktop/src/window/DesktopFrontendPicker.ts",
+          "**/*.{test,spec}.{ts,tsx}",
+        ],
+        rules: {
+          "onicode/no-custom-frontend-mutation": "error",
+        },
+      },
+      {
+        files: ["apps/desktop/src/**"],
+        excludeFiles: [
+          "apps/desktop/src/boot.ts",
+          "apps/desktop/src/main.ts",
+          "apps/desktop/src/window/DesktopApplicationMenu.ts",
+          "apps/desktop/src/window/DesktopFrontendPicker.ts",
+          "**/*.{test,spec}.{ts,tsx}",
+        ],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
+                  message:
+                    "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/desktop/src/boot.ts", "apps/desktop/src/main.ts"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: ["**/DesktopFrontendPicker*", "./DesktopFrontendPicker*"],
+                  message:
+                    "Custom frontend selection belongs exclusively to the native desktop menu (`DesktopApplicationMenu.ts`), never renderer IPC, deep links, or synced settings.",
+                },
+                {
+                  group: [
+                    "node-pty",
+                    "better-sqlite3",
+                    "@napi-rs/*",
+                    "sharp",
+                    "koffi",
+                    "ffi-napi",
+                    "keytar",
+                    "robotjs",
+                  ],
+                  message:
+                    "Keep native .node addons off the desktop main startup path so startup stays fast and portable.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/web/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
+        rules: {
+          "onicode/no-bare-body-portal": "error",
+          "onicode/no-jsx-style-tag": "error",
+        },
+      },
+      {
+        files: ["**/*.{test,spec,testkit}.{ts,tsx}"],
+        rules: {
+          "onicode/no-heavy-import-actual-in-mock": "error",
+        },
+      },
+      {
+        files: ["scripts/**/*.ts"],
+        excludeFiles: ["**/*.{test,spec}.ts", "scripts/scenarios/**", "scripts/npm-launcher/**"],
+        rules: {
+          "onicode/require-script-import-meta-main": "error",
+        },
+      },
+      {
+        files: ["scripts/scenarios/**/*.e2e.ts"],
+        rules: {
+          "onicode/scenario-conventions": "error",
+        },
+      },
+      {
+        files: ["scripts/metrics/server/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "../web/**",
+                    "../mobile/**",
+                    "../wire/**",
+                    "../../web/**",
+                    "../../mobile/**",
+                    "../../wire/**",
+                  ],
+                  message:
+                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["scripts/metrics/web/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "../server/**",
+                    "../mobile/**",
+                    "../wire/**",
+                    "../../server/**",
+                    "../../mobile/**",
+                    "../../wire/**",
+                  ],
+                  message:
+                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["scripts/metrics/mobile/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "../server/**",
+                    "../web/**",
+                    "../wire/**",
+                    "../../server/**",
+                    "../../web/**",
+                    "../../wire/**",
+                  ],
+                  message:
+                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["scripts/metrics/wire/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
+              patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
+                {
+                  group: [
+                    "../server/**",
+                    "../web/**",
+                    "../mobile/**",
+                    "../../server/**",
+                    "../../web/**",
+                    "../../mobile/**",
+                  ],
+                  message:
+                    "Share benchmark utilities via `scripts/metrics/core/`, not cross-benchmark imports.",
                 },
               ],
             },
@@ -534,7 +983,9 @@ export default defineConfig({
           "eslint/no-restricted-imports": [
             "error",
             {
+              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: [
+                ...RESTRICTED_GLOBAL_PATTERNS,
                 {
                   group: [
                     "../*",
@@ -556,8 +1007,16 @@ export default defineConfig({
         },
       },
       {
+        files: ["packages/client-runtime/src/**", "packages/shared/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx}"],
+        rules: {
+          "onicode/no-mobile-hour-cycle-with-date-style": "error",
+        },
+      },
+      {
         files: ["apps/mobile/src/**"],
         rules: {
+          "onicode/no-mobile-hour-cycle-with-date-style": "error",
           "onicode/no-mobile-uniwind-theme-escape-hatches": "error",
           "onicode/require-registered-list-scroll": "error",
         },

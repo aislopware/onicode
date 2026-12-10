@@ -618,12 +618,36 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runI18n = ["@onicode/desktop", "@onicode/mobile", "@onicode/web"].some((app) =>
     affected.includes(app),
   );
+  const runDocsCheck =
+    present.length < files.length ||
+    files.some(
+      (file) =>
+        file === "AGENTS.md" ||
+        file === "CONTRIBUTING.md" ||
+        file === "README.md" ||
+        file === "SECURITY.md" ||
+        file === "docs/README.md" ||
+        file === "evals/README.md" ||
+        file === "evals/mcp-tool-use/README.md" ||
+        file === "apps/mobile/README.md" ||
+        file === "scripts/docs-check.ts" ||
+        file.startsWith("docs/operations/") ||
+        file.startsWith("docs/user/") ||
+        file.startsWith(".agents/skills/"),
+    );
+  const runModelManifestCheck =
+    files.includes("apps/server/src/provider/model-manifest.json") &&
+    present.includes("apps/server/src/provider/model-manifest.json");
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
+    ...(runDocsCheck ? [command("docs", ["run", "docs:check"])] : []),
+    ...(runModelManifestCheck
+      ? [command("model-manifest updatedAt", ["run", "model-manifest:check", "--base", base])]
+      : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),

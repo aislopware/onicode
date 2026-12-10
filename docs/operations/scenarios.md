@@ -53,11 +53,12 @@ adds one fixture for what e2e cannot know about Onicode:
 `WEB` marks a scenario for the desktop window. The name is upstream's: the window is a web page to
 e2e, which attaches to it over the Chrome DevTools Protocol.
 
-Each scenario's projects are removed when it ends, and the window's stored state (local storage,
-IndexedDB, zoom) is emptied before the next one starts, so it begins from an empty sidebar and a
-fresh client. What a scenario changes on the server or in the desktop shell (a setting, a
-keybinding, a saved environment) it puts back itself. One that fails before it does can fail the
-scenarios after it, so read a red run from its first failure.
+Each scenario's projects are removed when it ends, the window's stored state (local storage,
+IndexedDB, zoom) is emptied, and `scripts/scenarios/reset-userdata.ts` resets `client-settings.json`,
+`saved-environments.json`, `connection-catalog.json*`, `profile.sqlite*`, secrets, fake shims, and
+server `settings.json` before the next scenario starts. Keybindings (`keybindings.json`),
+desktop-shell settings (`desktop-settings.json`, e.g. desktop error reporting), or in-memory
+server state not reloaded from disk must still be restored by any scenario that mutates them.
 
 State is created through the server's own CLI and HTTP API, so it is real events and works on a
 base commit whose database schema differs. Projects go through the API (`/api/projects/mutate`),

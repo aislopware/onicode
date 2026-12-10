@@ -174,4 +174,188 @@ describe("profileSync contracts", () => {
     };
     expect(managedCapabilityDenial(localOnlySummary, "profileSync")).toContain("Example Corp");
   });
+
+  // Never change an existing Class A ("shared") key's sync class in place (to "approval", "split", or "local"):
+  // older members on the same protocol would keep accepting it as shared. Rename the key instead.
+  it("pins every Class A shared key across server, project, and client sync maps", () => {
+    const PINNED_SHARED_SERVER_KEYS = [
+      "autoResumeLimitedThreads",
+      "branchNameInstructions",
+      "branchNamePrefix",
+      "branchNamingMode",
+      "compactIdleThreads",
+      "continueThreadsAfterServerUpdate",
+      "defaultAppearance",
+      "defaultAppearanceSetAt",
+      "defaultAutoPull",
+      "defaultModelSelection",
+      "defaultTheme",
+      "defaultThemeSetAt",
+      "defaultThreadEnvMode",
+      "disabledSkills",
+      "enableProviderUpdateChecks",
+      "fallbackModelSelection",
+      "favorites",
+      "ghqCloneLayout",
+      "githubStarPromptDismissed",
+      "hiddenThreadTags",
+      "hideTaggedThreads",
+      "idleCompaction",
+      "newWorktreesStartFromOrigin",
+      "offeredSourceControlProviders",
+      "promptSuggestionsEnabled",
+      "providerModelPreferences",
+      "pullRequestMergeMethod",
+      "removeAgentCreditsOnMerge",
+      "responseStreamingMode",
+      "reviewGuideInstructions",
+      "reviewGuideModelSelection",
+      "reviewGuidesEnabled",
+      "sidebarAutoSettleAfterDays",
+      "sidebarAutoSettleKeepPullRequests",
+      "sidebarAutoSettleOnMerge",
+      "snoozeLimitedThreads",
+      "snoozePresets",
+      "sourceControlWriterModelSelection",
+      "sourceControlWritingStyle",
+      "speechModelId",
+      "speechPostProcessingModelSelection",
+      "speechProjectCustomWords",
+      "textGenerationModelSelection",
+      "threadGroupsEnabled",
+      "threadTitleInstructions",
+      "usageHistoryRetentionDays",
+      "usageModelAliases",
+      "usageModelFilter",
+      "usagePriceOverrides",
+      "workflowSkippedRunsKept",
+      "worktreeSubmodules",
+    ] as const;
+
+    for (const key of PINNED_SHARED_SERVER_KEYS) {
+      expect(
+        SERVER_SETTINGS_SYNC[key],
+        `server key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
+    }
+    expect(
+      Object.entries(SERVER_SETTINGS_SYNC)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_SERVER_KEYS].sort());
+
+    const PINNED_SHARED_PROJECT_KEYS = [
+      "branchNameInstructions",
+      "branchNamePrefix",
+      "branchNamingMode",
+      "continueThreadsAfterServerUpdate",
+      "defaultAutoPull",
+      "defaultModelSelection",
+      "defaultThreadEnvMode",
+      "disabledSkills",
+      "newWorktreesStartFromOrigin",
+      "pullRequestMergeMethod",
+      "removeAgentCreditsOnMerge",
+      "responseStreamingMode",
+      "reviewGuideInstructions",
+      "reviewGuideModelSelection",
+      "sidebarAutoSettleAfterDays",
+      "sidebarAutoSettleKeepPullRequests",
+      "sidebarAutoSettleOnMerge",
+      "sourceControlWriterModelSelection",
+      "sourceControlWritingStyle",
+      "speechProjectCustomWords",
+      "textGenerationModelSelection",
+      "threadTitleInstructions",
+      "worktreeSubmodules",
+    ] as const;
+
+    for (const key of PINNED_SHARED_PROJECT_KEYS) {
+      expect(
+        PROJECT_SCOPED_SYNC_RULES[key],
+        `project key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
+    }
+    expect(
+      Object.entries(PROJECT_SCOPED_SYNC_RULES)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_PROJECT_KEYS].sort());
+
+    const PINNED_SHARED_CLIENT_KEYS = [
+      "appearanceContrast",
+      "boringSidebarEnabled",
+      "boringSidebarMultilineRows",
+      "browserAutoShowFloatingPreview",
+      "browserDefaultAppearance",
+      "browserDefaultViewport",
+      "browserLinkTarget",
+      "browserRecordingFrameRate",
+      "browserRecordingShowKeyPresses",
+      "browserRecordingShowMousePresses",
+      "chatWidth",
+      "composerRichTextEnabled",
+      "confirmQuit",
+      "confirmTerminalClose",
+      "confirmThreadArchive",
+      "confirmThreadDelete",
+      "confirmThreadUnpin",
+      "diffColorScheme",
+      "diffFilesCollapsed",
+      "diffIgnoreWhitespace",
+      "diffLayout",
+      "effortDisplay",
+      "environmentIdentificationMode",
+      "followUpBehavior",
+      "htmlPreviewWidth",
+      "language",
+      "loadBalancingEnabled",
+      "loadBalancingWeights",
+      "mathRenderingEnabled",
+      "persistComposerContextStrip",
+      "proactivePanelsEnabled",
+      "pullRequestLinksOpenInApp",
+      "screenReaderAnnouncements",
+      "screenReaderWindowTitle",
+      "showSkillsInSlashMenu",
+      "sideThreadOpenTarget",
+      "sidebarProjectGroupingMode",
+      "sidebarProjectGroupingOverrides",
+      "sidebarProjectSortOrder",
+      "sidebarRowLayout",
+      "sidebarThreadSortOrder",
+      "sidebarWorkingShelfEnabled",
+      "speechCorrectionWord",
+      "speechCustomWords",
+      "speechLanguage",
+      "speechPostProcessingPrompt",
+      "speechRemoveFillerWords",
+      "speechSilenceFiltering",
+      "speechStreaming",
+      "speechTranslateToEnglish",
+      "threadDetailsItems",
+      "threadDetailsOrder",
+      "threadDetailsUsageEnabled",
+      "threadPopoutWindowsEnabled",
+      "timestampFormat",
+      "toolCallVisibility",
+      "usageLimitsShowUsed",
+      "wordWrap",
+    ] as const;
+
+    for (const key of PINNED_SHARED_CLIENT_KEYS) {
+      expect(
+        CLIENT_SETTINGS_SYNC[key],
+        `client key "${key}" must remain "shared"; introduce a new key to reclassify it`,
+      ).toBe("shared");
+    }
+    expect(
+      Object.entries(CLIENT_SETTINGS_SYNC)
+        .filter(([, kind]) => kind === "shared")
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual([...PINNED_SHARED_CLIENT_KEYS].sort());
+  });
 });

@@ -1835,11 +1835,11 @@ body {
   --app-scrollbar-thumb-hover: rgb(0 0 0 / 44%);
   /* Inherited, so the system scrollbars take the same thumb and stay overlaid. */
   scrollbar-color: var(--app-scrollbar-thumb) transparent;
-}
 
-.electron-mac.dark {
-  --app-scrollbar-thumb: rgb(255 255 255 / 28%);
-  --app-scrollbar-thumb-hover: rgb(255 255 255 / 44%);
+  @variant dark {
+    --app-scrollbar-thumb: rgb(255 255 255 / 28%);
+    --app-scrollbar-thumb-hover: rgb(255 255 255 / 44%);
+  }
 }
 
 /* App-chrome grain. Baked into each surface's own background (behind

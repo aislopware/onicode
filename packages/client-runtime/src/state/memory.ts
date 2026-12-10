@@ -400,7 +400,7 @@ export function buildAskOnicodeMemoryPrompt(input: {
   const scopeChoice = input.scope.scope === "global" ? "global" : "project";
   const scopeText =
     input.scope.scope === "global" ? "global memory (All projects)" : input.scope.label;
-  // oxlint-disable-next-line onicode/no-untranslated-copy -- agent prompts stay English per docs/internals/14_i18n.md
+  // oxlint-disable-next-line onicode/no-untranslated-copy -- agent prompts stay English so models parse structured references reliably
   return `Regarding Onicode memory note \`${input.note.name}\` ("${input.note.title}") in ${scopeText} (\`scope: "${scopeChoice}"\`):\n\n`;
 }
 

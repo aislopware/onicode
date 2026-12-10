@@ -463,6 +463,7 @@ const spawnBun = Effect.fnUntraced(function* (input: {
   yield* Effect.addFinalizer(() => Effect.sync(clearPid));
   const child = yield* BunChild.spawnBunChild({
     bun: input.bun,
+    // --no-orphans reaps subprocesses; --install=fallback + --config pin the managed cache; --no-env-file avoids workspace .env secrets.
     args: [
       "--no-orphans",
       "--install=fallback",
