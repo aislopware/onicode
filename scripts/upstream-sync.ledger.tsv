@@ -8344,3 +8344,4 @@ abffe05545	take	preserved configuredNetworkAccess in codexTurnPermissions, 10s p
 05f4e2562c	take	preserved Onicode currency amount test cases alongside new emphasis cases
 5c98b4877c	take	fix(client-runtime): preserve German nouns in tool-group summaries (#52862); adapted mobile threadActivity.ts
 2042df604e	take	fix(web): a gitignore code block is labelled gitignore, not ini (#52890)
+2fa73bdfff	take	fix(web): copied file links keep valid Markdown destinations (#52908)
