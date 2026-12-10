@@ -29,19 +29,38 @@ import {
   taskFoldersTestProjectId as projectId,
   type TaskFoldersTestState,
 } from "./TaskFolders.testkit.ts";
-import { canonicalize, withWorkspaceLease } from "./workspaceLease.ts";
+import {
+  canonicalize,
+  withProjectRegistrationReservation,
+  withWorkspaceLease,
+} from "./workspaceLease.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
-const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =>
-  layerTaskFoldersWithGit(state, policy).pipe(
+const layerFor = (
+  state: TaskFoldersTestState,
+  policy?: ManagedPolicyDocument,
+  wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem,
+) => {
+  const baseServices =
+    wrapFileSystem === undefined
+      ? NodeServices.layer
+      : Layer.merge(
+          NodeServices.layer,
+          Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, wrapFileSystem),
+          ).pipe(Layer.provide(NodeServices.layer)),
+        );
+  return layerTaskFoldersWithGit(state, policy).pipe(
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-task-folders-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(baseServices, NodeCrypto.layer)),
       ),
     ),
   );
+};
 
 const fixture = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -101,9 +120,10 @@ const withState = <A, E>(
     state: TaskFoldersTestState,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
   policy?: ManagedPolicyDocument,
+  wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
-  return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
+  return test(state).pipe(Effect.provide(layerFor(state, policy, wrapFileSystem)), Effect.scoped);
 };
 
 it.live("lays a plain wrapper out as links around its repositories' worktrees", () =>
@@ -708,6 +728,24 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       assert.isFalse(yield* fileSystem.exists(linkedFolder.root));
       assert.isTrue(yield* fileSystem.exists(nonGit));
 
+      if (HostProcess.Platform.defaultValue() !== "win32") {
+        // Outer whitespace in a worktree folder name must not be trimmed during containment checks.
+        const spaced = path.join(tmp, "feature ");
+        const spacedSub = path.join(spaced, "sub");
+        const siblingNoSpace = path.join(tmp, "feature", "sub");
+        yield* run(api, "worktree", "add", "-q", "-b", "feature-spaced", spaced);
+        yield* fileSystem.makeDirectory(spacedSub, { recursive: true });
+        yield* fileSystem.makeDirectory(siblingNoSpace, { recursive: true });
+        state.otherProjectRoots = [spacedSub];
+        assert.include((yield* remove(spaced).pipe(Effect.flip)).message, "still used");
+        assert.isTrue(yield* fileSystem.exists(spaced));
+        // A sibling without the trailing space must not block removal of the spaced worktree.
+        state.otherProjectRoots = [siblingNoSpace];
+        yield* remove(spaced);
+        assert.isFalse(yield* fileSystem.exists(spaced));
+        state.otherProjectRoots = [];
+      }
+
       if (HostProcess.Platform.defaultValue() === "darwin") {
         const cafeNfc = path.join(tmp, "caf\u00e9-plain");
         const cafeNfdSub = path.join(tmp, "cafe\u0301-plain", "sub");
@@ -719,6 +757,40 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
         state.otherProjectRoots = [];
         yield* remove(cafeNfc);
         assert.isFalse(yield* fileSystem.exists(cafeNfc));
+
+        // On case-insensitive macOS volumes, differing input case still resolves to the same dir.
+        const mixedCase = path.join(tmp, "CaseFeature");
+        const lowerCaseSub = path.join(tmp, "casefeature", "sub");
+        yield* run(api, "worktree", "add", "-q", "-b", "case-feature", mixedCase);
+        const caseInsensitive = yield* fileSystem.exists(path.join(tmp, "casefeature"));
+        if (caseInsensitive) {
+          yield* fileSystem.makeDirectory(lowerCaseSub, { recursive: true });
+          state.otherProjectRoots = [lowerCaseSub];
+          assert.include((yield* remove(mixedCase).pipe(Effect.flip)).message, "still used");
+          assert.isTrue(yield* fileSystem.exists(mixedCase));
+          state.otherProjectRoots = [];
+
+          // Removing a task folder via a case-differing projectPath still matches and removes the whole task folder.
+          const caseShop = yield* repository("CaseShop");
+          const caseApi = yield* repository("CaseShop/api");
+          state.workspaceRoot = caseShop;
+          state.trackedFolders = tracked(caseApi);
+          const { taskFolder: caseTaskFolder } = yield* create("case-task", [{ path: caseApi }]);
+          const lowerProjectPath = path.join(
+            path.dirname(caseTaskFolder.projectPath),
+            path.basename(caseTaskFolder.projectPath).toLowerCase(),
+          );
+          yield* taskFolders.removeWorktree({
+            cwd: caseShop,
+            path: lowerProjectPath,
+            force: true,
+            projectCommands: "permitted",
+          });
+          assert.isFalse(yield* fileSystem.exists(caseTaskFolder.root));
+          assert.isNull(yield* taskFolders.find(caseTaskFolder.root));
+        }
+        yield* remove(mixedCase);
+        assert.isFalse(yield* fileSystem.exists(mixedCase));
       }
     }),
   ),
@@ -1446,6 +1518,100 @@ it.live("removing a task folder waits for a turn in one of its worktrees", () =>
       assert.equal(yield* worktreeCount(api), 1);
     }),
   ),
+);
+
+it.live(
+  "removing a worktree waits for a concurrent project registration in a subdirectory and then refuses",
+  () => {
+    let fsRoot = "/";
+    let onRootLstat: (() => void) | null = null;
+    return withState(
+      (state) =>
+        Effect.gen(function* () {
+          const { fileSystem, path, tmp, run, repository } = yield* fixture;
+          fsRoot = path.parse(tmp).root;
+          const api = yield* repository("shop/api");
+          const plain = path.join(tmp, "plain-race");
+          const nestedSub = path.join(plain, "packages", "app");
+          yield* run(api, "worktree", "add", "-q", "-b", "plain-race", plain);
+          yield* fileSystem.makeDirectory(nestedSub, { recursive: true });
+          state.workspaceRoot = path.join(tmp, "shop");
+          const taskFolders = yield* TaskFolders.TaskFolders;
+
+          let listShellsCalls = 0;
+          state.onListShells = Effect.sync(() => {
+            listShellsCalls += 1;
+          });
+
+          const regHeld = yield* Deferred.make<void>();
+          const releaseReg = yield* Deferred.make<void>();
+          const registration = yield* withProjectRegistrationReservation(
+            fileSystem,
+            path,
+            nestedSub,
+            Deferred.succeed(regHeld, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseReg)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  state.otherProjectRoots = [nestedSub];
+                }),
+              ),
+            ),
+          ).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(regHeld);
+
+          const removalReachedBoundary = yield* Deferred.make<void>();
+          onRootLstat = () => {
+            Deferred.doneUnsafe(removalReachedBoundary, Effect.void);
+          };
+          const removal = yield* taskFolders
+            .removeWorktree({
+              cwd: api,
+              path: plain,
+              force: true,
+              projectCommands: "permitted",
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(removalReachedBoundary);
+          yield* Effect.yieldNow;
+          // Removal reached the boundary and blocked before checking project shells or deleting.
+          assert.equal(listShellsCalls, 0);
+          assert.isTrue(yield* fileSystem.exists(plain));
+
+          yield* Deferred.succeed(releaseReg, undefined);
+          yield* Fiber.join(registration);
+          const refused = yield* Fiber.join(removal).pipe(Effect.flip);
+          assert.equal(listShellsCalls, 1);
+          assert.include(refused.message, "still used");
+          assert.isTrue(yield* fileSystem.exists(nestedSub));
+
+          state.otherProjectRoots = [];
+          yield* taskFolders.removeWorktree({
+            cwd: api,
+            path: plain,
+            force: true,
+            projectCommands: "permitted",
+          });
+          assert.isFalse(yield* fileSystem.exists(plain));
+        }),
+      undefined,
+      (baseFs) => ({
+        ...baseFs,
+        lstat: (target) =>
+          baseFs.lstat(target).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (target === fsRoot && onRootLstat !== null) {
+                  const notify = onRootLstat;
+                  onRootLstat = null;
+                  notify();
+                }
+              }),
+            ),
+          ),
+      }),
+    );
+  },
 );
 
 it.live("keeps a repository git will not remove and removes the rest", () =>
