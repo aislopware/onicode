@@ -148,8 +148,10 @@ never interrupts: a busy thread gets the message as its next turn. Pass `-` as
 the message to read it from stdin.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
-2 when the agent waits for an answer you give in the app. Add `--json` for a
-result that always includes the thread id.
+2 when the agent waits for user input. Add `--json` for a result that always
+includes the thread id. `onicode thread list` shows a thread that asked a
+question as `needs input`, and `onicode thread send` answers that question
+instead of queuing a new turn.
 
 ## Remove an agent
 
