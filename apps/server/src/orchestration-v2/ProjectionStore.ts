@@ -2099,6 +2099,19 @@ const waitingCardOrder = (left: OrchestrationV2TurnItem, right: OrchestrationV2T
   Number(right.type === "secret_request") - Number(left.type === "secret_request") ||
   DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt);
 
+/** Non-blocking link cards never displace an existing pending runtime request. */
+function mergeWaitingCardPendingRequest(
+  existing: OrchestrationV2PendingRuntimeRequestSummary | null,
+  waitingCard: OrchestrationV2PendingRuntimeRequestSummary | null,
+): OrchestrationV2PendingRuntimeRequestSummary | null {
+  if (waitingCard === null) return existing;
+  if (existing === null) return waitingCard;
+  if (waitingCard.userOnly === true && waitingCard.blocking === false) return existing;
+  return DateTime.toEpochMillis(waitingCard.createdAt) >= DateTime.toEpochMillis(existing.createdAt)
+    ? waitingCard
+    : existing;
+}
+
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
@@ -2203,14 +2216,7 @@ export function threadShellFromProjection(
         )
         .toSorted(waitingCardOrder)[0] ?? null,
     );
-    if (
-      waitingCard !== null &&
-      (pendingRuntimeRequest === null ||
-        DateTime.toEpochMillis(waitingCard.createdAt) >=
-          DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
-    ) {
-      pendingRuntimeRequest = waitingCard;
-    }
+    pendingRuntimeRequest = mergeWaitingCardPendingRequest(pendingRuntimeRequest, waitingCard);
   }
   const latestUserMessage = userMessages[0] ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
@@ -12038,14 +12044,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const waitingCard = secretRequestAsPendingInput(
             waitingCards.toSorted(waitingCardOrder)[0] ?? null,
           );
-          if (
-            waitingCard !== null &&
-            (pendingRuntimeRequest === null ||
-              DateTime.toEpochMillis(waitingCard.createdAt) >=
-                DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
-          ) {
-            pendingRuntimeRequest = waitingCard;
-          }
+          pendingRuntimeRequest = mergeWaitingCardPendingRequest(
+            pendingRuntimeRequest,
+            waitingCard,
+          );
         }
         let terminalFailureItem =
           row.terminal_failure_payload_json === null

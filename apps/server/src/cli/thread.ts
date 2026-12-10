@@ -1153,7 +1153,10 @@ const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
   questions: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+const PendingRequestAnswered = Schema.Struct({
+  sequence: NonNegativeInt,
+  runId: Schema.optionalKey(RunId),
+});
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1196,7 +1199,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
           : `Thread ${threadId} has a pending question that cannot be answered from the CLI. Answer it in Onicode.`,
     });
   }
-  yield* tools.call(
+  const answered = yield* tools.call(
     "oni_pending_request",
     {
       action: "respond",
@@ -1206,7 +1209,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     },
     PendingRequestAnswered,
   );
-  return requestId;
+  return { requestId, runId: answered.runId };
 });
 
 const threadSendCommand = Command.make("send", {
@@ -1230,20 +1233,23 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(
+          const answered = yield* answerPendingQuestion(
             tools,
             threadId,
             message,
             "outputSchema" in output,
           );
-          if (requestId !== null) {
+          if (answered !== null) {
             if (flags.wait) {
-              const { thread } = yield* tools.call(
-                "oni_thread_read",
-                { threadId, limit: 1, runLimit: 1 },
-                OrchestratorMcpThreadReadResult,
-              );
-              const runId = thread.activeRunId ?? thread.latestRunId;
+              const runId =
+                answered.runId ??
+                (yield* tools
+                  .call(
+                    "oni_thread_read",
+                    { threadId, limit: 1, runLimit: 1 },
+                    OrchestratorMcpThreadReadResult,
+                  )
+                  .pipe(Effect.map(({ thread }) => thread.activeRunId ?? thread.latestRunId)));
               if (runId !== null) {
                 return yield* finishRun(tools, {
                   threadId,
@@ -1255,7 +1261,7 @@ const threadSendCommand = Command.make("send", {
               }
             }
             return yield* flags.json
-              ? printJson({ threadId, requestId, delivery: "answered" })
+              ? printJson({ threadId, requestId: answered.requestId, delivery: "answered" })
               : Console.log("Answered.");
           }
           const sent = yield* tools.call(

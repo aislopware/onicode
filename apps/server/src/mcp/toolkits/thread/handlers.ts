@@ -1,5 +1,6 @@
 import {
   type CommandId,
+  MessageId,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -352,7 +353,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, request, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
@@ -365,7 +366,47 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             answers,
           })
           .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        const answerMessageId = MessageId.make(`async-answer:${requestId}`);
+        let answeredRunId: RunId | undefined;
+        if (request.responseCapability.type === "message") {
+          for (const { event } of result.storedEvents) {
+            if (event.type === "run.updated" && event.payload.userMessageId === answerMessageId) {
+              answeredRunId = event.payload.id;
+              break;
+            }
+          }
+          if (answeredRunId === undefined) {
+            for (const { event } of result.storedEvents) {
+              if (
+                event.type === "message.updated" &&
+                event.payload.id === answerMessageId &&
+                event.payload.runId !== null
+              ) {
+                answeredRunId = event.payload.runId;
+                break;
+              }
+            }
+          }
+        } else {
+          answeredRunId = item.runId ?? undefined;
+          if (answeredRunId === undefined) {
+            for (const { event } of result.storedEvents) {
+              if (
+                (event.type === "runtime-request.updated" ||
+                  event.type === "node.updated" ||
+                  event.type === "turn-item.updated") &&
+                event.runId !== undefined
+              ) {
+                answeredRunId = event.runId;
+                break;
+              }
+            }
+          }
+        }
+        return {
+          sequence: result.sequence,
+          ...(answeredRunId === undefined ? {} : { runId: answeredRunId }),
+        };
       }),
     ),
   ),

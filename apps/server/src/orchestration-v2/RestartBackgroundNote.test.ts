@@ -280,6 +280,75 @@ it("tells the next turn only after a failed run whose turn Onicode interrupted",
     }),
   );
 
+  // Undelivered failed attempts (no provider turn or promptDropped) do not swallow the note.
+  const failedBeforeDelivery = started(2, { status: "failed" });
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, failedBeforeDelivery, later],
+      providerTurns: [turn(failed, "interrupted")],
+    }),
+  );
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, failedBeforeDelivery, later],
+      providerTurns: [
+        turn(failed, "interrupted"),
+        { ...turn(failedBeforeDelivery, "failed"), promptDropped: true as const },
+      ],
+    }),
+  );
+  // A failed attempt whose prompt the provider accepted IS a delivery boundary.
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, failedBeforeDelivery, later],
+      providerTurns: [turn(failed, "interrupted"), turn(failedBeforeDelivery, "failed")],
+    }),
+  );
+  // A cancelled or interrupted run with no delivered turn is skipped; a dropped interrupted failure needs no note.
+  const cancelledBeforeDelivery = started(2, { status: "cancelled" });
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, cancelledBeforeDelivery, later],
+      providerTurns: [turn(failed, "interrupted")],
+    }),
+  );
+  const interruptedBeforeDelivery = started(2, { status: "interrupted" });
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, interruptedBeforeDelivery, later],
+      providerTurns: [turn(failed, "interrupted")],
+    }),
+  );
+  // An earlier attempt delivered on another provider thread does not count as delivery on this one.
+  const switchedAttempt = RunAttemptId.make("attempt:2-codex");
+  const switchedRun = started(2, { status: "failed" });
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, switchedRun, later],
+      providerTurns: [
+        turn(failed, "interrupted"),
+        { runAttemptId: switchedAttempt, ordinal: 1, status: "completed" },
+      ],
+      attempts: [
+        { id: switchedAttempt, runId: switchedRun.id, providerThreadId: codexThread },
+        { id: switchedRun.activeAttemptId!, runId: switchedRun.id, providerThreadId: claudeThread },
+      ],
+    }),
+  );
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: next,
+      runs: [failed, next],
+      providerTurns: [{ ...turn(failed, "interrupted"), promptDropped: true as const }],
+    }),
+  );
+
   // Normal turns without an earlier failed run skip the lazy compactionMessageIds lookup.
   let compactionReads = 0;
   assert.isFalse(

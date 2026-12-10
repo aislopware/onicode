@@ -944,6 +944,128 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.live.each(["ready", "stopped"] as const)(
+    "serializes a concurrent steer behind the initial prompt's profile MCP wait when $0",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+        yield* fileSystem.writeFileString(
+          path.join(profileDirectory, "config", "mcp_config.json"),
+          '{"mcpServers":{"slow":{"command":"x"}}}',
+        );
+        yield* fileSystem.makeDirectory(
+          path.join(profileDirectory, "antigravity-acp", "mcp", "slow"),
+          { recursive: true },
+        );
+        const checked = Promise.withResolvers<void>();
+        let serverReady = false;
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve) => {
+                const server = NodeHttp.createServer((_request, response) => {
+                  response.setHeader("Content-Type", "application/json");
+                  response.end(
+                    JSON.stringify({
+                      states: [
+                        {
+                          spec: { serverName: "slow" },
+                          status: serverReady
+                            ? "MCP_SERVER_STATUS_READY"
+                            : "MCP_SERVER_STATUS_PENDING",
+                        },
+                      ],
+                    }),
+                  );
+                  checked.resolve();
+                });
+                server.listen(0, "127.0.0.1", () => resolve(server));
+              }),
+          ),
+          (server) =>
+            Effect.sync(() => {
+              server.close();
+              server.closeAllConnections();
+            }),
+        );
+        const address = server.address();
+        assert.isObject(address);
+        if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const delivered: Array<string> = [];
+        const inner = {
+          prompt: (payload: { readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock> }) =>
+            Effect.sync(() => {
+              const text = payload.prompt
+                .map((block) => (block.type === "text" ? block.text : ""))
+                .join("");
+              delivered.push(text);
+            }).pipe(Effect.as({ stopReason: "end_turn" })),
+          cancel: Effect.void,
+        } as unknown as RuntimeService;
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-mcp-wait-order-test"),
+          random,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: { command: "/opt/onicode/node", entrypoint: undefined },
+          makeRuntime: ({ profileMcpLogFile }) =>
+            Effect.gen(function* () {
+              yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+                recursive: true,
+              });
+              yield* fileSystem.writeFileString(
+                profileMcpLogFile!,
+                `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+              );
+              return inner;
+            }).pipe(Effect.orDie),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: profileDirectory,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+        const first = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "first" }] }),
+          { startImmediately: true },
+        );
+        yield* Effect.promise(() => checked.promise);
+        const steer = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "steer" }] }),
+          { startImmediately: true },
+        );
+
+        if (outcome === "stopped") {
+          yield* runtime.cancel;
+          assert.deepEqual(yield* Fiber.join(first), { stopReason: "cancelled" });
+          assert.deepEqual(yield* Fiber.join(steer), { stopReason: "cancelled" });
+          assert.deepEqual(delivered, []);
+          // A fresh prompt after Stop still runs startup readiness and delivers once ready.
+          serverReady = true;
+          assert.deepEqual(
+            yield* runtime.prompt({ prompt: [{ type: "text", text: "after-stop" }] }),
+            { stopReason: "end_turn" },
+          );
+          assert.deepEqual(delivered, ["after-stop"]);
+        } else {
+          serverReady = true;
+          assert.deepEqual(yield* Fiber.join(first), { stopReason: "end_turn" });
+          assert.deepEqual(yield* Fiber.join(steer), { stopReason: "end_turn" });
+          assert.deepEqual(delivered, ["first", "steer"]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("AntigravityAdapterV2 plugin route", () => {
@@ -4489,6 +4611,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           Effect.promise(
             () =>
               new Promise<void>((resolve) => {
+                server.closeAllConnections?.();
                 server.close(() => resolve());
               }),
           ),
@@ -5972,7 +6095,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
         const cancelSignal = yield* Deferred.make<void>();
         const cancelStarted = yield* Deferred.make<void>();
+        const stopCancelStarted = yield* Deferred.make<void>();
         const stopRequested = yield* Deferred.make<void>();
+        let cancelCalls = 0;
         const opened = yield* openSessionWithRunningCommand(
           {},
           undefined,
@@ -5984,11 +6109,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             skipInitialReply: true,
             skipInitialUsage: true,
             onCancel: () =>
-              Deferred.succeed(cancelStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(stopRequested)),
-                Effect.andThen(Deferred.succeed(cancelSignal, undefined)),
-                Effect.asVoid,
-              ),
+              Effect.gen(function* () {
+                cancelCalls += 1;
+                yield* Deferred.succeed(
+                  cancelCalls === 1 ? cancelStarted : stopCancelStarted,
+                  undefined,
+                );
+                yield* Deferred.await(stopRequested);
+                yield* Deferred.succeed(cancelSignal, undefined);
+              }),
             onSteerPrompt: ({ attempt }) =>
               Effect.gen(function* () {
                 if (attempt === 1) {
@@ -6040,12 +6169,25 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             providerTurnId,
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(stopCancelStarted);
         yield* Deferred.succeed(stopRequested, undefined);
         yield* Fiber.join(sendNowFiber);
         yield* Fiber.join(stopFiber);
         const rest = yield* until((event) => event.type === "turn.terminal");
 
         assert.equal(opened.prompts.length, 2);
+        assert.include(
+          opened.prompts[0]!.prompt.map((block) => (block.type === "text" ? block.text : "")).join(
+            "\n",
+          ),
+          "chart the throughput",
+        );
+        assert.include(
+          opened.prompts[1]!.prompt.map((block) => (block.type === "text" ? block.text : "")).join(
+            "\n",
+          ),
+          "Steer interrupted by Stop",
+        );
         const terminal = rest.at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
       }).pipe(Effect.provide(layerSession)),

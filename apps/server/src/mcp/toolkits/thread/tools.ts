@@ -163,7 +163,10 @@ const PendingRequestTool = Tool.make("oni_pending_request", {
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
-    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      sequence: NonNegativeInt,
+      runId: Schema.optionalKey(RunId),
+    }),
   ]),
 })
   .annotate(Tool.Destructive, true)

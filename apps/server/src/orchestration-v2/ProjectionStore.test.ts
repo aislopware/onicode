@@ -11353,7 +11353,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const now = yield* DateTime.now;
       const addSecret = (id: string, ordinal: number, status: "waiting" | "completed") =>
         projectionStore.apply({
-          id: EventId.make(`event:${id}`),
+          id: EventId.make(`event:${id}:${status}`),
           type: "turn-item.updated",
           threadId,
           runId,
@@ -11541,6 +11541,115 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           [thread?.pendingRuntimeRequest?.userOnly, memoryShell.pendingRuntimeRequest?.userOnly],
           terminal ? [undefined, undefined] : [true, true],
         );
+      }
+
+      // A newer non-blocking link card never overwrites an existing pending user_input request.
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET status = 'waiting', payload_json = json_set(payload_json, '$.status', 'waiting')
+        WHERE run_id = ${runId}
+      `;
+      yield* addSecret("secret:a", 2, "completed");
+      yield* addSecret("secret:b", 3, "completed");
+      const newerLinkAt = DateTime.add(now, { seconds: 10 });
+      yield* projectionStore.apply({
+        id: EventId.make("event:link:newer-than-question"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId,
+        driver,
+        occurredAt: newerLinkAt,
+        payload: {
+          id: TurnItemId.make("link:newer"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 6,
+          status: "waiting",
+          title: null,
+          startedAt: newerLinkAt,
+          completedAt: null,
+          updatedAt: newerLinkAt,
+          type: "link_request",
+          linkStatus: "pending",
+          url: "https://box.example.ts.net",
+          reason: "Run the suite there.",
+        },
+      });
+      for (const responseCapability of [
+        { type: "live", providerSessionId: ProviderSessionId.make("session:pending-secret") },
+        { type: "message" },
+      ] as const) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:${suffix}:link-vs-${responseCapability.type}`),
+          type: "runtime-request.updated",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability,
+            createdAt: DateTime.subtract(now, { seconds: 1 }),
+            resolvedAt: null,
+          },
+        });
+        for (const shell of [
+          (yield* projectionStore.getShellSnapshot()).threads.find(
+            (candidate) => candidate.id === threadId,
+          ),
+          ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          ),
+        ]) {
+          assert.equal(shell?.pendingRuntimeRequest?.id, requestId);
+          assert.equal(shell?.pendingRuntimeRequest?.blocking, responseCapability.type === "live");
+          assert.isUndefined(shell?.pendingRuntimeRequest?.userOnly);
+        }
+      }
+      // Once the question is resolved, the waiting link card surfaces normally.
+      yield* projectionStore.apply({
+        id: EventId.make(`event:${suffix}:resolved-for-link`),
+        type: "runtime-request.updated",
+        threadId,
+        runId,
+        nodeId,
+        driver,
+        occurredAt: newerLinkAt,
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "resolved",
+          responseCapability: { type: "message" },
+          createdAt: DateTime.subtract(now, { seconds: 1 }),
+          resolvedAt: newerLinkAt,
+        },
+      });
+      for (const shell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find(
+          (candidate) => candidate.id === threadId,
+        ),
+        ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        ),
+      ]) {
+        assert.equal(shell?.pendingRuntimeRequest?.id, "link:newer");
+        assert.isFalse(shell?.pendingRuntimeRequest?.blocking);
+        assert.isTrue(shell?.pendingRuntimeRequest?.userOnly);
       }
     }),
   );

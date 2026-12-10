@@ -8,11 +8,14 @@ import {
   ChatImageAttachment,
   CommandId,
   EnvironmentId,
+  MessageId,
   NodeId,
   OrchestratorMcpThreadReadResult,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type ModelSelection,
@@ -1427,4 +1430,134 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       ),
     ),
   ),
+);
+
+it.effect(
+  "oni_pending_request respond returns the answering runId for live, new-run, and steered message answers",
+  () =>
+    Effect.gen(function* () {
+      const requestLive = RuntimeRequestId.make("req-live");
+      const requestMessageNew = RuntimeRequestId.make("req-msg-new");
+      const requestMessageSteer = RuntimeRequestId.make("req-msg-steer");
+      const liveRunId = RunId.make("run-live");
+      const heldRunId = RunId.make("run-held-released");
+      const dispatchedRunId = RunId.make("run-msg-dispatched");
+      const steeredRunId = RunId.make("run-msg-steered");
+
+      const callRespond = (
+        requestId: RuntimeRequestId,
+        responseCapability:
+          | { readonly type: "live"; readonly providerSessionId: ProviderSessionId }
+          | { readonly type: "message" },
+        itemRunId: RunId | null,
+        storedEvents: ReadonlyArray<Record<string, unknown>>,
+      ) =>
+        Effect.gen(function* () {
+          const server = yield* McpServer.McpServer;
+          return yield* server
+            .callTool({
+              name: "oni_pending_request",
+              arguments: { action: "respond", requestId, answers: { color: "blue" } },
+            })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+        }).pipe(
+          Effect.provide(
+            layerThreadToolkit.pipe(
+              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+              Layer.provide(NodeCrypto.layer),
+              Layer.provide(
+                (() => {
+                  const projection = {
+                    ...McpToolAccessTestkit.idleThreadProjection(
+                      McpToolAccessTestkit.liveThreadShell(threadId),
+                    ),
+                    runtimeRequests: [
+                      {
+                        id: requestId,
+                        kind: "user_input",
+                        status: "pending",
+                        responseCapability,
+                      },
+                    ],
+                    turnItems: [
+                      {
+                        id: TurnItemId.make(`item:${requestId}`),
+                        type: "user_input_request",
+                        requestId,
+                        runId: itemRunId,
+                        questions: [
+                          { id: "color", header: "Color", question: "Pick", options: [] },
+                        ],
+                      },
+                    ],
+                  };
+                  return Layer.mock(ThreadManagement.ThreadManagementService)({
+                    getThreadShell: (id) =>
+                      Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+                    getProjectThreadRecords: () => Effect.succeed(projection as never),
+                    getThreadRecords: () => Effect.succeed(projection as never),
+                    dispatch: () =>
+                      Effect.succeed({
+                        sequence: 42,
+                        storedEvents: storedEvents.map((event) => ({
+                          sequence: 42,
+                          commandId: null,
+                          event,
+                        })),
+                      } as never),
+                  });
+                })(),
+              ),
+            ),
+          ),
+        );
+
+      const liveResult = yield* callRespond(
+        requestLive,
+        { type: "live", providerSessionId: ProviderSessionId.make("session-live") },
+        liveRunId,
+        [{ type: "runtime-request.updated", runId: liveRunId }],
+      );
+      expect(liveResult.isError).not.toBe(true);
+      expect(liveResult.structuredContent).toEqual({ sequence: 42, runId: liveRunId });
+
+      const newRunResult = yield* callRespond(requestMessageNew, { type: "message" }, liveRunId, [
+        {
+          type: "run.updated",
+          runId: heldRunId,
+          payload: { id: heldRunId, userMessageId: MessageId.make("other-message") },
+        },
+        {
+          type: "run.updated",
+          runId: dispatchedRunId,
+          payload: {
+            id: dispatchedRunId,
+            userMessageId: MessageId.make(`async-answer:${requestMessageNew}`),
+          },
+        },
+      ]);
+      expect(newRunResult.isError).not.toBe(true);
+      expect(newRunResult.structuredContent).toEqual({ sequence: 42, runId: dispatchedRunId });
+
+      const steeredResult = yield* callRespond(
+        requestMessageSteer,
+        { type: "message" },
+        liveRunId,
+        [
+          {
+            type: "message.updated",
+            runId: steeredRunId,
+            payload: {
+              id: MessageId.make(`async-answer:${requestMessageSteer}`),
+              runId: steeredRunId,
+            },
+          },
+        ],
+      );
+      expect(steeredResult.isError).not.toBe(true);
+      expect(steeredResult.structuredContent).toEqual({ sequence: 42, runId: steeredRunId });
+    }),
 );
