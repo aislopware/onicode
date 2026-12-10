@@ -8160,3 +8160,4 @@ fcdc1d5e3f	take	adapted questionWork/destination in useComposerContextImport.ts 
 194c4ca3c9	take	kept Onicode decode_failed/unroutable/fragmented-final-line tests and updated them to exceed MAX_CONSECUTIVE_STRAY_LINES
 ca905c2a81	take	kept both Onicode cgroup CPU pressure tests and upstream agents io.pressure test
 c385c9f189	take	preserved it.effect.each([false, true]) in CodexAdapterV2.test.ts while adding phase-less replies test
+a19402f442	take	fix(server): webhook prompts and filters read form fields named with [] (#52482)
