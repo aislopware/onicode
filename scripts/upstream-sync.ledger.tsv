@@ -8271,3 +8271,10 @@ ce5da0e898	take	merged mayWaitOnFrame with Onicode hover guard; rebranded sessio
 06a4ce71e9	take	kept Onicode's graphemeFloor over upstream's Array.from + graphemeCutIndex: zero-allocation fast path already keeps modified emoji graphemes whole; ported regression test
 6df378082e	take	clean port
 f86a1ae9ed	take	clean port; replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts
+74e7897565	skip	violates Onicode security boundary (onicode/no-custom-frontend-mutation & no-restricted-imports): custom frontend selection belongs exclusively to native DesktopApplicationMenu, never renderer IPC
+74003d7731	take	preserved Onicode linkLabelDepth guard while adding data-footnote-ref serialization before http/mailto check
+4b654e8ac1	take	preserved withAppServerDeadline and afterAcceptedPrompt in CodexAdapterV2.ts and kept both tests in CodexAdapterV2.test.ts
+410cd4d054	take	applied approval+form test table to existing test at line 3396 of OpenCode2AdapterV2.test.ts
+ccc8d3503f	take	kept both Onicode HTML/heading cases and upstream bold/italic chip punctuation cases in wordsHast.test.ts
+aae46274e1	take	fix(shared): count Kubernetes zz_generated Go files as generated in diffs (#52760)
+2ed531de9f	take	kept both Onicode deferred-filtering tests and upstream Shift+Home/End test in CommandPalette.browser.test.tsx
