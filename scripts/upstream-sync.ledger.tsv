@@ -8176,3 +8176,4 @@ d6737b163a	take	adapted Onicode's Effect.uninterruptible in runTask to Effect.un
 ba03199508	take	ported cleanly (DiffPanel.tsx + diffFileActions.ts + test)
 94166cce9c	take	ported cleanly (ChunkedMarkdown.tsx + test)
 d337baa72b	take	preserved Onicode's bracketed FILE_LINK_LABEL_CHAR pattern in FILE_LINK_OPEN_REGEX while adding quote delimiters
+1daecefd82	take	preserved Onicode's syncContext param in SettingInheritance.tsx/test and expanded SettingField arrays in settingsLayout.tsx lockablePaths

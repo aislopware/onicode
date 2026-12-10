@@ -26,6 +26,7 @@ import {
   type ProjectOverrideEntry,
   scopedSettingFieldSource,
   scopedSettingsAreMixed,
+  type SettingField,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
@@ -292,7 +293,7 @@ export function SettingsUnavailableGroup({
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
   scopedKeys: ReadonlyArray<keyof ServerSettings>,
-  field: string | undefined,
+  field: SettingField | undefined,
 ): SettingOverridingProject[] {
   if (context === null || scopedKeys.length === 0) return [];
   return listProjectOverrides(context.connectedEnvironments, scopedKeys, field).flatMap((entry) => {
@@ -346,8 +347,8 @@ export function SettingsRow({
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
-  /** The field of an object setting this row edits, shown in the value source popover. */
-  settingField?: string;
+  /** The fields of an object setting this row edits, shown in the value source popover. */
+  settingField?: SettingField;
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
@@ -371,8 +372,16 @@ export function SettingsRow({
     : primaryCanWrite;
   const primaryManagedPolicy = useManagedPolicy(primaryEnvironmentId);
   // An administrator's lock on any target wins over every other reason a control is inert.
+  const settingFieldNames =
+    settingField === undefined
+      ? []
+      : typeof settingField === "string"
+        ? [settingField]
+        : settingField;
   const lockablePaths = [
-    ...settingKeys.map((key) => (settingField ? `${key}.${settingField}` : key)),
+    ...settingKeys.flatMap((key) =>
+      settingFieldNames.length > 0 ? settingFieldNames.map((field) => `${key}.${field}`) : [key],
+    ),
     ...managedPaths,
   ];
   const managedPolicies = context

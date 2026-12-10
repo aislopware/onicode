@@ -97,6 +97,37 @@ describe("settingInheritanceLayers", () => {
       ),
     ).toBe(false);
   });
+  it("treats a project's pull request templates override as inherited on the writing row", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+            followChangeRequestTemplates: false,
+          },
+        },
+      },
+    };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "sourceControlWritingStyle",
+      undefined,
+      undefined,
+      ["mode", "customInstructions"],
+    );
+    expect(layers.map((layer) => [layer.key, layer.effective])).toEqual([
+      ["project", false],
+      ["environment", false],
+      ["built-in", true],
+    ]);
+  });
 
   it("omits Shared repo for unbound checkouts and marks Shared repo effective on bound checkouts", () => {
     const settings = {
