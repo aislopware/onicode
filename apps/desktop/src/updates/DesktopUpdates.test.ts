@@ -1023,6 +1023,46 @@ describe("DesktopUpdates", () => {
     },
   );
 
+  it.effect(
+    "preserves notAppliedVersion when an in-flight check is interrupted after grace expires",
+    () =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          installRecord: JSON.stringify({
+            fromVersion: "1.2.3",
+            targetVersion: "1.2.4",
+            startedAt: 1_000,
+          }),
+          checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(31_000);
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            assert.equal((yield* updates.getState).pendingInstallVersion, "1.2.4");
+
+            const checkFiber = yield* updates.check("remote-update").pipe(Effect.forkScoped);
+            yield* Deferred.await(checkStarted);
+
+            yield* TestClock.adjust("5 minutes");
+            const afterGrace = yield* updates.getState;
+            assert.equal(afterGrace.notAppliedVersion, "1.2.4");
+            assert.isUndefined(afterGrace.pendingInstallVersion);
+
+            yield* Fiber.interrupt(checkFiber);
+            const afterInterrupt = yield* updates.getState;
+            assert.equal(afterInterrupt.notAppliedVersion, "1.2.4");
+            assert.isUndefined(afterInterrupt.pendingInstallVersion);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
   // regression: #19291 an install that did apply was still flagged as not applied
   it.effect("does not flag an install that applied", () => {
     const harness = makeHarness({
