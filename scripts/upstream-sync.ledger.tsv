@@ -8053,3 +8053,5 @@ c752475dc7	take	fade thread rows in and out of Working instead of sliding
 03ac7994fb	take	updated index migration comment to 096
 34d8b4c0e5	take	preserved Android admitted/inputOnly guard in connectAndroid ws.onopen
 c629d6ab65	skip	kept Onicode's sshDeviceScript byte-offset fix and multibyte hub.log test (52cb648bac4): identical subarray(logStart) fix and regression test already on main
+ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, environmentCatalog import, installCrashReporting, onicode-client.db, OniNativeControls, and no-unreasoned-state-sync disable comment
+ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, environmentCatalog import, installCrashReporting, onicode-client.db, and OniNativeControls
