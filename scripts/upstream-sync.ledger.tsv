@@ -8299,3 +8299,4 @@ a0f8f8090d	take	clean
 3a40544ee3	take	adapted fflate zipFixture/zipEntries in officeArchive.test.ts
 c5da0c1221	take	Ported; kept removed hostedPairing absent in useThreadActionMenu.ts and onicode/no-unreasoned-state-sync in Sidebar.tsx
 5693969761	take	Ported; used Onicode shared isImeKeyDown helper in ThreadWorkspaceDialog.tsx
+b5c0680f2e	take	Ported; preserved ONICODE_ENVIRONMENT_LABEL test alongside PRETTY_HOSTNAME escape test

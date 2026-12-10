@@ -83,3 +83,25 @@ it.effect("takes the label ONICODE_ENVIRONMENT_LABEL names over the host's own",
     assert.equal(label, "Scenario");
   }),
 );
+
+it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
+  Effect.gen(function* () {
+    const label = yield* resolveServerEnvironmentLabel({ cwdBaseName: "project" }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Hostname, "devbox"),
+      Effect.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            exists: () => Effect.succeed(true),
+            readFileString: () =>
+              Effect.succeed('PRETTY_HOSTNAME="Bob\\"s \\\\ \\`box\\` \\$HOME"\n'),
+          }),
+          ProcessRunner.layer.pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, neverExits)),
+          ),
+        ),
+      ),
+    );
+    assert.equal(label, 'Bob"s \\ `box` $HOME');
+  }),
+);
