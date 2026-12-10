@@ -8263,3 +8263,4 @@ d65a9e33d5	take	resolved embeddedScripts.test.ts conflict preserving Onicode cas
 a9c0721128	take	clean port
 61ee644f16	take	kept Onicode's @onicode/shared/String graphemeFloor over upstream's local Intl.Segmenter cutInstructions: zero-allocation fast path and single grapheme-boundary implementation
 5b31516f0b	take	clean port
+6bfcc253b2	take	updated HtmlPath description and ported path-to-html-fragment-file eval case (rebranded T3 -> Onicode)
