@@ -8084,3 +8084,4 @@ af4f2c2d49	take	fix(client-runtime): Forgejo pull request links under a src/bran
 bbcb990df6	take	fix(server): terminals on the macOS background service get a UTF-8 locale (#52317)
 a7dc7dfa27	take	fix(shared): file links before typographic punctuation become chips (#52309)
 346e984667	take	fix(web): Copy path on a right-panel file tab works over plain http (#52314)
+03aa57aa65	take	fix(web): theme color search finds names typed without accents (#52320)
