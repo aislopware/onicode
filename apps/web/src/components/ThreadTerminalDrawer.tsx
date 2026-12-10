@@ -414,14 +414,31 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-export function observeAppThemeChanges(onThemeChange: () => void): () => void {
-  const observer = new MutationObserver(onThemeChange);
-  observer.observe(document.documentElement, {
+export function observeAppThemeChanges(
+  onThemeChange: () => void,
+  targetDocument: Document = document,
+): () => void {
+  let disposed = false;
+  let scheduled = false;
+  const schedule = () => {
+    if (disposed || scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      if (disposed) return;
+      // Drain DOM mutations from the same turn so applyThemeCss + root attribute updates fire once.
+      observer.takeRecords();
+      onThemeChange();
+    });
+  };
+  const observer = new MutationObserver(schedule);
+  observer.observe(targetDocument.documentElement, {
     attributes: true,
     attributeFilter: ["class", "style", "data-theme-id"],
   });
-  const unsubscribeCss = subscribeThemeCss(onThemeChange);
+  const unsubscribeCss = subscribeThemeCss(schedule);
   return () => {
+    disposed = true;
     observer.disconnect();
     unsubscribeCss();
   };
@@ -1280,7 +1297,7 @@ function TerminalSessionViewport({
           const activeTerminal = terminalRef.current;
           if (!activeTerminal) return;
           activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
-        }),
+        }, containerRef.current?.ownerDocument ?? document),
       );
 
       const fitTimer = window.setTimeout(() => {

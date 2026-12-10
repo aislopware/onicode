@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -174,7 +175,7 @@ const setup = Effect.fn(function* (options?: {
   const projectTitles = new Map<ProjectId, string>([[PROJECT, "onicode"]]);
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const pulls = yield* Queue.unbounded<void>();
-  const projectEvents = yield* Queue.unbounded<ApplicationStoredEvent>();
+  const projectEvents = yield* Queue.unbounded<ApplicationStoredEvent | "fail">();
   const projectPulls = yield* Queue.unbounded<void>();
   let projectSequence = 0;
 
@@ -289,7 +290,13 @@ const setup = Effect.fn(function* (options?: {
         latestApplicationSequence: Effect.succeed(0),
         streamProjectedApplicationEvents: ({ project, filter }) =>
           Stream.fromEffectRepeat(
-            Queue.offer(projectPulls, undefined).pipe(Effect.andThen(Queue.take(projectEvents))),
+            Queue.offer(projectPulls, undefined).pipe(
+              Effect.andThen(Queue.take(projectEvents)),
+              Effect.filterOrFail(
+                (next): next is ApplicationStoredEvent => next !== "fail",
+                () => toPersistenceSqlError("test.projectStream")(new Error("buffer overflow")),
+              ),
+            ),
           ).pipe(
             Stream.filter((event) => filter?.(event) ?? true),
             Stream.map(project),
@@ -415,6 +422,14 @@ const setup = Effect.fn(function* (options?: {
     yield* Queue.take(projectPulls);
     yield* push.drain;
   });
+  /** Fails the live project stream and mutates the stored title while disconnected, then awaits reconnect. */
+  const failProjectStreamAndRename = Effect.fn(function* (title: string, projectId = PROJECT) {
+    projectTitles.set(projectId, title);
+    yield* Queue.offer(projectEvents, "fail");
+    yield* TestClock.adjust("1 second");
+    yield* Queue.take(projectPulls);
+    yield* push.drain;
+  });
   const register = Effect.fn(function* (
     request = registration(),
     deviceId = PHONE,
@@ -433,6 +448,7 @@ const setup = Effect.fn(function* (options?: {
     emit,
     change,
     updateProjectMeta,
+    failProjectStreamAndRename,
     register,
     restart,
     taken,
@@ -1931,6 +1947,47 @@ describe("PushNotifications", () => {
         assert.deepStrictEqual(
           reports.at(-1)?.request.threads.map((thread) => thread.projectTitle),
           ["onicode-renamed", "onicode-renamed", "onicode-renamed"],
+        );
+      }),
+  );
+
+  it.effect(
+    "tracks projectId for threads added after registration and catches up missed renames after a project-stream retry",
+    () =>
+      Effect.gen(function* () {
+        const { change, updateProjectMeta, failProjectStreamAndRename, register, taken, messages } =
+          yield* setup();
+        yield* register(registration());
+        taken();
+        messages.length = 0;
+
+        // Add a thread after registration so threadProjects is populated via processThread (not seed).
+        const lateThread = ThreadId.make("thread-late");
+        yield* change({ id: lateThread, status: "running", title: "Late thread" });
+        taken();
+        messages.length = 0;
+
+        yield* updateProjectMeta({ title: "renamed-live" });
+        assert.deepStrictEqual(
+          taken().map(({ alert }) => alert),
+          [undefined],
+        );
+        assert.deepStrictEqual(
+          messages.at(-1)?.activity?.state?.activities.map((row) => row.projectTitle),
+          ["renamed-live", "renamed-live"],
+        );
+
+        // A rename committed during a project-stream outage is reconciled on retry without alerting.
+        taken();
+        messages.length = 0;
+        yield* failProjectStreamAndRename("renamed-after-retry");
+        assert.deepStrictEqual(
+          taken().map(({ alert }) => alert),
+          [undefined],
+        );
+        assert.deepStrictEqual(
+          messages.at(-1)?.activity?.state?.activities.map((row) => row.projectTitle),
+          ["renamed-after-retry", "renamed-after-retry"],
         );
       }),
   );

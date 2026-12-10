@@ -176,11 +176,26 @@ export const isPublicFaviconHost = (host: string): boolean => {
   return true;
 };
 
+const isLinkLocalIpv4Address = (host: string): boolean => {
+  const parts = parseIpv4Address(host);
+  return parts !== null && parts[0] === 169 && parts[1] === 254;
+};
+
 export const isLinkLocalIpv6Address = (host: string): boolean => {
-  const normalized = normalizeHostname(host).split("%", 1)[0] ?? "";
-  const ipv6 = parseIpv6Address(normalized);
+  const normalized = normalizeHostname(host);
+  const zoneIndex = normalized.indexOf("%");
+  const address =
+    zoneIndex === -1
+      ? normalized
+      : zoneIndex < normalized.length - 1 && !normalized.includes("%", zoneIndex + 1)
+        ? normalized.slice(0, zoneIndex)
+        : "";
+  const ipv6 = parseIpv6Address(address);
   return ipv6 !== null && (ipv6[0]! & 0xffc0) === 0xfe80;
 };
+
+export const isLinkLocalAddress = (host: string): boolean =>
+  isLinkLocalIpv4Address(host) || isLinkLocalIpv6Address(host);
 
 export const isWildcardHost = (host: string | undefined): boolean =>
   host === "0.0.0.0" || host === "::" || host === "[::]";
@@ -198,7 +213,7 @@ export const formatHostForUrl = (host: string): string =>
  * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
  */
 const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}(?::|$)|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
+  /^(docker|br-[0-9a-f]{12}(?::[^:]+)?$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
 
 // VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
 const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;

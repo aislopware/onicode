@@ -183,7 +183,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     if (!mount || !surface) return;
     const syncTheme = () => surface.setTheme(terminalThemeFromApp(mount));
     syncTheme();
-    return observeAppThemeChanges(syncTheme);
+    return observeAppThemeChanges(syncTheme, mount.ownerDocument);
   }, [surface]);
 
   const mountSurface = (mount: HTMLDivElement) => {

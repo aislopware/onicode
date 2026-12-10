@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 
 import {
   formatHostForUrl,
+  isLinkLocalIpv6Address,
   isMachineLocalInterface,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
@@ -169,13 +170,16 @@ const resolveHeadlessConnectionHost = (
   const isLastResort = (name: string) => name.startsWith("br-");
   const entries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
-    .flatMap(([name, list]) =>
-      (list ?? []).flatMap((entry) => {
+    .flatMap(([name, list]) => {
+      const lastResort = isLastResort(name);
+      return (list ?? []).flatMap((entry) => {
         if (entry.internal) return [];
         const machineLocal = isMachineLocalInterface(name, entry.mac, platform);
-        return privateNetworkOnly && machineLocal ? [] : [{ entry, machineLocal }];
-      }),
-    );
+        return (privateNetworkOnly || tailnetOnly) && machineLocal
+          ? []
+          : [{ entry, machineLocal, lastResort }];
+      });
+    });
   const ipv4 = entries.filter(
     ({ entry }) =>
       isIpv4Family(entry.family) &&
@@ -197,11 +201,14 @@ const resolveHeadlessConnectionHost = (
     host === "0.0.0.0"
       ? []
       : entries.filter(
-          ({ entry }) => isIpv6Family(entry.family) && !/^fe[89ab]/i.test(entry.address),
+          ({ entry }) => isIpv6Family(entry.family) && !isLinkLocalIpv6Address(entry.address),
         );
-  // A container, VM or host-only adapter is advertised only when nothing else has an address.
+  // Real NICs beat `br-*` bridges, and container/VM/host-only adapters are last resorts.
   const preferred =
-    [...ipv4, ...ipv6].find(({ machineLocal }) => !machineLocal) ?? ipv4[0] ?? ipv6[0];
+    [...ipv4, ...ipv6].find(({ machineLocal, lastResort }) => !machineLocal && !lastResort) ??
+    [...ipv4, ...ipv6].find(({ machineLocal }) => !machineLocal) ??
+    ipv4[0] ??
+    ipv6[0];
   return preferred ? normalizeHost(preferred.entry.address) : loopbackAddressFor(host);
 };
 

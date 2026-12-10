@@ -1,8 +1,9 @@
 import { type RemoteOpenTarget } from "@onicode/contracts";
 import {
-  isLinkLocalIpv6Address,
+  isLinkLocalAddress,
   isLocalLoopbackHost,
   isMachineLocalInterface,
+  isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@onicode/shared/hostClassification";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -21,6 +22,8 @@ import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
 const TARGETS_CACHE_TTL = "60 seconds";
+// Point-to-point VPN tunnels do not participate in local LAN mDNS discovery.
+const TUNNEL_INTERFACE = /^(utun|ipsec|ppp|tun|tap|wg)/;
 
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
@@ -52,13 +55,14 @@ export const make = Effect.gen(function* () {
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
     const platform = yield* HostProcess.Platform;
     const networkInterfaces = yield* yield* HostProcess.NetworkInterfaces;
-    const interfaceEntries = Object.entries(networkInterfaces).flatMap(([name, entries]) =>
-      (entries ?? []).map((entry) => ({
+    const interfaceEntries = Object.entries(networkInterfaces).flatMap(([name, entries]) => {
+      const tailscale = isTailscaleInterface(name, entries);
+      return (entries ?? []).map((entry) => ({
         name,
         entry,
-        tailscale: isTailscaleInterface(name, entries),
-      })),
-    );
+        tailscale,
+      }));
+    });
     // Status lists only IPv4; take the tailnet IPv6 address from the interfaces.
     const tailnetAddresses = new Set([
       ...(tailscaleStatus?.tailnetIpv4Addresses ?? []),
@@ -91,8 +95,10 @@ export const make = Effect.gen(function* () {
           ({ name, entry, tailscale }) =>
             !entry.internal &&
             !tailscale &&
+            !TUNNEL_INTERFACE.test(name) &&
             !isLocalLoopbackHost(entry.address) &&
-            !isLinkLocalIpv6Address(entry.address) &&
+            !isLinkLocalAddress(entry.address) &&
+            !isSharedAddressSpaceHost(entry.address) &&
             !isMachineLocalInterface(name, entry.mac, platform) &&
             !tailnetAddresses.has(entry.address),
         )

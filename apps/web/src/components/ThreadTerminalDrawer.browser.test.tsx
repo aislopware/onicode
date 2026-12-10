@@ -916,18 +916,28 @@ it("updates the terminal theme on live custom-theme CSS edits and data-theme-id 
   applyThemeCss(
     ":root { --terminal-background: rgb(17, 34, 51); --terminal-foreground: rgb(221, 238, 255); }",
   );
-  expect(fixture.appliedThemes).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(fixture.appliedThemes).toHaveLength(1);
+  });
   expect(fixture.appliedThemes[0]?.background).toEqual({ r: 17, g: 34, b: 51 });
   expect(fixture.appliedThemes[0]?.foreground).toEqual({ r: 221, g: 238, b: 255 });
 
+  // Coalesce simultaneous CSS + attribute transitions (e.g. applyThemePalette) into one setTheme pass.
   fixture.appliedThemes.length = 0;
+  applyThemeCss(":root { --terminal-background: rgb(30, 40, 50); }");
   document.documentElement.dataset.themeId = "custom-preview";
   await vi.waitFor(() => {
     expect(fixture.appliedThemes).toHaveLength(1);
   });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(fixture.appliedThemes).toHaveLength(1);
+  expect(fixture.appliedThemes[0]?.background).toEqual({ r: 30, g: 40, b: 50 });
 
   await screen.unmount();
   fixture.appliedThemes.length = 0;
   applyThemeCss(":root { --terminal-background: rgb(1, 2, 3); }");
+  await Promise.resolve();
+  await Promise.resolve();
   expect(fixture.appliedThemes).toEqual([]);
 });

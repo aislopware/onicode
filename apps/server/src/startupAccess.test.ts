@@ -95,6 +95,33 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
       interfaces: { "br-test": [ipv4("10.99.0.1")], eth0: [ipv4("192.168.1.42")] },
     }),
   ).toBe("http://192.168.1.42:3773");
+  expect(
+    resolveHeadlessConnectionString("::", 3773, {
+      platform: "linux",
+      interfaces: {
+        "br-test": [ipv4("10.99.0.1")],
+        eth0: [
+          {
+            ...ipv4("2001:db8::5"),
+            family: "IPv6",
+            netmask: "ffff:ffff:ffff:ffff::",
+            scopeid: 0,
+            cidr: "2001:db8::5/64",
+          },
+        ],
+      },
+    }),
+  ).toBe("http://[2001:db8::5]:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      platform: "linux",
+      tailnetOnly: true,
+      interfaces: {
+        cni0: [ipv4("100.64.0.1")],
+        "br-3f2a1b4c5d6e": [ipv4("100.64.1.1")],
+      },
+    }),
+  ).toBe("http://127.0.0.1:3773");
 });
 
 it("names the bound loopback address instead of localhost", () => {

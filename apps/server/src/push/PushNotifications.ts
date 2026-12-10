@@ -281,6 +281,8 @@ type Work =
   | { readonly _tag: "thread"; readonly threadId: ThreadId }
   /** Re-project tracked threads of a renamed project so phone activities update `projectTitle`. */
   | { readonly _tag: "project"; readonly projectId: ProjectId }
+  /** Re-project every tracked thread after the project-event stream (re)subscribes past a gap. */
+  | { readonly _tag: "refreshProjects" }
   /**
    * Bring devices up to date, resending to `deviceId` even what it was already sent.
    * `noCard` when that device just registered showing no card of this environment.
@@ -1211,6 +1213,7 @@ const make = Effect.gen(function* () {
 
   const queuedThreads = new Set<ThreadId>();
   const queuedProjects = new Set<ProjectId>();
+  let queuedRefreshProjects = false;
   const flushPendingAlerts = Effect.gen(function* () {
     while (pendingAlerts.length > 1) {
       const alert = pendingAlerts.shift()!;
@@ -1229,7 +1232,7 @@ const make = Effect.gen(function* () {
           const alert = yield* processThread(work.threadId);
           if (alert !== null) pendingAlerts.push(alert);
           // Threads that change together cost each device one activity update, not one each.
-          if (queuedThreads.size > 0 || queuedProjects.size > 0) return;
+          if (queuedThreads.size > 0 || queuedProjects.size > 0 || queuedRefreshProjects) return;
           return yield* flushPendingAlerts;
         }
         case "project": {
@@ -1243,7 +1246,17 @@ const make = Effect.gen(function* () {
             const alert = yield* processThread(threadId);
             if (alert !== null) pendingAlerts.push(alert);
           }
-          if (queuedThreads.size > 0 || queuedProjects.size > 0) return;
+          if (queuedThreads.size > 0 || queuedProjects.size > 0 || queuedRefreshProjects) return;
+          return yield* flushPendingAlerts;
+        }
+        case "refreshProjects": {
+          queuedRefreshProjects = false;
+          if (!tracking) return;
+          for (const threadId of Array.from(threadProjects.keys())) {
+            const alert = yield* processThread(threadId);
+            if (alert !== null) pendingAlerts.push(alert);
+          }
+          if (queuedThreads.size > 0 || queuedProjects.size > 0 || queuedRefreshProjects) return;
           return yield* flushPendingAlerts;
         }
         case "end":
@@ -1302,6 +1315,11 @@ const make = Effect.gen(function* () {
       if (work._tag === "project") {
         if (queuedProjects.has(work.projectId)) return Effect.void;
         queuedProjects.add(work.projectId);
+        return worker.enqueue(work);
+      }
+      if (work._tag === "refreshProjects") {
+        if (queuedRefreshProjects) return Effect.void;
+        queuedRefreshProjects = true;
         return worker.enqueue(work);
       }
       return worker.enqueue(work);
@@ -1465,16 +1483,20 @@ const make = Effect.gen(function* () {
       yield* forkParked(
         Stream.runForEach(
           Stream.unwrap(
-            Effect.map(applicationEvents.latestApplicationSequence, (afterSequence) =>
-              applicationEvents.streamProjectedApplicationEvents({
+            Effect.gen(function* () {
+              const afterSequence = yield* applicationEvents.latestApplicationSequence;
+              const stream = applicationEvents.streamProjectedApplicationEvents({
                 afterSequence,
                 filter: isProjectRenameEvent,
                 project: (stored) => ({
                   sequence: stored.sequence,
                   projectId: isProjectRenameEvent(stored) ? stored.aggregateId : null,
                 }),
-              }),
-            ),
+              });
+              // Reconcile if tracking started before this cursor was read or after a stream retry.
+              if (tracking) yield* enqueue({ _tag: "refreshProjects" });
+              return stream;
+            }),
           ).pipe(
             Stream.tapCause((cause) =>
               Cause.hasInterruptsOnly(cause)
