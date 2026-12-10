@@ -2276,6 +2276,16 @@ const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, ra
     : sample.memory.get(`${memoryScope(sample, input)}/${name}`);
 };
 
+/** A named note for mutations: omitting `scope` targets only the repository, never global. */
+const memoryMutableNote = (
+  sample: Sample,
+  input: Readonly<Record<string, unknown>>,
+  raw: string,
+) => {
+  const name = bareNoteName(raw);
+  return sample.memory.get(`${memoryScope(sample, input)}/${name}`);
+};
+
 /**
  * A save's or update's note text as `MemoryService` stores it, or its refusal: an update keeps
  * the fields it leaves out, and a save without a title takes its name as one.
@@ -2286,7 +2296,9 @@ const screenedNote = (
   input: Readonly<Record<string, unknown>>,
 ) => {
   const before =
-    tool === "oni_memory_update" ? memoryNote(sample, input, valueText(input.name)) : undefined;
+    tool === "oni_memory_update"
+      ? memoryMutableNote(sample, input, valueText(input.name))
+      : undefined;
   const field = (key: "title" | "description" | "body", fallback = "") => {
     const value = input[key];
     return typeof value === "string" ? value : (before?.[key] ?? fallback);
@@ -2926,7 +2938,13 @@ export const worldRefusal = (
       if (badName(note) !== undefined) return badName(note);
       const capped = overCap();
       if (capped !== undefined) return capped;
-      if (memoryNote(sample, input, note) === undefined) return `No note named ${note}.`;
+      if (memoryMutableNote(sample, input, note) === undefined) {
+        const bare = bareNoteName(note);
+        if (input.scope === undefined && sample.memory.has(`global/${bare}`)) {
+          return `"${bare}" is a global note shared across every repository. Pass \`scope: "global"\` explicitly to change or delete it.`;
+        }
+        return `No note named ${note}.`;
+      }
       const screened = name === "oni_memory_update" ? screenedNote(sample, name, input) : undefined;
       return typeof screened === "string" ? screened : undefined;
     }
@@ -3592,7 +3610,9 @@ export const oniDefault = (
       const named =
         typeof input.name === "string" ? bareNoteName(input.name) : memoryNameFromText(text.title);
       const before =
-        name === "oni_memory_update" ? memoryNote(sample, input, valueText(named)) : undefined;
+        name === "oni_memory_update"
+          ? memoryMutableNote(sample, input, valueText(named))
+          : undefined;
       const note: MemoryNote = {
         scope: before?.scope ?? scope,
         name: valueText(named),
@@ -3611,7 +3631,7 @@ export const oniDefault = (
       };
     }
     case "oni_memory_delete": {
-      const note = memoryNote(sample, input, valueText(input.name));
+      const note = memoryMutableNote(sample, input, valueText(input.name));
       if (note !== undefined) sample.memory.delete(`${note.scope}/${note.name}`);
       sample.memoryWrites += 1;
       return {

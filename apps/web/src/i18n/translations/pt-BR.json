@@ -4012,6 +4012,22 @@
   "c293190e82375800": "Importada do Codex",
   "b80b9f86f2172c46": "Todos os projetos",
   "850be5871b726e45": "Em todo lugar",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Memória global salva",
+        "other": [["count"], " notas de memória global salvas"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [
+    ["count"],
+    " notas de memória salvas (",
+    ["globalCount"],
+    " de memória global)"
+  ],
   "bcc95f937afe5ba0": [
     [
       "count",

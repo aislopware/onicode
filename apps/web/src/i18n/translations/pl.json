@@ -4891,6 +4891,25 @@
   "c293190e82375800": "Zaimportowana z Codex",
   "b80b9f86f2172c46": "Wszystkie projekty",
   "850be5871b726e45": "Wszędzie",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zapisano ", ["count"], " globalną notatkę w pamięci"],
+        "few": ["Zapisano ", ["count"], " globalne notatki w pamięci"],
+        "many": ["Zapisano ", ["count"], " globalnych notatek w pamięci"],
+        "other": ["Zapisano ", ["count"], " globalne notatki w pamięci"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [
+    "Zapisano notatek w pamięci: ",
+    ["count"],
+    " (globalnych: ",
+    ["globalCount"],
+    ")"
+  ],
   "bcc95f937afe5ba0": [
     [
       "count",

@@ -3945,6 +3945,17 @@
   "c293190e82375800": "Imported from Codex",
   "b80b9f86f2172c46": "All projects",
   "850be5871b726e45": "Everywhere",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Global memory saved",
+        "other": [["count"], " global memory notes saved"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [["count"], " memory notes saved (", ["globalCount"], " global)"],
   "bcc95f937afe5ba0": [
     [
       "count",

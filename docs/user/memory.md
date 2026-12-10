@@ -15,7 +15,11 @@ Each note has a title, a one-line description, a body, and a kind: **About you**
   environment. A folder without a Git remote counts as its own repository. When it gains a
   remote later, its notes join that repository's; where both have a note of the same name, the
   repository's stays and the other is kept in its history.
-- Notes under **All projects** reach every thread.
+- Notes under **All projects** (**Everywhere**) reach every thread and sync across your linked
+  environments, so agents reserve them for personal or machine-wide preferences (or rules you
+  explicitly ask to apply everywhere). Repository-specific workflows stay in that repository's
+  memory by default. When a repository note and an **All projects** note conflict, the repository
+  note wins.
 
 At the start of each turn, the agent gets an index of the notes for its project: one line per
 note with its title and description. It reads a full note when the line looks relevant. When a note
@@ -39,9 +43,10 @@ deleted in Onicode is not copied in again.
 
 ## Undo a save
 
-When an agent saves or updates a note, its row in the transcript shows **Memory saved** with
-**Undo**. Undo puts the note back the way it was, or removes it if the agent created it. If the
-note changed again since that save, Undo leaves it as it is.
+When an agent saves or updates a note, its row in the transcript shows **Memory saved** (or
+**Global memory saved** when the save reaches **Everywhere**) with **Undo**. Undo puts the note
+back the way it was, or removes it if the agent created it. If the note changed again since that
+save, Undo leaves it as it is.
 
 ## Settings → Memory
 
@@ -79,5 +84,7 @@ change its schedule there, and it uses your provider subscription like any other
   nightly tidy), in threads started from a [linked environment](./remote-access.md), and from
   [outside agents](./outside-agents.md). Outside agents can still read and search notes under
   **All projects**.
+- Inside a project thread, agents cannot silently change or delete an **Everywhere** note without
+  explicitly targeting global memory.
 - A turn can save at most 20 notes, and a repository holds at most 2,000.
 - Invisible and direction-changing characters are removed from notes before they are saved.

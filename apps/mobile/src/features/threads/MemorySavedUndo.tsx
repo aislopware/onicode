@@ -44,6 +44,11 @@ export function MemorySavedUndo(props: {
   const undone = refs.length > 0 && undoneCount >= refs.length;
   const state = undone ? "undone" : undoing ? "undoing" : "saved";
   const remainingRefs = refs.slice(undoneCount);
+  const remainingSavedCount = refs.length > 0 ? remainingRefs.length : props.saved.length;
+  const remainingGlobalCount = (refs.length > 0 ? remainingRefs : props.saved).filter(
+    (entry) => entry.scope === "global",
+  ).length;
+  const savedLabel = memorySavedLabel(remainingSavedCount, messages, remainingGlobalCount);
   const targetRef = remainingRefs[0] ?? refs[0];
   const uniqueScopes = [
     ...new Set(
@@ -98,7 +103,7 @@ export function MemorySavedUndo(props: {
             <T>Undone</T>
           ) : (
             // After a partial undo, only the notes still saved.
-            memorySavedLabel(props.saved.length - undoneCount, messages)
+            savedLabel
           )}
         </Text>
       ) : (
@@ -110,7 +115,7 @@ export function MemorySavedUndo(props: {
           onPress={openSaved}
         >
           <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {memorySavedLabel(props.saved.length - undoneCount, messages)}
+            {savedLabel}
           </Text>
         </Pressable>
       )}

@@ -153,6 +153,7 @@ describe("FeatureMetrics", () => {
       attributes: {
         action: "save",
         outcome: "hit",
+        scope: "global",
         noteName: "my secret project",
         "sentry.release": "onicode-server@1.0.0",
         "sentry.environment": "production",
@@ -168,6 +169,7 @@ describe("FeatureMetrics", () => {
         "sentry.environment": "production",
         action: "save",
         outcome: "hit",
+        scope: "global",
       },
     });
     assert.strictEqual(

@@ -307,6 +307,19 @@ type MemoryAction = NonNullable<
   FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.memoryActions.attributes>["action"]
 >;
 
+type MemoryMetricScope = NonNullable<
+  FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.memoryActions.attributes>["scope"]
+>;
+
+const metricScope = (scope: MemoryScopeId): MemoryMetricScope =>
+  scope === GLOBAL_SCOPE ? "global" : "project";
+
+const agentInputScope = (
+  agent: MemoryAgent,
+  choice: AgentScopeChoice | undefined,
+): MemoryMetricScope | undefined =>
+  choice !== undefined ? choice : agent.projectId === undefined ? "global" : undefined;
+
 /**
  * Counts the operation by outcome. `unavailable` is the store failing, a bug rather than a
  * refusal, so it also goes to Sentry, grouped by the action.
@@ -315,19 +328,29 @@ const measured =
   <Result = unknown>(
     action: MemoryAction,
     actor: "agent" | "user",
-    outcomeOf?: (result: Result) => "hit" | "empty",
+    options?: {
+      readonly outcomeOf?: (result: Result) => "hit" | "empty";
+      readonly scopeOf?: (result: Result) => MemoryMetricScope;
+      readonly failureScope?: MemoryMetricScope | (() => MemoryMetricScope | undefined) | undefined;
+    },
   ) =>
   <A extends Result, R>(effect: Effect.Effect<A, MemoryError, R>) =>
     effect.pipe(
-      Effect.tap((result) =>
-        FeatureMetrics.count(FeatureMetrics.memoryActions, {
+      Effect.tap((result) => {
+        const scope = options?.scopeOf?.(result);
+        return FeatureMetrics.count(FeatureMetrics.memoryActions, {
           action,
           actor,
-          outcome: outcomeOf?.(result) ?? "ok",
-        }),
-      ),
-      Effect.tapError((error) =>
-        Effect.andThen(
+          outcome: options?.outcomeOf?.(result) ?? "ok",
+          ...(scope === undefined ? {} : { scope }),
+        });
+      }),
+      Effect.tapError((error) => {
+        const failureScope =
+          typeof options?.failureScope === "function"
+            ? options.failureScope()
+            : options?.failureScope;
+        return Effect.andThen(
           error.code === "unavailable"
             ? Effect.logError(`MemoryError: memory ${action} failed`, { error })
             : Effect.void,
@@ -336,9 +359,10 @@ const measured =
             actor,
             outcome: "failed",
             errorCode: error.code,
+            ...(failureScope === undefined ? {} : { scope: failureScope }),
           }),
-        ),
-      ),
+        );
+      }),
     );
 
 /** Reads that degrade to nothing still report the store failing. */
@@ -520,14 +544,20 @@ export const make = Effect.gen(function* () {
         if (imported > 0) {
           yield* FeatureMetrics.count(
             FeatureMetrics.memoryActions,
-            { action: "import", outcome: "ok", source },
+            { action: "import", outcome: "ok", source, scope: metricScope(scope) },
             imported,
           );
         }
         if (failed > 0) {
           yield* FeatureMetrics.count(
             FeatureMetrics.memoryActions,
-            { action: "import", outcome: "failed", source, errorCode: "unavailable" },
+            {
+              action: "import",
+              outcome: "failed",
+              source,
+              scope: metricScope(scope),
+              errorCode: "unavailable",
+            },
             failed,
           );
         }
@@ -692,15 +722,24 @@ export const make = Effect.gen(function* () {
     return yield* writableScope(yield* projectScope(agent.projectId));
   });
 
-  /** An existing note's scope, found as `agentRead` finds it: the project's, then the global one. */
+  /**
+   * An existing note's scope for mutations: omitting `scope` in a project thread targets only
+   * that project so a repo edit cannot silently alter or delete a global note.
+   */
   const agentNoteScope = Effect.fn("MemoryService.agentNoteScope")(function* (
     agent: MemoryAgent,
     choice: AgentScopeChoice | undefined,
     name: string,
+    onScope?: (scope: MemoryMetricScope) => void,
   ) {
     if (choice !== undefined || agent.projectId === undefined) {
-      return yield* agentScope(agent, choice);
+      const scope = yield* agentScope(agent, choice);
+      const resolvedMetricScope = metricScope(scope);
+      onScope?.(resolvedMetricScope);
+      yield* Effect.annotateCurrentSpan({ "memory.scope": resolvedMetricScope });
+      return scope;
     }
+    onScope?.("project");
     const resolved = yield* projectScope(agent.projectId);
     const has = (scope: MemoryScopeId) =>
       store.read(scope, name).pipe(
@@ -709,8 +748,20 @@ export const make = Effect.gen(function* () {
       );
     // Its project's notes come first, so with them unknown the name cannot be placed.
     const scope = yield* writableScope(resolved);
-    if (yield* has(scope)) return scope;
-    if (yield* has(GLOBAL_SCOPE)) return GLOBAL_SCOPE;
+    if (yield* has(scope)) {
+      yield* Effect.annotateCurrentSpan({ "memory.scope": "project" });
+      return scope;
+    }
+    if (yield* has(GLOBAL_SCOPE)) {
+      onScope?.("global");
+      yield* Effect.annotateCurrentSpan({ "memory.scope": "global" });
+      const { refusal } = yield* writePolicyFor(agent, GLOBAL_SCOPE);
+      if (refusal !== undefined) return yield* refused(refusal);
+      return yield* invalid(
+        `"${name}" is a global note shared across every repository. Pass \`scope: "global"\` explicitly to change or delete it.`,
+      );
+    }
+    yield* Effect.annotateCurrentSpan({ "memory.scope": "project" });
     return scope;
   });
 
@@ -788,6 +839,38 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  /** Evaluates whether `agent` may write `scope` and whether it is a consolidation run. */
+  const writePolicyFor = Effect.fn("MemoryService.writePolicyFor")(function* (
+    agent: MemoryAgent,
+    scope: MemoryScopeId,
+  ) {
+    const tasks = yield* consolidationTasks(scope);
+    const consolidation = tasks.own;
+    const directRefusal = memoryWriteRefusal(agent, consolidation, tasks.all, scope);
+    if (directRefusal !== undefined) {
+      return { refusal: directRefusal, isConsolidationRun: false };
+    }
+    const tidyRun = agent.threadId === undefined ? undefined : tidyRuns.get(agent.threadId);
+    const isActiveTidyTurn =
+      tidyRun !== undefined &&
+      (tidyRun.turnKey === undefined ||
+        agent.turnKey === undefined ||
+        agent.turnKey === tidyRun.turnKey);
+    if (isActiveTidyTurn && agent.humanSteered !== true && tidyRun.scope !== scope) {
+      return {
+        refusal:
+          scope === GLOBAL_SCOPE
+            ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
+            : "This memory consolidation run is not this repository's task, so it cannot change these notes.",
+        isConsolidationRun: false,
+      };
+    }
+    const isConsolidationRun =
+      (consolidation !== undefined && agent.scheduledTaskId === consolidation) ||
+      (isActiveTidyTurn && tidyRun.scope === scope);
+    return { refusal: undefined, isConsolidationRun };
+  });
+
   /**
    * Runs an agent's change under the scope's lock once the agent may write, counting it against
    * the turn's cap up front so parallel calls from one script cannot pass the cap together.
@@ -799,29 +882,11 @@ export const make = Effect.gen(function* () {
   ) =>
     serialized(scope)(
       Effect.gen(function* () {
-        const tasks = yield* consolidationTasks(scope);
-        const consolidation = tasks.own;
-        const refusal = memoryWriteRefusal(agent, consolidation, tasks.all, scope);
+        const { refusal, isConsolidationRun } = yield* writePolicyFor(agent, scope);
         if (refusal !== undefined) return yield* refused(refusal);
-        const tidyRun = agent.threadId === undefined ? undefined : tidyRuns.get(agent.threadId);
-        const isActiveTidyTurn =
-          tidyRun !== undefined &&
-          (tidyRun.turnKey === undefined ||
-            agent.turnKey === undefined ||
-            agent.turnKey === tidyRun.turnKey);
-        if (isActiveTidyTurn && agent.humanSteered !== true && tidyRun.scope !== scope) {
-          return yield* refused(
-            scope === GLOBAL_SCOPE
-              ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
-              : "This memory consolidation run is not this repository's task, so it cannot change these notes.",
-          );
-        }
         const turnKey = agent.turnKey;
         if (turnKey === undefined) return yield* change;
         const writeKey = `${turnKey}:${scope}`;
-        const isConsolidationRun =
-          (consolidation !== undefined && agent.scheduledTaskId === consolidation) ||
-          (isActiveTidyTurn && tidyRun.scope === scope);
         const cap = isConsolidationRun ? CONSOLIDATION_WRITES_PER_TURN : WRITES_PER_TURN;
         if ((turnWrites.get(writeKey) ?? 0) >= cap) {
           return yield* new MemoryError({
@@ -930,12 +995,22 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-    measured("save", "agent"),
+    (effect, agent: MemoryAgent, input: AgentSaveInput) =>
+      measured("save", "agent", {
+        scopeOf: (ref: MemoryWriteRef) => metricScope(ref.scope),
+        failureScope: agentInputScope(agent, input.scope) ?? "project",
+      })(effect),
   );
 
-  const agentUpdate = Effect.fn("MemoryService.agentUpdate")(
-    function* (agent: MemoryAgent, input: AgentUpdateInput) {
-      const scope = yield* agentNoteScope(agent, input.scope, input.name);
+  const agentUpdate = Effect.fn("MemoryService.agentUpdate")(function* (
+    agent: MemoryAgent,
+    input: AgentUpdateInput,
+  ) {
+    let attemptedScope = agentInputScope(agent, input.scope);
+    return yield* Effect.gen(function* () {
+      const scope = yield* agentNoteScope(agent, input.scope, input.name, (resolvedScope) => {
+        attemptedScope = resolvedScope;
+      });
       return yield* agentWrite(
         agent,
         scope,
@@ -975,16 +1050,23 @@ export const make = Effect.gen(function* () {
           return ref;
         }),
       );
-    },
-    measured("edit", "agent"),
-  );
+    }).pipe(
+      measured("edit", "agent", {
+        scopeOf: (ref: MemoryWriteRef) => metricScope(ref.scope),
+        failureScope: () => attemptedScope,
+      }),
+    );
+  });
 
-  const agentDelete = Effect.fn("MemoryService.agentDelete")(
-    function* (
-      agent: MemoryAgent,
-      input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
-    ) {
-      const scope = yield* agentNoteScope(agent, input.scope, input.name);
+  const agentDelete = Effect.fn("MemoryService.agentDelete")(function* (
+    agent: MemoryAgent,
+    input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
+  ) {
+    let attemptedScope = agentInputScope(agent, input.scope);
+    return yield* Effect.gen(function* () {
+      const scope = yield* agentNoteScope(agent, input.scope, input.name, (resolvedScope) => {
+        attemptedScope = resolvedScope;
+      });
       return yield* agentWrite(
         agent,
         scope,
@@ -1003,9 +1085,13 @@ export const make = Effect.gen(function* () {
           return ref;
         }),
       );
-    },
-    measured("delete", "agent"),
-  );
+    }).pipe(
+      measured("delete", "agent", {
+        scopeOf: (ref: MemoryWriteRef) => metricScope(ref.scope),
+        failureScope: () => attemptedScope,
+      }),
+    );
+  });
 
   const agentProjectScope = Effect.fn("MemoryService.agentProjectScope")(function* (
     projectId: ProjectId | undefined,
@@ -1048,9 +1134,10 @@ export const make = Effect.gen(function* () {
       }
       return { notes, missing };
     },
-    measured("recall", "agent", (result: { readonly notes: ReadonlyArray<unknown> }) =>
-      result.notes.length > 0 ? "hit" : "empty",
-    ),
+    measured("recall", "agent", {
+      outcomeOf: (result: { readonly notes: ReadonlyArray<unknown> }) =>
+        result.notes.length > 0 ? "hit" : "empty",
+    }),
   );
 
   const agentSearch = Effect.fn("MemoryService.agentSearch")(
@@ -1091,9 +1178,10 @@ export const make = Effect.gen(function* () {
               .map((project) => project.projectId);
       return { notes: hits, projectIds };
     },
-    measured("search", "agent", (result: { readonly notes: ReadonlyArray<unknown> }) =>
-      result.notes.length > 0 ? "hit" : "empty",
-    ),
+    measured("search", "agent", {
+      outcomeOf: (result: { readonly notes: ReadonlyArray<unknown> }) =>
+        result.notes.length > 0 ? "hit" : "empty",
+    }),
   );
 
   const takeExecWrites = (execId: ExecId) =>
@@ -1249,7 +1337,10 @@ export const make = Effect.gen(function* () {
       );
     },
     (effect, input: MemoryWriteInput) =>
-      measured(input.name === undefined ? "save" : "edit", "user")(effect),
+      measured(input.name === undefined ? "save" : "edit", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const remove = Effect.fn("MemoryService.remove")(
@@ -1260,7 +1351,11 @@ export const make = Effect.gen(function* () {
       if (revisionId === undefined) return yield* notFound(input.name);
       return { ...input, revisionId } satisfies MemoryMutationResult;
     },
-    measured("delete", "user"),
+    (effect, input: MemoryNoteRef) =>
+      measured("delete", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const restoreRevision = Effect.fnUntraced(function* (input: MemoryRestoreInput) {
@@ -1291,7 +1386,11 @@ export const make = Effect.gen(function* () {
     function* (input: MemoryRestoreInput) {
       return yield* serialized(input.scope)(restoreRevision(input));
     },
-    measured("restore", "user"),
+    (effect, input: MemoryRestoreInput) =>
+      measured("restore", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const undo = Effect.fn("MemoryService.undo")(
@@ -1325,7 +1424,11 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-    measured("undo", "user"),
+    (effect, input: MemoryUndoInput) =>
+      measured("undo", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const purge = Effect.fn("MemoryService.purge")(
@@ -1335,7 +1438,11 @@ export const make = Effect.gen(function* () {
       );
       return { ...input } satisfies MemoryMutationResult;
     },
-    measured("purge", "user"),
+    (effect, input: MemoryNoteRef) =>
+      measured("purge", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const confirm = Effect.fn("MemoryService.confirm")(
@@ -1357,7 +1464,11 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-    measured("confirm", "user"),
+    (effect, input: MemoryConfirmInput) =>
+      measured("confirm", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const promote = Effect.fn("MemoryService.promote")(
@@ -1411,7 +1522,11 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-    measured("promote", "user"),
+    (effect, input: MemoryPromoteInput) =>
+      measured("promote", "user", {
+        scopeOf: (result: MemoryMutationResult) => metricScope(result.scope),
+        failureScope: metricScope(input.scope),
+      })(effect),
   );
 
   const defaultModelSelection = Effect.fn("MemoryService.defaultModelSelection")(function* (
@@ -1661,7 +1776,10 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-    measured("tidy", "user"),
+    measured("tidy", "user", {
+      scopeOf: (result: MemoryTidyResult) => metricScope(result.scope),
+      failureScope: "project",
+    }),
   );
 
   return MemoryService.of({

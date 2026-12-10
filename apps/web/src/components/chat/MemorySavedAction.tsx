@@ -40,6 +40,11 @@ export function MemorySavedAction(props: {
   const [undoing, setUndoing] = useState(false);
   const undone = refs.length > 0 && undoneCount >= refs.length;
   const remainingRefs = refs.slice(undoneCount);
+  const remainingSavedCount = refs.length > 0 ? remainingRefs.length : props.saved.length;
+  const remainingGlobalCount = (refs.length > 0 ? remainingRefs : props.saved).filter(
+    (entry) => entry.scope === "global",
+  ).length;
+  const savedLabel = memorySavedLabel(remainingSavedCount, messages, remainingGlobalCount);
   const targetRef = remainingRefs[0] ?? refs[0];
   const uniqueScopes = [
     ...new Set(
@@ -99,10 +104,10 @@ export function MemorySavedAction(props: {
           onKeyDown={(event: KeyboardEvent) => event.stopPropagation()}
         >
           {/* After a partial undo, only the notes still saved. */}
-          {memorySavedLabel(props.saved.length - undoneCount, messages)}
+          {savedLabel}
         </InlineButton>
       ) : (
-        memorySavedLabel(props.saved.length - undoneCount, messages)
+        savedLabel
       )}
       {canUndo && !undone && refs.length > 0 ? (
         <InlineButton

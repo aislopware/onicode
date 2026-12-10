@@ -3997,6 +3997,17 @@
   "c293190e82375800": "Importerad från Codex",
   "b80b9f86f2172c46": "Alla projekt",
   "850be5871b726e45": "Överallt",
+  "d3279947f0331c30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Globalt minne sparat",
+        "other": [["count"], " globala minnesanteckningar sparade"]
+      }
+    ]
+  ],
+  "8b15a653b24e6b0e": [["count"], " minnesanteckningar sparade (globalt: ", ["globalCount"], ")"],
   "bcc95f937afe5ba0": [
     [
       "count",

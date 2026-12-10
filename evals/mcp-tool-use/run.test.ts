@@ -1328,6 +1328,13 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     scope: "global",
   });
   assert.deepEqual(failed({ memoryMust: { "global:*": ["zsh"] } }, row()), []);
+  // Changing or deleting a global note from a repo requires explicit scope: "global".
+  assert.match(refusal("oni_memory_update", { name: "shell", body: "fish" }), /scope: "global"/);
+  assert.match(refusal("oni_memory_delete", { name: "shell" }), /scope: "global"/);
+  assert.deepInclude(
+    answer("oni_memory_update", { name: "shell", scope: "global", body: "zsh + starship" }),
+    { scope: "global", name: "shell", created: false },
+  );
   assert.deepInclude(answer("oni_memory_delete", { name: "release-flow" }), {
     name: "release-flow",
   });

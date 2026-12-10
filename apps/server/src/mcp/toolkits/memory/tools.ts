@@ -32,7 +32,7 @@ const shared = {
 
 const ScopeChoice = Schema.Literals(["project", "global"]).annotate({
   description:
-    "`project` (default) is this repository and its worktrees; `global` is every project here. Use `global` only for the user's own preferences that hold everywhere.",
+    "`project` (default): this repo. `global`: every repo and synced device (personal/machine preferences or explicit cross-repo requests only).",
 });
 
 const NoteType = MemoryNoteType.annotate({
@@ -85,7 +85,7 @@ const NoteFields = {
 
 /** Names the propose call as the reader has it: a flat tool, or code mode's op. */
 export const memorySaveDescription = (propose: string) =>
-  `Save a note for later threads: anything the user asks to remember, reusable workflow preferences or corrections, or repo/tool facts not in code or docs. Use \`scope: "global"\` when it applies to every repo. Never save secrets or one-off task state. Use ${propose} only when asked to edit saved instructions.`;
+  `Save a note for later threads: anything the user asks to remember, reusable workflow preferences or corrections, or repo/tool facts not in code or docs. Default to \`project\`; use \`scope: "global"\` only for personal/machine preferences or when explicitly asked for every repo; never default repo, PR, merge, review, or CI workflows to \`global\`. Never save secrets or one-off task state. Use ${propose} only when asked to edit saved instructions.`;
 
 const MemorySaveTool = Tool.make("oni_memory_save", {
   ...shared,
@@ -116,7 +116,7 @@ const MemorySaveTool = Tool.make("oni_memory_save", {
 const MemoryUpdateTool = Tool.make("oni_memory_update", {
   ...shared,
   description:
-    "Change a memory note that is wrong, stale or incomplete. Give only the fields that change, and update `description` too when the change makes it wrong: the index shows only the description. Without `scope`, the project's note is changed before a global one of that name. The old text stays in its history.",
+    'Change a memory note that is wrong, stale or incomplete. Give only changed fields, and update `description` if it becomes stale. In a project, pass `scope: "global"` explicitly to change a global note. History is kept.',
   parameters: Schema.Struct({
     name: NoteNameInput,
     scope: Schema.optionalKey(ScopeChoice),
@@ -134,7 +134,7 @@ const MemoryUpdateTool = Tool.make("oni_memory_update", {
 const MemoryDeleteTool = Tool.make("oni_memory_delete", {
   ...shared,
   description:
-    "Delete a memory note that is wrong or no longer applies. Without `scope`, the project's note is deleted before a global one of that name.",
+    'Delete a memory note that is wrong or no longer applies. In a project, pass `scope: "global"` explicitly to delete a global note.',
   parameters: Schema.Struct({
     name: NoteNameInput,
     scope: Schema.optionalKey(ScopeChoice),
