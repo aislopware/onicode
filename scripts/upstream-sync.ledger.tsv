@@ -8350,3 +8350,4 @@ d440a418a8	take	fix(web): omit phonetic runs from XLSX shared and inline strings
 3c9596253e	take	fix(web): clearing the project icon search keeps the selected icon visible (#52913)
 f1c02c57e3	take	fix(shared): message search no longer reads a heading and the line after it as one phrase (#52918)
 a8d01f750f	take	fix(web): an old SSH host editor no longer overwrites a host added in its place (#52916)
+e873b7535d	take	fix(web): the Diff shortcut no longer reopens Diff after the last tracked repository is removed (#52915)
