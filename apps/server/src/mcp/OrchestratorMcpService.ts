@@ -2939,8 +2939,17 @@ const make = Effect.gen(function* () {
           );
         return {
           tasks: tasks
-            .filter((task) => projectId === undefined || task.projectId === projectId)
-            .map((task) => scheduledTaskSummary(task, false)),
+            .filter(
+              (task) =>
+                (projectId === undefined || task.projectId === projectId) &&
+                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+            )
+            .map((task) => {
+              const summary = scheduledTaskSummary(task, false);
+              if (input.scheduledTaskId !== undefined) return summary;
+              const { prompt: _prompt, ...row } = summary;
+              return row;
+            }),
         };
       },
     ),
