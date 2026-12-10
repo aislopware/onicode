@@ -8184,3 +8184,4 @@ f91f1dc379	take	ported cleanly (readAloudHighlight.ts)
 efe80bd05b	take	clean port
 2a72675ef3	take	clean port
 406d897f0f	take	adapted thread/tools.ts (kept Onicode toolOverrides/revokeServerAllows/clearScriptState) and agentContextBudget.json (+116B to 83653)
+d02ab95544	take	clean port
