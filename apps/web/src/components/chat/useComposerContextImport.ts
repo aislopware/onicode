@@ -296,8 +296,7 @@ export function useComposerContextImport(input: {
       ) ?? false;
     // The draft would drop a repeat of an attachment it holds; point the chip at that one.
     // A question answer keeps its chips outside the draft prompt, so it keeps the error.
-    const candidates =
-      questionWork || allowDuplicates || stagedImage ? [] : heldFiles(metadata);
+    const candidates = questionWork || allowDuplicates || stagedImage ? [] : heldFiles(metadata);
     let held: ComposerImageAttachment | ComposerFileAttachment | undefined;
     if (stagedImage && !questionWork && !allowDuplicates) {
       held = getComposerDraft(attachmentDraftTarget)?.images.find(
