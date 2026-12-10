@@ -8182,3 +8182,14 @@ f91f1dc379	take	ported cleanly (readAloudHighlight.ts)
 27103653ce	take	clean port
 238be88a4f	take	clean port
 efe80bd05b	take	clean port
+2a72675ef3	take	clean port
+406d897f0f	take	adapted thread/tools.ts (kept Onicode toolOverrides/revokeServerAllows/clearScriptState) and agentContextBudget.json (+116B to 83653)
+d02ab95544	take	clean port
+b7d2258d1f	take	preserved Onicode extra test cases in markdownLinks.test.ts
+e64fdbf57c	take	remapped to shared packages/client-runtime/src/composerPromptHistory.{ts,test.ts} (web + mobile)
+21ac11ad42	take	preserved Onicode FILE_LINK_LABEL_CHAR balanced-bracket pattern
+2a3f8deed6	take	clean port
+b561e3565f	take	preserved Onicode extra test cases in composer-logic.test.ts and composerTrigger.test.ts
+e036e0ae76	take	clean port
+5074e01102	take	adapted cold-start deferred-link test to Onicode makeColdStart harness
+26ee73bd3d	take	clean port

@@ -15,6 +15,7 @@ import {
   ProviderUserInputAnswers,
   IsoDateTime,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
   ThreadId,
@@ -200,7 +201,7 @@ const ThreadConfigureTool = Tool.make("oni_thread_configure", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     revokeServerAllows: Schema.optional(
       Schema.Array(Schema.String).annotate({ description: "Ignored; kept for older callers." }),

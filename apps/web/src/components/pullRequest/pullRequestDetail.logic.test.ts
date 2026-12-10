@@ -38,6 +38,7 @@ import {
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   pullRequestReferenceHostTarget,
@@ -1247,5 +1248,58 @@ describe("shouldRefreshPullRequestActivityRead", () => {
         now,
       ),
     ).toBe(false);
+  });
+});
+
+describe("pullRequestLinkSubject", () => {
+  it.each([
+    ["github", "https://github.com/acme/app/pull/7#issuecomment-5"],
+    ["gitlab", "https://gitlab.com/acme/app/-/merge_requests/7#note_5"],
+  ])(
+    "expands %s emoji shortcodes in a linked comment's excerpt, as the comment shows them",
+    (_provider, url) => {
+      const comment: PullRequestComment = {
+        id: "c5",
+        kind: "issue-comment",
+        author: null,
+        body: "Looks good :tada: but keep `:tada:` in code.",
+        createdAt: "2026-12-01T00:00:00Z",
+        url,
+        path: null,
+        reviewState: null,
+      };
+      const subject = pullRequestLinkSubject(url, {
+        comments: [comment],
+        reviewThreads: [],
+        commits: [],
+      });
+      expect(subject).toMatchObject({
+        kind: "comment",
+        excerpt: "Looks good 🎉 but keep :tada: in code.",
+      });
+    },
+  );
+
+  it("leaves emoji shortcodes unexpanded on forges that do not expand them", () => {
+    const url = "https://codeberg.org/acme/app/pulls/7#issuecomment-5";
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
+      author: null,
+      body: "Looks good :tada:",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
+      reviewState: null,
+    };
+    const subject = pullRequestLinkSubject(url, {
+      comments: [comment],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({
+      kind: "comment",
+      excerpt: "Looks good :tada:",
+    });
   });
 });
