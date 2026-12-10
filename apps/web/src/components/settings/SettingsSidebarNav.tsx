@@ -267,9 +267,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         }
       }}
       // Safari and macOS Firefox do not focus clicked buttons, so a blur would collapse the
-      // overlay before the click lands; keep focus on the search input instead.
+      // compact overlay before the click lands; keep focus on the search input instead.
       onMouseDown={(event) => {
-        if (compactSearchOpen && event.target !== searchInputRef.current) event.preventDefault();
+        if (
+          compactSearchOpen &&
+          event.target instanceof Element &&
+          event.target.closest("button") !== null &&
+          window.matchMedia("(width < 48rem)").matches
+        ) {
+          event.preventDefault();
+        }
       }}
       onClick={(event) => {
         if (

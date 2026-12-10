@@ -22,9 +22,15 @@ import { make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 }));
+const fakeWindowsJob = vi.hoisted(() => ({
+  killJob: (_pid: number): (() => void) | undefined => undefined,
+}));
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
   totalmem: () => memory.total,
+}));
+vi.mock("./windowsJob.ts", () => ({
+  windowsKillJob: (pid: number) => fakeWindowsJob.killJob(pid),
 }));
 
 interface FakeUnit {
@@ -395,6 +401,66 @@ describe("AgentScope service", () => {
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
+    ),
+  );
+
+  it.effect("Windows job scope terminates immediately when stop races ahead of hold", () =>
+    Effect.gen(function* () {
+      const heldPids: Array<number> = [];
+      const endedPids: Array<number> = [];
+      fakeWindowsJob.killJob = (pid) => {
+        heldPids.push(pid);
+        return () => {
+          endedPids.push(pid);
+        };
+      };
+      const scope = yield* make.pipe(Effect.provideService(HostProcess.Platform, "win32"));
+
+      // Normal order: hold then stop (and duplicate hold/stop are idempotent).
+      const normal = yield* scope.wrap({ command: "claude", args: ["--version"], name: "claude" });
+      expect(normal.command).toBe("claude");
+      expect(normal.args).toEqual(["--version"]);
+      expect(normal.unit).toMatch(/^onicode-claude-[0-9a-f]{8}\.job$/);
+      yield* scope.hold(normal.unit!, 111);
+      yield* scope.hold(normal.unit!, 111);
+      expect(heldPids).toEqual([111]);
+      expect(endedPids).toEqual([]);
+      yield* scope.stop(normal.unit!);
+      yield* scope.stop(normal.unit!);
+      expect(endedPids).toEqual([111]);
+
+      // Race order: stop runs before hold; hold must immediately end the job instead of leaking it.
+      const raced = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+      yield* scope.stop(raced.unit!);
+      expect(heldPids).toEqual([111]);
+      expect(endedPids).toEqual([111]);
+      yield* scope.hold(raced.unit!, 222);
+      expect(heldPids).toEqual([111, 222]);
+      expect(endedPids).toEqual([111, 222]);
+      // Subsequent stop must not double-end the already-terminated job.
+      yield* scope.stop(raced.unit!);
+      expect(endedPids).toEqual([111, 222]);
+
+      // Bounded stopped-unit tracking: failed spawns that stop without ever calling hold evict old entries.
+      const firstStopped = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+      yield* scope.stop(firstStopped.unit!);
+      for (let index = 0; index < 505; index++) {
+        const extra = yield* scope.wrap({ command: "claude", args: [], name: "claude" });
+        yield* scope.stop(extra.unit!);
+      }
+      // After eviction, holding the oldest evicted unit behaves as a fresh hold until stopped.
+      yield* scope.hold(firstStopped.unit!, 333);
+      expect(endedPids).toEqual([111, 222]);
+      yield* scope.stop(firstStopped.unit!);
+      expect(endedPids).toEqual([111, 222, 333]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ProcessRunner.layer,
+          ServerConfig.layerTest(process.cwd(), { prefix: "oni-agent-scope-win-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
     ),
   );
 });

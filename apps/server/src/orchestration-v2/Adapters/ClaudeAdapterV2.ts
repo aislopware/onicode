@@ -1912,20 +1912,24 @@ export const layerQueryRunner: Layer.Layer<
           ),
         },
       };
-      // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
+      // On Linux the SDK can prepend a scope wrapper only to native binaries (scripts run through
+      // node); on Windows `agentScope.wrap` only allocates a job unit without rewriting the command.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
-      const launch =
-        binaryPath === undefined || CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
-          ? undefined
-          : yield* agentScope.wrap({
-              command: binaryPath,
-              args: [],
-              name: "claude",
-              threadId: input.threadId,
-              env: queryOptions.env,
-            });
+      const shouldWrap =
+        platform === "win32" ||
+        (binaryPath !== undefined &&
+          !CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.toLowerCase().endsWith(ext)));
+      const launch = shouldWrap
+        ? yield* agentScope.wrap({
+            command: binaryPath ?? "claude",
+            args: [],
+            name: "claude",
+            threadId: input.threadId,
+            env: queryOptions.env,
+          })
+        : undefined;
       const options =
-        launch === undefined || launch.args.length === 0
+        platform === "win32" || launch === undefined || launch.args.length === 0
           ? queryOptions
           : {
               ...queryOptions,
@@ -1982,12 +1986,31 @@ export const layerQueryRunner: Layer.Layer<
             windowsHide: true,
           });
           child.setMaxListeners(20);
-          if (unit !== undefined && stopScope !== undefined) {
+          if (unit !== undefined) {
             // The job holds what the CLI starts, including work whose shell has exited.
-            const hold = (pid: number) => runFork(agentScope.hold(unit, pid));
+            // Serialize stop behind hold so an exit right after spawn cannot outrun hold.
+            let holdFiber: Fiber.Fiber<void> | undefined;
+            let stopped = false;
+            const hold = (pid: number) => {
+              if (stopped) {
+                runFork(agentScope.hold(unit, pid));
+                return;
+              }
+              holdFiber = runFork(agentScope.hold(unit, pid));
+            };
+            const stop = () => {
+              if (stopped) return;
+              stopped = true;
+              runFork(
+                holdFiber === undefined
+                  ? agentScope.stop(unit)
+                  : Fiber.await(holdFiber).pipe(Effect.andThen(agentScope.stop(unit))),
+              );
+            };
             if (child.pid !== undefined) hold(child.pid);
             else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
-            child.once("exit", stopScope);
+            if (child.exitCode !== null || child.signalCode != null) stop();
+            else child.once("exit", stop);
           }
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
