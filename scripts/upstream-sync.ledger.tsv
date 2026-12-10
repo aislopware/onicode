@@ -8169,3 +8169,4 @@ ce5875a64f	take	kept Onicode's shared zero-allocation countSubagentsBlockingRun 
 6d47ef7bec	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive (no JSZip)
 7e2d295073	take	normalized hidden chip/quote literals with .normalize('NFC') in userMessagePreview and preserved macOS NFD file name test coverage
 b24897467e	take	ported cleanly (commandLabel.ts + test)
+f8635bb887	take	kept Onicode's borrowed-checkout test case in PullRequestMarkdown.browser.test.tsx

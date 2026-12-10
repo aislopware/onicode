@@ -106,3 +106,10 @@ it.each([false, true])(
     expect([fileLink !== null, forgeLink !== null]).toEqual([!borrowedCheckout, borrowedCheckout]);
   },
 );
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
+});
