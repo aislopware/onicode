@@ -820,7 +820,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
 
       yield* Queue.offer(
         input,
-        encoder.encode(`{"secret":"${secret}"\n`.repeat(CodexProtocol.MAX_CONSECUTIVE_STRAY_LINES + 1)),
+        encoder.encode(
+          `{"secret":"${secret}"\n`.repeat(CodexProtocol.MAX_CONSECUTIVE_STRAY_LINES + 1),
+        ),
       );
       yield* Deferred.await(termination);
 
