@@ -38,4 +38,16 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
       "Fix \\*.ts",
     );
   });
+
+  it("shows the unavailable placeholder when the only heading decodes to whitespace", () => {
+    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# &#32;\n"))).toBe(
+      "Plan preview unavailable.",
+    );
+    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("# &nbsp;\n"))).toBe(
+      "Plan preview unavailable.",
+    );
+    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown("&#32;\n===\n"))).toBe(
+      "Plan preview unavailable.",
+    );
+  });
 });

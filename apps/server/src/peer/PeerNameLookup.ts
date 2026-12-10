@@ -41,6 +41,19 @@ const DEFAULT_WORKER_THREADS = 256;
 const WINDOWS_WORKER_THREADS = 32;
 /** How long an idle lookup worker stays alive after its last lookup settles. */
 const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
+/** Initial backoff before retrying worker spawn after a transient failure. */
+const DEFAULT_RESPAWN_BACKOFF_MS = 5_000;
+/** Cap on exponential backoff between transient worker respawn attempts. */
+const MAX_RESPAWN_BACKOFF_MS = 60_000;
+/** Spawn errors that indicate the worker binary cannot be launched on this host. */
+const PERMANENT_SPAWN_ERROR_CODES = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOEXEC",
+  "EISDIR",
+  "ENOTDIR",
+]);
 
 const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
   platform === "win32" ? WINDOWS_WORKER_THREADS : DEFAULT_WORKER_THREADS;
@@ -52,6 +65,8 @@ interface RunningWorker {
   readonly asked: Map<
     number,
     {
+      readonly host: string;
+      readonly options: NodeDns.LookupAllOptions;
       readonly resolve: (addresses: ReadonlyArray<NodeDns.LookupAddress>) => void;
       readonly reject: (error: Error) => void;
     }
@@ -69,11 +84,18 @@ export const makeWorkerResolver = (host: {
   readonly environment: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly idleTimeoutMs?: number;
+  readonly respawnBackoffMs?: number;
+  readonly now?: () => number;
+  readonly spawn?: typeof NodeChildProcess.spawn;
   readonly onWorkerExit?: (pid: number | undefined) => void;
 }) => {
   const workerThreads = workerThreadsForPlatform(host.platform);
   const concurrent = workerThreads / 2;
   const idleTimeoutMs = host.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
+  const initialBackoffMs = host.respawnBackoffMs ?? DEFAULT_RESPAWN_BACKOFF_MS;
+  const maxBackoffMs = Math.max(initialBackoffMs, MAX_RESPAWN_BACKOFF_MS);
+  const now = host.now ?? Date.now;
+  const spawn = host.spawn ?? NodeChildProcess.spawn;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
@@ -82,7 +104,33 @@ export const makeWorkerResolver = (host: {
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   // Without a worker, names resolve in this process, as they did before there was one.
   let cannotStart = false;
+  let hasStarted = false;
+  let spawnFailures = 0;
+  let retryAfter = 0;
   let nextId = 0;
+
+  const markWorkerStarted = () => {
+    hasStarted = true;
+    spawnFailures = 0;
+    retryAfter = 0;
+  };
+
+  const recordSpawnFailure = (error: unknown) => {
+    const code =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : undefined;
+    if (!hasStarted && code !== undefined && PERMANENT_SPAWN_ERROR_CODES.has(code)) {
+      cannotStart = true;
+      return;
+    }
+    const delay = Math.min(maxBackoffMs, initialBackoffMs * 2 ** Math.min(spawnFailures, 10));
+    spawnFailures += 1;
+    retryAfter = now() + delay;
+  };
 
   const clearIdleTimer = () => {
     if (idleTimer !== undefined) {
@@ -106,35 +154,60 @@ export const makeWorkerResolver = (host: {
     idleTimer.unref();
   };
 
-  const start = (): RunningWorker => {
-    const started = NodeChildProcess.spawn(
-      host.executable,
-      [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
-      {
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-        env: {
-          ...host.environment,
-          ELECTRON_RUN_AS_NODE: "1",
-          UV_THREADPOOL_SIZE: String(workerThreads),
+  const start = (): RunningWorker | undefined => {
+    let started: NodeChildProcess.ChildProcess;
+    try {
+      started = spawn(
+        host.executable,
+        [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
+        {
+          stdio: ["pipe", "pipe", "ignore"],
+          windowsHide: true,
+          env: {
+            ...host.environment,
+            ELECTRON_RUN_AS_NODE: "1",
+            UV_THREADPOOL_SIZE: String(workerThreads),
+          },
         },
-      },
-    );
+      );
+    } catch (error) {
+      recordSpawnFailure(error);
+      return undefined;
+    }
     const asked: RunningWorker["asked"] = new Map();
     const running: RunningWorker = { process: started, asked };
-    const ended = () => {
+    let spawnFailed = false;
+    const detach = () => {
       if (worker === running) {
         worker = undefined;
         clearIdleTimer();
       }
+    };
+    const ended = () => {
+      detach();
       const error = Object.assign(new Error("The peer name lookup worker ended."), {
         code: "EAI_AGAIN",
       });
       for (const waiting of asked.values()) waiting.reject(error);
       asked.clear();
     };
-    started.on("error", () => {
-      cannotStart = started.pid === undefined;
+    started.on("spawn", markWorkerStarted);
+    started.on("error", (error: NodeJS.ErrnoException) => {
+      if (started.pid === undefined) {
+        if (!spawnFailed) {
+          spawnFailed = true;
+          recordSpawnFailure(error);
+        }
+        detach();
+        const pending = [...asked.values()];
+        asked.clear();
+        for (const waiting of pending) {
+          NodeDns.promises
+            .lookup(waiting.host, waiting.options)
+            .then(waiting.resolve, waiting.reject);
+        }
+        return;
+      }
       ended();
     });
     started.on("exit", () => {
@@ -145,6 +218,7 @@ export const makeWorkerResolver = (host: {
     started.stdin?.on("error", () => {});
     if (started.stdout !== null) {
       NodeReadline.createInterface({ input: started.stdout }).on("line", (line) => {
+        markWorkerStarted();
         const reply = JSON.parse(line) as PeerNameLookupReply;
         const waiting = asked.get(reply.id);
         asked.delete(reply.id);
@@ -156,16 +230,21 @@ export const makeWorkerResolver = (host: {
     return running;
   };
 
-  const lookup: PeerNameResolver["lookup"] = (name, options) =>
-    cannotStart
-      ? NodeDns.promises.lookup(name, options)
-      : new Promise((resolve, reject) => {
-          clearIdleTimer();
-          const current = (worker ??= start());
-          const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
-          current.asked.set(request.id, { resolve, reject });
-          current.process.stdin?.write(`${JSON.stringify(request)}\n`);
-        });
+  const lookup: PeerNameResolver["lookup"] = (name, options) => {
+    if (cannotStart || (worker === undefined && now() < retryAfter)) {
+      return NodeDns.promises.lookup(name, options);
+    }
+    clearIdleTimer();
+    const current = (worker ??= start());
+    if (current === undefined) {
+      return NodeDns.promises.lookup(name, options);
+    }
+    return new Promise((resolve, reject) => {
+      const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
+      current.asked.set(request.id, { host: name, options, resolve, reject });
+      current.process.stdin?.write(`${JSON.stringify(request)}\n`);
+    });
+  };
 
   const close = () => {
     clearIdleTimer();

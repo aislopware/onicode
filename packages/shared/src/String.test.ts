@@ -17,7 +17,11 @@ describe("truncate", () => {
     vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
     vi.resetModules();
     try {
-      const { graphemeCeil: hermesCeil, truncate: hermesTruncate } = await import("./String.ts");
+      const {
+        graphemeCeil: hermesCeil,
+        graphemeFloor: hermesFloor,
+        truncate: hermesTruncate,
+      } = await import("./String.ts");
       expect(hermesTruncate("cafe\u0301!", 4)).toBe("caf...");
       expect(hermesTruncate("नमस्ते", 3)).toBe("नम...");
       expect(hermesTruncate("नमस्ते", 4)).toBe("नम...");
@@ -44,6 +48,18 @@ describe("truncate", () => {
       expect(hermesCeil("👍🏽!", 2)).toBe(4);
       expect(hermesCeil("👩\u200d👦!", 3)).toBe(5);
       expect(hermesCeil("aကာb", 2)).toBe(3);
+      // UAX #29 GB3: CR + LF stays whole on Hermes too.
+      expect([hermesFloor("a\r\nb", 2), hermesCeil("a\r\nb", 2)]).toEqual([1, 3]);
+      // Flag followed by combining mark stays whole from both the mark and inside the flag.
+      expect([hermesFloor("x🇻🇳\u0301", 5), hermesCeil("x🇻🇳\u0301", 5)]).toEqual([1, 6]);
+      expect([hermesFloor("x🇻🇳\u0301", 3), hermesCeil("x🇻🇳\u0301", 3)]).toEqual([1, 6]);
+      expect([hermesFloor("x🇻🇳\u0301", 2), hermesCeil("x🇻🇳\u0301", 2)]).toEqual([1, 6]);
+      expect([hermesFloor("x🇻🇳\u0301", 1), hermesCeil("x🇻🇳\u0301", 1)]).toEqual([1, 1]);
+      // UAX #29 GB4 & GB5: marks do not merge across control/CR/LF, nor does ZWJ join LF.
+      expect([hermesFloor("a\n\u0301", 2), hermesCeil("a\n\u0301", 2)]).toEqual([2, 2]);
+      expect([hermesFloor("a\r\n\u0301", 2), hermesCeil("a\r\n\u0301", 2)]).toEqual([1, 3]);
+      expect([hermesFloor("a\r\n\u0301", 3), hermesCeil("a\r\n\u0301", 3)]).toEqual([3, 3]);
+      expect([hermesFloor("a\u200d\nb", 2), hermesCeil("a\u200d\nb", 2)]).toEqual([2, 2]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -106,7 +122,28 @@ describe("graphemeFloor and graphemeCeil", () => {
     // Katakana with a combining voice mark (U+3099 < U+30A0) stays whole.
     expect([graphemeFloor("カ\u3099", 1), graphemeCeil("カ\u3099", 1)]).toEqual([0, 2]);
     // Long trailing spacing/combining-mark runs do not scan past the cut index.
-    expect(graphemeFloor(`a\u1000${"\u102B".repeat(100_000)}`, 200)).toBe(1);
+    const longSpacingMarks = `a\u1000${"\u102B".repeat(100_000)}`;
+    expect(graphemeFloor(longSpacingMarks, 200)).toBe(1);
     expect(graphemeFloor(`a${"\u0301".repeat(100_000)}`, 200)).toBe(0);
+    const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    try {
+      expect(graphemeCeil(longSpacingMarks, 1)).toBe(1);
+      expect(segmentSpy.mock.calls.length).toBeLessThanOrEqual(2);
+      segmentSpy.mockClear();
+      expect(graphemeCeil(longSpacingMarks, 200)).toBe(longSpacingMarks.length);
+      expect(segmentSpy.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      segmentSpy.mockRestore();
+    }
+    // UAX #29 GB4: marks do not merge across control, CR, or LF boundaries.
+    expect([graphemeFloor("a\n\u0301", 2), graphemeCeil("a\n\u0301", 2)]).toEqual([2, 2]);
+    expect([graphemeFloor("a\n\u102B", 2), graphemeCeil("a\n\u102B", 2)]).toEqual([2, 2]);
+    expect([graphemeFloor("a\n\u102B\u102B", 3), graphemeCeil("a\n\u102B\u102B", 3)]).toEqual([
+      2, 4,
+    ]);
+    expect([graphemeFloor("a\r\n\u0301", 2), graphemeCeil("a\r\n\u0301", 2)]).toEqual([1, 3]);
+    expect([graphemeFloor("a\r\n\u0301", 3), graphemeCeil("a\r\n\u0301", 3)]).toEqual([3, 3]);
+    expect([graphemeFloor("a\u2028\u0301", 2), graphemeCeil("a\u2028\u0301", 2)]).toEqual([2, 2]);
+    expect([graphemeFloor("a\0\u0301", 2), graphemeCeil("a\0\u0301", 2)]).toEqual([2, 2]);
   });
 });

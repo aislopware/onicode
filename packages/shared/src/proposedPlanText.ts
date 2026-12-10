@@ -1,4 +1,4 @@
-import type { PhrasingContent } from "mdast";
+import type { Heading, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -13,6 +13,7 @@ function headingText(line: string): string | null {
 
 function decodedHeading(node: PhrasingContent, source: string): string {
   if (node.type === "text") return node.value;
+  if (node.type === "break") return "\n";
   const start = node.position?.start.offset ?? 0;
   const end = node.position?.end.offset ?? start;
   const original = source.slice(start, end);
@@ -25,8 +26,22 @@ function decodedHeading(node: PhrasingContent, source: string): string {
     : original;
 }
 
-function* planHeadings(lines: readonly string[]) {
-  for (const node of planParser.parse(lines.join("\n")).children) {
+function decodeHeadingTitle(node: Heading, source: string): string | null {
+  return (
+    node.children
+      .map((child) => decodedHeading(child, source))
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim() || null
+  );
+}
+
+type PlanHeading = { index: number; end: number; text: string; title: string };
+
+function parsePlanHeadings(source: string, lines: readonly string[]) {
+  const headings: PlanHeading[] = [];
+  const emptyHeadingEnds = new Map<number, number>();
+  for (const node of planParser.parse(source).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
@@ -38,8 +53,14 @@ function* planHeadings(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    if (heading) yield { index, end, text: heading, node };
+    const title = heading ? decodeHeadingTitle(node, source) : null;
+    if (heading && title) {
+      headings.push({ index, end, text: heading, title });
+    } else {
+      emptyHeadingEnds.set(index, end);
+    }
   }
+  return { headings, emptyHeadingEnds };
 }
 
 export interface DisplayedPlan {
@@ -54,33 +75,35 @@ export interface DisplayedPlan {
 export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
   const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
   const lines = source.trimEnd().split("\n");
-  const [found, nextHeading] = planHeadings(source.split("\n"));
-  const title =
-    found?.node.children
-      .map((node) => decodedHeading(node, source))
-      .join("")
-      .replace(/\s*\n\s*/g, " ")
-      .trim() || null;
+  const { headings, emptyHeadingEnds } = parsePlanHeadings(source, source.split("\n"));
+  const [found, nextHeading] = headings;
   return {
-    title,
+    title: found?.title ?? null,
     titleMarkdown: found?.text ?? null,
-    ...displayedPlanBody(lines, found, nextHeading),
+    ...displayedPlanBody(lines, found, nextHeading, emptyHeadingEnds),
   };
 }
-
-type PlanHeading = { index: number; end: number; text: string };
 
 function displayedPlanBody(
   lines: readonly string[],
   title: PlanHeading | undefined,
   nextHeading: PlanHeading | undefined,
+  emptyHeadingEnds: ReadonlyMap<number, number>,
 ): { markdown: string; separatorLine?: number } {
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
-  for (const line of lines) {
+  while (start < lines.length) {
+    const line = lines[start] ?? "";
     if (commentStart < 0 && /^ {0,3}<!--/.test(line)) commentStart = start;
-    if (commentStart < 0 && line.trim().length > 0 && headingText(line) !== "") break;
+    if (commentStart < 0) {
+      const emptyHeadingEnd = emptyHeadingEnds.get(start);
+      if (emptyHeadingEnd !== undefined) {
+        start = emptyHeadingEnd + 1;
+        continue;
+      }
+      if (line.trim().length > 0 && headingText(line) !== "") break;
+    }
     const end = commentStart >= 0 ? line.indexOf("-->") : -1;
     if (end >= 0) {
       if (preambleBlocks.length > 0 || line.slice(end + 3).trim()) {
@@ -101,7 +124,7 @@ function displayedPlanBody(
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+  } else if (nextHeading?.index === start && nextHeading.title.toLowerCase() === "summary") {
     start = nextHeading.end + 1;
   }
   while (lines[start]?.trim().length === 0) {
