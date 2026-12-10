@@ -15,26 +15,32 @@ describe("resolveTimelineMinimapPreview", () => {
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("thread-1"),
       messageId: MessageId.make("assistant-1"),
-      text: "The cache misses on a cold start.",
+      text: "Array[int](0) misses on a cold start.",
       start: 0,
-      end: 33,
+      end: 37,
       prefix: "",
       suffix: "",
+      comment: "why *twice*?",
     });
     const file = formatComposerContextReference({
       kind: "file",
-      contextId: toComposerContextId("readme"),
-      label: "README.md",
+      contextId: toComposerContextId("init"),
+      label: "__init__.py",
+    });
+    const nfdFile = formatComposerContextReference({
+      kind: "file",
+      contextId: toComposerContextId("hangul"),
+      label: "한글.ts".normalize("NFD"),
     });
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
-      // macOS writes file names decomposed (NFD); the chip shows them composed.
-      userText: `${quote}\nWhere do ${file} and [${"한글.ts".normalize("NFD")}](src/한글.ts) cover this?`,
+      // macOS writes file names decomposed (NFD); the chip and link show them composed.
+      userText: `${quote}\nWhere do ${file}, ${nfdFile}, and [${"한글.ts".normalize("NFD")}](src/한글.ts) cover this **now**?`,
       assistantText: null,
     });
     expect(preview?.userText).toBe(
-      "The cache misses on a cold start. Where do README.md and 한글.ts cover this?",
+      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py, 한글.ts, and 한글.ts cover this now?",
     );
   });
   it("keeps single tildes as the user message bubble shows them", () => {
