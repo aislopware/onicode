@@ -161,23 +161,20 @@ function isWrappedRubyReading(value: string): boolean {
 // brackets, as an <rp> fallback would, unless the book already gives brackets or <rp>.
 export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string {
   const parts = node.children.filter((child) => child.name !== "#text" || child.text.trim());
+  const isRubyAnnotation = (sibling: XmlNode | undefined) =>
+    sibling?.name === "rt" || sibling?.name === "rtc";
   const hasNonEmptyRp = (sibling: XmlNode | undefined) =>
     sibling?.name === "rp" && part(sibling).trim().length > 0;
   return node.children
     .map((child) => {
-      if (child.name === "rtc") {
-        if (child.children.some((grandchild) => grandchild.name === "rt")) {
-          return rubyText(child, part);
-        }
-        const value = part(child);
-        if (!value.trim() || isWrappedRubyReading(value)) return value;
-        return `(${value})`;
+      if (child.name === "rtc" && child.children.some((grandchild) => grandchild.name === "rt")) {
+        return rubyText(child, part);
       }
       const value = part(child);
-      if (child.name !== "rt" || !value.trim() || isWrappedRubyReading(value)) return value;
+      if (!isRubyAnnotation(child) || !value.trim() || isWrappedRubyReading(value)) return value;
       const at = parts.indexOf(child);
-      const hasOpeningRp = hasNonEmptyRp(parts[at - 1]) && parts[at - 2]?.name !== "rt";
-      const hasClosingRp = hasNonEmptyRp(parts[at + 1]);
+      const hasOpeningRp = hasNonEmptyRp(parts[at - 1]) && !isRubyAnnotation(parts[at - 2]);
+      const hasClosingRp = hasNonEmptyRp(parts[at + 1]) && !isRubyAnnotation(parts[at + 2]);
       return hasOpeningRp || hasClosingRp ? value : `(${value})`;
     })
     .join("");
