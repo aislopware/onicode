@@ -8057,3 +8057,12 @@ ac43523dc6	take	omitted removed dpop/observe; preserved Onicode top imports, env
 0ee1426499	take	clean take
 e85c435113	take	re-measured agentContextBudget.json against Onicode baseline (mcpToolListJsonBytes 83572 -> 83501, -71B)
 8e85b3e2ad	take	clean take; verified Sidebar.browser.test.tsx React Compiler memo guard
+421f549b27	take	kept Onicode's fatal binary/NUL decoding (ae69bde79d2) while adding upstream's GBK/CP949 legacy fallback
+a8bf05aca8	take	clean port
+d0c31d2c68	take	clean port
+b2c73500a4	take	clean port
+3ffe0703bf	take	clean port; additive wire-safe optional acceptedHandoffId and failure fields on handoff_request
+2434b2bd39	take	clean port
+7f6683b74b	take	clean port; kept existing installed-browser profile test alongside new tests
+5560cdce68	take	clean port; preserved Onicode's start/seedClientWatch in PullRequestWatchService.ts
+63f94dfae4	take	clean port; updated all 9 existing zh.json keys in place preserving GT key order

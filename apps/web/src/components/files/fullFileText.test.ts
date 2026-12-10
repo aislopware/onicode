@@ -45,7 +45,7 @@ describe("downloadText", () => {
   // Each would be copied as U+FFFD or shown as text, where the preview read calls it binary.
   it.effect.each([
     { name: "an invalid byte", chunks: [encoder.encode("one\n"), new Uint8Array([0xff])] },
-    { name: "a cut-off last character", chunks: [encoder.encode("one\n€").subarray(0, 6)] },
+    { name: "a cut-off last character", chunks: [encoder.encode("one\n€").subarray(0, 5)] },
     { name: "a NUL byte", chunks: [encoder.encode("one\n"), encoder.encode("t\0wo\n")] },
   ])("fails on $name", ({ chunks }) =>
     Effect.gen(function* () {
@@ -62,6 +62,15 @@ describe("downloadText", () => {
       );
       expect(file.text).toBe("\n".repeat(RENDERED_MAX_LINES + 10));
       expect(file.lines).toBe(RENDERED_MAX_LINES + 11);
+    }),
+  );
+
+  it.effect("reads GBK split across chunks whole, and fails on other non-UTF-8 bytes", () =>
+    Effect.gen(function* () {
+      const read = (...chunks: Array<ArrayLike<number>>) =>
+        download(...chunks.map((chunk) => Uint8Array.from(chunk)));
+      expect((yield* read([0x41, 0xd6], [0xd0, 0xce, 0xc4, 0x0a])).text).toBe("A中文\n");
+      expect((yield* Effect.exit(read([0x63, 0x61, 0x66, 0xe9, 0x20, 0x78])))._tag).toBe("Failure");
     }),
   );
 
