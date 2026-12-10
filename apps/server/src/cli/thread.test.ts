@@ -363,6 +363,71 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
     });
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+
+    // A single request with multiple questions cannot be answered with one shared message.
+    calls.length = 0;
+    using _multiSession = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
+          const action = (args as { readonly action: string }).action;
+          return Effect.succeed({
+            structuredContent:
+              action === "list"
+                ? { requestIds: ["request-2"] }
+                : action === "read"
+                  ? {
+                      requestId: "request-2",
+                      questions: [{ id: "color" }, { id: "destination" }],
+                    }
+                  : Effect.die("must not respond to multi-question request"),
+          });
+        },
+      }),
+    );
+    const multiError = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(multiError._tag, "ThreadUsageError");
+    assert.include(multiError.message, "waiting on 2 questions");
+    assert.isFalse(
+      calls.some(
+        (entry) =>
+          entry.tool === "oni_pending_request" &&
+          (entry.args as { readonly action?: string }).action === "respond",
+      ),
+    );
+
+    // --output-schema only applies to a new turn, so it must fail before answering a question.
+    const schemaPath = path.join(baseDir, "schema.json");
+    yield* fs.writeFileString(
+      schemaPath,
+      JSON.stringify({ type: "object", properties: { ok: { type: "boolean" } } }),
+    );
+    calls.length = 0;
+    const schemaError = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "send",
+        threadId,
+        "blue",
+        "--output-schema",
+        schemaPath,
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(schemaError._tag, "ThreadUsageError");
+    assert.include(schemaError.message, "--output-schema");
+    assert.deepStrictEqual(calls, [
+      { tool: "oni_pending_request", args: { action: "list", threadId } },
+    ]);
   }).pipe(
     Effect.scoped,
     Effect.provide(

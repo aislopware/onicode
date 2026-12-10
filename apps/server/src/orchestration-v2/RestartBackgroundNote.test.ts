@@ -246,4 +246,52 @@ it("tells the next turn only after a failed run whose turn Onicode interrupted",
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
+
+  // A /compact turn defers the correction instead of swallowing it for the next ordinary prompt.
+  const compact = started(2);
+  const compactIds = new Set<string>([compact.userMessageId]);
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: compact,
+      runs: [failed, compact],
+      providerTurns: [turn(failed, "interrupted")],
+      compactionMessageIds: () => compactIds,
+    }),
+  );
+  assert.isTrue(
+    previousTurnInterruptedOnFailure({
+      run: later,
+      runs: [failed, compact, later],
+      providerTurns: [turn(failed, "interrupted")],
+      compactionMessageIds: () => compactIds,
+    }),
+  );
+  const afterDelivered = run(4, claudeThread, {
+    status: "starting",
+    startedAt: at(4),
+    completedAt: null,
+  });
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: afterDelivered,
+      runs: [failed, compact, started(3), afterDelivered],
+      providerTurns: [turn(failed, "interrupted")],
+      compactionMessageIds: () => compactIds,
+    }),
+  );
+
+  // Normal turns without an earlier failed run skip the lazy compactionMessageIds lookup.
+  let compactionReads = 0;
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: next,
+      runs: [started(1), next],
+      providerTurns: [],
+      compactionMessageIds: () => {
+        compactionReads++;
+        return new Set();
+      },
+    }),
+  );
+  assert.strictEqual(compactionReads, 0);
 });

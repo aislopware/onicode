@@ -1659,8 +1659,12 @@ export const layer: Layer.Layer<
               return pendingStoppedDelegatedTasks({ ...history, subagents });
             });
       const restartNote = [
-        !compactionMessageIds().has(run.userMessageId) &&
-        previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
+        previousTurnInterruptedOnFailure({
+          run,
+          runs: projection.runs,
+          providerTurns,
+          compactionMessageIds,
+        })
           ? SERVER_FAILURE_INTERRUPT_NOTE
           : "",
         restartCancelledWork.length === 0

@@ -293,14 +293,28 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
  * Claude records that interrupt as the user rejecting the running tool, so the next turn corrects it.
  */
 export function previousTurnInterruptedOnFailure(input: {
-  readonly run: Pick<OrchestrationV2Run, "id" | "providerThreadId">;
+  readonly run: Pick<OrchestrationV2Run, "id" | "providerThreadId" | "userMessageId">;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly providerTurns: ReadonlyArray<
     Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
   >;
+  /** Called only when an earlier started run on the provider thread failed. */
+  readonly compactionMessageIds?: () => ReadonlySet<string>;
 }): boolean {
+  const candidates = input.runs.filter((candidate) => candidate.id !== input.run.id);
+  const hasFailed = candidates.some(
+    (candidate) =>
+      candidate.providerThreadId === input.run.providerThreadId &&
+      candidate.status === "failed" &&
+      !neverStarted(candidate),
+  );
+  if (!hasFailed) return false;
+  const deferringMessageIds = input.compactionMessageIds?.();
+  if (deferringMessageIds?.has(input.run.userMessageId)) return false;
   const previous = latestStartedRun(
-    input.runs.filter((candidate) => candidate.id !== input.run.id),
+    deferringMessageIds === undefined || deferringMessageIds.size === 0
+      ? candidates
+      : candidates.filter((candidate) => !deferringMessageIds.has(candidate.userMessageId)),
     input.run.providerThreadId,
   );
   return (

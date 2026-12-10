@@ -1221,7 +1221,12 @@ function listItemFromShell(
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
-    waitingForInput: shell.pendingRuntimeRequest !== null,
+    waitingForInput:
+      shell.pendingRuntimeRequest !== null &&
+      !(
+        shell.pendingRuntimeRequest.userOnly === true &&
+        shell.pendingRuntimeRequest.blocking === false
+      ),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
