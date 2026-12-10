@@ -8116,3 +8116,4 @@ a3e783441c	take	fix(web): provider environment variables keep a half-typed value
 6843ab39b0	take	fix(web): an old MCP editor no longer overwrites a replacement server with the same name (#52388)
 9979fb07f9	take	fix(shared): Codex citations to web URLs keep their query and fragment (#52384)
 8553ca9006	take	kept Onicode pullRequestMarkdown.ts (openFence.indent + listItems stack already handles both cases in O(1)); took pullRequestMarkdown.test.ts cases and markdownChunks.ts line-start offset fix
+ede83afeb8	take	fix(server): webhook prompts read form fields whose names contain dots (#52387)
