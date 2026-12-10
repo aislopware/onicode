@@ -442,7 +442,10 @@ const layerHttpServer = Layer.unwrap(
           () => {
             const server = rejectRequestsUntilServing(
               exemptLongUploadsFromRequestTimeout(
-                keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+                // Admits AssetCreateUrlResult.relativeUrl up to 65,536 chars plus request headers.
+                keepIdleConnections(
+                  guardHttpResponseWriteErrors(NodeHttp.createServer({ maxHeaderSize: 81_920 })),
+                ),
               ),
               () => Ref.getUnsafe(migrationProgress.current),
             );
