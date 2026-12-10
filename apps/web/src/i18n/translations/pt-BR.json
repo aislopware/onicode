@@ -18089,7 +18089,7 @@
     ["label"],
     ", ative Ambientes vinculados nos ajustes de Labs dessa máquina."
   ],
-  "4c4a6b436fa16f34": ["Ambientes vinculados não está disponível em ", ["label"], "."],
+  "4c4a6b436fa16f34": ["Ambientes vinculados não estão disponíveis em ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Este app não tem permissão para ler os vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["Não foi possível carregar os vínculos de ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Carregando ambientes vinculados…",
