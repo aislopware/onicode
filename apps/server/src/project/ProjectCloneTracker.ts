@@ -14,7 +14,6 @@ import {
   PROJECT_CLONE_ERROR_MAX_LENGTH,
   SourceControlRepositoryError,
 } from "@onicode/contracts";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { graphemeFloor } from "@onicode/shared/String";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
 
@@ -78,8 +78,7 @@ const STALL_AFTER = "20 seconds";
 
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  const end = splitsSurrogatePair(text, maxLength - 1) ? maxLength - 2 : maxLength - 1;
-  return `${text.slice(0, end)}…`;
+  return `${text.slice(0, graphemeFloor(text, maxLength - 1))}…`;
 }
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);

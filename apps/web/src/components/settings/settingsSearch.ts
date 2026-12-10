@@ -447,7 +447,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("scenery landscape sky artwork environment identification dev pill hide none"),
     ],
-    targetId: "appearance-interface",
   },
   {
     id: "interface-font",

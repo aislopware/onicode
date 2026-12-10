@@ -115,6 +115,35 @@ function segmentClusterAt(
   }
 }
 
+/** Start of the user-perceived character holding `text[index]`, for `0 < index < length`. */
+function graphemeStart(text: string, index: number): number {
+  // Cluster start depends only on context through the code point at `index`, never trailing text.
+  const prefix = text.slice(0, codePointEnd(text, index));
+  const segments = graphemes();
+  if (segments === null) {
+    let start = codePointStart(prefix, index);
+    if (isRegionalIndicator(prefix, start)) {
+      let run = start;
+      while (isRegionalIndicator(prefix, run - 2)) run -= 2;
+      if ((start - run) % 4 !== 0) start -= 2;
+      return start;
+    }
+    while (start > 0 && joinsPrevious(prefix, start)) start = codePointStart(prefix, start - 1);
+    return start;
+  }
+  let { start } = segmentClusterAt(segments, prefix, index);
+  while (start > 0 && isUnicodeMark(prefix, start)) {
+    while (start > 0 && isUnicodeMark(prefix, start)) {
+      start = codePointStart(prefix, start - 1);
+    }
+    if (start === 0) break;
+    const previous = segmentClusterAt(segments, prefix, start).start;
+    if (previous >= start) break;
+    start = previous;
+  }
+  return start;
+}
+
 /** Bounds of the user-perceived character holding `text[index]`, for `0 < index < length`. */
 function graphemeAt(text: string, index: number): { start: number; end: number } {
   const segments = graphemes();
@@ -164,7 +193,7 @@ const surelySplits = (text: string, index: number) => {
 export function graphemeFloor(text: string, index: number): number {
   if (index <= 0) return 0;
   if (index >= text.length) return text.length;
-  return surelySplits(text, index) ? index : graphemeAt(text, index).start;
+  return surelySplits(text, index) ? index : graphemeStart(text, index);
 }
 
 /** `index`, or the end of the character it falls inside; `graphemeFloor` mirrored. */

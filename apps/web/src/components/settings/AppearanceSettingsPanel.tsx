@@ -364,8 +364,6 @@ export function AppearanceSettingsPanel() {
           targetIds={[
             searchableSetting("panel-animations").id,
             searchableSetting("environment-identification").id,
-            // The sidebar header setting's search result lands on this section.
-            "appearance-interface",
             searchableSetting("composer-context").id,
           ]}
         >

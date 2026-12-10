@@ -4,7 +4,7 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
-  { title, markdown, separatorLine }: DisplayedPlan,
+  { titleMarkdown, markdown, separatorLine }: DisplayedPlan,
   options?: {
     maxLines?: number;
   },
@@ -48,7 +48,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (previewLines.length === 0) {
-    return title ?? resolve(msg("Plan preview unavailable."));
+    return titleMarkdown ?? resolve(msg("Plan preview unavailable."));
   }
 
   if (openFence !== null) {
