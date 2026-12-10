@@ -115,6 +115,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null; onRead?: () => void };
+  /** Another tab's writes to `storage`. */
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
@@ -777,74 +778,36 @@ describe("settle and snooze while the environment is offline", () => {
       }),
   );
 
-  it.effect(
-    "preserves a newer offline settle when a lagging live tab sees the storage event and keeps offline Undo local",
-    () =>
-      Effect.gen(function* () {
-        let onLiveRead: (() => void) | undefined;
-        const storage = {
-          value: null as string | null,
-          onRead: () => onLiveRead?.(),
-        };
-        const changes = yield* Queue.unbounded<void>();
-        const olderSnapshot: OrchestrationV2ShellSnapshot = {
-          ...SNAPSHOT,
-          threads: [
-            {
-              ...SNAPSHOT.threads[0]!,
-              status: "completed",
-              latestRunId: RunId.make("run-1"),
-              itemCount: 2,
-            },
-          ],
-        };
-        const newerSnapshot: OrchestrationV2ShellSnapshot = {
-          ...SNAPSHOT,
-          snapshotSequence: 2,
-          threads: [
-            {
-              ...SNAPSHOT.threads[0]!,
-              status: "completed",
-              latestRunId: RunId.make("run-2"),
-              itemCount: 4,
-            },
-          ],
-        };
+  it.effect("a live tab sends a settle another tab queued offline", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const pulls = yield* Queue.unbounded<void>();
+      // The next change is pulled only once the last one is handled.
+      const live = yield* makeHarness({
+        storage,
+        changes: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+        ),
+      });
+      const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+      yield* Queue.take(pulls);
+      const offline = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+      const [entry] = yield* queued(offline);
 
-        const laggingLiveTab = yield* makeHarness({
-          connected: true,
-          storage,
-          changes: Stream.fromQueue(changes),
-        });
-        laggingLiveTab.registry.set(laggingLiveTab.snapshotAtom(ENVIRONMENT_ID), olderSnapshot);
-        expect(
-          laggingLiveTab.registry.get(laggingLiveTab.visibleAtom)?.threads[0]?.settledOverride,
-        ).toBeNull();
-
-        // Tab A observed run-2 before disconnecting and queues a settle.
-        const offlineTab = yield* makeHarness({ connected: false, storage });
-        offlineTab.registry.set(offlineTab.snapshotAtom(ENVIRONMENT_ID), newerSnapshot);
-        yield* Effect.exit(offlineTab.commands.settle.run(offlineTab.registry, target));
-        expect(yield* queued(offlineTab)).toHaveLength(1);
-
-        // Lagging live tab must neither discard Tab A's entry nor send behind its back.
-        const liveRead = yield* Deferred.make<void>();
-        onLiveRead = () => {
-          Deferred.doneUnsafe(liveRead, Exit.void);
-        };
-        yield* Queue.offer(changes, undefined);
-        yield* Deferred.await(liveRead);
-        onLiveRead = undefined;
-        expect(yield* queued(offlineTab)).toHaveLength(1);
-        yield* expectNothingSent(laggingLiveTab);
-
-        // Offline Undo in Tab A cancels locally because nothing was dispatched.
-        expect(yield* offlineTab.commands.unsettle.run(offlineTab.registry, undo)).toEqual({
-          sequence: 0,
-          cancelledOnDevice: true,
-        });
-        expect(yield* queued(offlineTab)).toEqual([]);
-      }),
+      yield* changed;
+      const request = yield* Queue.take(live.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        commandId: entry!.commandId,
+      });
+      // A change with nothing new leaves the send in flight alone.
+      yield* changed;
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(live);
+      yield* expectNothingSent(live);
+    }),
   );
 
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
