@@ -55,6 +55,9 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
+  if (state.status === "downloading" || state.status === "checking") {
+    return { action: "wait" };
+  }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   // The feed may have a replacement by now, so only refuse after this request's own check.
   if (offersNotAppliedVersion(state)) {
@@ -80,9 +83,6 @@ export function nextRemoteDesktopUpdateStep(
   // Match install admission, including retained downloads after unrelated background or earlier install errors.
   if (isInstallableDesktopUpdateState(state)) {
     return { action: "install" };
-  }
-  if (state.status === "downloading" || state.status === "checking") {
-    return { action: "wait" };
   }
   if (state.status === "available") {
     if (attempts.downloads >= MAX_REMOTE_UPDATE_DOWNLOADS) {
