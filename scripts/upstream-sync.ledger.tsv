@@ -8232,3 +8232,4 @@ dc589771d0	take	clean port
 785bcc431d	take	clean port
 ae184b7f27	take	clean port
 bbd550c77e	take	clean port
+d065b190e8	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts
