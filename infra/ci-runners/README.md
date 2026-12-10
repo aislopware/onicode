@@ -23,10 +23,10 @@ caches local avoids GCE network egress.
 ### Scale-to-zero, budget guard, and isolation
 
 - **Auto-stop on idle ([`idle-shutdown.sh`](gce/idle-shutdown.sh)):** `onicode-ci-idle.timer` runs
-  every minute. After 12 consecutive minutes with no `Runner.Worker` process (after a 5-minute boot
-  grace period), the VM powers off cleanly (`TERMINATED` = $0/hr compute while preserving the 80 GB
-  Hyperdisk Balanced volume). A boot-time guard ([`budget-check.sh`](gce/budget-check.sh),
-  `Before=docker.service`) enforces a hard monthly runtime cap (`MAX_MONTHLY_HOURS=260` per VM)
+  every minute. After 15 minutes with no `Runner.Worker` process and no runner job log activity
+  (including a 15-second pre-poweroff re-check so newly dispatched jobs are not interrupted), the VM
+  powers off cleanly (`TERMINATED` = $0/hr compute while preserving the 80 GB Hyperdisk Balanced
+  volume). A boot-time guard ([`budget-check.sh`](gce/budget-check.sh), `Before=docker.service`) enforces a hard monthly runtime cap (`MAX_MONTHLY_HOURS=260` per VM)
   before runner containers start, alongside GCP billing budgets (gross credit guard at ~90 USD and
   net tripwire at ~4 USD). If a Spot VM is preempted mid-shard, use **Re-run all jobs** (not
   _Re-run failed jobs_) so `changes` wakes the VM or routes to hosted.
