@@ -8091,3 +8091,4 @@ d11ddd9103	take	preserved supportsOutsideAgents guard in AuthorizedClientsSettin
 1ee2e5e7ad	take	preserved Profile Sync syncContext parameter order (field as 6th arg), applied pickSettingField to managed/project/shared-repo/onicode.json/built-in layers, and kept builtInEffective
 68ef84a78f	take	kept new TestArchive() (zero JSZip) in FilePreviewPanel.test.ts
 7e4326257b	take	clean port
+79676c0743	take	clean port
