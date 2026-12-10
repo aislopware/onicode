@@ -104,15 +104,32 @@ const MAX_TRACKED_THREADS = 500;
 const unitName = (name: string, suffix: string) =>
   `onicode-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
 
+const MAX_STOPPED_WINDOWS_UNITS = 500;
+
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
   const endJobByUnit = new Map<string, () => void>();
+  // Units stopped before `hold` (for example an exit or scope close racing spawn).
+  // Bounded because a failed spawn can call `stop` without ever calling `hold`.
+  const stoppedUnits = new Set<string>();
+  const recordStopped = (unit: string) => {
+    stoppedUnits.delete(unit);
+    stoppedUnits.add(unit);
+    if (stoppedUnits.size > MAX_STOPPED_WINDOWS_UNITS) {
+      const oldest = stoppedUnits.values().next().value;
+      if (oldest !== undefined) stoppedUnits.delete(oldest);
+    }
+  };
   return {
     ...AgentScope.defaultValue(),
     wrap: ({ command, args, name }) =>
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
+        if (stoppedUnits.delete(unit)) {
+          windowsKillJob(pid)?.();
+          return;
+        }
         if (endJobByUnit.has(unit)) return;
         const endJob = windowsKillJob(pid);
         if (endJob !== undefined) endJobByUnit.set(unit, endJob);
@@ -120,8 +137,12 @@ function makeWindows(): AgentScopeShape {
     stop: (unit) =>
       Effect.sync(() => {
         const endJob = endJobByUnit.get(unit);
-        endJobByUnit.delete(unit);
-        endJob?.();
+        if (endJob !== undefined) {
+          endJobByUnit.delete(unit);
+          endJob();
+          return;
+        }
+        recordStopped(unit);
       }),
   };
 }

@@ -80,3 +80,80 @@ it("navigates from a section label in the compact search overlay and closes on b
   await page.getByRole("heading", { name: "Agents" }).click();
   await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
 });
+
+it("keeps scrollbar drags and desktop section button focus working while search is focused", async () => {
+  setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.click();
+  await expect.element(search).toHaveFocus();
+
+  // Mousedown on the scrollable container (e.g. native scrollbar drag) must not be prevented.
+  const sidebarContent = document.querySelector<HTMLElement>('[data-slot="sidebar-content"]');
+  expect(sidebarContent).not.toBeNull();
+  const scrollMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  await act(() => sidebarContent!.dispatchEvent(scrollMouseDown));
+  expect(scrollMouseDown.defaultPrevented).toBe(false);
+
+  // Clicking a section button on desktop must not prevent focus so ArrowDown keyboard nav works.
+  await search.click();
+  await expect.element(search).toHaveFocus();
+  const appearanceButton = page.getByRole("button", { name: "Appearance" });
+  const buttonMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  await act(() => appearanceButton.element().dispatchEvent(buttonMouseDown));
+  expect(buttonMouseDown.defaultPrevented).toBe(false);
+
+  await appearanceButton.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  await expect.element(appearanceButton).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowDown}");
+  const sections = Array.from(document.querySelectorAll<HTMLElement>("[data-settings-section]"));
+  const appearanceIndex = sections.indexOf(appearanceButton.element() as HTMLElement);
+  expect(appearanceIndex).toBeGreaterThanOrEqual(0);
+  const nextSection = sections[appearanceIndex + 1];
+  expect(nextSection).toBeDefined();
+  expect(document.activeElement).toBe(nextSection);
+});
+
+it("scopes compact overlay mousedown preventDefault to buttons so scrollbar drags are not blocked", async () => {
+  setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(640, 800);
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
+
+  const appearanceButton = page.getByRole("button", { name: "Appearance" });
+  const buttonMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  await act(() => appearanceButton.element().dispatchEvent(buttonMouseDown));
+  expect(buttonMouseDown.defaultPrevented).toBe(true);
+
+  const sidebarContent = document.querySelector<HTMLElement>('[data-slot="sidebar-content"]');
+  expect(sidebarContent).not.toBeNull();
+  const scrollMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  await act(() => sidebarContent!.dispatchEvent(scrollMouseDown));
+  expect(scrollMouseDown.defaultPrevented).toBe(false);
+});

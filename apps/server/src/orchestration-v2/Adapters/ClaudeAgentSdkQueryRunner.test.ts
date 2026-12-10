@@ -1188,4 +1188,164 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.equal(runningAgents, 0);
     }).pipe(Effect.provide(runner));
   });
+
+  it.effect.each([
+    { label: "bundled SDK (undefined path)", binaryPath: undefined },
+    { label: ".js CLI entrypoint", binaryPath: "C:\\tools\\claude\\cli.js" },
+  ])(
+    "wraps, holds, and stops Windows job scope for $label while serializing hold before stop",
+    ({ binaryPath }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events: Array<string> = [];
+          const holdStarted = yield* Deferred.make<void>();
+          const releaseHold = yield* Deferred.make<void>();
+          const stopped = yield* Deferred.make<void>();
+          const fakeUnit = "onicode-claude-test1234.job";
+          const fakeScope = {
+            ...AgentScope.defaultValue(),
+            wrap: ({ command, args }: { command: string; args: ReadonlyArray<string> }) =>
+              Effect.sync(() => {
+                events.push(`wrap:${command}`);
+                return { command, args, unit: fakeUnit };
+              }),
+            hold: (unit: string, pid: number) =>
+              Effect.gen(function* () {
+                events.push(`hold:start:${unit}:${pid > 0}`);
+                yield* Deferred.succeed(holdStarted, undefined);
+                yield* Deferred.await(releaseHold);
+                events.push(`hold:end:${unit}`);
+              }),
+            stop: (unit: string) =>
+              Effect.gen(function* () {
+                events.push(`stop:${unit}`);
+                yield* Deferred.succeed(stopped, undefined);
+              }),
+          };
+
+          yield* Effect.gen(function* () {
+            let capturedOptions: ClaudeSdk.Options | undefined;
+            const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation((params) => {
+              capturedOptions = params.options;
+              return { close: vi.fn() } as unknown as ClaudeSdk.Query;
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+
+            const runner = yield* ClaudeAgentSdkQueryRunner;
+            const session = yield* runner.open({
+              threadId: ThreadId.make("thread-win32-scope"),
+              providerSessionId: ProviderSessionId.make("session-win32-scope"),
+              options: {
+                ...(binaryPath === undefined ? {} : { pathToClaudeCodeExecutable: binaryPath }),
+                sessionId: "session-win32-scope",
+                model: "claude-sonnet-4-6",
+                tools: [],
+                permissionMode: "default",
+              },
+            });
+            yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+
+            assert.equal(capturedOptions?.pathToClaudeCodeExecutable, binaryPath);
+            assert.isDefined(capturedOptions?.spawnClaudeCodeProcess);
+            assert.deepEqual(events, [`wrap:${binaryPath ?? "claude"}`]);
+
+            // Spawn a fast-exiting process so "exit" arrives while hold is still in flight.
+            const child = capturedOptions!.spawnClaudeCodeProcess!({
+              command: process.execPath,
+              args: ["-e", ""],
+              cwd: process.cwd(),
+              env: process.env,
+              // @effect-diagnostics-next-line abortControllerInEffect:off -- test stub AbortSignal for SDK spawn options.
+              signal: new AbortController().signal,
+            });
+            const childExited = new Promise<void>((resolve) => {
+              if (child.exitCode !== null || child.signalCode != null) resolve();
+              else child.once("exit", () => resolve());
+            });
+
+            yield* Deferred.await(holdStarted);
+            yield* Effect.promise(() => childExited);
+            // Even though the child already exited, stop must wait until hold completes.
+            yield* Effect.yieldNow;
+            assert.deepEqual(events, [
+              `wrap:${binaryPath ?? "claude"}`,
+              `hold:start:${fakeUnit}:true`,
+            ]);
+
+            yield* Deferred.succeed(releaseHold, undefined);
+            yield* Deferred.await(stopped);
+            assert.deepEqual(events, [
+              `wrap:${binaryPath ?? "claude"}`,
+              `hold:start:${fakeUnit}:true`,
+              `hold:end:${fakeUnit}`,
+              `stop:${fakeUnit}`,
+            ]);
+          }).pipe(
+            Effect.provide(
+              layerQueryRunner.pipe(
+                Layer.provide(Layer.succeed(AgentScope, fakeScope)),
+                Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
+                Layer.provide(PortScanner.layerTest),
+                Layer.provide(
+                  Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+                ),
+                Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              ),
+            ),
+          );
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect.each([
+    { label: "bundled SDK (undefined path)", binaryPath: undefined },
+    { label: ".js CLI entrypoint", binaryPath: "/usr/local/lib/claude/cli.js" },
+  ])("still skips agentScope.wrap on Linux for $label", ({ binaryPath }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let wrapCalls = 0;
+        const fakeScope = {
+          ...AgentScope.defaultValue(),
+          wrap: ({ command, args }: { command: string; args: ReadonlyArray<string> }) =>
+            Effect.sync(() => {
+              wrapCalls += 1;
+              return { command, args, unit: "onicode-claude-linux123.scope" };
+            }),
+        };
+        yield* Effect.gen(function* () {
+          const querySpy = vi
+            .spyOn(ClaudeSdk, "query")
+            .mockImplementation(() => ({ close: vi.fn() }) as unknown as ClaudeSdk.Query);
+          yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+
+          const runner = yield* ClaudeAgentSdkQueryRunner;
+          const session = yield* runner.open({
+            threadId: ThreadId.make("thread-linux-script-skip"),
+            providerSessionId: ProviderSessionId.make("session-linux-script-skip"),
+            options: {
+              ...(binaryPath === undefined ? {} : { pathToClaudeCodeExecutable: binaryPath }),
+              sessionId: "session-linux-script-skip",
+              model: "claude-sonnet-4-6",
+              tools: [],
+              permissionMode: "default",
+            },
+          });
+          yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+          assert.equal(wrapCalls, 0);
+        }).pipe(
+          Effect.provide(
+            layerQueryRunner.pipe(
+              Layer.provide(Layer.succeed(AgentScope, fakeScope)),
+              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+              Layer.provide(PortScanner.layerTest),
+              Layer.provide(
+                Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+              ),
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        );
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
