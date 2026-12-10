@@ -7,6 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import {
   AssetAccessError,
   AssetCreateUrlInput,
+  AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
@@ -62,6 +63,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     stat: vi.fn(actual.stat),
   };
 });
+
+const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
+const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "oni-asset-access-test-",
@@ -1423,6 +1427,26 @@ describe("AssetAccess", () => {
       });
       expect(error.cause).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  // macOS PATH_MAX is 1024 bytes; only Linux allows 3,200-byte absolute paths.
+  it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+    "issues URLs the contracts accept for images in deeply nested folders",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-asset-deep-" });
+        const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+        yield* fileSystem.makeDirectory(directory, { recursive: true });
+        const filePath = path.join(directory, "diagram.png");
+        yield* fileSystem.writeFileString(filePath, "png bytes");
+        const input = yield* decodeCreateUrlInput({
+          resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
+        });
+        const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+        yield* decodeCreateUrlResult(result);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("issues exact workspace URLs for every non-HTML preview", () =>
