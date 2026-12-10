@@ -1,0 +1,11 @@
+[Unit]
+Description=Enforce monthly runtime cap before starting Onicode CI runners
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/onicode-ci/budget-check.sh
+
+[Install]
+WantedBy=multi-user.target

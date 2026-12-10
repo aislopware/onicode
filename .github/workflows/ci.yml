@@ -34,6 +34,9 @@ jobs:
     name: Changes
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       runners: ${{ steps.route.outputs.runners }}
       typecheck: ${{ steps.detect.outputs.typecheck }}
@@ -66,12 +69,16 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache. Jobs
-      # that read node_modules hard ran slower on office-1's disk than on hosted runners.
+      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache.
+      # Stops at 6 GCE runners (2 scale-to-zero Spot VMs) and falls back to hosted ubuntu-26.04.
       - name: Route jobs to runners
         id: route
         env:
           OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
+          GCE_WIF_PROVIDER: ${{ vars.GCE_WIF_PROVIDER }}
+          GCE_WIF_SA: ${{ vars.GCE_WIF_SA }}
+          GCE_RUNNER_VMS: ${{ vars.GCE_RUNNER_VMS }}
+          GCE_RUNNERS_PAUSED: ${{ vars.GCE_RUNNERS_PAUSED }}
           MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           OUTPUTS: ${{ toJSON(steps.detect.outputs) }}
         run: |
