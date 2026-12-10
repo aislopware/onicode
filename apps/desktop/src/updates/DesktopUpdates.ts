@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -383,6 +384,7 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const pendingInstallVersionRef = yield* Ref.make(Option.none<string>());
+  const pendingInstallWaiterRef = yield* Ref.make(Option.none<Fiber.Fiber<void>>());
   const installRecordGenerationRef = yield* Ref.make(0);
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
@@ -917,6 +919,8 @@ export const make = Effect.gen(function* () {
 
   const clearPendingInstallRecord = Effect.fn("desktop.updates.clearPendingInstallRecord")(
     function* (publishState: boolean) {
+      const waiter = yield* Ref.getAndSet(pendingInstallWaiterRef, Option.none());
+      if (Option.isSome(waiter)) yield* Fiber.interrupt(waiter.value);
       yield* installRecordMutex.withPermits(1)(
         removeInstallRecord.pipe(
           Effect.andThen(Ref.update(installRecordGenerationRef, (generation) => generation + 1)),
@@ -1519,7 +1523,10 @@ export const make = Effect.gen(function* () {
       yield* setState(yield* baseUpdateState(disabledReason));
       if (Option.isSome(notAppliedInstall.version) && notAppliedInstall.pendingMs > 0) {
         // Decide once the installer has had time to finish; it usually ends this process first.
-        yield* waitForPendingInstall(notAppliedInstall.pendingMs).pipe(Effect.forkScoped);
+        const waiter = yield* waitForPendingInstall(notAppliedInstall.pendingMs).pipe(
+          Effect.forkScoped,
+        );
+        yield* Ref.set(pendingInstallWaiterRef, Option.some(waiter));
       }
       if (Option.isSome(disabledReason)) {
         return;

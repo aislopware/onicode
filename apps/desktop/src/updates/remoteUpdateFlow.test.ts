@@ -73,6 +73,19 @@ describe("nextRemoteDesktopUpdateStep", () => {
     assert.deepEqual(nextRemoteDesktopUpdateStep(pending, NO_ATTEMPTS, null), {
       action: "check",
     });
+    // Wait for the in-flight check to finish instead of refusing before the feed answers.
+    assert.deepEqual(
+      nextRemoteDesktopUpdateStep(
+        makeState({
+          status: "checking",
+          availableVersion: "1.2.4",
+          pendingInstallVersion: "1.2.4",
+        }),
+        { checks: 1, downloads: 0 },
+        null,
+      ),
+      { action: "wait" },
+    );
     const step = nextRemoteDesktopUpdateStep(pending, { checks: 1, downloads: 0 }, null);
     assert.equal(step.action, "done");
     assert.include(step.action === "done" ? step.reason : "", "1.2.4 is still applying");
