@@ -247,22 +247,36 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()(
       },
       setTitleForUrl: (projectKey, url, title, environmentHostname) => {
         const normalized = normalizeHistoryUrl(url);
-        const state = get();
-        const entries = state.byProjectKey[projectKey];
         const trimmed = title.trim().slice(0, BROWSER_HISTORY_MAX_TITLE_LENGTH);
-        if (!normalized || !entries || trimmed.length === 0) return;
-        const key = titleLookupKey(normalized, environmentHostname);
-        const index = entries.findIndex(
-          (candidate) => titleLookupKey(candidate.url, environmentHostname) === key,
-        );
-        if (index === -1 || entries[index]?.title === trimmed) return;
-        set({
-          byProjectKey: {
-            ...state.byProjectKey,
-            [projectKey]: entries.map((candidate, candidateIndex) =>
-              candidateIndex === index ? { ...candidate, title: trimmed } : candidate,
-            ),
-          },
+        if (!normalized || trimmed.length === 0) return;
+        const exactKey = visitLookupKey(normalized, environmentHostname);
+        const fallbackKey = titleLookupKey(normalized, environmentHostname);
+        set((state) => {
+          const entries = state.byProjectKey[projectKey];
+          if (!entries) return state;
+          const literalIndex = entries.findIndex((candidate) => candidate.url === normalized);
+          const exactIndex =
+            literalIndex !== -1
+              ? literalIndex
+              : entries.findIndex(
+                  (candidate) => visitLookupKey(candidate.url, environmentHostname) === exactKey,
+                );
+          const index =
+            exactIndex !== -1
+              ? exactIndex
+              : entries.findIndex(
+                  (candidate) => titleLookupKey(candidate.url, environmentHostname) === fallbackKey,
+                );
+          const entry = entries[index];
+          if (!entry || entry.title === trimmed) return state;
+          return {
+            byProjectKey: {
+              ...state.byProjectKey,
+              [projectKey]: entries.map((candidate, candidateIndex) =>
+                candidateIndex === index ? { ...candidate, title: trimmed } : candidate,
+              ),
+            },
+          };
         });
       },
       removeUrl: (projectKey, url) => {

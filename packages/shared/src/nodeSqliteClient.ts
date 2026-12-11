@@ -1366,6 +1366,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
+  const isNoTransactionError = (error: SqlError): boolean => {
+    const cause = error.reason.cause;
+    const message =
+      typeof cause === "string"
+        ? cause
+        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+          ? cause.message
+          : "";
+    return /no transaction is active/i.test(message);
+  };
+
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1380,10 +1391,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       connection.executeUnprepared("ROLLBACK", [], undefined).pipe(
         Effect.asVoid,
         // SQLite may have rolled it back itself.
-        Effect.catchIf(
-          (error) => /no transaction is active/i.test(String(error.reason.cause)),
-          () => Effect.void,
-        ),
+        Effect.catchIf(isNoTransactionError, () => Effect.void),
       ),
     // Tells the writer worker that a nested scope ended, so a savepoint that could not open stops
     // mattering. A comment, so it never commits or flushes anything a direct connection would not.
