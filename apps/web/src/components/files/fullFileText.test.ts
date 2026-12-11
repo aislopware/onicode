@@ -168,7 +168,7 @@ describe("nextMarkdownSplit", () => {
     const first = nextMarkdownSplit(null, swap(sections(0, 4)))!;
     const text = sections(0, 4) + sections(4, 8);
     const second = nextMarkdownSplit(first, swap(text))!;
-    expect(second.split).toEqual(splitMarkdown(text));
+    expect(second.split).toEqual(splitMarkdown(text, undefined, { mathHtmlBlocks: true }));
     const kept = first.split.chunks.length - 1;
     expect(kept).toBeGreaterThan(1);
     for (let index = 0; index < kept; index += 1) {

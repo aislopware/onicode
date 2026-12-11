@@ -157,7 +157,11 @@ function MarkdownText(
   // The preview ahead of the download splits once, as its text does not change between swaps.
   const { chunks, definitions, footnotes } =
     useFullFileMarkdown(props.src, props.file.text) ??
-    splitMarkdown(props.file.text, undefined, { complete: props.file.done, math });
+    splitMarkdown(props.file.text, undefined, {
+      complete: props.file.done,
+      math,
+      mathHtmlBlocks: true,
+    });
   return (
     <ChunkedMarkdown
       chunks={chunks}

@@ -1325,6 +1325,7 @@ function RenderedMarkdownSurface({
   const { chunks, definitions, footnotes } = splitMarkdown(contents, undefined, {
     complete: true,
     math,
+    mathHtmlBlocks: true,
   });
   return (
     <ChunkedMarkdown

@@ -242,8 +242,8 @@ export function nextMarkdownSplit(
     previous.math === math &&
     text.length >= previous.text.length &&
     text.startsWith(previous.text)
-      ? extendMarkdownSplit(previous.split, text, undefined, done, "shared", math)
-      : splitMarkdown(text, undefined, done, "shared", math);
+      ? extendMarkdownSplit(previous.split, text, undefined, done, "shared", math, true)
+      : splitMarkdown(text, undefined, done, "shared", math, true);
   return { text, done, math, split };
 }
 

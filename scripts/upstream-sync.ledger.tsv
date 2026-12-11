@@ -8394,3 +8394,4 @@ d9855f76b3	take	git.cafe subpages no longer read as repository roots
 833567278f	take	kept Onicode's pullCurrentBranchWhenIdle + switchingCheckout + SharedCheckoutGuard design: already serializes manual and automatic pulls while guarding active runs and avoiding status-refresh stalls; tightened stillEligible, dropped duplicate startup working-tree scan, and ported overlapping-pull + switched-branch tests
 0b1cb7ad84	take	Omit notes page placeholders from ODP speaker notes
 93cc2fa230	take	kept Onicode's existing autoPull: effective.defaultAutoPull in project/handlers.ts:251; ported regression test
+90840d7f8a	take	kept Onicode's 32-entry htmlFlowMarkers LRU cache and incremental nextMarkdownSplit/extendMarkdownSplit: keyed flowLineMarkers by parseWithMath and threaded mathHtmlBlocks through splitMarkdown/extendMarkdownSplit/FilePreviewPanel/LargeFilePreview
