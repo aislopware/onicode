@@ -172,6 +172,11 @@ describe("detectComposerTrigger", () => {
     "*about $20/month*",
     "**Total: $5**",
     "~~was $10~~",
+    'it costs "around $5k"',
+    "it costs “around $5k”",
+    "budget $5k…",
+    "es kostet „rund €50“",
+    "es kostet »rund €50«",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
