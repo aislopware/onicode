@@ -309,8 +309,8 @@ export function LinkEnvironmentDialog({
   const [address, setAddress] = useState(prefill?.address ?? "");
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
-  // The target the user chose to paste a code for while this app could not create one.
-  const [manualFor, setManualFor] = useState<string | null>(null);
+  // The saved machine the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<EnvironmentId | null>(null);
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -359,7 +359,7 @@ export function LinkEnvironmentDialog({
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
-    pasteChosen: manualFor === targetKey,
+    pasteChosen: targetId !== null && manualFor === targetId,
   } satisfies LinkPairingInput;
   const pairing = linkPairing(pairingInput);
   // Dropped during render, keyed off the machine's own state rather than the form shown.
@@ -684,7 +684,7 @@ export function LinkEnvironmentDialog({
                 machine={machine}
                 pairing={waiting}
                 disabled={busy}
-                onUseCode={() => setManualFor(targetKey)}
+                onUseCode={() => setManualFor(machine.environmentId)}
               />
             ) : (
               <label className="block space-y-1.5">

@@ -11,6 +11,7 @@ import {
   linkedEnvironmentNames,
   linkNamesQuery,
   linkPairing,
+  linkPairingNotice,
   linkRequestAnswerInput,
   linkRequestFailureMessage,
   linkRequestTarget,
@@ -292,7 +293,24 @@ describe("linkPairing", () => {
     });
     expect(reason(saved({}, false))).toEqual({ kind: "unavailable", reason: "disabled" });
     expect(reason(saved({ phase: "error" }))).toMatchObject({ reason: "failed" });
+    expect(reason(saved({ phase: "unsupported", error: "Update Onicode on Box." }))).toEqual({
+      kind: "unavailable",
+      reason: "unsupported",
+    });
     expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
+    expect(
+      linkPairingNotice(
+        { kind: "unavailable", reason: "unsupported" },
+        {
+          label: "Box",
+          saved: saved({ phase: "unsupported", error: "Update Onicode on Box." }).saved,
+        },
+      ),
+    ).toEqual({
+      title: "Could not connect to Box.",
+      detail: "Update Onicode on Box.",
+      reconnect: false,
+    });
     // A failed attempt is not a reason to ask for a code while the machine is away.
     expect(
       linkPairing({ ...ready, machine: saved({ phase: "reconnecting" }), mintFailed: true }),

@@ -52,9 +52,10 @@ export function McpSignInAction({
   );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
-  const supportsAtomicDismissals =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities
-      .mcpSignInDismissalChanges === true;
+  const capabilities = useEnvironment(environmentId)?.serverConfig?.environment.capabilities;
+  const supportsAtomicDismissals = capabilities?.mcpSignInDismissalChanges === true;
+  const supportsAtomicDisabledAgentMcpServers =
+    capabilities?.disabledAgentMcpServerChanges === true;
   const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
   const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -118,11 +119,8 @@ export function McpSignInAction({
                   environmentId,
                   settings.disabledAgentMcpServers,
                   { server, off: true },
-                  (disabledAgentMcpServers) =>
-                    updateSettings({
-                      environmentId,
-                      input: { patch: { disabledAgentMcpServers } },
-                    }),
+                  (patch) => updateSettings({ environmentId, input: { patch } }),
+                  { supportsAtomicChanges: supportsAtomicDisabledAgentMcpServers },
                 );
               }}
               onKeyDown={stopRowToggle}

@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentMcpServerOffPatch,
   configOf,
   draftOf,
   draftProblem,
@@ -298,5 +299,34 @@ describe("MCP server form", () => {
         supportsAtomicChanges: false,
       }),
     ).toEqual({ dismissedMcpSignIns: ["linear"] });
+  });
+
+  it("uses atomic disabledAgentMcpServers patches when supported and falls back to whole arrays for older servers", () => {
+    expect(
+      agentMcpServerOffPatch({
+        server: "linear",
+        off: true,
+        currentOff: ["github"],
+        supportsAtomicChanges: true,
+      }),
+    ).toEqual({ setDisabledAgentMcpServers: [{ server: "linear", disabled: true }] });
+
+    expect(
+      agentMcpServerOffPatch({
+        server: "linear",
+        off: true,
+        currentOff: ["github", "github"],
+        supportsAtomicChanges: false,
+      }),
+    ).toEqual({ disabledAgentMcpServers: ["github", "linear"] });
+
+    expect(
+      agentMcpServerOffPatch({
+        server: "github",
+        off: false,
+        currentOff: ["github", "linear", "github"],
+        supportsAtomicChanges: false,
+      }),
+    ).toEqual({ disabledAgentMcpServers: ["linear"] });
   });
 });

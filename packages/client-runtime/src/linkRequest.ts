@@ -304,7 +304,7 @@ export type LinkPairing =
   | { readonly kind: "checking" }
   | {
       readonly kind: "unavailable";
-      readonly reason: "disabled" | "connecting" | "failed" | "offline";
+      readonly reason: "disabled" | "connecting" | "failed" | "offline" | "unsupported";
     }
   | { readonly kind: "manual"; readonly denied: boolean };
 
@@ -365,9 +365,11 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
       reason:
         connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error" || connection.phase === "unsupported"
-            ? "failed"
-            : "offline",
+          : connection.phase === "unsupported"
+            ? "unsupported"
+            : connection.phase === "error"
+              ? "failed"
+              : "offline",
     };
   }
   if (input.needsAddress || input.mintFailed) return { kind: "manual", denied: false };
@@ -405,6 +407,12 @@ export function linkPairingNotice(
         title: resolve(msg`Could not connect to ${{ target }}.`),
         detail: error,
         reconnect: true,
+      };
+    case "unsupported":
+      return {
+        title: resolve(msg`Could not connect to ${{ target }}.`),
+        detail: error,
+        reconnect: false,
       };
     case "offline":
       return {

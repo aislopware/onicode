@@ -2266,6 +2266,9 @@ export const ServerSettingsPatch = Schema.Struct({
   setMcpSignInDismissals: Schema.optionalKey(
     Schema.Array(Schema.Struct({ server: Schema.String, dismissed: Schema.Boolean })),
   ),
+  setDisabledAgentMcpServers: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ server: Schema.String, disabled: Schema.Boolean })),
+  ),
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   // Applied under the settings service's write lock, only while still unset.

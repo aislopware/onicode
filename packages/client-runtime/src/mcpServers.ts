@@ -350,6 +350,32 @@ export function mcpSignInDismissalPatch(options: {
   };
 }
 
+/**
+ * Builds a settings patch to turn one agent-configured MCP server off or back on.
+ * Uses the atomic `setDisabledAgentMcpServers` patch when the server advertises support, and falls
+ * back to replacing `disabledAgentMcpServers` for older remote servers that strip unknown patch keys.
+ */
+export function agentMcpServerOffPatch(options: {
+  readonly server: string;
+  readonly off: boolean;
+  readonly currentOff: ReadonlyArray<string>;
+  readonly supportsAtomicChanges: boolean;
+}): Pick<ServerSettingsPatch, "setDisabledAgentMcpServers" | "disabledAgentMcpServers"> {
+  if (options.supportsAtomicChanges) {
+    return {
+      setDisabledAgentMcpServers: [{ server: options.server, disabled: options.off }],
+    };
+  }
+  const next = Array.from(new Set(options.currentOff));
+  return {
+    disabledAgentMcpServers: options.off
+      ? next.includes(options.server)
+        ? next
+        : [...next, options.server]
+      : next.filter((name) => name !== options.server),
+  };
+}
+
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
 export function mcpServerEntry(
   configs: Readonly<Record<string, McpServerConfig>>,

@@ -222,8 +222,8 @@ function LinkRequestSheet(props: {
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
-  // The target the user chose to paste a code for while this app could not create one.
-  const [manualFor, setManualFor] = useState<string | null>(null);
+  // The saved machine the user chose to paste a code for while this app could not create one.
+  const [manualFor, setManualFor] = useState<EnvironmentId | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -260,7 +260,7 @@ function LinkRequestSheet(props: {
     access: mayMint ? "granted" : mintDenied ? "denied" : "pending",
     mintFailed: failedHere,
     pasted: pairingCode.trim().length > 0,
-    pasteChosen: manualFor === targetKey,
+    pasteChosen: targetId !== null && manualFor === targetId,
   } satisfies LinkPairingInput;
   const pairing = linkPairing(pairingInput);
   // Dropped during render, keyed off the machine's own state rather than the form shown.
@@ -437,7 +437,7 @@ function LinkRequestSheet(props: {
                 machine={machine}
                 pairing={waiting}
                 disabled={busy}
-                onUseCode={() => setManualFor(targetKey)}
+                onUseCode={() => setManualFor(machine.environmentId)}
               />
             ) : (
               <View className="gap-2">

@@ -5,6 +5,7 @@ import {
   resolveMarkedText,
   thrownErrorMessage,
 } from "../errors/translatable.ts";
+import { agentMcpServerOffPatch } from "../mcpServers.ts";
 import {
   type EnvironmentId,
   type ProviderInstanceId,
@@ -21,6 +22,7 @@ import {
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  type ServerSettingsPatch,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
@@ -870,6 +872,11 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           if (Option.isNone(next) || next.value === Option.getOrUndefined(current)) {
             return;
           }
+          reconcileAgentMcpServersOff(
+            supervisor.target.environmentId,
+            Option.getOrUndefined(current)?.config.settings.disabledAgentMcpServers,
+            next.value.config.settings.disabledAgentMcpServers,
+          );
           yield* Ref.set(pendingPersistence, Option.some(next.value.config));
           yield* SubscriptionRef.set(state, next);
           yield* Queue.offer(persistence, next.value.config);
@@ -1204,27 +1211,159 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
-const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
+export type AgentMcpServerOffPatch = Pick<
+  ServerSettingsPatch,
+  "setDisabledAgentMcpServers" | "disabledAgentMcpServers"
+>;
+
+interface AgentMcpServersOffPending {
+  confirmed?: ReadonlyArray<string> | undefined;
+  staleSnapshot?: ReadonlyArray<string> | undefined;
+  streamReconciled?: ReadonlyArray<string> | undefined;
+  inFlight: number;
+}
+
+const agentMcpServersOffPending = new Map<EnvironmentId, AgentMcpServersOffPending>();
+const agentMcpServersOffQueue = new Map<EnvironmentId, Promise<void>>();
+
+function sameServerSet(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  if (leftSet.size !== rightSet.size) return false;
+  for (const name of leftSet) {
+    if (!rightSet.has(name)) return false;
+  }
+  return true;
+}
+
+function isCommandFailureResult(result: unknown): boolean {
+  return (
+    result !== null && typeof result === "object" && "_tag" in result && result._tag === "Failure"
+  );
+}
+
+function extractReturnedDisabledAgentMcpServers(
+  result: unknown,
+): ReadonlyArray<string> | undefined {
+  if (result === null || typeof result !== "object") return undefined;
+  const candidate =
+    "_tag" in result && result._tag === "Success" && "value" in result ? result.value : result;
+  if (
+    candidate !== null &&
+    typeof candidate === "object" &&
+    "disabledAgentMcpServers" in candidate &&
+    Array.isArray(candidate.disabledAgentMcpServers) &&
+    candidate.disabledAgentMcpServers.every((entry): entry is string => typeof entry === "string")
+  ) {
+    return candidate.disabledAgentMcpServers;
+  }
+  return undefined;
+}
+
+function reconcileAgentMcpServersOff(
+  environmentId: EnvironmentId,
+  previous: ReadonlyArray<string> | undefined,
+  next: ReadonlyArray<string> | undefined,
+): void {
+  if (next === undefined) return;
+  const pending = agentMcpServersOffPending.get(environmentId);
+  if (pending === undefined) return;
+  if (previous !== undefined && sameServerSet(previous, next)) return;
+  if (pending.inFlight === 0) {
+    agentMcpServersOffPending.delete(environmentId);
+  } else {
+    pending.streamReconciled = next;
+  }
+}
 
 /**
- * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
- * turn-on builds on this client's previous write until it settles. Another device can still race.
+ * Uses atomic `setDisabledAgentMcpServers` when supported; for older servers, serializes
+ * full-array writes per environment and keeps confirmed state until the settings stream catches up.
  */
 export async function writeAgentMcpServerOff<A>(
   environmentId: EnvironmentId,
   current: ReadonlyArray<string>,
   change: { readonly server: string; readonly off: boolean },
-  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
+  write: (patch: AgentMcpServerOffPatch) => Promise<A>,
+  options?: { readonly supportsAtomicChanges?: boolean },
 ): Promise<A> {
-  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
-  const others = base.filter((name) => name !== change.server);
-  const next = change.off ? [...others, change.server] : others;
-  agentMcpServersOffWriting.set(environmentId, next);
+  if (options?.supportsAtomicChanges === true) {
+    const pending = agentMcpServersOffPending.get(environmentId);
+    if (pending !== undefined && pending.inFlight === 0) {
+      agentMcpServersOffPending.delete(environmentId);
+    }
+    return await write(
+      agentMcpServerOffPatch({
+        server: change.server,
+        off: change.off,
+        currentOff: current,
+        supportsAtomicChanges: true,
+      }),
+    );
+  }
+
+  let pending = agentMcpServersOffPending.get(environmentId);
+  if (pending === undefined) {
+    pending = { inFlight: 0 };
+    agentMcpServersOffPending.set(environmentId, pending);
+  }
+  pending.inFlight += 1;
+
+  const previousTail = agentMcpServersOffQueue.get(environmentId) ?? Promise.resolve();
+  let releaseTurn!: () => void;
+  const currentTail = new Promise<void>((resolve) => {
+    releaseTurn = resolve;
+  });
+  const chainedTail = previousTail.then(() => currentTail);
+  agentMcpServersOffQueue.set(environmentId, chainedTail);
+
+  await previousTail;
   try {
-    return await write(next);
+    let base: ReadonlyArray<string> = current;
+    if (pending.confirmed !== undefined && pending.staleSnapshot !== undefined) {
+      if (sameServerSet(current, pending.staleSnapshot)) {
+        base = pending.confirmed;
+      } else {
+        pending.confirmed = undefined;
+        pending.staleSnapshot = undefined;
+        pending.streamReconciled = undefined;
+      }
+    }
+    const patch = agentMcpServerOffPatch({
+      server: change.server,
+      off: change.off,
+      currentOff: base,
+      supportsAtomicChanges: false,
+    });
+    const next = patch.disabledAgentMcpServers ?? [];
+    const result = await write(patch);
+    if (!isCommandFailureResult(result)) {
+      const confirmed = Array.from(new Set(extractReturnedDisabledAgentMcpServers(result) ?? next));
+      const staleSnapshot = pending.staleSnapshot ?? Array.from(new Set(current));
+      if (sameServerSet(confirmed, staleSnapshot)) {
+        pending.confirmed = undefined;
+        pending.staleSnapshot = undefined;
+        pending.streamReconciled = undefined;
+      } else {
+        pending.confirmed = confirmed;
+        pending.staleSnapshot = staleSnapshot;
+      }
+    }
+    return result;
   } finally {
-    if (agentMcpServersOffWriting.get(environmentId) === next) {
-      agentMcpServersOffWriting.delete(environmentId);
+    pending.inFlight -= 1;
+    if (pending.inFlight === 0) {
+      if (
+        pending.confirmed === undefined ||
+        (pending.streamReconciled !== undefined &&
+          sameServerSet(pending.streamReconciled, pending.confirmed))
+      ) {
+        agentMcpServersOffPending.delete(environmentId);
+      }
+    }
+    releaseTurn();
+    if (agentMcpServersOffQueue.get(environmentId) === chainedTail) {
+      agentMcpServersOffQueue.delete(environmentId);
     }
   }
 }

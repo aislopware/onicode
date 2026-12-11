@@ -760,6 +760,32 @@ describe("MCP sign-in dismissals", () => {
     });
     expect(restored.dismissedMcpSignIns).toEqual(["linear"]);
   });
+
+  it("updates disabledAgentMcpServers atomically, deduplicates existing entries, and preserves full-array replacement", () => {
+    const first = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, disabledAgentMcpServers: ["figma", "figma"] },
+      {
+        setDisabledAgentMcpServers: [
+          { server: "figma", disabled: true },
+          { server: "linear", disabled: true },
+        ],
+      },
+    );
+    expect(first.disabledAgentMcpServers).toEqual(["figma", "linear"]);
+
+    const restored = applyServerSettingsPatch(first, {
+      setDisabledAgentMcpServers: [
+        { server: "figma", disabled: false },
+        { server: "missing", disabled: false },
+      ],
+    });
+    expect(restored.disabledAgentMcpServers).toEqual(["linear"]);
+
+    const replaced = applyServerSettingsPatch(restored, {
+      disabledAgentMcpServers: ["github"],
+    });
+    expect(replaced.disabledAgentMcpServers).toEqual(["github"]);
+  });
 });
 
 describe("resolveSpeechPostProcessingModelSelection", () => {
