@@ -40,6 +40,13 @@ export const environmentView = (
     local.set(fold(name), { name, value: value === undefined ? undefined : String(value) });
     return true;
   };
+  // Keys scrubbed or passed as undefined stay enumerable so a spawn with extendEnv drops them
+  // instead of copying the server's values back from process.env.
+  const isUnsetInBase = (name: string) => {
+    if (!Object.hasOwn(base, name)) return false;
+    const value = base[name];
+    return value === undefined || (typeof value === "string" && rewrite(name, value) === undefined);
+  };
   return new Proxy<NodeJS.ProcessEnv>(
     {},
     {
@@ -51,15 +58,27 @@ export const environmentView = (
       deleteProperty: (_target, name) => write(name, undefined),
       ownKeys: () => [
         ...Object.keys(base).filter(
-          (name) => !local.has(fold(name)) && !hidden(name) && own(name) !== undefined,
+          (name) =>
+            !local.has(fold(name)) &&
+            !hidden(name) &&
+            (own(name) !== undefined || isUnsetInBase(name)),
         ),
         ...[...local.values()].flatMap(({ name, value }) => (value === undefined ? [] : [name])),
       ],
       getOwnPropertyDescriptor: (_target, name) => {
         const value = read(name);
-        return value === undefined
-          ? undefined
-          : { value, enumerable: true, configurable: true, writable: true };
+        if (value !== undefined) {
+          return { value, enumerable: true, configurable: true, writable: true };
+        }
+        if (
+          typeof name === "string" &&
+          !local.has(fold(name)) &&
+          !hidden(name) &&
+          isUnsetInBase(name)
+        ) {
+          return { value: undefined, enumerable: true, configurable: true, writable: true };
+        }
+        return undefined;
       },
     },
   );

@@ -8415,3 +8415,4 @@ c3b5a1cb20	take	keep skill menu closed for bn, mn, and tn amounts
 7fb7dd5182	take	wait for title lookup before rendering transfer-only rows with missing shells
 a3bd62a786	take	upload 16-bit PCM on mobile with wire-safe voicePcm16 capability; omitted removed mobile-nitro files and updated cloudTranscribeClientTimeoutMs for SpeechPcm
 34a8888c77	take	fall back SVG attachment chips on load failure and include suffix in aria-label
+c1194d7d48	take	keep scrubbed AppImage keys as undefined for extendEnv spawns across stripAppImageRuntimeEnv and environmentView; preserved appImageRuntimeScrub and Onicode externalLauncher test; scrubbed T3 mount dir fixture
