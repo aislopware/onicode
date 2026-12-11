@@ -356,6 +356,16 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+  // Older servers decode the missing setting as false, so true also proves the method exists.
+  const latestRun = selectedThread?.latestRun ?? null;
+  const promptSuggestionQuery = useEnvironmentQuery(
+    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+      ? orchestrationEnvironment.v2.promptSuggestion({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id },
+        })
+      : null,
+  );
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
@@ -492,16 +502,6 @@ export function useThreadComposerState(input: {
           now,
         })
       : null;
-  // Older servers decode the missing setting as false, so true also proves the method exists.
-  const latestRun = selectedThread?.latestRun ?? null;
-  const promptSuggestionQuery = useEnvironmentQuery(
-    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
-      ? orchestrationEnvironment.v2.promptSuggestion({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id },
-        })
-      : null,
-  );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   const promptSuggestion =
     activeThreadBusy ||

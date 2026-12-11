@@ -355,7 +355,7 @@ describe("root reopen shortcut", () => {
     setup();
     await using _view = await renderShortcut();
 
-    expect(state.setShortcuts).toHaveBeenCalledWith(
+    expect(state.setShortcuts.mock.lastCall?.[0]).toEqual(
       expect.arrayContaining([expect.objectContaining({ command: "thread.copyReference" })]),
     );
   });
