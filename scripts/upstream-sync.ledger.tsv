@@ -8403,3 +8403,4 @@ af09b14532	take	Move OpenRouterSignIn out of nested key form in CloudVoiceConfig
 353132a5ec	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wordsHast.ts (already closes dd/dt within SPECIAL_SCOPE); ported the 2 definition-list regression tests
 7cb115e98a	take	Claude probe reads launch --settings API auth via private temp file; Welcome skips OAuth offer on failed Claude/Codex checks
 399db8170a	take	findForMessageMatch picks longest query word present in snippet
+29abc8e4bd	take	Sidebar shelves stay at bottom while a thread group drags (React Compiler memo guard verified)
