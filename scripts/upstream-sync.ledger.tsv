@@ -8438,3 +8438,4 @@ f407009db6	take	clean port
 a44b590ad6	take	clean port
 4ee93eb1e7	take	Ported cleanly; dropped upstream USER_HOME constant in antigravityUsageLimits.test.ts
 6c60e210c3	take	Ported cleanly; kept Onicode's mcpGatewayEnabled/linkedEnvironmentsEnabled defaults, omitted removed McpGatewayRow/SimlockHostsRow, placed broken-settings fallback in serverSettings.ts, updated composer.md Suggested next prompt, and synced 11 web locales
+798a7ae38f	take	Ported cleanly
