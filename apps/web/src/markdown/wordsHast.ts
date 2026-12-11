@@ -292,6 +292,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       const open = openSibling(stack, implied.ends, implied.scope);
       if (open > 0) stack.length = open;
     }
+    // A heading start tag closes the heading it opens in, as `<h1>Title<h2>` does in an HTML parser.
+    const current = stack.at(-1)!;
+    if (!inSvg && HEADING.test(tagName) && current.type === "element") {
+      if (HEADING.test(current.tagName)) stack.length--;
+    }
     const attributed = Boolean(match[3]?.trim());
     const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
     if (outer >= 0) {
