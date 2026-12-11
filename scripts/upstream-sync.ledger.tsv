@@ -8433,3 +8433,4 @@ b11e8c475a	take	clean port
 1235b0cbba	take	adapted selectMarkedMacOsDescendants to Onicode's shared ProcessTableRow
 c5e0e838d5	take	swapped JSZip to TestArchive in FilePreviewPanel.test.ts
 f407009db6	take	clean port
+82d0ef70f0	take	clean port
