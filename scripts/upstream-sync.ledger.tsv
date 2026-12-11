@@ -8405,3 +8405,4 @@ af09b14532	take	Move OpenRouterSignIn out of nested key form in CloudVoiceConfig
 399db8170a	take	findForMessageMatch picks longest query word present in snippet
 29abc8e4bd	take	Sidebar shelves stay at bottom while a thread group drags (React Compiler memo guard verified)
 ac667ca426	take	Double-quoted terminal paths keep straight apostrophe (preserved NFD combining-mark lookbehind)
+321ae585f7	skip	Removed T3 nightly/AUR release workflow and check-nightly-release.cjs (Onicode ships single-channel better-update releases)
