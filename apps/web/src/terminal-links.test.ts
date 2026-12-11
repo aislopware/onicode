@@ -142,6 +142,9 @@ describe("extractTerminalLinks", () => {
     ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
     ["see docs/cafe\u0301’s-notes.md:3", "docs/cafe\u0301’s-notes.md:3"],
     ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
+    ["'team’s plan.md'  readme.md", "team’s plan.md"],
+    ["'team’s notes/plan.md'", "team’s notes/plan.md"],
+    ["'cafe\u0301’s plan.md'", "cafe\u0301’s plan.md"],
   ])("keeps a word-internal apostrophe in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
