@@ -160,11 +160,6 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the
     // parent environment back in.
     const name = windows ? variable.name.toUpperCase() : variable.name;
-    if (windows) {
-      for (const inherited of Object.keys(next)) {
-        if (inherited.toUpperCase() === name) delete next[inherited];
-      }
-    }
     // An unresolved secret reference carries no value (the registry resolves it for the
     // provider), and an inherited value of the same name must not stand in for it — including
     // under `extendEnv: true` spawns, so keep an explicit `undefined` entry.

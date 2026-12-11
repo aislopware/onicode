@@ -13,7 +13,7 @@ import type * as McpSchema from "effect/ai/McpSchema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../../package.json" with { type: "json" };
-import { ComputerService, DRIVER_ENVIRONMENT } from "../../computer/ComputerService.ts";
+import { ComputerService, driverSpawnEnvironment } from "../../computer/ComputerService.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import type { CuaAccess } from "./cuaTable.ts";
 
@@ -99,7 +99,7 @@ const make = Effect.gen(function* () {
           daemon.executable,
           ["mcp", "--embedded", "--socket", daemon.endpoint],
           // Without extendEnv the driver would start with no PATH or HOME.
-          { env: DRIVER_ENVIRONMENT, extendEnv: true },
+          { env: yield* driverSpawnEnvironment(), extendEnv: true },
         ),
         protocol: McpProtocol.v2025_06_18,
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));

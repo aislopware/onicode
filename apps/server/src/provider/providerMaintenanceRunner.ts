@@ -7,7 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
 } from "@onicode/contracts";
-import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import { mergeAppImageFreeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as Cause from "effect/Cause";
@@ -117,10 +117,10 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
-        // Native updaters pass no env or a single variable, so the server's AppImage runtime is
-        // removed here rather than trusted to the caller.
+        // Native updaters pass no env or a single variable, and callers may forward a host PATH,
+        // so the server's AppImage runtime is removed from both host and overlay here.
         const env = {
-          env: { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...input.env },
+          env: mergeAppImageFreeEnv(yield* HostProcess.Environment, input.env),
           extendEnv: true,
         };
         // Windows batch shims require shell dispatch through resolveSpawnCommand.

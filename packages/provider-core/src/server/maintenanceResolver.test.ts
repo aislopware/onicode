@@ -3093,12 +3093,14 @@ it.layer(
           LD_LIBRARY_PATH: `${appDir}/usr/lib:/opt/system/lib`,
         };
         const probeEnvs: Array<Record<string, unknown> | undefined> = [];
+        const spawnedCommands: Array<string> = [];
         const recordingSpawner = ChildProcessSpawner.make((command) => {
           const standard = command as unknown as {
             readonly command: string;
             readonly args: ReadonlyArray<string>;
             readonly options: { readonly env?: Record<string, unknown> };
           };
+          spawnedCommands.push(standard.command);
           probeEnvs.push(standard.options.env);
           const stdout = standard.args[0] === "--prefix" ? `${tempDir}\n` : "{}";
           return Effect.succeed(
@@ -3151,16 +3153,30 @@ it.layer(
           expect(env!.APPDIR).toBeUndefined();
         }
 
-        // Even when a caller passes an unscrubbed options.env PATH, runProbe scrubs it under AppImage.
+        // Even when a caller passes an unscrubbed options.env PATH, both command resolution and
+        // runProbe scrub AppImage mount entries under an AppImage.
         probeEnvs.length = 0;
-        yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-          binaryPath: toolBin,
-          env: { PATH: rawPath },
-        }).pipe(
+        spawnedCommands.length = 0;
+        const explicitCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          {
+            binaryPath: toolBin,
+            env: { PATH: rawPath },
+          },
+        ).pipe(
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Environment, hostEnv),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner),
         );
+        expect(explicitCapabilities.update).toMatchObject({
+          executable: brewBin,
+          args: ["upgrade", "package-tool"],
+          lockKey: "homebrew",
+        });
+        expect(spawnedCommands.length).toBeGreaterThan(0);
+        for (const cmd of spawnedCommands) {
+          expect(cmd).toBe(brewBin);
+        }
         expect(probeEnvs.length).toBeGreaterThan(0);
         for (const env of probeEnvs) {
           expect(env?.PATH).toBe(userBin);

@@ -132,8 +132,10 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
       settingsEnv.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
     ) !== undefined;
   if (apiCredentials) {
-    // Explicit undefined on the view, so host variables set later still show through and
-    // `extendEnv: true` spawns do not copy a host CLAUDE_CODE_ENTRYPOINT back.
+    // Explicit undefined on both views so host variables set later still show through,
+    // `extendEnv: true` spawns do not copy a host CLAUDE_CODE_ENTRYPOINT back, and Windows
+    // mixed-case host spellings shadowed by `baseEnvironment` above are emitted as `undefined`.
+    baseEnvironment.CLAUDE_CODE_ENTRYPOINT = undefined;
     environment.CLAUDE_CODE_ENTRYPOINT = undefined;
     return environment;
   }
