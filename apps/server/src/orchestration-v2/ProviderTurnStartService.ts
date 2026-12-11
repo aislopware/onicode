@@ -1821,6 +1821,11 @@ export const layer: Layer.Layer<
                   )
                   .map((source) => source.id),
               );
+        const rolledBackRunIds = new Set(
+          projection.runs
+            .filter((source) => source.status === "rolled_back")
+            .map((source) => source.id),
+        );
         // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
         // A provider that keeps the compaction's summary as its item still carries that text.
         const compactionSummaryTokens =
@@ -1860,7 +1865,8 @@ export const layer: Layer.Layer<
               (nativeInputRunIds.has(item.runId) ||
                 (legacyInputRunIds.has(item.runId) &&
                   !coveredItemIds.has(item.id) &&
-                  !legacyRecoveredRunIds.has(item.runId)));
+                  !legacyRecoveredRunIds.has(item.runId) &&
+                  !rolledBackRunIds.has(item.runId)));
             if (
               item.runId === run.id ||
               (usageEstimated && item.ordinal < compaction.ordinal) ||
@@ -2003,17 +2009,20 @@ export const layer: Layer.Layer<
             run,
           );
           const from = Math.max(1, conversation.boundary);
-          const coveredRunIds = new Set(
-            projection.runs.flatMap((source) =>
-              conversation.runIds.has(source.id) &&
-              source.ordinal < run.ordinal &&
-              source.status !== "rolled_back"
-                ? [source.id]
-                : [],
-            ),
-          );
+          // One kept-run predicate feeds both the stored range and the item filter below, so
+          // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
+          // `to >= from` when no kept run exists.
+          const isIncludedRun = (source: OrchestrationV2Run) =>
+            conversation.runIds.has(source.id) &&
+            source.ordinal < run.ordinal &&
+            source.status !== "rolled_back";
+          const coveredRuns = projection.runs.filter(isIncludedRun);
+          const coveredRunIds = new Set(coveredRuns.map((source) => source.id));
           // A steering restart's earlier attempt received the run's own prompt; only the steer is new.
           const restarted = attempt.reason === "steering_restart";
+          const to = restarted
+            ? Math.max(from, run.ordinal)
+            : coveredRuns.reduce((largest, source) => Math.max(largest, source.ordinal), from);
           const historyRunIds: ReadonlyArray<RunId | null> = [
             ...coveredRunIds,
             ...(restarted ? [run.id] : []),
@@ -2031,10 +2040,7 @@ export const layer: Layer.Layer<
             toProviderThreadId: providerThread.id,
             fromProviderInstanceId: providerThread.providerInstanceId,
             toProviderInstanceId: run.providerInstanceId,
-            coveredRunOrdinals: {
-              from,
-              to: Math.max(from, restarted ? run.ordinal : run.ordinal - 1),
-            },
+            coveredRunOrdinals: { from, to },
             strategy: "full_thread_summary",
             runs: projection.runs,
             items: [

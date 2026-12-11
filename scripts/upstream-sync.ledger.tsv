@@ -8409,3 +8409,4 @@ ac667ca426	take	Double-quoted terminal paths keep straight apostrophe (preserved
 7baf3b25d0	take	Spreadsheet hyperlink test omits text from A1 to avoid font fetch wait (kept zipFixture/fflate)
 8d74e552e5	take	Thread find breaks lines inside user HTML h1/h2 headings
 8d2dc993d4	take	keep skill chips inside bold/italic/strikethrough; preserved full char-class escape in SKILL_TRAILING_BOUNDARY
+f7682d2464	take	exclude rolled-back runs from recovery handoff coveredRunOrdinals.to and legacy native context estimate; preserved Onicode conversationRuns, steering restart, and compaction summary logic
