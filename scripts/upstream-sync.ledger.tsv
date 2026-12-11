@@ -8385,3 +8385,4 @@ b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 be899a3194	take	Ported; adapted useCopyToClipboard.test.ts thread links to formatThreadLink, omitted unused isElectron import in IssuesPage.tsx, and synced all 11 web i18n catalogs
 127925c624	take	Ported cleanly; integrated cancelResumedSessionBeforeRestartContinuation, restartRuntimeAfterInterrupt, and unsettledReplyVerifyGrace into Onicode's preferSessionResume, spawnedForSession, finishClaimedTurn, and sendSteerNow paths
 7fa71d7ebe	skip	apps/mobile-nitro/ only (Onicode does not have mobile-nitro)
+258862e736	take	WorkflowInbox reason field guards Alt/Shift modifiers on Cmd/Ctrl+Enter
