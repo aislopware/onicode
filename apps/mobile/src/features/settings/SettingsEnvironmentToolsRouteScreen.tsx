@@ -489,6 +489,9 @@ function EnvironmentMcpServers({
           projectOverrides={settings?.projectSettingsOverrides ?? {}}
           canSwitch={canSwitchAgentMcpServers}
           switchLockedReason={disabledAgentMcpServersLockedReason}
+          supportsAtomicChanges={
+            config?.environment?.capabilities?.disabledAgentMcpServerChanges === true
+          }
           canAdd={canEdit && !addLocked}
           onImport={(server) =>
             navigation.navigate("SettingsEnvironmentToolEdit", {
@@ -664,6 +667,7 @@ function AgentMcpServersSection({
   projectOverrides,
   canSwitch,
   switchLockedReason,
+  supportsAtomicChanges,
   canAdd,
   onImport,
 }: {
@@ -674,6 +678,7 @@ function AgentMcpServersSection({
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
   readonly switchLockedReason: string | undefined;
+  readonly supportsAtomicChanges: boolean;
   readonly canAdd: boolean;
   readonly onImport: (server: AgentMcpServer) => void;
 }) {
@@ -703,8 +708,8 @@ function AgentMcpServersSection({
           environmentId,
           serversOff,
           { server: name, off: false },
-          (disabledAgentMcpServers) =>
-            updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+          (patch) => updateSettings({ environmentId, input: { patch } }),
+          { supportsAtomicChanges },
         )
       }
     />

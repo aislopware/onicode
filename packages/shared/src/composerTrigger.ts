@@ -154,22 +154,27 @@ export function detectComposerSkillTrigger(token: string, tokenStart: number, cu
 }
 
 // File chips also start right after full-width punctuation, as in `请看，@src`.
-const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
-  "u",
-);
+const SCRIPT_PUNCTUATION_END = new RegExp(String.raw`${SCRIPT_PUNCTUATION.source}$`, "u");
 
 export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
-  const match = PATH_TRIGGER_PATTERN.exec(token);
-  if (!match) return null;
-  const query = match[1] ?? "";
-  if (isLineReferenceQuery(query)) return null;
-  return {
-    kind: "path" as const,
-    query,
-    rangeStart: tokenStart + match.index,
-    rangeEnd: cursor,
-  };
+  let searchFrom = token.length - 1;
+  while (searchFrom >= 0) {
+    const atIndex = token.lastIndexOf("@", searchFrom);
+    if (atIndex < 0) return null;
+    const query = token.slice(atIndex + 1);
+    if (/\s/.test(query)) return null;
+    if (atIndex === 0 || SCRIPT_PUNCTUATION_END.test(token.slice(0, atIndex))) {
+      if (isLineReferenceQuery(query)) return null;
+      return {
+        kind: "path" as const,
+        query,
+        rangeStart: tokenStart + atIndex,
+        rangeEnd: cursor,
+      };
+    }
+    searchFrom = atIndex - 1;
+  }
+  return null;
 }
 
 export function detectComposerTrigger(

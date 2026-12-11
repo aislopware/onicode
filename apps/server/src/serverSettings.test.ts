@@ -221,6 +221,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(afterRestore.dismissedMcpSignIns.toSorted(), ["github", "jira", "slack"]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("serializes concurrent disabledAgentMcpServers edits without losing entries", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* Effect.all(
+        [
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "github", disabled: true }],
+          }),
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "github", disabled: true }],
+          }),
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "linear", disabled: true }],
+          }),
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "slack", disabled: true }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const afterDisable = yield* service.getSettings;
+      assert.deepEqual(afterDisable.disabledAgentMcpServers.toSorted(), [
+        "github",
+        "linear",
+        "slack",
+      ]);
+
+      yield* Effect.all(
+        [
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "linear", disabled: false }],
+          }),
+          service.updateSettings({
+            setDisabledAgentMcpServers: [{ server: "jira", disabled: true }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const afterToggle = yield* service.getSettings;
+      assert.deepEqual(afterToggle.disabledAgentMcpServers.toSorted(), ["github", "jira", "slack"]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -4079,6 +4121,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               schemaVersion: 1,
               organization: "Example Corp",
               settings: { dismissedMcpSignIns: { value: ["github"], locked: true } },
+            }),
+          ),
+        ),
+    );
+    it.effect(
+      "refuses setDisabledAgentMcpServers writes when disabledAgentMcpServers is locked even if disk diverges",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ disabledAgentMcpServers: [] }),
+          );
+
+          assert.deepEqual((yield* service.getSettings).disabledAgentMcpServers, ["figma"]);
+          const rejected = yield* service
+            .updateSettings({
+              setDisabledAgentMcpServers: [{ server: "figma", disabled: false }],
+            })
+            .pipe(Effect.flip);
+          assert.equal(rejected.operation, "write-managed-setting");
+          assert.equal(rejected.managedSetting, "disabledAgentMcpServers");
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: { disabledAgentMcpServers: { value: ["figma"], locked: true } },
             }),
           ),
         ),

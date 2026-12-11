@@ -171,6 +171,62 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("picks the last eligible @ boundary after full-width punctuation while keeping punctuation inside filenames", () => {
+    const secondAfterLineRef = "请看，@a.ts:12，@src";
+    expect(detectComposerTrigger(secondAfterLineRef, secondAfterLineRef.length)).toEqual({
+      kind: "path",
+      query: "src",
+      rangeStart: "请看，@a.ts:12，".length,
+      rangeEnd: secondAfterLineRef.length,
+    });
+
+    const multiplePaths = "@a.ts，@b.ts，@src/index.ts";
+    expect(detectComposerTrigger(multiplePaths, multiplePaths.length)).toEqual({
+      kind: "path",
+      query: "src/index.ts",
+      rangeStart: "@a.ts，@b.ts，".length,
+      rangeEnd: multiplePaths.length,
+    });
+
+    const filenameWithFullWidthPunctuation = "@报告（最终）.md";
+    expect(
+      detectComposerTrigger(
+        filenameWithFullWidthPunctuation,
+        filenameWithFullWidthPunctuation.length,
+      ),
+    ).toEqual({
+      kind: "path",
+      query: "报告（最终）.md",
+      rangeStart: 0,
+      rangeEnd: filenameWithFullWidthPunctuation.length,
+    });
+
+    const secondFilenameWithFullWidthPunctuation = "请看，@a.ts，@报告（最终）.md";
+    expect(
+      detectComposerTrigger(
+        secondFilenameWithFullWidthPunctuation,
+        secondFilenameWithFullWidthPunctuation.length,
+      ),
+    ).toEqual({
+      kind: "path",
+      query: "报告（最终）.md",
+      rangeStart: "请看，@a.ts，".length,
+      rangeEnd: secondFilenameWithFullWidthPunctuation.length,
+    });
+
+    const pathWithInnerAt = "@foo/bar@2x.png";
+    expect(detectComposerTrigger(pathWithInnerAt, pathWithInnerAt.length)).toEqual({
+      kind: "path",
+      query: "foo/bar@2x.png",
+      rangeStart: 0,
+      rangeEnd: pathWithInnerAt.length,
+    });
+
+    expect(
+      detectComposerTrigger("请看，@a.ts:12，@b.ts:34", "请看，@a.ts:12，@b.ts:34".length),
+    ).toBeNull();
+  });
+
   it.each([
     "budget $9.99",
     "only $.99",

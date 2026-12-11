@@ -303,6 +303,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             disabledAgentMcpServersLockedReason === undefined
           }
           switchLockedReason={disabledAgentMcpServersLockedReason}
+          supportsAtomicChanges={capabilities?.disabledAgentMcpServerChanges === true}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
           editDisabledReason={editDisabledReason}
@@ -944,6 +945,7 @@ function AgentMcpServerRows({
   projectOverrides,
   canSwitch,
   switchLockedReason,
+  supportsAtomicChanges,
   canAdd,
   addLockedReason,
   editDisabledReason,
@@ -956,6 +958,7 @@ function AgentMcpServerRows({
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
   readonly switchLockedReason: string | undefined;
+  readonly supportsAtomicChanges: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
@@ -990,8 +993,8 @@ function AgentMcpServerRows({
             environmentId,
             serversOff,
             { server: name, off: false },
-            (disabledAgentMcpServers) =>
-              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+            (patch) => updateSettings({ environmentId, input: { patch } }),
+            { supportsAtomicChanges },
           )
         }
       >

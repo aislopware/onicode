@@ -66,6 +66,7 @@ import {
   serverUpdateStateAtom,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
+  writeAgentMcpServerOff,
 } from "./server.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 import { runAtomCommand } from "./runtime.ts";
@@ -2261,4 +2262,145 @@ describe("derived server query triggers", () => {
       }),
     ),
   );
+});
+
+describe("writeAgentMcpServerOff", () => {
+  it("uses atomic setDisabledAgentMcpServers patches when supported by the server", async () => {
+    const envId = EnvironmentId.make("env-mcp-atomic");
+    const patches: Array<unknown> = [];
+    await Promise.all([
+      writeAgentMcpServerOff(
+        envId,
+        [],
+        { server: "figma", off: true },
+        async (patch) => {
+          patches.push(patch);
+          return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
+        },
+        { supportsAtomicChanges: true },
+      ),
+      writeAgentMcpServerOff(
+        envId,
+        [],
+        { server: "linear", off: true },
+        async (patch) => {
+          patches.push(patch);
+          return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
+        },
+        { supportsAtomicChanges: true },
+      ),
+    ]);
+
+    expect(patches).toEqual([
+      { setDisabledAgentMcpServers: [{ server: "figma", disabled: true }] },
+      { setDisabledAgentMcpServers: [{ server: "linear", disabled: true }] },
+    ]);
+  });
+
+  it("serializes legacy fallback writes, omits failed writes from subsequent patches, and retains confirmed state until reconciled", async () => {
+    const envId = EnvironmentId.make("env-mcp-legacy-race");
+    const seen: Array<unknown> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    // RPC #1 fails with Exit.Failure; concurrent RPC #2 must wait and must NOT bake RPC #1's change in.
+    const first = writeAgentMcpServerOff(
+      envId,
+      [],
+      { server: "figma", off: true },
+      async (patch) => {
+        seen.push(patch);
+        await firstGate;
+        return Exit.fail("locked");
+      },
+      { supportsAtomicChanges: false },
+    );
+    const second = writeAgentMcpServerOff(
+      envId,
+      [],
+      { server: "linear", off: true },
+      async (patch) => {
+        seen.push(patch);
+        return Exit.succeed({ disabledAgentMcpServers: ["linear"] });
+      },
+      { supportsAtomicChanges: false },
+    );
+
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(seen).toEqual([
+      { disabledAgentMcpServers: ["figma"] },
+      { disabledAgentMcpServers: ["linear"] },
+    ]);
+
+    // Quick follow-up click BEFORE the settings stream delivers ["linear"] still reads stale `current = []`;
+    // confirmed state must be retained so the first toggle is not reverted.
+    seen.length = 0;
+    await writeAgentMcpServerOff(
+      envId,
+      [],
+      { server: "slack", off: true },
+      async (patch) => {
+        seen.push(patch);
+        return Exit.succeed({ disabledAgentMcpServers: ["linear", "slack"] });
+      },
+      { supportsAtomicChanges: false },
+    );
+    expect(seen).toEqual([{ disabledAgentMcpServers: ["linear", "slack"] }]);
+
+    // Once the settings stream reconciles (`current` changes to ["linear", "slack"]), subsequent writes use it.
+    seen.length = 0;
+    await writeAgentMcpServerOff(
+      envId,
+      ["linear", "slack"],
+      { server: "linear", off: false },
+      async (patch) => {
+        seen.push(patch);
+        return Exit.succeed({ disabledAgentMcpServers: ["slack"] });
+      },
+      { supportsAtomicChanges: false },
+    );
+    expect(seen).toEqual([{ disabledAgentMcpServers: ["slack"] }]);
+  });
+
+  it("omits rejected legacy writes from subsequent queued patches and clears pending state on stream reconciliation", async () => {
+    const envId = EnvironmentId.make("env-mcp-legacy-throw");
+    const seen: Array<unknown> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const first = writeAgentMcpServerOff(
+      envId,
+      [],
+      { server: "figma", off: true },
+      async (patch) => {
+        seen.push(patch);
+        await firstGate;
+        throw new Error("transport closed");
+      },
+      { supportsAtomicChanges: false },
+    );
+    const second = writeAgentMcpServerOff(
+      envId,
+      [],
+      { server: "linear", off: true },
+      async (patch) => {
+        seen.push(patch);
+        return { disabledAgentMcpServers: ["linear"] };
+      },
+      { supportsAtomicChanges: false },
+    );
+
+    releaseFirst();
+    await expect(first).rejects.toThrow("transport closed");
+    await second;
+    expect(seen).toEqual([
+      { disabledAgentMcpServers: ["figma"] },
+      { disabledAgentMcpServers: ["linear"] },
+    ]);
+  });
 });

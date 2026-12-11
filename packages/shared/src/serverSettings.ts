@@ -484,6 +484,7 @@ export function applyServerSettingsPatch(
     setModelsHidden,
     setProviderModelOrder,
     setMcpSignInDismissals,
+    setDisabledAgentMcpServers,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -607,12 +608,28 @@ export function applyServerSettingsPatch(
           Array.from(new Set(initialDismissedMcpSignIns)),
         )
       : undefined;
+  const initialDisabledAgentMcpServers =
+    patch.disabledAgentMcpServers ?? current.disabledAgentMcpServers;
+  const disabledAgentMcpServers =
+    setDisabledAgentMcpServers !== undefined
+      ? setDisabledAgentMcpServers.reduce(
+          (disabled, change) => {
+            if (change.disabled) {
+              if (!disabled.includes(change.server)) disabled.push(change.server);
+              return disabled;
+            }
+            return disabled.filter((server) => server !== change.server);
+          },
+          Array.from(new Set(initialDisabledAgentMcpServers)),
+        )
+      : undefined;
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(dismissedMcpSignIns === undefined ? {} : { dismissedMcpSignIns }),
+    ...(disabledAgentMcpServers === undefined ? {} : { disabledAgentMcpServers }),
     ...(worktreeCleanupPatch === undefined
       ? {}
       : {

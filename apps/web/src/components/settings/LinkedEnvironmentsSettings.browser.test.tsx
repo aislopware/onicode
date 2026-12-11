@@ -266,4 +266,80 @@ describe("LinkedEnvironmentsSettings", () => {
     await expect.element(dialog.getByText(/No code to paste/)).toBeVisible();
     await expect.element(submit).toBeEnabled();
   });
+
+  it("keeps the pairing code input visible while typing an address for an offline address-less saved machine", async () => {
+    setup();
+    server.machines = [
+      {
+        environmentId: vmLink.environmentId,
+        label: "boat-task",
+        machine: "server",
+        connected: false,
+        linked: false,
+        saved: {
+          enabled: true,
+          connection: { phase: "offline", error: null, traceId: null },
+        },
+        urls: [],
+      },
+    ];
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <LinkEnvironmentDialog
+          environmentId={hostId}
+          open
+          onOpenChange={() => {}}
+          prefill={{ choice: vmLink.environmentId }}
+        />
+      </RegistryContext.Provider>,
+    );
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Use a pairing code instead" }).click();
+    await expect.element(dialog.getByRole("textbox", { name: /^Pairing code/ })).toBeVisible();
+
+    await dialog.getByRole("textbox", { name: /^Address/ }).fill("https://boat-task.ts.net");
+    await expect.element(dialog.getByRole("textbox", { name: /^Pairing code/ })).toBeVisible();
+  });
+
+  it("hides Reconnect for an unsupported saved machine while keeping Use a pairing code instead", async () => {
+    setup();
+    server.machines = [
+      {
+        environmentId: vmLink.environmentId,
+        label: "boat-task",
+        machine: "server",
+        connected: false,
+        linked: false,
+        saved: {
+          enabled: true,
+          connection: {
+            phase: "unsupported",
+            error: "Update Onicode on boat-task.",
+            traceId: null,
+          },
+        },
+        urls: vmLink.urls,
+      },
+    ];
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <LinkEnvironmentDialog
+          environmentId={hostId}
+          open
+          onOpenChange={() => {}}
+          prefill={{ choice: vmLink.environmentId }}
+        />
+      </RegistryContext.Provider>,
+    );
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Update Onicode on boat-task.")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByRole("button", { name: "Use a pairing code instead" }))
+      .toBeVisible();
+  });
 });

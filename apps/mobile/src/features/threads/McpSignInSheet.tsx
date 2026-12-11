@@ -84,11 +84,15 @@ export function McpSignInSheet(props: {
             props.environmentId,
             settings.disabledAgentMcpServers,
             { server: props.target.server, off: true },
-            (disabledAgentMcpServers) =>
+            (patch) =>
               updateSettings({
                 environmentId: props.environmentId,
-                input: { patch: { disabledAgentMcpServers } },
+                input: { patch },
               }),
+            {
+              supportsAtomicChanges:
+                config?.environment.capabilities.disabledAgentMcpServerChanges === true,
+            },
           )
       : undefined;
   const dismiss =

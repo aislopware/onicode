@@ -439,6 +439,21 @@ function patchAsStoredForVetting(
     );
     next = { ...rest, dismissedMcpSignIns };
   }
+  if (next.setDisabledAgentMcpServers !== undefined) {
+    const { setDisabledAgentMcpServers, ...rest } = next;
+    const base = next.disabledAgentMcpServers ?? effectiveCurrent.disabledAgentMcpServers;
+    const disabledAgentMcpServers = setDisabledAgentMcpServers.reduce(
+      (disabled, change) => {
+        if (change.disabled) {
+          if (!disabled.includes(change.server)) disabled.push(change.server);
+          return disabled;
+        }
+        return disabled.filter((server) => server !== change.server);
+      },
+      Array.from(new Set(base)),
+    );
+    next = { ...rest, disabledAgentMcpServers };
+  }
   return next;
 }
 

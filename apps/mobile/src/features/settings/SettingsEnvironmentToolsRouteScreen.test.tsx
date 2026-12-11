@@ -17,6 +17,7 @@ const { Children, mocks } = vi.hoisted(() => {
     mocks: {
       settings: null as ServerSettings | null,
       managedPolicy: undefined as ManagedPolicySummary | undefined,
+      disabledAgentMcpServerChanges: false,
       connected: true,
       canManage: true,
       canWriteSettings: true,
@@ -66,7 +67,14 @@ vi.mock("@effect/atom-react", () => ({
       case "settings":
         return mocks.settings;
       case "config":
-        return mocks.managedPolicy ? { managedPolicy: mocks.managedPolicy } : {};
+        return {
+          ...(mocks.managedPolicy ? { managedPolicy: mocks.managedPolicy } : {}),
+          environment: {
+            capabilities: {
+              disabledAgentMcpServerChanges: mocks.disabledAgentMcpServerChanges,
+            },
+          },
+        };
       case "canManage":
         return mocks.canManage;
       default:
@@ -387,9 +395,22 @@ describe("SettingsEnvironmentToolsRouteScreen", () => {
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: ENV_ID,
       input: {
-        patch: { disabledAgentMcpServers: ["plugin-only", "plugin-only", "github"] },
+        patch: { disabledAgentMcpServers: ["plugin-only", "github"] },
       },
     });
+
+    // When the server advertises disabledAgentMcpServerChanges, mobile sends an atomic patch.
+    mocks.updateSettings.mockClear();
+    mocks.disabledAgentMcpServerChanges = true;
+    act(() => mocks.notify());
+    await act(async () => unlistedTurnOn!.click());
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: {
+        patch: { setDisabledAgentMcpServers: [{ server: "plugin-only", disabled: false }] },
+      },
+    });
+    mocks.disabledAgentMcpServerChanges = false;
 
     // Managed policy locking disabledAgentMcpServers disables the Turn on buttons.
     mocks.managedPolicy = {
