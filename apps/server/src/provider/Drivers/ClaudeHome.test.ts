@@ -184,46 +184,69 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   );
 
   it.effect(
-    "keeps stripped Claude session variables and ELECTRON_RUN_AS_NODE out of extendEnv spawns",
+    "emits explicit undefined for Windows mixed-case CLAUDE_CODE_ENTRYPOINT under API credentials",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-home-" });
-        const stripped = {
-          CLAUDECODE: "1",
-          CLAUDE_CODE_SESSION_ID: "host-session",
-          ELECTRON_RUN_AS_NODE: "1",
-          CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
+        const host: NodeJS.ProcessEnv = {
+          claude_code_entrypoint: "claude-desktop",
           ANTHROPIC_API_KEY: "sk-test",
         };
-        const keys = [
-          "CLAUDECODE",
-          "CLAUDE_CODE_SESSION_ID",
-          "ELECTRON_RUN_AS_NODE",
-          "CLAUDE_CODE_ENTRYPOINT",
-        ];
-        yield* Effect.acquireRelease(
-          Effect.sync(() => replaceServerEnv(stripped)),
-          (previous) => Effect.sync(() => replaceServerEnv(previous)),
-        );
-        const env = yield* mergeClaudeProcessEnvironment(
+        const environment = yield* mergeClaudeProcessEnvironment(
           { homePath, enabled: true },
           undefined,
-          yield* HostProcess.Environment,
-        );
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const seen = yield* spawner.string(
-          ChildProcess.make(
-            process.execPath,
-            [
-              "-e",
-              `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)))`,
-            ],
-            { env, extendEnv: true },
-          ),
-        );
+          host,
+        ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
 
-        expect(JSON.parse(seen)).toEqual([]);
-      }).pipe(Effect.scoped),
+        expect(environment.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
+        expect(environment.claude_code_entrypoint).toBeUndefined();
+        expect(Object.entries(environment)).toContainEqual(["claude_code_entrypoint", undefined]);
+        expect(Object.entries(environment)).toContainEqual(["CLAUDE_CODE_ENTRYPOINT", undefined]);
+      }),
   );
 });
+
+it.live(
+  "keeps stripped Claude session variables and ELECTRON_RUN_AS_NODE out of extendEnv spawns",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-home-" });
+      const stripped = {
+        CLAUDECODE: "1",
+        CLAUDE_CODE_SESSION_ID: "host-session",
+        ELECTRON_RUN_AS_NODE: "1",
+        CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
+        ANTHROPIC_API_KEY: "sk-test",
+      };
+      const keys = [
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "ELECTRON_RUN_AS_NODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+      ];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => replaceServerEnv(stripped)),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const env = yield* mergeClaudeProcessEnvironment(
+        { homePath, enabled: true },
+        undefined,
+        yield* HostProcess.Environment,
+      );
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const seen = yield* spawner.string(
+        ChildProcess.make(
+          process.execPath,
+          [
+            "-e",
+            `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)))`,
+          ],
+          { env, extendEnv: true },
+        ),
+      );
+
+      expect(JSON.parse(seen)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

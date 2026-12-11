@@ -55,6 +55,11 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Target is $12bn.")).toEqual([]);
     expect(collectComposerInlineTokens("Worth $3tn, roughly")).toEqual([]);
     expect(collectComposerInlineTokens("Raised $40MN and $3TN total")).toEqual([]);
+    // Non-currency skill names that start with digits + bn/mn still tokenize as skills.
+    expect(collectComposerInlineTokens("Use $12bna and $100mn-foo now")).toEqual([
+      { type: "skill", value: "12bna", source: "$12bna", start: 4, end: 10 },
+      { type: "skill", value: "100mn-foo", source: "$100mn-foo", start: 15, end: 25 },
+    ]);
   });
 
   it("does not convert incomplete trailing tokens", () => {

@@ -13,7 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@onicode/contracts";
-import { appImageRuntimeScrub, stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import { mergeAppImageFreeEnv, scrubAppImageEnvOverlay } from "@onicode/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { causeErrorTag } from "@onicode/shared/observability";
@@ -67,33 +67,7 @@ const CommandLookupEnvConfig = Config.all({
   PATHEXT: Config.String("PATHEXT").pipe(Config.option),
 }).pipe(Config.map(compactEnv));
 
-function mergeAppImageFreeEnv(
-  hostEnv: NodeJS.ProcessEnv,
-  overlay: NodeJS.ProcessEnv | undefined,
-): NodeJS.ProcessEnv {
-  const scrub = appImageRuntimeScrub(hostEnv);
-  if (scrub === undefined) {
-    return overlay ? { ...hostEnv, ...overlay } : hostEnv;
-  }
-  const merged: NodeJS.ProcessEnv = { ...stripAppImageRuntimeEnv(hostEnv) };
-  if (overlay) {
-    for (const [name, value] of Object.entries(overlay)) {
-      merged[name] = value === undefined ? undefined : scrub(name, value);
-    }
-  }
-  return merged;
-}
-
-const readCommandLookupEnv = Effect.gen(function* () {
-  const lookupEnv = yield* CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
-  const scrub = appImageRuntimeScrub(yield* HostProcess.Environment);
-  if (scrub === undefined) return lookupEnv;
-  const scrubbed: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(lookupEnv)) {
-    scrubbed[name] = value === undefined ? undefined : scrub(name, value);
-  }
-  return scrubbed;
-});
+const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
 export interface ProviderMaintenanceResolutionContext {
   readonly binaryPath: string;
@@ -1456,7 +1430,8 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
       return yield* resolver.resolve(null);
     }
 
-    const env = options?.env ?? (yield* readCommandLookupEnv);
+    const rawEnv = options?.env ?? (yield* readCommandLookupEnv);
+    const env = scrubAppImageEnvOverlay(yield* HostProcess.Environment, rawEnv);
     const resolvedCommandPath = yield* resolveCommandPath(binaryPath, { env });
     if (!resolvedCommandPath) {
       return yield* resolver.resolve(null);

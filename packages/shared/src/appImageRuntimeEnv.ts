@@ -76,3 +76,46 @@ export function stripAppImageRuntimeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessE
   }
   return scrubbed;
 }
+
+/**
+ * Scrubs any AppImage runtime keys or `$APPDIR` path segments from `overlay` using `hostEnv`'s
+ * AppImage context. Returns `overlay` unchanged when `hostEnv` is not an AppImage or nothing in
+ * `overlay` needed scrubbing.
+ */
+export function scrubAppImageEnvOverlay(
+  hostEnv: NodeJS.ProcessEnv,
+  overlay: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const scrub = appImageRuntimeScrub(hostEnv);
+  if (scrub === undefined) return overlay;
+
+  let changed = false;
+  const scrubbed: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(overlay)) {
+    const next = value === undefined ? undefined : scrub(name, value);
+    if (next !== value) changed = true;
+    scrubbed[name] = next;
+  }
+  return changed ? scrubbed : overlay;
+}
+
+/**
+ * Merges `overlay` over `stripAppImageRuntimeEnv(hostEnv)` while also scrubbing AppImage mount
+ * entries from `overlay` (for overlays derived from `process.env` such as command-lookup `PATH`).
+ */
+export function mergeAppImageFreeEnv(
+  hostEnv: NodeJS.ProcessEnv,
+  overlay?: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const scrub = appImageRuntimeScrub(hostEnv);
+  if (scrub === undefined) {
+    return overlay ? { ...hostEnv, ...overlay } : hostEnv;
+  }
+  const merged: NodeJS.ProcessEnv = { ...stripAppImageRuntimeEnv(hostEnv) };
+  if (overlay) {
+    for (const [name, value] of Object.entries(overlay)) {
+      merged[name] = value === undefined ? undefined : scrub(name, value);
+    }
+  }
+  return merged;
+}

@@ -4,6 +4,7 @@ import type {
   ServerSettings as ServerSettingsSnapshot,
 } from "@onicode/contracts";
 import type { McpStdioServer } from "@onicode/provider-core/server/mcpSession";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -59,10 +60,20 @@ export interface DaemonEndpoint {
   readonly permissions: Permissions;
 }
 
-export const DRIVER_ENVIRONMENT = {
+const DRIVER_ENVIRONMENT = {
   CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
 };
+
+export const driverSpawnEnvironment = Effect.fnUntraced(function* (extra?: NodeJS.ProcessEnv) {
+  const hostEnv = yield* HostProcess.Environment;
+  const scrubbed = stripAppImageRuntimeEnv(hostEnv);
+  return scrubbed === hostEnv
+    ? extra
+      ? { ...DRIVER_ENVIRONMENT, ...extra }
+      : DRIVER_ENVIRONMENT
+    : { ...scrubbed, ...DRIVER_ENVIRONMENT, ...extra };
+});
 const START_TIMEOUT = "20 seconds";
 const SESSION_WAIT = "45 seconds";
 
@@ -132,7 +143,7 @@ export const make = Effect.gen(function* () {
           stdin: "ignore",
           stdout: "pipe",
           stderr: "ignore",
-          env: DRIVER_ENVIRONMENT,
+          env: yield* driverSpawnEnvironment(),
           extendEnv: true,
         }),
       );
@@ -182,11 +193,10 @@ export const make = Effect.gen(function* () {
               stdin: "pipe",
               stdout: "ignore",
               stderr: "pipe",
-              env: {
-                ...DRIVER_ENVIRONMENT,
+              env: yield* driverSpawnEnvironment({
                 CUA_DRIVER_EMBEDDED: "1",
                 CUA_DRIVER_PARENT_LIVENESS_STDIN: "1",
-              },
+              }),
               extendEnv: true,
               forceKillAfter: "3 seconds",
             },
