@@ -253,7 +253,7 @@ it("renders unplayable inline and Markdown audio as a file chip instead of a bro
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
-    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat";
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -283,6 +283,17 @@ it("paints the block and the repeated word being read aloud, and clears them on 
       ?.tagName,
   ).toBe("STRONG");
   expect(painted("oni-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
+  // Only the list item has a range; its second paragraph must not light the first.
+  const stops = spoken.indexOf("The server stops");
+  await act(() => readAloudWords.emit({ start: stops, end: stops + 3 }));
+  expect(painted("oni-read-aloud-block")).toEqual(["The server stops."]);
+  expect(
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.textContent,
+  ).toBe("The server stops.");
+  // A tight item shows its words bare, so a quote under it must not take them.
+  const logs = spoken.indexOf("Check the logs");
+  await act(() => readAloudWords.emit({ start: logs, end: logs + 5 }));
+  expect(painted("oni-read-aloud-block")).toEqual(["Check the logs."]);
   readAloudController.stop();
   await reading;
   expect(marked()).toBe(false);

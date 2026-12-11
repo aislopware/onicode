@@ -3759,6 +3759,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.isFalse(settings.enableAgentBrowserUse);
+      assert.isFalse(settings.promptSuggestionsEnabled);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.isNull(settings.sidebarAutoSettleAfterDays);
       assert.isFalse(settings.sidebarAutoSettleOnMerge);

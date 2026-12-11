@@ -8427,3 +8427,17 @@ c51557c993	take	clean port
 bd68ff382e	take	preserved NFD \p{M}* lookbehind in QUOTED_CHAR
 f19f5594bb	take	omitted mobile-nitro and retired McpGateway, kept Onicode #968 CodexNativeMcpServers + Claude strictMcpConfig/env + McpSignInFlowSheet + managed policy checks, classified disabledAgentMcpServers local in profileSync, translated 11 web+mobile locales
 684a53a795	take	clean port
+1d58fc7076	take	clean port
+b11e8c475a	take	clean port
+0a039e5c61	take	kept fflate zipFixture in sheet-resize.browser.test.ts
+1235b0cbba	take	adapted selectMarkedMacOsDescendants to Onicode's shared ProcessTableRow
+c5e0e838d5	take	swapped JSZip to TestArchive in FilePreviewPanel.test.ts
+f407009db6	take	clean port
+82d0ef70f0	take	clean port
+337024ecfd	skip	T3 Connect / Clerk desktop first-run sign-in (removed surface)
+a44b590ad6	take	clean port
+4ee93eb1e7	take	Ported cleanly; dropped upstream USER_HOME constant in antigravityUsageLimits.test.ts
+6c60e210c3	take	Ported cleanly; kept Onicode's mcpGatewayEnabled/linkedEnvironmentsEnabled defaults, omitted removed McpGatewayRow/SimlockHostsRow, placed broken-settings fallback in serverSettings.ts, updated composer.md Suggested next prompt, and synced 11 web locales
+798a7ae38f	take	Ported cleanly
+150095ec5d	take	Ported cleanly
+90c52d93ad	take	Ported cleanly; synced key c58b93a7d1fc5b54 across all 11 web + 11 mobile locales

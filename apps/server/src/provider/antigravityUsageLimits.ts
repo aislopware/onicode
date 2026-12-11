@@ -64,6 +64,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+);
 
 const WINDOWS: Record<
   string,
@@ -137,6 +140,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const readKeychainStatus = yield* MacOsKeychain.captureDefaultKeychainStatus;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const accessGate = yield* Semaphore.make(1);
+  // Stale profile token rejected before falling back to the OS keyring; its email does not own those limits.
+  let staleProfileToken: string | undefined;
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
@@ -246,6 +251,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
     });
     let result = yield* runUsage(hasProfileToken ? usageHome : undefined);
+    let fellBackToKeyring = false;
     // A leftover profile token can be stale after signing in via the OS keyring.
     if (
       hasProfileToken &&
@@ -254,10 +260,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       keyringAllowed &&
       (yield* keychainStatus) === "unlocked"
     ) {
+      fellBackToKeyring = true;
+      staleProfileToken = yield* fs
+        .readFileString(usageTokenPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
       yield* fs.remove(usageTokenPath, { force: true });
       result = yield* runUsage(undefined);
     }
-    if (result.exitCode === 0) return antigravityUsageOutputToLimits(result.stdout, checkedAt);
+    if (result.exitCode === 0) {
+      if (hasProfileToken && !fellBackToKeyring) {
+        staleProfileToken = undefined;
+      }
+      return antigravityUsageOutputToLimits(result.stdout, checkedAt);
+    }
     if (/please sign in/i.test(result.stderr)) {
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -295,7 +310,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
+    // Only the address is decoded, so the same account merges across machines and instances.
+    accountEmail:
+      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
+        ? fs.readFileString(tokenPath).pipe(
+            Effect.map((text) =>
+              staleProfileToken !== undefined && text === staleProfileToken
+                ? undefined
+                : Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() ||
+                  undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
-    clear: accessGate.withPermit(fs.remove(usageTokenPath, { force: true })).pipe(Effect.ignore),
+    clear: accessGate
+      .withPermit(
+        Effect.sync(() => {
+          staleProfileToken = undefined;
+        }).pipe(Effect.andThen(fs.remove(usageTokenPath, { force: true }))),
+      )
+      .pipe(Effect.ignore),
   };
 });

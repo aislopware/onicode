@@ -1263,6 +1263,7 @@ const make = Effect.gen(function* () {
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
+          promptSuggestionsEnabled: false,
           observability: { ...managed.defaults.observability, errorReporting: false },
         };
         if (failure._tag === "Failure") {
