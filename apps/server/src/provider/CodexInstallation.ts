@@ -220,9 +220,6 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
-  // Spawns extend process.env, so only an env with the AppImage keys set to undefined removes them.
-  const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
-  const spawnEnv = appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
   const arch = yield* HostProcess.Architecture;
   const asset =
     options.releaseAsset === undefined
@@ -519,6 +516,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     const resolved = yield* resolveSpawnCommand(command, args).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
+    // Read live environment at spawn time so later shell snapshots are not overwritten;
+    // spawns extend process.env, so scrubbed AppImage keys stay explicit undefined.
+    const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
+    const spawnEnv =
+      appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, { ...spawnEnv, shell: resolved.shell }),
     );

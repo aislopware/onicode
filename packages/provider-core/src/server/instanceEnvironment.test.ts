@@ -160,6 +160,9 @@ describe("mergeProviderInstanceEnvironment", () => {
           GSETTINGS_SCHEMA_DIR: `${appDir}/usr/share/glib-2.0/schemas`,
         });
 
+        expect("APPIMAGE" in merged).toBe(true);
+        expect(Object.hasOwn(merged, "APPIMAGE")).toBe(true);
+        expect(merged.APPIMAGE).toBeUndefined();
         expect({ ...merged }).toEqual({
           PATH: ":/usr/bin",
           LD_LIBRARY_PATH: keptLibraryPath,

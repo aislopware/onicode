@@ -137,6 +137,11 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
       }),
   };
   const spawner = input.spawner ?? (yield* ChildProcessSpawner.ChildProcessSpawner);
+  const hostEnvironment: NodeJS.ProcessEnv = {
+    PATH: input.local ? localDirectory : "",
+    SystemRoot: "C:\\Windows",
+    ...input.environment,
+  };
   const installation = yield* CodexInstallation.makeCodexInstallation({
     baseDir,
     releaseAsset: { ...asset, sha256 },
@@ -152,11 +157,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     }),
     Effect.provideService(HostProcess.Platform, input.platform ?? "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
-    Effect.provideService(HostProcess.Environment, {
-      PATH: input.local ? localDirectory : "",
-      SystemRoot: "C:\\Windows",
-      ...input.environment,
-    }),
+    Effect.provideService(HostProcess.Environment, hostEnvironment),
     Effect.provideService(FileSystem.FileSystem, lockingFs),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(
@@ -182,6 +183,8 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   );
   return {
     installation,
+    environment: hostEnvironment,
+    localDirectory,
     fs,
     baseDir,
     localBinaryPath,
@@ -247,6 +250,34 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
     for (const env of probeEnvs) {
       expect(env).toHaveProperty("APPIMAGE", undefined);
       expect(env).toHaveProperty("APPDIR", undefined);
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("reads live host env updates at spawn time while still scrubbing AppImage runtime", () =>
+  Effect.gen(function* () {
+    const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const probeEnvs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
+      return nodeSpawner.spawn(command);
+    });
+    const appDir = "/tmp/.mount_Onicod-XXXX";
+    const h = yield* makeHarness({
+      local: { version: "0.156.1" },
+      spawner,
+      environment: { PATH: "", APPIMAGE: "/home/ada/Onicode.AppImage", APPDIR: appDir },
+    });
+    expect(probeEnvs).toHaveLength(0);
+    // Simulate desktop shell snapshot arriving after makeCodexInstallation startup.
+    h.environment.PATH = `${appDir}/usr/bin:${h.localDirectory}`;
+    h.environment.NODE_EXTRA_CA_CERTS = "/etc/ssl/custom.pem";
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(probeEnvs).toHaveLength(2);
+    for (const env of probeEnvs) {
+      expect(env).toHaveProperty("APPIMAGE", undefined);
+      expect(env).toHaveProperty("APPDIR", undefined);
+      expect(env).toHaveProperty("PATH", h.localDirectory);
+      expect(env).toHaveProperty("NODE_EXTRA_CA_CERTS", "/etc/ssl/custom.pem");
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -42,27 +42,23 @@ export const environmentView = (
   };
   // Keys scrubbed or passed as undefined stay enumerable so a spawn with extendEnv drops them
   // instead of copying the server's values back from process.env.
-  const isUnsetInBase = (name: string) => {
-    if (!Object.hasOwn(base, name)) return false;
-    const value = base[name];
-    return value === undefined || (typeof value === "string" && rewrite(name, value) === undefined);
-  };
+  const hasVisibleBaseKey = (name: string) =>
+    !local.has(fold(name)) &&
+    !hidden(name) &&
+    Object.hasOwn(base, name) &&
+    (base[name] === undefined || typeof base[name] === "string");
   return new Proxy<NodeJS.ProcessEnv>(
     {},
     {
       get: (_target, name) => read(name),
-      has: (_target, name) => read(name) !== undefined,
+      has: (_target, name) =>
+        read(name) !== undefined || (typeof name === "string" && hasVisibleBaseKey(name)),
       set: (_target, name, value) => write(name, value),
       defineProperty: (_target, name, descriptor) =>
         "value" in descriptor && write(name, descriptor.value),
       deleteProperty: (_target, name) => write(name, undefined),
       ownKeys: () => [
-        ...Object.keys(base).filter(
-          (name) =>
-            !local.has(fold(name)) &&
-            !hidden(name) &&
-            (own(name) !== undefined || isUnsetInBase(name)),
-        ),
+        ...Object.keys(base).filter(hasVisibleBaseKey),
         ...[...local.values()].flatMap(({ name, value }) => (value === undefined ? [] : [name])),
       ],
       getOwnPropertyDescriptor: (_target, name) => {
@@ -70,12 +66,7 @@ export const environmentView = (
         if (value !== undefined) {
           return { value, enumerable: true, configurable: true, writable: true };
         }
-        if (
-          typeof name === "string" &&
-          !local.has(fold(name)) &&
-          !hidden(name) &&
-          isUnsetInBase(name)
-        ) {
+        if (typeof name === "string" && hasVisibleBaseKey(name)) {
           return { value: undefined, enumerable: true, configurable: true, writable: true };
         }
         return undefined;
