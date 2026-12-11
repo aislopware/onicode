@@ -8448,3 +8448,4 @@ ec00ae1758	take	preserved __oniRecorder, rebranded record-feature-clip SKILL.md 
 200e36b997	take	ported 39/52 files; omitted 7 missing removed-surface + 4 DPoP/Connect/Relay-only files; kept Onicode's uninterruptibleMask+cancel in providerMaintenanceCommandCoordinator.ts, PR #1087 addFiles in composerDraftStore.ts, and worker postMessage/unref/releaseSavepoint in nodeSqliteClient.ts (adopted isNoTransactionError); unified all per-thread Refs incl. Code Mode in McpProviderSessions.ts; preserved Orchestrator.ts idleCompactionProviderThreadId/handoff/code_exec/cascadeIds
 e4996e4cb9	take	kept Onicode's data-driven IMPLIED_END/openSibling table in wordsHast.ts: already closes thead/tbody/tfoot inside TABLE_SCOPE; took regression test in wordsHast.test.ts
 4f6d4e2f3a	take	clean port
+0dbad6b5fd	take	omitted removed mobile-nitro files; reused typedParsed.filters in classic RN PullRequestsScreen.tsx; preserved ignoredQualifiers in pullRequestQuery.ts
