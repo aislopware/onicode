@@ -1,6 +1,6 @@
 ---
 name: record-feature-clip
-description: Record a short, small clip of an Onicode feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording; use launch-video for a polished announcement video.
+description: Record a short, small clip of an Onicode feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording.
 ---
 
 # Record a feature clip
