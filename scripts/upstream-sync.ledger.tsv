@@ -8424,3 +8424,4 @@ ec69cacfea	take	clean port
 e0a958d510	take	kept Onicode O(n) Unicode-safe isLineReferenceQuery (PR #1062) while adopting detectComposerPathTrigger
 c51557c993	take	clean port
 104633f6d2	take	clean port
+bd68ff382e	take	preserved NFD \p{M}* lookbehind in QUOTED_CHAR
