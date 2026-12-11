@@ -138,6 +138,10 @@ const IMPLIED_END = new Map<string, { ends: ReadonlySet<string>; scope: Readonly
   ["thead", section],
   ["tfoot", section],
 ]);
+// What a new ruby base or annotation container, or else a new reading or bracket, closes.
+const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);
+const RUBY_READINGS = new Set(["rb", "rp", "rt"]);
+const isRuby = (node: Root | Element) => node.type === "element" && node.tagName === "ruby";
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
@@ -274,6 +278,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
+    // A ruby base, reading or bracket ends the open one inside its ruby, as an HTML parser does.
+    if (!inSvg && RUBY_PARTS.has(tagName) && stack.some(isRuby)) {
+      const parts = tagName === "rb" || tagName === "rtc" ? RUBY_PARTS : RUBY_READINGS;
+      while (parts.has((stack.at(-1) as Element).tagName)) stack.pop();
+    }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openSibling(stack, PARAGRAPH, PARAGRAPH_SCOPE);
       if (paragraph > 0) stack.length = paragraph;
