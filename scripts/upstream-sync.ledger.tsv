@@ -8419,3 +8419,4 @@ c1194d7d48	take	keep scrubbed AppImage keys as undefined for extendEnv spawns ac
 cb8156a4af	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wordsHast.ts (already closes td/th/tr/caption/section inside TABLE_SCOPE); ported both table tests in wordsHast.test.ts
 af19583c25	take	omitted mobile-nitro and T3 Connect approval/connectOnly, mapped CloudOffIcon in ~/icons, rebranded linkPairingNotice to Onicode across 11 web+mobile locales, preserved throughFailed/prefilledPairs/LabeledConnectionField
 79acbe1af8	take	preserved Onicode automatic regeneration rule in textGenerationPrompts.ts
+ec69cacfea	take	clean port
