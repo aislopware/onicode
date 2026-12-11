@@ -4,6 +4,7 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@onicode/contracts";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import { cliArchiveTarCommand, parseChecksums } from "@onicode/shared/cliRelease";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -515,8 +516,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     const resolved = yield* resolveSpawnCommand(command, args).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
+    // Read live environment at spawn time so later shell snapshots are not overwritten;
+    // spawns extend process.env, so scrubbed AppImage keys stay explicit undefined.
+    const appImageFreeEnv = stripAppImageRuntimeEnv(environment);
+    const spawnEnv =
+      appImageFreeEnv === environment ? {} : { env: appImageFreeEnv, extendEnv: true };
     const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, { shell: resolved.shell }),
+      ChildProcess.make(resolved.command, resolved.args, { ...spawnEnv, shell: resolved.shell }),
     );
     const [output, , exitCode] = yield* Effect.all(
       [

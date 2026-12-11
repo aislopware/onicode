@@ -44,7 +44,7 @@ const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(false)
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(true).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
-const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=^|\s|${SCRIPT_PUNCTUATION.source})\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";

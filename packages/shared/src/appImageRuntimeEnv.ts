@@ -61,14 +61,18 @@ export function appImageRuntimeScrub(
   };
 }
 
+// Removed keys stay as undefined: a spawn with extendEnv copies in every key the env lacks from
+// process.env, which still holds the AppImage's values, and drops only the ones set to undefined.
 export function stripAppImageRuntimeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const scrub = appImageRuntimeScrub(env);
   if (scrub === undefined) return env;
 
   const scrubbed: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) {
-    const kept = value === undefined ? undefined : scrub(name, value);
-    if (kept !== undefined) scrubbed[name] = kept;
+    scrubbed[name] = value === undefined ? undefined : scrub(name, value);
+  }
+  for (const key of APPIMAGE_RUNTIME_ENV_KEYS) {
+    scrubbed[key] = undefined;
   }
   return scrubbed;
 }

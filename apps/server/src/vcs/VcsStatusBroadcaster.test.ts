@@ -3,6 +3,7 @@ import * as NodeVM from "node:vm";
 
 import { SourceControlProviderKind } from "@onicode/contracts";
 import { assert, it, describe } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ByteSize from "effect/ByteSize";
 import * as Deferred from "effect/Deferred";
@@ -35,7 +36,13 @@ import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import type { GitRemoteStatusRead } from "../git/GitManager.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as SharedCheckoutGuard from "../git/sharedCheckoutGuard.ts";
+import * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
+import * as VcsProcess from "./VcsProcess.ts";
+import * as ServerConfig from "../config.ts";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
@@ -928,6 +935,291 @@ describe("VcsStatusBroadcaster", () => {
       }).pipe(Effect.provide(layerTest));
     },
   );
+
+  it.effect(
+    "refreshes status and keeps refsRevision instead of publishing stale behind counts when checkout changes before automatic pull",
+    () => {
+      let remoteStatus: GitManager.GitRemoteStatusRead = {
+        ...baseRemoteStatus,
+        behindCount: 1,
+        isDefaultBranch: true,
+        refsRevision: 7,
+      };
+      let pullCalls = 0;
+      const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(layerBackgroundPolicy(() => true)),
+        Layer.provide(
+          Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+            isEnabled: () => Effect.succeed(true),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            localStatus: () =>
+              Effect.succeed({ ...baseLocalStatus, isDefaultRef: true, refName: "main" }),
+            currentBranch: () => Effect.succeed("main"),
+            readStatusRefreshRefs: () => Effect.succeed("refs"),
+            readStatusPoll: () => Effect.succeed(null),
+            readRefSnapshot: () => Effect.succeed("refs"),
+            remoteStatus: () => Effect.succeed(remoteStatus),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+            pullCurrentBranchWhenIdle: () =>
+              Effect.sync(() => {
+                pullCalls += 1;
+                // A concurrent pull already fast-forwarded the branch before the lease was acquired.
+                const { refsRevision: _omitted, ...withoutRevision } = remoteStatus;
+                remoteStatus = { ...withoutRevision, behindCount: 0 };
+                return "checkout-changed" as const;
+              }),
+          }),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const status = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 1);
+        assert.equal(status.behindCount, 0);
+        assert.equal(status.refsRevision, 7);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect(
+    "skips known non-default branches before reserving the checkout and keeps pre-pull failures out of post-pull recovery",
+    () => {
+      let pullCalls = 0;
+      let localStatusCalls = 0;
+      let failLocal = false;
+      let remoteStatus: GitManager.GitRemoteStatusRead = {
+        ...baseRemoteStatus,
+        behindCount: 2,
+        isDefaultBranch: false,
+      };
+      const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(layerBackgroundPolicy(() => true)),
+        Layer.provide(
+          Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+            isEnabled: () => Effect.succeed(true),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            localStatus: () =>
+              Effect.suspend(() => {
+                localStatusCalls += 1;
+                return failLocal
+                  ? Effect.fail(
+                      new GitCommandError({
+                        operation: "GitWorkflowService.localStatus",
+                        command: "git status",
+                        cwd: "/repo",
+                        detail: "index.lock held",
+                      }),
+                    )
+                  : Effect.succeed({ ...baseLocalStatus, isDefaultRef: false, refName: "feature" });
+              }),
+            currentBranch: () => Effect.succeed("feature"),
+            readStatusRefreshRefs: () => Effect.succeed("refs"),
+            readStatusPoll: () => Effect.succeed(null),
+            readRefSnapshot: () => Effect.succeed("refs"),
+            remoteStatus: () => Effect.succeed(remoteStatus),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+            pullCurrentBranchWhenIdle: () =>
+              Effect.suspend(() => {
+                pullCalls += 1;
+                // Lock acquired after initial local read; fail before onPullStart to simulate a
+                // pre-pull eligibility scan failure.
+                failLocal = true;
+                return Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriverCore.statusDetailsLocal",
+                    command: "git status",
+                    cwd: "/repo",
+                    detail: "index.lock held",
+                  }),
+                );
+              }),
+          }),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const featureStatus = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 0);
+        assert.equal(featureStatus.behindCount, 2);
+
+        // On the default branch, a pre-pull failure logs and still publishes remote counts
+        // without forcing a post-pull local scan while the lock is held.
+        remoteStatus = { ...baseRemoteStatus, behindCount: 3, isDefaultBranch: true };
+        const localCallsBefore = localStatusCalls;
+        const status = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 1);
+        assert.equal(status.behindCount, 3);
+        // Only the initial refreshStatus local read ran; maybeAutoPull did not force a second one.
+        assert.equal(localStatusCalls, localCallsBefore + 1);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect("waits for an automatic pull before pulling manually in the same checkout", () => {
+    const driverLayer = GitVcsDriver.layer.pipe(
+      Layer.provide(VcsProcess.layer),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-overlapping-pull-" })),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fixture = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const cwd = path.join(fixture, "main");
+      const sibling = path.join(fixture, "sibling");
+      const nested = path.join(cwd, "nested");
+      const git = (cwd: string, ...args: string[]) =>
+        driver
+          .execute({ operation: "overlappingPull.test.git", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+
+      yield* fs.makeDirectory(nested, { recursive: true });
+      yield* git(cwd, "init", "-b", "main");
+      yield* git(cwd, "config", "user.name", "Test");
+      yield* git(cwd, "config", "user.email", "test@example.com");
+      yield* git(cwd, "commit", "--allow-empty", "-m", "base");
+      yield* git(cwd, "switch", "-c", "upstream");
+      yield* fs.writeFileString(path.join(cwd, "remote.txt"), "updated\n");
+      yield* git(cwd, "add", "remote.txt");
+      yield* git(cwd, "commit", "-m", "upstream change");
+      const upstream = yield* git(cwd, "rev-parse", "HEAD");
+      yield* git(cwd, "switch", "main");
+      yield* git(cwd, "branch", "--set-upstream-to=upstream");
+      yield* git(cwd, "worktree", "add", "-b", "other", sibling, "main");
+      yield* git(sibling, "branch", "--set-upstream-to=upstream");
+
+      const autoStarted = yield* Deferred.make<void>();
+      const releaseAuto = yield* Deferred.make<void>();
+      const indexLock = path.join(cwd, ".git", "index.lock");
+      let manualEntered = false;
+      const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
+        ...driver,
+        pullCurrentBranch: (pullCwd) =>
+          Effect.gen(function* () {
+            if (pullCwd === cwd) {
+              // Model Git holding the index lock during a fast-forward checkout.
+              yield* Effect.acquireUseRelease(
+                fs.writeFileString(indexLock, ""),
+                () =>
+                  Deferred.succeed(autoStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseAuto)),
+                  ),
+                () => fs.remove(indexLock).pipe(Effect.orDie),
+              ).pipe(Effect.orDie);
+            }
+            if (pullCwd === nested) manualEntered = true;
+            return yield* driver.pullCurrentBranch(pullCwd);
+          }),
+      });
+      const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
+      const repositories = new Map(
+        yield* Effect.forEach([cwd, nested, sibling], (path) =>
+          vcsDriver
+            .detectRepository(path)
+            .pipe(Effect.map((repository) => [path, repository] as const)),
+        ),
+      );
+      const resolve = ({ cwd }: VcsDriverRegistry.VcsDriverResolveInput) =>
+        Effect.succeed({
+          kind: "git" as const,
+          repository: repositories.get(cwd)!,
+          driver: vcsDriver,
+        });
+      const layerWorkflow = GitWorkflowService.layer.pipe(
+        Layer.provide(driverLayerGated),
+        Layer.provide(
+          Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({ resolve, detect: resolve }),
+        ),
+        Layer.provide(
+          Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({
+            assertIdle: () => Effect.void,
+            busyThreads: () => Effect.succeed([]),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitManager.GitManager)({
+            localStatus: ({ cwd }) =>
+              driver.statusDetailsLocal(cwd).pipe(
+                Effect.map((details) => ({
+                  ...baseLocalStatus,
+                  refName: details.branch,
+                  isDefaultRef: details.branch === "main",
+                  hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+                })),
+              ),
+            remoteStatus: ({ cwd }) =>
+              driver.statusDetailsRemote(cwd, { refreshUpstream: false }).pipe(
+                Effect.map(({ hasUpstream, aheadCount, behindCount }) => ({
+                  ...baseRemoteStatus,
+                  hasUpstream,
+                  aheadCount,
+                  behindCount,
+                })),
+              ),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+          }),
+        ),
+        // Keep the manual call synchronous through checkout lookup so forkChild reaches the lock.
+        Layer.provide(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (target) =>
+              target === cwd || target === sibling ? Effect.succeed(target) : fs.realPath(target),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const auto = yield* broadcaster.refreshStatus(cwd).pipe(Effect.forkChild);
+        yield* Deferred.await(autoStarted);
+        const manual = yield* workflow
+          .pullCurrentBranch(nested)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        assert.isFalse(
+          manualEntered,
+          "manual Pull entered Git while automatic Pull held index.lock",
+        );
+        assert.equal((yield* workflow.pullCurrentBranch(sibling)).status, "pulled");
+        yield* Deferred.succeed(releaseAuto, undefined);
+        assert.equal((yield* Fiber.join(manual)).status, "skipped_up_to_date");
+        assert.equal((yield* Fiber.join(auto)).behindCount, 0);
+        assert.equal(yield* git(cwd, "rev-parse", "HEAD"), upstream);
+        assert.equal(yield* git(cwd, "status", "--porcelain"), "");
+        assert.equal(yield* fs.readFileString(path.join(cwd, "remote.txt")), "updated\n");
+      }).pipe(
+        Effect.provide(
+          VcsStatusBroadcaster.layer.pipe(
+            Layer.provideMerge(layerWorkflow),
+            Layer.provide(layerBackgroundPolicy(() => true)),
+            Layer.provide(
+              Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+                isEnabled: () => Effect.succeed(true),
+              }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(driverLayer));
+  });
 
   it.effect("refreshes a loaded cwd without reusing a previous branch's PR", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

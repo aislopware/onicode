@@ -8385,3 +8385,35 @@ b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
 be899a3194	take	Ported; adapted useCopyToClipboard.test.ts thread links to formatThreadLink, omitted unused isElectron import in IssuesPage.tsx, and synced all 11 web i18n catalogs
 127925c624	take	Ported cleanly; integrated cancelResumedSessionBeforeRestartContinuation, restartRuntimeAfterInterrupt, and unsettledReplyVerifyGrace into Onicode's preferSessionResume, spawnedForSession, finishClaimedTurn, and sendSteerNow paths
 7fa71d7ebe	skip	apps/mobile-nitro/ only (Onicode does not have mobile-nitro)
+258862e736	take	WorkflowInbox reason field guards Alt/Shift modifiers on Cmd/Ctrl+Enter
+37991fcb06	take	Pairing link copy buttons confirm copy (kept ~/icons and kind code|link without hosted-link)
+5f7c6bf838	take	Prices before closing quotes or ellipsis no longer open skill menu
+ce1ad9b6d7	take	Terminal quoted paths keep word-internal apostrophe (preserved NFD combining-mark lookbehind)
+d9855f76b3	take	git.cafe subpages no longer read as repository roots
+7692aa8a2e	take	EPUB audio/video data URLs (swapped JSZip to TestArchive)
+833567278f	take	kept Onicode's pullCurrentBranchWhenIdle + switchingCheckout + SharedCheckoutGuard design: already serializes manual and automatic pulls while guarding active runs and avoiding status-refresh stalls; tightened stillEligible, dropped duplicate startup working-tree scan, and ported overlapping-pull + switched-branch tests
+0b1cb7ad84	take	Omit notes page placeholders from ODP speaker notes
+93cc2fa230	take	kept Onicode's existing autoPull: effective.defaultAutoPull in project/handlers.ts:251; ported regression test
+90840d7f8a	take	kept Onicode's 32-entry htmlFlowMarkers LRU cache and incremental nextMarkdownSplit/extendMarkdownSplit: keyed flowLineMarkers by parseWithMath and threaded mathHtmlBlocks through splitMarkdown/extendMarkdownSplit/FilePreviewPanel/LargeFilePreview
+d0b7e85296	take	EPUB previews keep table frame and rules attributes (swapped JSZip to TestArchive)
+67a7cd86c5	take	Unwrap OpenRouterSignInError from RemoteEnvironmentAuthFetchError
+824e02ab2a	take	Mobile unrelated hosts no longer force open messages to re-render (adapted peerLinks.ts to linkNamesQuery without Relay)
+72a0d164e0	take	Compact monotonic UUIDv7 event IDs via SecureRandom
+af09b14532	take	Move OpenRouterSignIn out of nested key form in CloudVoiceConfiguration
+353132a5ec	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wordsHast.ts (already closes dd/dt within SPECIAL_SCOPE); ported the 2 definition-list regression tests
+7cb115e98a	take	Claude probe reads launch --settings API auth via private temp file; Welcome skips OAuth offer on failed Claude/Codex checks
+399db8170a	take	findForMessageMatch picks longest query word present in snippet
+29abc8e4bd	take	Sidebar shelves stay at bottom while a thread group drags (React Compiler memo guard verified)
+ac667ca426	take	Double-quoted terminal paths keep straight apostrophe (preserved NFD combining-mark lookbehind)
+321ae585f7	skip	Removed T3 nightly/AUR release workflow and check-nightly-release.cjs (Onicode ships single-channel better-update releases)
+7baf3b25d0	take	Spreadsheet hyperlink test omits text from A1 to avoid font fetch wait (kept zipFixture/fflate)
+8d74e552e5	take	Thread find breaks lines inside user HTML h1/h2 headings
+8d2dc993d4	take	keep skill chips inside bold/italic/strikethrough; preserved full char-class escape in SKILL_TRAILING_BOUNDARY
+f7682d2464	take	exclude rolled-back runs from recovery handoff coveredRunOrdinals.to and legacy native context estimate; preserved Onicode conversationRuns, steering restart, and compaction summary logic
+c3b5a1cb20	take	keep skill menu closed for bn, mn, and tn amounts
+523011f0d9	take	kept Onicode's rubyTextWithFallback: handles wrapped readings, empty <rp/>, nested <rtc><rt>, and adjacent <rt>/<rtc>; added inner non-empty <rp> check on <rtc> and ported upstream rtc test cases
+7fb7dd5182	take	wait for title lookup before rendering transfer-only rows with missing shells
+a3bd62a786	take	upload 16-bit PCM on mobile with wire-safe voicePcm16 capability; omitted removed mobile-nitro files and updated cloudTranscribeClientTimeoutMs for SpeechPcm
+34a8888c77	take	fall back SVG attachment chips on load failure and include suffix in aria-label
+c1194d7d48	take	keep scrubbed AppImage keys as undefined for extendEnv spawns across stripAppImageRuntimeEnv and environmentView; preserved appImageRuntimeScrub and Onicode externalLauncher test; scrubbed T3 mount dir fixture
+cb8156a4af	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wordsHast.ts (already closes td/th/tr/caption/section inside TABLE_SCOPE); ported both table tests in wordsHast.test.ts

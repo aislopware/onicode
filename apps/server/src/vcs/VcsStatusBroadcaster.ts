@@ -253,6 +253,8 @@ interface CachedRemoteStatus extends CachedValue<VcsStatusRemoteResult | null> {
 interface RemoteStatusRead extends CachedRemoteStatus {
   /** The ahead/behind read failed, so its zero counts mean nothing. */
   readonly divergenceUnknown?: true;
+  /** Whether `branch` was the repository's default branch when this remote status was read. */
+  readonly isDefaultBranch?: boolean;
   /** When the ahead/behind read started; 0 when the counts were not read. */
   readonly divergenceObservation: number;
   /** A locked read's publish mark when it took its sequence. */
@@ -927,6 +929,8 @@ export const make = Effect.gen(function* () {
       readonly upstreamRead?: UpstreamRead;
       /** Reads the poll's input stamp, and its tracking counts in place of the remote read's. */
       readonly pollInputs?: boolean;
+      /** Preserves a poll's refs revision when reconciling without a new poll read. */
+      readonly refsRevision?: number;
     },
     // After a pull HEAD has moved, so the counts cached before it no longer describe it.
     keepCountsOnUnknown = true,
@@ -934,7 +938,12 @@ export const make = Effect.gen(function* () {
     const branch = yield* workflow.currentBranch(cwd);
     // GitManager's remote TTL cache is keyed by cwd, not the checked-out branch.
     yield* workflow.invalidateRemoteStatus(cwd);
-    const { upstreamRead, pollInputs = false, ...remoteOptions } = options ?? {};
+    const {
+      upstreamRead,
+      pollInputs = false,
+      refsRevision: refsRevisionOverride,
+      ...remoteOptions
+    } = options ?? {};
     const publishedBeforeRead = divergenceReadPublished.get(cwd) ?? 0;
     // Taken before the poll reads its tracking counts, as for any divergence read.
     const pollObservation = pollInputs ? ++divergenceReadsStarted : 0;
@@ -959,16 +968,18 @@ export const make = Effect.gen(function* () {
     );
     const previousRefsRevision = (yield* getCachedStatus(cwd))?.remote?.value?.refsRevision;
     // Lets open branch pickers reload once a background fetch has moved refs.
-    const refsRevision = poll?.refsGeneration ?? previousRefsRevision;
+    const refsRevision = poll?.refsGeneration ?? refsRevisionOverride ?? previousRefsRevision;
     let value: VcsStatusRemoteResult | null = null;
     let divergenceUnknown = false;
+    let isDefaultBranch: boolean | undefined = reused?.details.isDefaultBranch;
     if (read !== null) {
-      const { divergenceUnknown: unknown, ...remote } = read;
+      const { divergenceUnknown: unknown, isDefaultBranch: readIsDefaultBranch, ...remote } = read;
       value = {
         ...remote,
         ...(refsRevision === undefined ? {} : { refsRevision }),
       };
       divergenceUnknown = unknown === true;
+      if (readIsDefaultBranch !== undefined) isDefaultBranch = readIsDefaultBranch;
     }
     const currentBranch = yield* workflow.currentBranch(cwd);
     const cached = yield* getCachedStatus(cwd);
@@ -988,6 +999,7 @@ export const make = Effect.gen(function* () {
               fingerprint: fingerprintStatusPart(value),
               divergenceObservation,
               publishedBeforeRead,
+              ...(isDefaultBranch === undefined ? {} : { isDefaultBranch }),
               ...(divergenceUnknown && keepCountsOnUnknown
                 ? { divergenceUnknown: true as const }
                 : {}),
@@ -1004,45 +1016,44 @@ export const make = Effect.gen(function* () {
     policyCwds: ReadonlyArray<string>,
   ) {
     const remote = remoteRead?.value ?? null;
-    let pullAttempted = false;
+    if (
+      remote === null ||
+      !remoteRead?.branch ||
+      // Known non-default branches skip before taking the exclusive checkout lease.
+      remoteRead.isDefaultBranch === false ||
+      // Kept counts may describe other commits.
+      remoteRead.divergenceUnknown === true ||
+      !remote.hasUpstream ||
+      remote.aheadCount > 0 ||
+      remote.behindCount <= 0
+    ) {
+      return null;
+    }
+    const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
+      concurrency: "unbounded",
+    })).some(Boolean);
+    if (!autoPullEnabled) return null;
+
+    const expectedBranch = remoteRead.branch;
+    let mayHaveMutated = false;
     return yield* Effect.gen(function* () {
-      const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
-        concurrency: "unbounded",
-      })).some(Boolean);
-      if (
-        remote === null ||
-        // Kept counts may describe other commits.
-        remoteRead?.divergenceUnknown === true ||
-        !remote.hasUpstream ||
-        remote.aheadCount > 0 ||
-        remote.behindCount <= 0 ||
-        !autoPullEnabled
-      ) {
-        return null;
-      }
-
-      yield* workflow.invalidateLocalStatus(cwd);
-      const local = yield* workflow.localStatus({ cwd });
-      if (
-        !local.isRepo ||
-        !local.isDefaultRef ||
-        local.hasWorkingTreeChanges ||
-        local.refName === null ||
-        local.refName !== remoteRead?.branch
-      )
-        return null;
-
-      pullAttempted = true;
-      if (
-        (yield* withoutRoutineSpans(workflow.pullCurrentBranchWhenIdle(cwd, local.refName))) ===
-        null
-      )
-        return null;
+      const result = yield* withoutRoutineSpans(
+        workflow.pullCurrentBranchWhenIdle(cwd, expectedBranch, {
+          onPullStart: () => {
+            mayHaveMutated = true;
+          },
+        }),
+      );
+      if (typeof result === "string" && result !== "checkout-changed") return null;
+      mayHaveMutated = true;
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(
         cwd,
-        { refreshUpstream: false },
+        {
+          refreshUpstream: false,
+          ...(remote.refsRevision === undefined ? {} : { refsRevision: remote.refsRevision }),
+        },
         false,
       );
       yield* updateCachedRemoteStatus(cwd, refreshedRemote, { publish: true });
@@ -1054,7 +1065,7 @@ export const make = Effect.gen(function* () {
             cwdLength: cwd.length,
             errorTag: error._tag,
           });
-          if (!pullAttempted) return null;
+          if (!mayHaveMutated) return null;
           // A pull or its follow-up reads can fail after local state has changed.
           // Let a failed reconciliation reach the caller instead of publishing old status.
           yield* refreshLocalStatusCore(cwd);

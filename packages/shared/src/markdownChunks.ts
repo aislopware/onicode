@@ -157,13 +157,18 @@ const htmlFlowMarkers = new Map<
 const HTML_FLOW_CACHE_ENTRIES = 32;
 
 /** Lines, from 0, where `flowText` starts an HTML node or link reference definition. */
-function flowLineMarkers(flowText: string): {
+function flowLineMarkers(
+  flowText: string,
+  parseWithMath = false,
+): {
   readonly htmlStarts: readonly number[];
   readonly definitionStarts: readonly number[];
 } {
-  const cached = htmlFlowMarkers.get(flowText);
+  const cacheKey = `${parseWithMath ? "m:" : "p:"}${flowText}`;
+  const cached = htmlFlowMarkers.get(cacheKey);
   if (cached) return cached;
-  const flow = flowParser.parse(flowText);
+  // Quoted display math can end before a raw HTML line that plain Remark reads as lazy text.
+  const flow = parseWithMath ? parseMarkdownWithMath(flowText) : flowParser.parse(flowText);
   const htmlStarts: number[] = [];
   for (const node of flow.children) {
     if (node.type === "html" && node.position) htmlStarts.push(node.position.start.line - 1);
@@ -181,7 +186,7 @@ function flowLineMarkers(flowText: string): {
   if (htmlFlowMarkers.size >= HTML_FLOW_CACHE_ENTRIES) {
     htmlFlowMarkers.delete(htmlFlowMarkers.keys().next().value!);
   }
-  htmlFlowMarkers.set(flowText, markers);
+  htmlFlowMarkers.set(cacheKey, markers);
   return markers;
 }
 
@@ -377,6 +382,7 @@ interface MarkdownSplitResume {
   readonly parseBudget: number;
   readonly footnoteMode: MarkdownFootnoteMode;
   readonly math: boolean;
+  readonly mathHtmlBlocks: boolean;
   /** How many footnote definitions were captured before `start`. */
   readonly footnoteDefinitions: number;
   readonly footnoteChars: number;
@@ -1130,6 +1136,8 @@ export interface SplitMarkdownOptions {
   readonly footnoteMode?: MarkdownFootnoteMode;
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
   readonly math?: boolean;
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
+  readonly mathHtmlBlocks?: boolean;
 }
 
 /**
@@ -1144,6 +1152,7 @@ export function splitMarkdown(
   completeOrOptions: boolean | SplitMarkdownOptions = false,
   footnoteMode: MarkdownFootnoteMode = "shared",
   math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const complete =
     typeof completeOrOptions === "boolean"
@@ -1155,6 +1164,10 @@ export function splitMarkdown(
       : (completeOrOptions.footnoteMode ?? footnoteMode);
   const resolvedMath =
     typeof completeOrOptions === "boolean" ? math : (completeOrOptions.math ?? math);
+  const resolvedMathHtmlBlocks =
+    typeof completeOrOptions === "boolean"
+      ? mathHtmlBlocks
+      : (completeOrOptions.mathHtmlBlocks ?? mathHtmlBlocks);
   if (keepsWhole(text, resolvedFootnoteMode)) return wholeMarkdown(text);
   return scanMarkdown(
     text,
@@ -1162,7 +1175,7 @@ export function splitMarkdown(
     complete,
     [],
     "",
-    initialResume(text, targetChars, resolvedFootnoteMode, resolvedMath),
+    initialResume(text, targetChars, resolvedFootnoteMode, resolvedMath, resolvedMathHtmlBlocks),
   );
 }
 
@@ -1171,6 +1184,7 @@ function initialResume(
   targetChars: number,
   footnoteMode: MarkdownFootnoteMode,
   math = true,
+  mathHtmlBlocks = false,
 ): MarkdownSplitResume {
   return {
     targetChars,
@@ -1188,6 +1202,7 @@ function initialResume(
     parseBudget: HTML_PARSE_BUDGET_CHARS,
     footnoteMode,
     math,
+    mathHtmlBlocks,
     footnoteDefinitions: 0,
     footnoteChars: 0,
     footnoteCapExceeded: false,
@@ -1206,6 +1221,7 @@ export function extendMarkdownSplit(
   complete = false,
   footnoteMode: MarkdownFootnoteMode = "shared",
   math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const resume = previous.resume;
   // Callers only append; these checks catch a shorter text, another piece size, or a lost resume.
@@ -1214,11 +1230,12 @@ export function extendMarkdownSplit(
     resume.targetChars !== targetChars ||
     resume.footnoteMode !== footnoteMode ||
     resume.math !== math ||
+    resume.mathHtmlBlocks !== mathHtmlBlocks ||
     text.length < resume.textLength ||
     !endsLineBreak(text, resume.start) ||
     keepsWhole(text, footnoteMode)
   ) {
-    return splitMarkdown(text, targetChars, complete, footnoteMode, math);
+    return splitMarkdown(text, targetChars, complete, footnoteMode, math, mathHtmlBlocks);
   }
   // Frontmatter is settled once its closer or line cap lies before the last cut.
   const frontmatter =
@@ -1226,7 +1243,7 @@ export function extendMarkdownSplit(
       ? resume.frontmatter
       : leadingFrontmatterLength(text);
   if (frontmatter !== resume.frontmatter) {
-    return splitMarkdown(text, targetChars, complete, footnoteMode, math);
+    return splitMarkdown(text, targetChars, complete, footnoteMode, math, mathHtmlBlocks);
   }
   return scanMarkdown(
     text,
@@ -1305,7 +1322,7 @@ function scanMarkdown(
   // Only markdownFlowLineLookup passes it; the split itself never reads it.
   knownLines?: Map<number, FlowLineKind>,
 ): SplitMarkdown {
-  const { frontmatter, math } = from;
+  const { frontmatter, math, mathHtmlBlocks } = from;
   const definitions = definitionsBefore ? [definitionsBefore] : [];
   let definitionsLength = definitionsBefore.length;
   let { afterBlankLine, afterHeading, definitionChars } = from;
@@ -1731,6 +1748,7 @@ function scanMarkdown(
           parseBudget,
           footnoteMode: from.footnoteMode,
           math,
+          mathHtmlBlocks,
           footnoteDefinitions: capturedFootnotes.length,
           footnoteChars,
           footnoteCapExceeded,
@@ -2028,7 +2046,7 @@ function scanMarkdown(
             if (index < end) {
               const flowText = textLines.slice(flowStart, end).join("\n");
               parseBudget -= flowText.length;
-              const markers = flowLineMarkers(flowText);
+              const markers = flowLineMarkers(flowText, mathHtmlBlocks && math);
               for (const startLine of markers.htmlStarts) htmlStarts.add(flowStart + startLine);
               for (const startLine of markers.definitionStarts) {
                 flowDefinitions.add(flowStart + startLine);

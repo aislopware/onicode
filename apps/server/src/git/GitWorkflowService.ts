@@ -85,13 +85,24 @@ export class GitWorkflowService extends Context.Service<
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     /**
-     * For automatic pulls: null, without pulling, while the checkout is busy or no longer a clean
-     * `branch` without local commits.
+     * For automatic pulls: returns a skip reason without pulling while the checkout is busy or no
+     * longer a clean, behind default `branch` without local commits.
      */
     readonly pullCurrentBranchWhenIdle: (
       cwd: string,
       branch: string,
-    ) => Effect.Effect<VcsPullResult | null, GitCommandError>;
+      options?: {
+        /** Runs right before `git.pullCurrentBranch` so callers can tell pre-pull failures from post-mutation ones. */
+        readonly onPullStart?: () => void;
+      },
+    ) => Effect.Effect<
+      | VcsPullResult
+      | "checkout-busy"
+      | "checkout-changed"
+      | "not-on-default-branch"
+      | "working-tree-changes",
+      GitCommandError
+    >;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -549,18 +560,23 @@ export const make = Effect.gen(function* () {
       );
     }),
     pullCurrentBranchWhenIdle: Effect.fn("GitWorkflowService.pullCurrentBranchWhenIdle")(
-      function (cwd, branch) {
+      function (cwd, branch, options) {
         // The caller checked before taking the checkout, and another Git action may have moved it since.
-        const stillEligible = git
-          .statusDetailsLocal(cwd)
-          .pipe(
-            Effect.map(
-              (status) =>
-                status.branch === branch &&
-                !status.hasWorkingTreeChanges &&
-                status.aheadCount === 0,
-            ),
-          );
+        const pullIfEligible = Effect.gen(function* () {
+          const local = yield* git.statusDetailsLocal(cwd);
+          if (
+            !local.isRepo ||
+            local.branch !== branch ||
+            !local.hasUpstream ||
+            local.aheadCount > 0 ||
+            local.behindCount <= 0
+          )
+            return "checkout-changed" as const;
+          if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+          if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+          options?.onPullStart?.();
+          return yield* git.pullCurrentBranch(cwd);
+        });
         return ensureGitCommand("GitWorkflowService.pullCurrentBranchWhenIdle", cwd).pipe(
           Effect.flatMap((handle) => {
             const rootPath = handle.repository.rootPath;
@@ -575,23 +591,18 @@ export const make = Effect.gen(function* () {
                 rootPath,
                 // Busy skips this pull; a check that could not run fails, so the caller logs it
                 // instead of skipping quietly forever.
-                checkoutGuard
-                  .busyThreads({
+                Effect.gen(function* () {
+                  const busy = yield* checkoutGuard.busyThreads({
                     operation: "GitWorkflowService.pullCurrentBranchWhenIdle",
                     cwd,
                     root: rootPath,
-                  })
-                  .pipe(
-                    Effect.flatMap((busy) =>
-                      busy.length > 0 ? Effect.succeed(null) : stillEligible,
-                    ),
-                    Effect.flatMap((eligible) =>
-                      eligible === true ? git.pullCurrentBranch(cwd) : Effect.succeed(null),
-                    ),
-                  ),
-                () => Effect.succeed(null),
+                  });
+                  if (busy.length > 0) return "checkout-busy" as const;
+                  return yield* pullIfEligible;
+                }),
+                () => Effect.succeed("checkout-busy" as const),
               ),
-              () => Effect.succeed(null),
+              () => Effect.succeed("checkout-busy" as const),
             );
           }),
         );
