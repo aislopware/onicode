@@ -781,6 +781,12 @@ function makeLocalCommandHarness(input: {
    */
   readonly recoveryAfterRollback?: boolean;
   /**
+   * Run 1 completed and run 2 (with a huge prompt) was rolled back on the SAME native session
+   * (provider supports native rollback); run 3 failed before delivery so retry handoff runs
+   * `nativeContextEstimate` against a tight context window.
+   */
+  readonly nativeRollbackRetry?: boolean;
+  /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
    * parent. `switchedProvider` puts the earlier run and its context on another provider thread.
@@ -1459,6 +1465,121 @@ function makeLocalCommandHarness(input: {
       turnItems: recoveryHistoryItems,
     };
   }
+  if (input.nativeRollbackRetry === true) {
+    const nativeId = "same-native-session";
+    const priorSpecs = [
+      { ordinal: 1, status: "completed" as const, delivered: true, text: "Kept request 1" },
+      {
+        ordinal: 2,
+        status: "rolled_back" as const,
+        delivered: true,
+        text: `Rolled back request 2 ${"x".repeat(60_000)}`,
+      },
+      { ordinal: 3, status: "failed" as const, delivered: false, text: "Missed request 3" },
+    ];
+    const priors = priorSpecs.map((spec) => {
+      const priorRunId = RunId.make(`native-rb-run-${spec.ordinal}`);
+      const priorAttemptId = RunAttemptId.make(`native-rb-attempt-${spec.ordinal}`);
+      const priorRootNodeId = NodeId.make(`native-rb-root-${spec.ordinal}`);
+      const priorMessageId = MessageId.make(`native-rb-message-${spec.ordinal}`);
+      return {
+        run: {
+          ...run,
+          id: priorRunId,
+          ordinal: spec.ordinal,
+          userMessageId: priorMessageId,
+          rootNodeId: priorRootNodeId,
+          activeAttemptId: priorAttemptId,
+          status: spec.status,
+          startedAt: now,
+          completedAt: now,
+        },
+        attempt: {
+          ...projection.attempts[0]!,
+          id: priorAttemptId,
+          runId: priorRunId,
+          rootNodeId: priorRootNodeId,
+          attemptOrdinal: 1,
+          providerTurnId: null,
+          status: spec.delivered ? ("completed" as const) : ("failed" as const),
+          nativeThreadId: spec.delivered ? nativeId : undefined,
+          startedAt: now,
+          completedAt: now,
+        },
+        turn: spec.delivered
+          ? {
+              id: ProviderTurnId.make(`native-rb-turn-${spec.ordinal}`),
+              providerThreadId,
+              nodeId: priorRootNodeId,
+              runAttemptId: priorAttemptId,
+              nativeTurnRef: {
+                driver: providerThread.driver,
+                nativeId: `native-rb-provider-turn-${spec.ordinal}`,
+                strength: "strong" as const,
+              },
+              ordinal: spec.ordinal,
+              status: "completed" as const,
+              startedAt: now,
+              completedAt: now,
+            }
+          : null,
+        message: {
+          ...message,
+          id: priorMessageId,
+          runId: priorRunId,
+          nodeId: priorRootNodeId,
+          text: spec.text,
+        },
+        item: {
+          id: TurnItemId.make(`native-rb-item-${spec.ordinal}`),
+          threadId,
+          runId: priorRunId,
+          nodeId: priorRootNodeId,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: spec.ordinal * 1_000_000 + 1,
+          status: "completed" as const,
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          createdBy: "user" as const,
+          creationSource: "server" as const,
+          type: "user_message" as const,
+          messageId: priorMessageId,
+          inputIntent: "turn_start" as const,
+          text: spec.text,
+          attachments: [],
+        } satisfies OrchestrationV2TurnItem,
+      };
+    });
+    recoveryHistoryItems = priors.map((prior) => prior.item);
+    projection = {
+      ...projection,
+      runs: [...priors.map((prior) => prior.run), { ...run, ordinal: 4 }],
+      messages: [...priors.map((prior) => prior.message), ...projection.messages],
+      attempts: [...priors.map((prior) => prior.attempt), ...projection.attempts],
+      providerThreads: [
+        {
+          ...providerThread,
+          status: "idle" as const,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          contextUsage: null,
+          nativeThreadRef: {
+            driver: providerThread.driver,
+            nativeId,
+            strength: "strong" as const,
+          },
+          nativeMetadata: { itemIdentityVersion: 2 },
+        },
+      ],
+      providerTurns: priors.flatMap((prior) => (prior.turn === null ? [] : [prior.turn])),
+      turnItems: recoveryHistoryItems,
+    };
+  }
   let providerBusy =
     (input.previousTurn?.runStatus === "failed" ||
       input.previousTurn?.runStatus === "interrupted") &&
@@ -1619,12 +1740,15 @@ function makeLocalCommandHarness(input: {
                         ? {}
                         : { runsAsNativeCommand: input.runsAsNativeCommand }),
                     } as never)
-                  : input.recoveryAfterRollback === true
+                  : input.recoveryAfterRollback === true || input.nativeRollbackRetry === true
                     ? Effect.succeed({
                         driver: providerThread.driver,
                         providerSession,
                         ensureThread: () => Effect.succeed(projection.providerThreads[0]!),
                         resumeThread: () => Effect.succeed(projection.providerThreads[0]!),
+                        ...(input.nativeRollbackRetry === true
+                          ? { getModelContextWindow: () => 16_000 }
+                          : {}),
                         startTurn,
                         resumeTurn: (
                           resumeInput: ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
@@ -1639,7 +1763,8 @@ function makeLocalCommandHarness(input: {
   >((runInput) =>
     input.sideChat !== undefined ||
     input.instructions !== undefined ||
-    input.recoveryAfterRollback === true
+    input.recoveryAfterRollback === true ||
+    input.nativeRollbackRetry === true
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1736,12 +1861,15 @@ function makeLocalCommandHarness(input: {
   >((handoff) =>
     input.sideChat?.nativeForkFrom === undefined &&
     input.recoveryHistory === undefined &&
-    input.recoveryAfterRollback !== true
+    input.recoveryAfterRollback !== true &&
+    input.nativeRollbackRetry !== true
       ? Effect.die("history read must fail first")
       : Effect.succeed({
           ...handoff,
           id: ContextHandoffId.make(
-            input.recoveryHistory !== undefined || input.recoveryAfterRollback === true
+            input.recoveryHistory !== undefined ||
+              input.recoveryAfterRollback === true ||
+              input.nativeRollbackRetry === true
               ? "recovery-handoff"
               : "side-chat-fork-context",
           ),
@@ -1749,9 +1877,35 @@ function makeLocalCommandHarness(input: {
           status: "ready",
           summaryMessageId: null,
           summaryText:
-            input.recoveryHistory !== undefined || input.recoveryAfterRollback === true
+            input.recoveryHistory !== undefined ||
+            input.recoveryAfterRollback === true ||
+            input.nativeRollbackRetry === true
               ? "RECOVERY_HISTORY"
               : "PARENT_HISTORY",
+          ...(input.nativeRollbackRetry === true
+            ? {
+                history: {
+                  coverage: "Missed run 3",
+                  omittedItems: 0,
+                  messages: handoff.items.flatMap((item) =>
+                    "text" in item && typeof item.text === "string"
+                      ? [
+                          {
+                            itemId: item.id,
+                            role: "user" as const,
+                            text: item.text,
+                            threadId: item.threadId,
+                            runId: item.runId,
+                            providerThreadId: item.providerThreadId,
+                            status: item.status,
+                            kind: item.type,
+                          },
+                        ]
+                      : [],
+                  ),
+                },
+              }
+            : {}),
           updatedAt: handoff.createdAt,
         }),
   );
@@ -1800,7 +1954,7 @@ function makeLocalCommandHarness(input: {
   );
   const getTurnStartHistory = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getTurnStartHistory"]>(
     (_threadId, runIds) =>
-      input.recoveryAfterRollback === true
+      input.recoveryAfterRollback === true || input.nativeRollbackRetry === true
         ? Effect.succeed(
             runIds === undefined
               ? recoveryHistoryItems
@@ -3066,6 +3220,26 @@ effectIt.effect("rollback recovery handoff coverage ends at the last kept run", 
       { coveredRunOrdinals: { from: 1, to: 1 } },
     ]);
     expect(harness.startTurn).toHaveBeenCalledOnce();
+  }),
+);
+
+effectIt.effect("native context estimate excludes rolled-back runs on the same native thread", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", nativeRollbackRetry: true });
+
+    yield* harness.start;
+
+    expect(harness.startTurn).toHaveBeenCalledOnce();
+    const sentText = harness.startTurn.mock.calls[0]?.[0]?.message.text ?? "";
+    expect(sentText).toContain("Missed request 3");
+    expect(harness.projection().contextHandoffs).toMatchObject([
+      {
+        delivery: {
+          itemIds: [TurnItemId.make("native-rb-item-3")],
+          omittedItemIds: [],
+        },
+      },
+    ]);
   }),
 );
 

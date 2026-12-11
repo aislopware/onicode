@@ -1835,10 +1835,11 @@ export const layer: Layer.Layer<
         const nativeContextEstimate = Effect.gen(function* () {
           if (!sameNativeThread) return 0;
           // Scope history read to runs that actually contributed native input or delivered handoffs.
-          const candidateRunIds = new Set<RunId | null>([
-            ...nativeInputRunIds,
-            ...legacyInputRunIds,
-          ]);
+          const candidateRunIds = new Set<RunId | null>(
+            [...nativeInputRunIds, ...legacyInputRunIds].filter(
+              (runId) => !rolledBackRunIds.has(runId),
+            ),
+          );
           if (deliveredItemIds.size > 0) {
             for (const handoff of settledHandoffs) {
               for (const source of projection.runs) {
@@ -1862,11 +1863,11 @@ export const layer: Layer.Layer<
             const acceptedNatively =
               item.providerThreadId === providerThread.id &&
               item.runId !== null &&
+              !rolledBackRunIds.has(item.runId) &&
               (nativeInputRunIds.has(item.runId) ||
                 (legacyInputRunIds.has(item.runId) &&
                   !coveredItemIds.has(item.id) &&
-                  !legacyRecoveredRunIds.has(item.runId) &&
-                  !rolledBackRunIds.has(item.runId)));
+                  !legacyRecoveredRunIds.has(item.runId)));
             if (
               item.runId === run.id ||
               (usageEstimated && item.ordinal < compaction.ordinal) ||

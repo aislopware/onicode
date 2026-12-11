@@ -11,6 +11,8 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
 } from "@onicode/contracts";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as McpClient from "effect/ai/McpClient";
@@ -428,7 +430,13 @@ const make = Effect.gen(function* () {
       cwd: string,
       protocol: Protocol,
     ) {
-      const env = mcpServerVariableRecord(transport.env);
+      const configuredEnv = mcpServerVariableRecord(transport.env);
+      const hostEnv = yield* HostProcess.Environment;
+      const scrubbedHostEnv = stripAppImageRuntimeEnv(hostEnv);
+      // Under a Linux AppImage, keep scrubbed runtime keys as explicit `undefined` so
+      // `extendEnv: true` removes them from process.env instead of inheriting mount paths.
+      const env: NodeJS.ProcessEnv =
+        scrubbedHostEnv === hostEnv ? configuredEnv : { ...scrubbedHostEnv, ...configuredEnv };
       const spawn = yield* resolveSpawnCommand(transport.command, transport.args, {
         env,
         extendEnv: true,

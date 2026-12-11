@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -3066,6 +3067,105 @@ it.layer(
         lockKey: "homebrew",
       });
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "scrubs AppImage mount entries from readCommandLookupEnv PATH and probe spawns",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("oni-appimage-maintenance-probe");
+        const appDir = NodePath.join(tempDir, ".mount_Onicod-XXXX");
+        const appImageBin = NodePath.join(appDir, "usr", "bin");
+        const userBin = NodePath.join(tempDir, "user-bin");
+        const toolBin = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
+        const brewBin = NodePath.join(userBin, "brew");
+        writeExecutable(NodePath.join(appImageBin, "brew"));
+        writeExecutable(brewBin);
+        writeExecutable(toolBin);
+
+        const rawPath = `${appImageBin}:${userBin}`;
+        const hostEnv: NodeJS.ProcessEnv = {
+          APPIMAGE: "/home/ada/Onicode.AppImage",
+          APPDIR: appDir,
+          ARGV0: "/home/ada/Onicode.AppImage",
+          OWD: "/home/ada",
+          PATH: rawPath,
+          LD_LIBRARY_PATH: `${appDir}/usr/lib:/opt/system/lib`,
+        };
+        const probeEnvs: Array<Record<string, unknown> | undefined> = [];
+        const recordingSpawner = ChildProcessSpawner.make((command) => {
+          const standard = command as unknown as {
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+            readonly options: { readonly env?: Record<string, unknown> };
+          };
+          probeEnvs.push(standard.options.env);
+          const stdout = standard.args[0] === "--prefix" ? `${tempDir}\n` : "{}";
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.encodeText(Stream.make(stdout)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+
+        // Without options.env: falls back to readCommandLookupEnv.
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          {
+            binaryPath: toolBin,
+          },
+        ).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ PATH: rawPath }))),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner),
+        );
+
+        expect(capabilities.update).toMatchObject({
+          executable: brewBin,
+          args: ["upgrade", "package-tool"],
+          lockKey: "homebrew",
+        });
+        expect(probeEnvs.length).toBeGreaterThan(0);
+        for (const env of probeEnvs) {
+          expect(env).toBeDefined();
+          expect(env!.PATH).toBe(userBin);
+          expect(env!.LD_LIBRARY_PATH).toBe("/opt/system/lib");
+          expect(Object.hasOwn(env!, "APPIMAGE")).toBe(true);
+          expect(env!.APPIMAGE).toBeUndefined();
+          expect(Object.hasOwn(env!, "APPDIR")).toBe(true);
+          expect(env!.APPDIR).toBeUndefined();
+        }
+
+        // Even when a caller passes an unscrubbed options.env PATH, runProbe scrubs it under AppImage.
+        probeEnvs.length = 0;
+        yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: toolBin,
+          env: { PATH: rawPath },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, hostEnv),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner),
+        );
+        expect(probeEnvs.length).toBeGreaterThan(0);
+        for (const env of probeEnvs) {
+          expect(env?.PATH).toBe(userBin);
+        }
+      }),
   );
 
   it.effect("starts a fresh read instead of joining the resolution already running", () =>

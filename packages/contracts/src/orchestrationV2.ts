@@ -762,7 +762,7 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
 const LEADING_SKILL_TRAILING_END = String.raw`\s|$|(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]`;
 const LEADING_SKILL_TRAILING_BOUNDARY = String.raw`(?=${LEADING_SKILL_TRAILING_END}|[.,;:!?…)\]}"'’”»]+(?=${LEADING_SKILL_TRAILING_END}))`;
 const LEADING_COMMAND = new RegExp(
-  String.raw`^\s*(?:\/[A-Za-z][\w:.-]*(?:\/[\w:.-]+)?(?=\s|$)|\p{Sc}(?![A-Z0-9_]+(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*${LEADING_SKILL_TRAILING_BOUNDARY})`,
+  String.raw`^\s*(?:\/[A-Za-z][\w:.-]*(?:\/[\w:.-]+)?(?=\s|$)|\p{Sc}(?![A-Z0-9_]+(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?![0-9][0-9_]*(?:[kK]|[mMbBtT][nN]?|[eE][0-9]+)?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*${LEADING_SKILL_TRAILING_BOUNDARY})`,
   "u",
 );
 

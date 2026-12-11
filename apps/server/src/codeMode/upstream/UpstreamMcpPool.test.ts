@@ -6,6 +6,7 @@ import {
   type ResolvedMcpServer,
   ThreadId,
 } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -140,6 +141,10 @@ const makeStdioSpawner = (
   protocols: ReadonlyArray<AnyProtocol>,
 ) => {
   const spawned: Array<{ readonly command: string; readonly cwd: string | undefined }> = [];
+  const spawnedOptions: Array<{
+    readonly env: Record<string, unknown> | undefined;
+    readonly extendEnv: boolean | undefined;
+  }> = [];
   const killed: Array<string> = [];
   /** While set, a spawn (or a process's end) waits for `release` after it signals `arrived`. */
   const hold: { current?: Hold | undefined } = {};
@@ -156,11 +161,19 @@ const makeStdioSpawner = (
     Effect.gen(function* () {
       const standard = command as {
         readonly command: string;
-        readonly options: { readonly cwd?: string };
+        readonly options: {
+          readonly cwd?: string;
+          readonly env?: Record<string, unknown>;
+          readonly extendEnv?: boolean;
+        };
       };
       const shook = handshake.current;
       yield* waitOn(hold.current);
       spawned.push({ command: standard.command, cwd: standard.options.cwd });
+      spawnedOptions.push({
+        env: standard.options.env,
+        extendEnv: standard.options.extendEnv,
+      });
       const toServer = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const toClient = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const exit = yield* Deferred.make<Spawner.ExitCode>();
@@ -214,7 +227,7 @@ const makeStdioSpawner = (
       });
     }),
   );
-  return { spawner, spawned, killed, hold, killHold, handshake };
+  return { spawner, spawned, spawnedOptions, killed, hold, killHold, handshake };
 };
 
 interface Hold {
@@ -871,5 +884,59 @@ it.effect("negative-caches 401 needs-auth per fingerprint until serverChanged or
     );
     yield* pool.forgetThread(t1);
     yield* pool.forgetThread(t2);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("strips Linux AppImage runtime env before spawning stdio MCP servers", () =>
+  Effect.gen(function* () {
+    const appDir = "/tmp/.mount_Onicod-XXXX";
+    const hostEnv: NodeJS.ProcessEnv = {
+      APPIMAGE: "/home/ada/Onicode.AppImage",
+      APPDIR: appDir,
+      ARGV0: "/home/ada/Onicode.AppImage",
+      OWD: "/home/ada",
+      PATH: `${appDir}/usr/bin:/usr/local/bin:/usr/bin`,
+      LD_LIBRARY_PATH: `${appDir}/usr/lib:/opt/system/lib`,
+      XDG_DATA_DIRS: `${appDir}/usr/share:/usr/share`,
+      GSETTINGS_SCHEMA_DIR: `${appDir}/usr/share/glib-2.0/schemas`,
+      HOME: "/home/ada",
+    };
+    const { pool, spawned, spawnedOptions } = yield* setup({});
+    const server: ResolvedMcpServer = {
+      name: "scrubbed-stdio" as ResolvedMcpServer["name"],
+      transport: {
+        type: "stdio",
+        command: "scrubbed-stdio",
+        args: [],
+        env: [{ name: "CUSTOM_TOKEN", value: "from-server-config", sensitive: true }],
+      },
+    };
+    yield* pool.prime(thread, [server], "/work");
+    const tools = yield* pool
+      .tools(thread, "scrubbed-stdio")
+      .pipe(Effect.provideService(HostProcess.Environment, hostEnv));
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ["echo", "wait"],
+    );
+    assert.strictEqual(spawned.length, 1);
+    const spawn = spawnedOptions[0]!;
+    assert.strictEqual(spawn.extendEnv, true);
+    assert.isDefined(spawn.env);
+    assert.isTrue(Object.hasOwn(spawn.env!, "APPIMAGE"));
+    assert.strictEqual(spawn.env!.APPIMAGE, undefined);
+    assert.isTrue(Object.hasOwn(spawn.env!, "APPDIR"));
+    assert.strictEqual(spawn.env!.APPDIR, undefined);
+    assert.isTrue(Object.hasOwn(spawn.env!, "ARGV0"));
+    assert.strictEqual(spawn.env!.ARGV0, undefined);
+    assert.isTrue(Object.hasOwn(spawn.env!, "OWD"));
+    assert.strictEqual(spawn.env!.OWD, undefined);
+    assert.isTrue(Object.hasOwn(spawn.env!, "GSETTINGS_SCHEMA_DIR"));
+    assert.strictEqual(spawn.env!.GSETTINGS_SCHEMA_DIR, undefined);
+    assert.strictEqual(spawn.env!.PATH, "/usr/local/bin:/usr/bin");
+    assert.strictEqual(spawn.env!.LD_LIBRARY_PATH, "/opt/system/lib");
+    assert.strictEqual(spawn.env!.XDG_DATA_DIRS, "/usr/share");
+    assert.strictEqual(spawn.env!.CUSTOM_TOKEN, "from-server-config");
+    yield* pool.forgetThread(thread);
   }).pipe(Effect.scoped),
 );
