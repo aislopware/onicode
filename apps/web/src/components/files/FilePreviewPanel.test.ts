@@ -936,6 +936,7 @@ describe("document preview contents", () => {
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
           <li><a href="a.xhtml">第一章 <ruby>漢字<rt>かんじ</rt></ruby>の話</a></li>
+          <li><a href="b.xhtml"><ruby><rb>旧</rb><rb>金</rb><rb>山</rb><rtc>San Francisco</rtc></ruby></a></li>
         </ol></nav></body></html>`,
       )
       .file(
@@ -944,16 +945,19 @@ describe("document preview contents", () => {
       )
       .file(
         "b.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby>東京<rt>とうきょう</rt></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp></ruby>と<ruby>大阪<rt>(おおさか)</rt></ruby>と<ruby>神戸<rt>（こうべ）</rt></ruby>と<ruby>東<rp>(</rp><rt>とう</rt><rp>)</rp><rt>ひがし</rt></ruby>と<ruby>東<rt>ひがし</rt><rp>(</rp><rt>とう</rt><rp>)</rp></ruby>と<ruby>漢字<rp/><rt>かんじ</rt><rp/></ruby>と<ruby><rb>東京</rb><rtc><rt>とう</rt><rt>きょう</rt></rtc></ruby>と<ruby><rb>東京</rb><rp>(</rp><rtc>Tokyo</rtc><rp>)</rp></ruby></h1></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby>東京<rt>とうきょう</rt></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp><rtc>Kyoto</rtc></ruby>と<ruby>大阪<rt>(おおさか)</rt></ruby>と<ruby>神戸<rt>（こうべ）</rt></ruby>と<ruby>東<rp>(</rp><rt>とう</rt><rp>)</rp><rt>ひがし</rt></ruby>と<ruby>東<rt>ひがし</rt><rp>(</rp><rt>とう</rt><rp>)</rp></ruby>と<ruby>漢字<rp/><rt>かんじ</rt><rp/></ruby>と<ruby><rb>東京</rb><rtc><rt>とう</rt><rt>きょう</rt></rtc></ruby>と<ruby><rb>東京</rb><rp>(</rp><rtc>Tokyo</rtc><rp>)</rp></ruby></h1></body></html>`,
       )
       .file(
         "c.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第三章 <ruby>東京<rp>(</rp><rtc><rt>Tokyo</rt></rtc><rp>)</rp></ruby>と<ruby><rb>東京</rb><rp>(</rp><rtc><rt>とう</rt><rt>きょう</rt></rtc><rp>)</rp></ruby>と<ruby><rb>東京</rb><rtc><rt>とう</rt></rtc><rp>(</rp><rtc><rt>Tokyo</rt></rtc><rp>)</rp></ruby></h1></body></html>`,
       );
     const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "第一章 漢字(かんじ)の話" }]);
+    expect(book.contents).toEqual([
+      { index: 0, title: "第一章 漢字(かんじ)の話" },
+      { index: 1, title: "旧金山(San Francisco)" },
+    ]);
     expect((await book.page(1)).title).toBe(
-      "第二章 東京(とうきょう)と京都(きょうと)と大阪(おおさか)と神戸（こうべ）と東(とう)(ひがし)と東(ひがし)(とう)と漢字(かんじ)と東京(とう)(きょう)と東京(Tokyo)",
+      "第二章 東京(とうきょう)と京都(きょうと)(Kyoto)と大阪(おおさか)と神戸（こうべ）と東(とう)(ひがし)と東(ひがし)(とう)と漢字(かんじ)と東京(とう)(きょう)と東京(Tokyo)",
     );
     expect((await book.page(2)).title).toBe(
       "第三章 東京(Tokyo)と東京(とうきょう)と東京(とう)(Tokyo)",

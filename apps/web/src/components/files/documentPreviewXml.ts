@@ -179,7 +179,14 @@ function rubyTextWithFallback(
         return rubyTextWithFallback(child, part, hasOuterRp || hasAdjacentRp(child));
       }
       const value = part(child);
-      if (!isRubyAnnotation(child) || !value.trim() || isWrappedRubyReading(value)) return value;
+      if (
+        !isRubyAnnotation(child) ||
+        !value.trim() ||
+        isWrappedRubyReading(value) ||
+        (child.name === "rtc" && child.children.some(hasNonEmptyRp))
+      ) {
+        return value;
+      }
       return hasOuterRp || hasAdjacentRp(child) ? value : `(${value})`;
     })
     .join("");
