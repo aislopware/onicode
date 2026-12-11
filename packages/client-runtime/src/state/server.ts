@@ -1218,22 +1218,16 @@ export type AgentMcpServerOffPatch = Pick<
 
 interface AgentMcpServersOffPending {
   confirmed?: ReadonlyArray<string> | undefined;
-  staleSnapshot?: ReadonlyArray<string> | undefined;
-  streamReconciled?: ReadonlyArray<string> | undefined;
+  readonly staleKeys: Set<string>;
+  readonly expectedStreamKeys: Array<string>;
   inFlight: number;
 }
 
 const agentMcpServersOffPending = new Map<EnvironmentId, AgentMcpServersOffPending>();
 const agentMcpServersOffQueue = new Map<EnvironmentId, Promise<void>>();
 
-function sameServerSet(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
-  const leftSet = new Set(left);
-  const rightSet = new Set(right);
-  if (leftSet.size !== rightSet.size) return false;
-  for (const name of leftSet) {
-    if (!rightSet.has(name)) return false;
-  }
-  return true;
+function serverSetKey(servers: ReadonlyArray<string>): string {
+  return JSON.stringify(Array.from(new Set(servers)).sort());
 }
 
 function isCommandFailureResult(result: unknown): boolean {
@@ -1268,11 +1262,23 @@ function reconcileAgentMcpServersOff(
   if (next === undefined) return;
   const pending = agentMcpServersOffPending.get(environmentId);
   if (pending === undefined) return;
-  if (previous !== undefined && sameServerSet(previous, next)) return;
+  const nextKey = serverSetKey(next);
+  if (previous !== undefined && serverSetKey(previous) === nextKey) return;
+  const matchIndex = pending.expectedStreamKeys.indexOf(nextKey);
+  if (matchIndex >= 0) {
+    pending.expectedStreamKeys.splice(0, matchIndex + 1);
+    if (pending.inFlight === 0 && pending.expectedStreamKeys.length === 0) {
+      agentMcpServersOffPending.delete(environmentId);
+    }
+    return;
+  }
+  if (pending.staleKeys.has(nextKey)) return;
+  // External server change supersedes our pending legacy snapshots.
   if (pending.inFlight === 0) {
     agentMcpServersOffPending.delete(environmentId);
   } else {
-    pending.streamReconciled = next;
+    pending.expectedStreamKeys.length = 0;
+    pending.confirmed = Array.from(new Set(next));
   }
 }
 
@@ -1304,7 +1310,7 @@ export async function writeAgentMcpServerOff<A>(
 
   let pending = agentMcpServersOffPending.get(environmentId);
   if (pending === undefined) {
-    pending = { inFlight: 0 };
+    pending = { staleKeys: new Set(), expectedStreamKeys: [], inFlight: 0 };
     agentMcpServersOffPending.set(environmentId, pending);
   }
   pending.inFlight += 1;
@@ -1319,14 +1325,15 @@ export async function writeAgentMcpServerOff<A>(
 
   await previousTail;
   try {
+    const currentKey = serverSetKey(current);
     let base: ReadonlyArray<string> = current;
-    if (pending.confirmed !== undefined && pending.staleSnapshot !== undefined) {
-      if (sameServerSet(current, pending.staleSnapshot)) {
+    if (pending.confirmed !== undefined) {
+      if (pending.staleKeys.has(currentKey)) {
         base = pending.confirmed;
       } else {
         pending.confirmed = undefined;
-        pending.staleSnapshot = undefined;
-        pending.streamReconciled = undefined;
+        pending.staleKeys.clear();
+        pending.expectedStreamKeys.length = 0;
       }
     }
     const patch = agentMcpServerOffPatch({
@@ -1339,27 +1346,30 @@ export async function writeAgentMcpServerOff<A>(
     const result = await write(patch);
     if (!isCommandFailureResult(result)) {
       const confirmed = Array.from(new Set(extractReturnedDisabledAgentMcpServers(result) ?? next));
-      const staleSnapshot = pending.staleSnapshot ?? Array.from(new Set(current));
-      if (sameServerSet(confirmed, staleSnapshot)) {
-        pending.confirmed = undefined;
-        pending.staleSnapshot = undefined;
-        pending.streamReconciled = undefined;
+      const confirmedKey = serverSetKey(confirmed);
+      if (pending.confirmed === undefined) {
+        if (confirmedKey !== currentKey) {
+          pending.staleKeys.add(currentKey);
+          pending.confirmed = confirmed;
+          pending.expectedStreamKeys.push(confirmedKey);
+        }
       } else {
-        pending.confirmed = confirmed;
-        pending.staleSnapshot = staleSnapshot;
+        const previousConfirmedKey = serverSetKey(pending.confirmed);
+        if (confirmedKey !== previousConfirmedKey) {
+          pending.staleKeys.add(previousConfirmedKey);
+          pending.confirmed = confirmed;
+          pending.expectedStreamKeys.push(confirmedKey);
+        }
       }
     }
     return result;
   } finally {
     pending.inFlight -= 1;
-    if (pending.inFlight === 0) {
-      if (
-        pending.confirmed === undefined ||
-        (pending.streamReconciled !== undefined &&
-          sameServerSet(pending.streamReconciled, pending.confirmed))
-      ) {
-        agentMcpServersOffPending.delete(environmentId);
-      }
+    if (
+      pending.inFlight === 0 &&
+      (pending.confirmed === undefined || pending.expectedStreamKeys.length === 0)
+    ) {
+      agentMcpServersOffPending.delete(environmentId);
     }
     releaseTurn();
     if (agentMcpServersOffQueue.get(environmentId) === chainedTail) {

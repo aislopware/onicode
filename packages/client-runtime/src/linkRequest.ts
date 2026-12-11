@@ -357,19 +357,18 @@ export function staleLinkChoices(input: LinkPairingInput): {
 const automaticPairing = (input: LinkPairingInput): LinkPairing => {
   const saved = input.machine?.saved ?? null;
   if (saved === null) return { kind: "manual", denied: false };
-  if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
   const { connection } = saved;
+  if (connection.phase === "unsupported") return { kind: "unavailable", reason: "unsupported" };
+  if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
   if (connection.phase !== "connected") {
     return {
       kind: "unavailable",
       reason:
         connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "unsupported"
-            ? "unsupported"
-            : connection.phase === "error"
-              ? "failed"
-              : "offline",
+          : connection.phase === "error"
+            ? "failed"
+            : "offline",
     };
   }
   if (input.needsAddress || input.mintFailed) return { kind: "manual", denied: false };

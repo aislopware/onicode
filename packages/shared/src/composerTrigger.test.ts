@@ -225,6 +225,9 @@ describe("detectComposerTrigger", () => {
     expect(
       detectComposerTrigger("请看，@a.ts:12，@b.ts:34", "请看，@a.ts:12，@b.ts:34".length),
     ).toBeNull();
+
+    const manyAts = `${"a@".repeat(500)}foo`;
+    expect(detectComposerTrigger(manyAts, manyAts.length)).toBeNull();
   });
 
   it.each([
