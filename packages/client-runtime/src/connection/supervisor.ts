@@ -325,6 +325,7 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly closed: Effect.Effect<void>;
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
+    readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
   }
 >()("@onicode/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
 
@@ -1768,6 +1769,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.checkHttpOrigin"),
   );
 
+  const updateEntry = (next: ConnectionCatalogEntry) => Ref.set(currentEntry, next);
+
   return EnvironmentSupervisor.of({
     target,
     state,
@@ -1779,5 +1782,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     retryNow,
     closed: Deferred.await(closed),
     checkHttpOrigin,
+    updateEntry,
   });
 });

@@ -406,7 +406,7 @@ function referenceParse(history: QueryHistory): {
       filters: {
         ...(dedupedLabels.length === 0 ? {} : { labels: dedupedLabels }),
         ...(dedupedExcluded.length === 0 ? {} : { excludedLabels: dedupedExcluded }),
-        ...(typeof author === "string" ? { author } : {}),
+        ...(author === undefined ? {} : { author: author ?? undefined }),
         ...(draft === undefined ? {} : { draft }),
         ...(review === undefined ? {} : { review }),
         ...(checks === undefined ? {} : { checks }),
@@ -631,9 +631,10 @@ function referenceCombine(
       excludedLabels.push(name);
     }
   }
+  const { author, ...rest } = { ...menu, ...typed };
   return {
-    ...menu,
-    ...typed,
+    ...rest,
+    ...(author === undefined ? {} : { author }),
     ...(labels.length === 0 ? {} : { labels }),
     ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
   };
@@ -753,7 +754,7 @@ oracleProperty({
     const expectedBounded = referenceBound(expectedCombined);
     const expectedShown: PullRequestListFilters = {
       ...menu,
-      author: normMe(typed.author ?? menu.author),
+      author: normMe("author" in typed ? typed.author : menu.author),
       draft: typed.draft ?? menu.draft,
       review: typed.review ?? menu.review,
       checks: typed.checks ?? menu.checks,
@@ -765,7 +766,7 @@ oracleProperty({
     const changedChecks = next.checks !== expectedShown.checks;
 
     const replacedAny =
-      (typed.author !== undefined && changedAuthor) ||
+      ("author" in typed && changedAuthor) ||
       (typed.draft !== undefined && changedDraft) ||
       (typed.review !== undefined && changedReview) ||
       (typed.checks !== undefined && changedChecks);

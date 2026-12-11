@@ -8441,3 +8441,19 @@ a44b590ad6	take	clean port
 798a7ae38f	take	Ported cleanly
 150095ec5d	take	Ported cleanly
 90c52d93ad	take	Ported cleanly; synced key c58b93a7d1fc5b54 across all 11 web + 11 mobile locales
+030e6abc33	take	clean port
+fa64024a12	take	adapted forced-colors classes onto Onicode Capy switch.tsx preserving border/p-[1.5px]/shadow-plate and not-data-[mixed] guard
+f879343846	take	clean port
+ec00ae1758	take	preserved __oniRecorder, rebranded record-feature-clip SKILL.md and whats-new-clip.ts to Onicode/oni.preview.* Code Mode ops, omitted removed release:smoke in package.json
+200e36b997	take	ported 39/52 files; omitted 7 missing removed-surface + 4 DPoP/Connect/Relay-only files; kept Onicode's uninterruptibleMask+cancel in providerMaintenanceCommandCoordinator.ts, PR #1087 addFiles in composerDraftStore.ts, and worker postMessage/unref/releaseSavepoint in nodeSqliteClient.ts (adopted isNoTransactionError); unified all per-thread Refs incl. Code Mode in McpProviderSessions.ts; preserved Orchestrator.ts idleCompactionProviderThreadId/handoff/code_exec/cascadeIds
+e4996e4cb9	take	kept Onicode's data-driven IMPLIED_END/openSibling table in wordsHast.ts: already closes thead/tbody/tfoot inside TABLE_SCOPE; took regression test in wordsHast.test.ts
+4f6d4e2f3a	take	clean port
+0dbad6b5fd	take	omitted removed mobile-nitro files; reused typedParsed.filters in classic RN PullRequestsScreen.tsx; preserved ignoredQualifiers in pullRequestQuery.ts
+0cd275aea9	take	clean port
+a3efe4f640	take	took packages/contracts/src/project.ts NonBlankString relaxation; kept Onicode's non-trimming ProjectService.ts/cli/project.ts/WorkspacePaths.test.ts (refuses trailing-space folders instead of silently matching neighbour)
+ac3f6a0d95	take	preserved onProblem + DesktopTelemetryReceiver in tailscale.ts/server.ts and serverConfig.mode === desktop branch in serverRuntimeStartup.ts
+f659314285	take	clean port (Resource Telemetry is kept in Onicode)
+9dee6353d1	take	clean port
+12a68cfbfd	take	clean port using existing Kbd/KbdGroup and preserving Search… ellipsis in browser test
+923d288cba	take	omitted removed mobile-nitro file; kept classic RN composerChipPresentation.ts; preserved Onicode formatAttachmentSize(sizeBytes, locale, messages) arg order and @onicode/shared/composerContextLegacy import
+eee0bb25aa	take	clean port

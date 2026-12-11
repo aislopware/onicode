@@ -346,88 +346,89 @@ const updateToolResults = (
       });
 };
 
+interface ThreadStoreState {
+  readonly sessions: ReadonlyMap<ThreadId, ProviderSession>;
+  readonly htmlRenders: ReadonlyMap<ThreadId, ReadonlyArray<KeptHtmlRender>>;
+  readonly approvalRequests: ReadonlyMap<ThreadId, ReadonlyArray<KeptApprovalRequest>>;
+  readonly runCodeResults: ReadonlyMap<ThreadId, ReadonlyMap<string, RunCodeItemEnvelope>>;
+  readonly liveSessionModes: ReadonlyMap<ThreadId, string>;
+  readonly pinnedCredentials: ReadonlyMap<ThreadId, string>;
+  readonly rotations: ReadonlyMap<ThreadId, CredentialRotation>;
+}
+
 const make = Effect.gen(function* () {
-  // One Ref, so a late result cannot land between a session's removal and its results'.
-  const sessions = yield* Ref.make<ReadonlyMap<ThreadId, ProviderSession>>(new Map());
-  const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
-  const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
+  // One Ref for all per-thread state so session swaps, clears, and rotations are atomic.
+  const store = yield* Ref.make<ThreadStoreState>({
+    sessions: new Map(),
+    htmlRenders: new Map(),
+    approvalRequests: new Map(),
+    runCodeResults: new Map(),
+    liveSessionModes: new Map(),
+    pinnedCredentials: new Map(),
+    rotations: new Map(),
+  });
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
-  const runCodeResults = yield* Ref.make<
-    ReadonlyMap<ThreadId, ReadonlyMap<string, RunCodeItemEnvelope>>
-  >(new Map());
-  const liveSessionModes = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
-  const pinnedCredentials = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
-  const rotations = yield* Ref.make<ReadonlyMap<ThreadId, CredentialRotation>>(new Map());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
     return next;
   };
   const takeApprovalRequest = (threadId: ThreadId, id: string) =>
-    Ref.modify(approvalRequests, (current) => {
-      const kept = current.get(threadId);
+    Ref.modify(store, (current) => {
+      const kept = current.approvalRequests.get(threadId);
       const taken = kept?.find((candidate) => candidate.id === id);
       if (kept === undefined || taken === undefined) return [undefined, current];
       const rest = kept.filter((candidate) => candidate !== taken);
-      return [
-        taken,
-        rest.length === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
-      ];
+      const approvalRequests =
+        rest.length === 0
+          ? withoutThread(current.approvalRequests, threadId)
+          : new Map(current.approvalRequests).set(threadId, rest);
+      return [taken, { ...current, approvalRequests }];
     });
   return McpProviderSessions.of({
-    set: Effect.fn("McpProviderSessions.set")(function* (config) {
-      const current = yield* Ref.get(sessions);
-      if (current.get(config.threadId)?.config.providerSessionId !== config.providerSessionId) {
-        yield* Ref.update(htmlRenders, (kept) => {
-          const next = new Map(kept);
-          next.delete(config.threadId);
-          return next;
-        });
-        yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
-        yield* Ref.update(runCodeResults, (kept) => withoutThread(kept, config.threadId));
-      }
-      yield* Ref.update(sessions, (current) => {
-        const existing = current.get(config.threadId);
-        return new Map(current).set(config.threadId, {
+    set: Effect.fn("McpProviderSessions.set")(function (config) {
+      return Ref.update(store, (current) => {
+        const existing = current.sessions.get(config.threadId);
+        const replaced = existing?.config.providerSessionId !== config.providerSessionId;
+        const sessions = new Map(current.sessions).set(config.threadId, {
           config,
-          toolResults:
-            existing?.config.providerSessionId === config.providerSessionId
-              ? existing.toolResults
-              : undefined,
+          toolResults: replaced ? undefined : existing?.toolResults,
         });
+        if (!replaced) {
+          return { ...current, sessions };
+        }
+        return {
+          ...current,
+          sessions,
+          htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+          approvalRequests: withoutThread(current.approvalRequests, config.threadId),
+          runCodeResults: withoutThread(current.runCodeResults, config.threadId),
+        };
       });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
-      return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)?.config));
+      return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)?.config));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(sessions, (current) => {
-        const next = new Map(current);
-        next.delete(threadId);
-        return next;
-      }).pipe(
-        Effect.andThen(
-          Ref.update(htmlRenders, (current) => {
-            const next = new Map(current);
-            next.delete(threadId);
-            return next;
-          }),
-        ),
-        Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
-        Effect.andThen(Ref.update(runCodeResults, (kept) => withoutThread(kept, threadId))),
-        Effect.andThen(Ref.update(liveSessionModes, (kept) => withoutThread(kept, threadId))),
-        Effect.andThen(Ref.update(pinnedCredentials, (kept) => withoutThread(kept, threadId))),
-        Effect.andThen(Ref.update(rotations, (kept) => withoutThread(kept, threadId))),
-      );
+      return Ref.update(store, (current) => ({
+        sessions: withoutThread(current.sessions, threadId),
+        htmlRenders: withoutThread(current.htmlRenders, threadId),
+        approvalRequests: withoutThread(current.approvalRequests, threadId),
+        runCodeResults: withoutThread(current.runCodeResults, threadId),
+        liveSessionModes: withoutThread(current.liveSessionModes, threadId),
+        pinnedCredentials: withoutThread(current.pinnedCredentials, threadId),
+        rotations: withoutThread(current.rotations, threadId),
+      }));
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {
-        return Ref.update(htmlRenders, (current) =>
-          new Map(current).set(
+        return Ref.update(store, (current) => ({
+          ...current,
+          htmlRenders: new Map(current.htmlRenders).set(
             threadId,
             [
-              ...(current.get(threadId) ?? []),
+              ...(current.htmlRenders.get(threadId) ?? []),
               {
                 path: input.path,
                 title: input.title,
@@ -442,13 +443,13 @@ const make = Effect.gen(function* () {
               },
             ].slice(-MAX_KEPT_HTML_RENDERS),
           ),
-        );
+        }));
       },
     ),
     takeHtmlRender: Effect.fn("McpProviderSessions.takeHtmlRender")(
       function (threadId, input, reported) {
-        return Ref.modify(htmlRenders, (current) => {
-          const kept = current.get(threadId) ?? [];
+        return Ref.modify(store, (current) => {
+          const kept = current.htmlRenders.get(threadId) ?? [];
           const index =
             reported === undefined
               ? matchingPageIndex(kept, input)
@@ -457,33 +458,37 @@ const make = Effect.gen(function* () {
             return [undefined, current];
           }
           const rest = kept.filter((_, keptIndex) => keptIndex !== index);
-          const next = new Map(current);
-          if (rest.length === 0) {
-            next.delete(threadId);
-          } else {
-            next.set(threadId, rest);
-          }
-          return [kept[index]!.reference, next];
+          const htmlRenders =
+            rest.length === 0
+              ? withoutThread(current.htmlRenders, threadId)
+              : new Map(current.htmlRenders).set(threadId, rest);
+          return [kept[index]!.reference, { ...current, htmlRenders }];
         });
       },
     ),
     captureToolResults: Effect.fn("McpProviderSessions.captureToolResults")(function (threadId) {
-      return Ref.update(sessions, (current) => {
-        const session = current.get(threadId);
+      return Ref.update(store, (current) => {
+        const session = current.sessions.get(threadId);
         return session === undefined || session.toolResults !== undefined
           ? current
-          : new Map(current).set(threadId, { ...session, toolResults: { epoch: 0, kept: [] } });
+          : {
+              ...current,
+              sessions: new Map(current.sessions).set(threadId, {
+                ...session,
+                toolResults: { epoch: 0, kept: [] },
+              }),
+            };
       });
     }),
     toolResultEpoch: Effect.fn("McpProviderSessions.toolResultEpoch")(function (threadId) {
-      return Ref.get(sessions).pipe(
-        Effect.map((current) => current.get(threadId)?.toolResults?.epoch),
+      return Ref.get(store).pipe(
+        Effect.map((current) => current.sessions.get(threadId)?.toolResults?.epoch),
       );
     }),
     recordToolResult: Effect.fn("McpProviderSessions.recordToolResult")(
       function (threadId, toolName, input, output, options) {
-        return Ref.update(sessions, (current) => {
-          const session = current.get(threadId);
+        return Ref.update(store, (current) => {
+          const session = current.sessions.get(threadId);
           if (
             session?.toolResults === undefined ||
             // A handler finishing after session replacement must not populate the new session.
@@ -500,93 +505,113 @@ const make = Effect.gen(function* () {
             outputJson: stableStringify(output),
             output,
           };
-          return updateToolResults(current, threadId, ({ epoch, kept }) => ({
-            epoch,
-            kept: withinByteLimit([...kept, entry].slice(-MAX_KEPT_TOOL_RESULTS)),
-          }));
+          return {
+            ...current,
+            sessions: updateToolResults(current.sessions, threadId, ({ epoch, kept }) => ({
+              epoch,
+              kept: withinByteLimit([...kept, entry].slice(-MAX_KEPT_TOOL_RESULTS)),
+            })),
+          };
         });
       },
     ),
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
         const canonicalTool = resolveOniMcpToolId(toolName) ?? toolName;
-        return Ref.modify(sessions, (current) => {
-          const kept = current.get(threadId)?.toolResults?.kept ?? [];
+        return Ref.modify(store, (current) => {
+          const kept = current.sessions.get(threadId)?.toolResults?.kept ?? [];
           const index = matchingToolResultIndex(kept, canonicalTool, input, reported);
           if (index === -1) {
             return [undefined, current];
           }
           return [
             kept[index]!.output,
-            updateToolResults(current, threadId, ({ epoch }) => ({
-              epoch,
-              kept: kept.filter((_, keptIndex) => keptIndex !== index),
-            })),
+            {
+              ...current,
+              sessions: updateToolResults(current.sessions, threadId, ({ epoch }) => ({
+                epoch,
+                kept: kept.filter((_, keptIndex) => keptIndex !== index),
+              })),
+            },
           ];
         });
       },
     ),
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
-      return Ref.update(sessions, (current) =>
-        updateToolResults(current, threadId, ({ epoch }) => ({ epoch: epoch + 1, kept: [] })),
-      ).pipe(Effect.andThen(Ref.update(runCodeResults, (kept) => withoutThread(kept, threadId))));
+      return Ref.update(store, (current) => ({
+        ...current,
+        sessions: updateToolResults(current.sessions, threadId, ({ epoch }) => ({
+          epoch: epoch + 1,
+          kept: [],
+        })),
+        runCodeResults: withoutThread(current.runCodeResults, threadId),
+      }));
     }),
     recordRunCodeResult: Effect.fn("McpProviderSessions.recordRunCodeResult")(
       function (threadId, key, envelope) {
-        return Ref.update(runCodeResults, (current) => {
-          const kept = new Map(current.get(threadId));
+        return Ref.update(store, (current) => {
+          const kept = new Map(current.runCodeResults.get(threadId));
           kept.delete(runCodeKey(key));
           kept.set(runCodeKey(key), envelope);
           while (kept.size > MAX_KEPT_RUN_CODE_RESULTS) kept.delete(kept.keys().next().value!);
-          return new Map(current).set(threadId, kept);
+          return {
+            ...current,
+            runCodeResults: new Map(current.runCodeResults).set(threadId, kept),
+          };
         });
       },
     ),
     takeRunCodeResult: Effect.fn("McpProviderSessions.takeRunCodeResult")(function (threadId, key) {
-      return Ref.modify(runCodeResults, (current) => {
-        const kept = current.get(threadId);
+      return Ref.modify(store, (current) => {
+        const kept = current.runCodeResults.get(threadId);
         const envelope = kept?.get(runCodeKey(key));
         if (kept === undefined || envelope === undefined) return [undefined, current];
         const rest = new Map(kept);
         rest.delete(runCodeKey(key));
-        return [
-          envelope,
-          rest.size === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
-        ];
+        const runCodeResults =
+          rest.size === 0
+            ? withoutThread(current.runCodeResults, threadId)
+            : new Map(current.runCodeResults).set(threadId, rest);
+        return [envelope, { ...current, runCodeResults }];
       });
     }),
     setLiveSessionMode: Effect.fn("McpProviderSessions.setLiveSessionMode")(
       function (threadId, modeId) {
-        return Ref.update(liveSessionModes, (current) =>
-          modeId === undefined
-            ? withoutThread(current, threadId)
-            : new Map(current).set(threadId, modeId),
-        );
+        return Ref.update(store, (current) => ({
+          ...current,
+          liveSessionModes:
+            modeId === undefined
+              ? withoutThread(current.liveSessionModes, threadId)
+              : new Map(current.liveSessionModes).set(threadId, modeId),
+        }));
       },
     ),
     liveSessionMode: Effect.fn("McpProviderSessions.liveSessionMode")(function (threadId) {
-      return Ref.get(liveSessionModes).pipe(Effect.map((current) => current.get(threadId)));
+      return Ref.get(store).pipe(Effect.map((current) => current.liveSessionModes.get(threadId)));
     }),
     recordApprovalRequest: Effect.fn("McpProviderSessions.recordApprovalRequest")(
       function (threadId, request) {
         return randomUuidV4.pipe(
           Effect.tap((id) =>
-            Ref.update(approvalRequests, (current) =>
-              new Map(current).set(
+            Ref.update(store, (current) => ({
+              ...current,
+              approvalRequests: new Map(current.approvalRequests).set(
                 threadId,
-                [...(current.get(threadId) ?? []), { ...request, id }].slice(
+                [...(current.approvalRequests.get(threadId) ?? []), { ...request, id }].slice(
                   -MAX_KEPT_APPROVAL_REQUESTS,
                 ),
               ),
-            ),
+            })),
           ),
         );
       },
     ),
     findApprovalRequest: Effect.fn("McpProviderSessions.findApprovalRequest")(
       function (threadId, message) {
-        return Ref.get(approvalRequests).pipe(
-          Effect.map((current) => current.get(threadId)?.find((kept) => kept.message === message)),
+        return Ref.get(store).pipe(
+          Effect.map((current) =>
+            current.approvalRequests.get(threadId)?.find((kept) => kept.message === message),
+          ),
         );
       },
     ),
@@ -625,53 +650,66 @@ const make = Effect.gen(function* () {
     ),
     answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
       function (threadId, message, approved) {
-        return Ref.update(approvalRequests, (current) => {
-          const kept = current.get(threadId);
+        return Ref.update(store, (current) => {
+          const kept = current.approvalRequests.get(threadId);
           // A request's first answer stands.
           const waits = (request: KeptApprovalRequest) =>
             request.message === message && request.approved === undefined;
           if (kept === undefined || !kept.some(waits)) return current;
-          return new Map(current).set(
-            threadId,
-            kept.map((request) => (waits(request) ? { ...request, approved } : request)),
-          );
+          return {
+            ...current,
+            approvalRequests: new Map(current.approvalRequests).set(
+              threadId,
+              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+            ),
+          };
         });
       },
     ),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
     pinCredentialToProcess: Effect.fn("McpProviderSessions.pinCredentialToProcess")(
       function (threadId, providerSessionId) {
-        return Ref.update(pinnedCredentials, (kept) =>
-          new Map(kept).set(threadId, providerSessionId),
-        );
+        return Ref.update(store, (current) => ({
+          ...current,
+          pinnedCredentials: new Map(current.pinnedCredentials).set(threadId, providerSessionId),
+        }));
       },
     ),
     pinnedCredential: Effect.fn("McpProviderSessions.pinnedCredential")(function (threadId) {
-      return Ref.get(pinnedCredentials).pipe(Effect.map((kept) => kept.get(threadId)));
+      return Ref.get(store).pipe(Effect.map((current) => current.pinnedCredentials.get(threadId)));
     }),
     deferRevocation: Effect.fn("McpProviderSessions.deferRevocation")(
       function (threadId, oldId, deadline) {
-        return Ref.modify(rotations, (kept) =>
-          kept.get(threadId)?.oldId === oldId
-            ? [false, kept]
-            : [true, new Map(kept).set(threadId, { oldId, deadline })],
+        return Ref.modify(store, (current) =>
+          current.rotations.get(threadId)?.oldId === oldId
+            ? [false, current]
+            : [
+                true,
+                {
+                  ...current,
+                  rotations: new Map(current.rotations).set(threadId, { oldId, deadline }),
+                },
+              ],
         );
       },
     ),
     pendingRevocation: Effect.fn("McpProviderSessions.pendingRevocation")(function (threadId) {
-      return Ref.get(rotations).pipe(Effect.map((kept) => kept.get(threadId)?.oldId));
+      return Ref.get(store).pipe(Effect.map((current) => current.rotations.get(threadId)?.oldId));
     }),
     rotationState: Effect.fn("McpProviderSessions.rotationState")(function* (threadId) {
-      const rotation = (yield* Ref.get(rotations)).get(threadId);
+      const rotation = (yield* Ref.get(store)).rotations.get(threadId);
       if (rotation === undefined) return "none";
       return (yield* Clock.currentTimeMillis) >= rotation.deadline ? "expired" : "rotate";
     }),
-    rotationListed: Effect.fn("McpProviderSessions.rotationListed")(function* (threadId) {
-      const pinned = (yield* Ref.get(pinnedCredentials)).get(threadId);
-      return yield* Ref.modify(rotations, (kept) => {
-        const rotation = kept.get(threadId);
-        if (rotation === undefined || rotation.oldId === pinned) return [undefined, kept];
-        return [rotation.oldId, withoutThread(kept, threadId)];
+    rotationListed: Effect.fn("McpProviderSessions.rotationListed")(function (threadId) {
+      return Ref.modify(store, (current) => {
+        const pinned = current.pinnedCredentials.get(threadId);
+        const rotation = current.rotations.get(threadId);
+        if (rotation === undefined || rotation.oldId === pinned) return [undefined, current];
+        return [
+          rotation.oldId,
+          { ...current, rotations: withoutThread(current.rotations, threadId) },
+        ];
       });
     }),
   });
