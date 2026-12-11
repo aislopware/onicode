@@ -683,5 +683,57 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe(expected);
       }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      "drops the stale profile token email after falling back to the OS keyring until the file changes",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-stale-email-" });
+          const profileDirectory = path.join(root, "profile");
+          const tokenPath = path.join(
+            profileDirectory,
+            "antigravity-acp",
+            "antigravity-oauth-token",
+          );
+          yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+          yield* fs.writeFileString(
+            tokenPath,
+            JSON.stringify({ token: { access_token: "old" }, id_token_email: "old@example.com" }),
+          );
+          const executablePath = path.join(root, "agy");
+          yield* fs.writeFileString(
+            executablePath,
+            `#!/bin/sh\nif [ "$HOME" = ${shellQuote(path.join(profileDirectory, "usage-home"))} ]; then echo "Please sign in" >&2; exit 1; fi\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+          );
+          yield* fs.chmod(executablePath, 0o755);
+
+          const usage = yield* makeAntigravityUsageProbe({
+            profileDirectory,
+            authMethod: "oauth-personal",
+            environment: { PATH: "/usr/bin:/bin", HOME: path.join(root, "real-home") },
+            executable: Effect.succeed({ executablePath, version: "1.5.27" }),
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provide(MacOsKeychain.layerConstant("unlocked")),
+          );
+
+          expect(yield* usage.accountEmail).toBe("old@example.com");
+          const limits = yield* usage.probe;
+          expect(limits.windows.map((window) => window.id)).toEqual([
+            "gemini-5h",
+            "gemini-weekly",
+            "3p-5h",
+          ]);
+          expect(yield* usage.accountEmail).toBeUndefined();
+
+          yield* fs.writeFileString(
+            tokenPath,
+            JSON.stringify({ token: { access_token: "new" }, id_token_email: "new@example.com" }),
+          );
+          expect(yield* usage.accountEmail).toBe("new@example.com");
+        }).pipe(Effect.scoped),
+    );
   });
 });
