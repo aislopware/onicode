@@ -24,6 +24,7 @@ import {
   composerFileNeedsReattach,
   composerTargetKey,
   DraftId,
+  resolveComposerDraftKey,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { pendingDraftWork } from "./components/chat/pendingDraftWork";
@@ -434,8 +435,9 @@ export function setQuestionAttachmentsAside(
 ): string[] | null {
   const moving = countDraftAttachments(key);
   const preparing = countPreparingComposerImages(key);
-  const { getComposerDraft } = useComposerDraftStore.getState();
-  const sameDraft = getComposerDraft(target) === getComposerDraft(thread);
+  const state = useComposerDraftStore.getState();
+  const targetKey = resolveComposerDraftKey(state, target);
+  const sameDraft = targetKey !== null && targetKey === resolveComposerDraftKey(state, thread);
   const max = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   if (
     countDraftAttachments(target) + (sameDraft ? moving : moving - preparing) > max ||

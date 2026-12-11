@@ -183,6 +183,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
     readonly beforeSetRoutes?: Effect.Effect<void>;
+    readonly onSessionRelease?: (environmentId: EnvironmentId) => Effect.Effect<void>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -433,7 +434,10 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           requestUnanswered: () => Effect.never,
           closed: Deferred.await(closed),
         } satisfies RpcSession.RpcSession),
-        () => Ref.update(releasedSessions, (count) => count + 1),
+        () =>
+          Ref.update(releasedSessions, (count) => count + 1).pipe(
+            Effect.andThen(options?.onSessionRelease?.(target.environmentId) ?? Effect.void),
+          ),
       );
       yield* session.ready;
       return { prepared, session };
@@ -1384,6 +1388,36 @@ describe("EnvironmentRegistry", () => {
         Effect.provideService(PullRequestRoutingPermissions, permissions),
         Effect.scoped,
       );
+    }),
+  );
+
+  it.effect("removes a platform environment from entries before closing its service scope", () =>
+    Effect.gen(function* () {
+      let registryRef: EnvironmentRegistry.EnvironmentRegistry["Service"] | undefined;
+      const registeredOnRelease: Array<boolean> = [];
+      const harness = yield* makeHarness([], [], [], {
+        onSessionRelease: (environmentId) =>
+          Effect.gen(function* () {
+            const entries = yield* SubscriptionRef.get(registryRef!.entries);
+            registeredOnRelease.push(entries.has(environmentId));
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        registryRef = registry;
+        yield* registry.reconcilePlatform([new PrimaryConnectionRegistration({ target: TARGET })]);
+        yield* awaitConnectionState(
+          registry,
+          TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
+
+        yield* registry.reconcilePlatform([]);
+
+        expect(yield* Ref.get(harness.releasedSessions)).toBe(1);
+        expect(registeredOnRelease).toEqual([false]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
 
