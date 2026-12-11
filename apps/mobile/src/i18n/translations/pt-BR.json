@@ -11558,6 +11558,8 @@
   "197cea22cd1da496": "Saindo…",
   "505a2a9deaa8fa0e": "Sair",
   "82bae19370780d87": "Verificar novamente",
+  "0019e97b2f3494a0": "Ativar",
+  "79c8f2527d4fa7d0": ["Reativar ", ["server"], " para os agentes no Onicode"],
   "c3e5884fb82a050e": "Dos seus agentes",
   "6183f5a36c29fd09": "Servidores encontrados nos arquivos de configuração dos seus agentes. Adicionar um copia-o para o Onicode sem alterar o arquivo original.",
   "fcb18ebdabebf118": "Usa um transporte que o Onicode não suporta.",

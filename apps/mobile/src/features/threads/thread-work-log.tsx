@@ -1065,6 +1065,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     noticeSettings !== null &&
     signInNotice.type === "system_notice" &&
     signInNotice.mcpSignIn !== undefined &&
+    signInNotice.mcpSignIn.onicode !== true &&
     isAgentMcpServerOff(noticeSettings, signInNotice.mcpSignIn.server);
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
@@ -1201,6 +1202,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           threadId: notice.threadId,
           providerThreadId: notice.providerThreadId,
           server: notice.mcpSignIn.server,
+          ...(notice.mcpSignIn.onicode === true ? { onicode: true as const } : {}),
         }
       : null;
   // Signed in or turned off, the notice is an ordinary row again.

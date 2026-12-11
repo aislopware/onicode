@@ -50,8 +50,9 @@ export function resolveAgentTools(
   threadOverrides?: ThreadToolOverrides,
   plugins: PluginToolsSnapshot = EMPTY_PLUGIN_TOOLS,
 ): McpProviderSessionTools {
+  const withPlugins = withPluginServers(settings, plugins);
   const effective = applyThreadToolOverrides(
-    resolveProjectSettings(withPluginServers(settings, plugins), projectId).settings,
+    resolveProjectSettings(withPlugins, projectId).settings,
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
@@ -60,7 +61,7 @@ export function resolveAgentTools(
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server Onicode itself gives the agent has its own switch; the list only reaches the agent's own.
   const disabledAgentMcpServers = settings.disabledAgentMcpServers.filter(
-    (name) => !isOniMcpServer(settings, name),
+    (name) => !isOniMcpServer(withPlugins, name),
   );
   return agentTools(servers, effective.disabledSkills, [], {
     ...plugins,

@@ -8,7 +8,7 @@ import {
 import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
-import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
+import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
 import { PLUGIN_SKILL_NATIVE_DRIVERS, type StoredSkill } from "../skills/SkillStore.ts";
 import {
   listAgentTools,
@@ -227,13 +227,31 @@ describe("listAgentTools", () => {
 });
 
 describe("resolveAgentTools", () => {
-  it("turns off only the agents' own servers, never one Onicode gives them", () => {
-    const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
-    const tools = resolveAgentTools(off, projectId);
+  it("turns off only the agents' own servers, never one Onicode or a plugin gives them", () => {
+    const off = {
+      ...settings,
+      disabledAgentMcpServers: ["figma", "docs", "tracker", "plugin_slack_slack", "figma"],
+    };
+    const plugins: PluginToolsSnapshot = {
+      ...EMPTY_PLUGIN_TOOLS,
+      servers: {
+        plugin_slack_slack: {
+          enabled: true,
+          transport: { type: "http", url: "https://slack.example/mcp", headers: [] },
+        },
+      },
+    };
+    const tools = resolveAgentTools(off, projectId, undefined, plugins);
     expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
-    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+    expect(tools.servers.map((server) => server.name)).toEqual([
+      "docs",
+      "plugin_slack_slack",
+      "tracker",
+    ]);
     // The notice and every project agree: a name Onicode defines in a project is never "turned off".
-    expect(resolveAgentTools(off, null).disabledAgentMcpServers).toEqual(["figma"]);
+    expect(resolveAgentTools(off, null, undefined, plugins).disabledAgentMcpServers).toEqual([
+      "figma",
+    ]);
     expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
       "figma",
     ]);

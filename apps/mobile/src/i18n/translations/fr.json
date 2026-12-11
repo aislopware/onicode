@@ -11581,6 +11581,8 @@
   "197cea22cd1da496": "Déconnexion…",
   "505a2a9deaa8fa0e": "Se déconnecter",
   "82bae19370780d87": "Vérifier à nouveau",
+  "0019e97b2f3494a0": "Activer",
+  "79c8f2527d4fa7d0": ["Réactiver ", ["server"], " pour les agents dans Onicode"],
   "c3e5884fb82a050e": "Depuis vos agents",
   "6183f5a36c29fd09": "Serveurs trouvés dans les fichiers de configuration de vos agents. En ajouter un le copie dans Onicode sans modifier le fichier d'origine.",
   "fcb18ebdabebf118": "Utilise un transport non pris en charge par Onicode.",

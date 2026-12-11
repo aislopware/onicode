@@ -810,6 +810,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               threadId={payload.threadId}
               providerThreadId={payload.providerThreadId}
               server={payload.mcpSignIn.server}
+              onicode={payload.mcpSignIn.onicode}
               noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
             />
           ) : null}

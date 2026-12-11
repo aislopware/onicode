@@ -87,6 +87,7 @@ import * as SkillStore from "../skills/SkillStore.ts";
 import { PluginService, pluginSessionTools } from "../plugins/PluginService.ts";
 import { NativeMcpImport } from "../mcp/NativeMcpImport.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
+import { isOniMcpServer } from "@onicode/shared/agentTools";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -1134,7 +1135,9 @@ export const layerWithOptions = (
             store,
             plugins,
             settings?.disabledSkills ?? null,
-            settings?.disabledAgentMcpServers ?? null,
+            settings === undefined
+              ? null
+              : settings.disabledAgentMcpServers.filter((name) => !isOniMcpServer(settings, name)),
             Object.entries(settings?.projectSettingsOverrides ?? {}).map(([id, project]) => [
               id,
               project.disabledSkills ?? null,

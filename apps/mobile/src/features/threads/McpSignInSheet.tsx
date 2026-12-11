@@ -35,6 +35,7 @@ export interface McpSignInTarget {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly server: string;
+  readonly onicode?: true | undefined;
 }
 
 /**
@@ -68,6 +69,7 @@ export function McpSignInSheet(props: {
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer =
     settings != null &&
+    props.target.onicode !== true &&
     !isOniMcpServer(settings, props.target.server) &&
     !props.target.server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {

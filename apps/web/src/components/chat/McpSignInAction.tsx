@@ -34,12 +34,14 @@ export function McpSignInAction({
   threadId,
   providerThreadId,
   server,
+  onicode,
   noticeAt,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly server: string;
+  readonly onicode?: true | undefined;
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;
 }) {
@@ -59,8 +61,10 @@ export function McpSignInAction({
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server Onicode gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer = settings != null && !isOniMcpServer(settings, server) && !server.includes(".");
-  const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
+  const managedByOnicode =
+    onicode === true || (settings != null && isOniMcpServer(settings, server));
+  const ownServer = settings != null && !managedByOnicode && !server.includes(".");
+  const turnedOff = settings != null && !managedByOnicode && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const [dismissing, setDismissing] = useState(false);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });

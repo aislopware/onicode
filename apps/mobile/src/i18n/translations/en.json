@@ -11402,6 +11402,8 @@
   "197cea22cd1da496": "Signing out…",
   "505a2a9deaa8fa0e": "Sign out",
   "82bae19370780d87": "Check again",
+  "0019e97b2f3494a0": "Turn on",
+  "79c8f2527d4fa7d0": ["Turn ", ["server"], " back on for agents in Onicode"],
   "c3e5884fb82a050e": "From your agents",
   "6183f5a36c29fd09": "Servers found in your agents' own config files. Adding one copies it into Onicode without changing the original file.",
   "fcb18ebdabebf118": "Uses a transport Onicode doesn't support.",

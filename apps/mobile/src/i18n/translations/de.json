@@ -11544,6 +11544,8 @@
   "197cea22cd1da496": "Wird abgemeldet …",
   "505a2a9deaa8fa0e": "Abmelden",
   "82bae19370780d87": "Erneut prüfen",
+  "0019e97b2f3494a0": "Aktivieren",
+  "79c8f2527d4fa7d0": [["server"], " für Agenten in Onicode wieder aktivieren"],
   "c3e5884fb82a050e": "Von deinen Agenten",
   "6183f5a36c29fd09": "Server aus den Konfigurationsdateien deiner Agenten. Beim Hinzufügen wird ein Eintrag nach Onicode kopiert, ohne die Originaldatei zu ändern.",
   "fcb18ebdabebf118": "Verwendet einen Transport, den Onicode nicht unterstützt.",

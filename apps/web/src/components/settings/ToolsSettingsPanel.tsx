@@ -1061,7 +1061,9 @@ function AgentMcpServerRows({
   // A server turned off from a notice may come from a file Onicode doesn't read, such as a plugin's.
   const found = new Set(query.data.servers.map((server) => server.name));
   const unlisted =
-    shown === "all" ? serversOff.filter((name) => isOff(name) && !found.has(name)) : [];
+    shown === "all"
+      ? [...new Set(serversOff)].filter((name) => isOff(name) && !found.has(name))
+      : [];
   if (servers.length === 0 && unlisted.length === 0) {
     return section(
       <SettingsRow

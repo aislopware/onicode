@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -36,7 +37,13 @@ const make = Effect.gen(function* () {
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const announce = Effect.fn("McpSignInNotices.announce")(
     function* (threadId: ThreadId, server: string, requested?: boolean) {
-      if (!requested && (yield* ServerSettings.mcpSignInNoticeDismissed(settings, server))) return;
+      const dismissed = Option.isNone(settings)
+        ? false
+        : yield* settings.value.getSettings.pipe(
+            Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+            Effect.orElseSucceed(() => false),
+          );
+      if (!requested && dismissed) return;
       const records = yield* projections.getThreadRecords(threadId, ["runs"]);
       const run = records.runs.findLast(
         (candidate) =>
@@ -93,7 +100,9 @@ const make = Effect.gen(function* () {
                   message: requested
                     ? `Sign in to ${server} to finish setting it up.`
                     : `Sign in to ${server} in Onicode for the agent to use it.`,
-                  mcpSignIn: requested ? { server, requested: true } : { server },
+                  mcpSignIn: requested
+                    ? { server, requested: true, onicode: true }
+                    : { server, onicode: true },
                 },
               },
             ],

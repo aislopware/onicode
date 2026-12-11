@@ -20,6 +20,7 @@ const { Children, mocks } = vi.hoisted(() => {
       connected: true,
       canManage: true,
       canWriteSettings: true,
+      agentMcpServers: [] as ReadonlyArray<unknown>,
       updateSettings: vi.fn(),
       signOut: vi.fn(),
       goBack: vi.fn(),
@@ -84,12 +85,16 @@ vi.mock("../../state/profileSync", () => ({
 }));
 vi.mock("../../state/query", () => ({
   formatEnvironmentQueryError: () => "Error",
-  useEnvironmentQuery: () => ({ data: null }),
+  useEnvironmentQuery: (query: { readonly key?: string } | null) =>
+    query?.key === "agentMcpServers"
+      ? { data: { servers: mocks.agentMcpServers }, error: null, refresh: vi.fn() }
+      : { data: null, error: null, refresh: vi.fn() },
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     settingsValueAtom: () => ({ key: "settings" }),
     configValueAtom: () => ({ key: "config" }),
+    agentMcpServers: () => ({ key: "agentMcpServers" }),
     mcpGatewaySignInStart: { permissionAtom: () => ({ key: "canManage" }) },
     mcpGatewayServers: () => ({ key: "servers" }),
     mcpGatewaySignOut: { key: "signOut" },
@@ -133,14 +138,16 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
+    accessibilityLabel,
     disabled,
     onPress,
   }: {
     label: string;
+    accessibilityLabel?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button disabled={disabled} onClick={onPress}>
+    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
       {label}
     </button>
   ),
@@ -151,7 +158,23 @@ vi.mock("../../components/ui/Dialog", () => ({
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({ ListActionRow: () => null }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
-vi.mock("../../components/ui/ListRowLayout", () => ({ ListRowLayout: () => null }));
+vi.mock("../../components/ui/ListRowLayout", () => ({
+  ListRowLayout: ({
+    label,
+    detail,
+    accessory,
+  }: {
+    label: string;
+    detail?: string;
+    accessory?: ReactNode;
+  }) => (
+    <div>
+      <span>{label}</span>
+      {detail ? <span>{detail}</span> : null}
+      {accessory}
+    </div>
+  ),
+}));
 vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
 vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: Children }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
@@ -182,7 +205,10 @@ vi.mock("../threads/McpSignInSheet", () => ({ McpGatewaySignInSheet: () => null 
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 
-import { SettingsEnvironmentToolEditRouteScreen } from "./SettingsEnvironmentToolsRouteScreen";
+import {
+  SettingsEnvironmentToolEditRouteScreen,
+  SettingsEnvironmentToolsRouteScreen,
+} from "./SettingsEnvironmentToolsRouteScreen";
 
 const ENV_ID = EnvironmentId.make("env-1");
 
@@ -215,6 +241,7 @@ beforeEach(() => {
   mocks.connected = true;
   mocks.canManage = true;
   mocks.canWriteSettings = true;
+  mocks.agentMcpServers = [];
   mocks.updateSettings.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   mocks.signOut.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   mocks.goBack.mockReset();
@@ -320,5 +347,60 @@ describe("SettingsEnvironmentToolEditRouteScreen", () => {
 
     expect(mocks.goBack).toHaveBeenCalledOnce();
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("SettingsEnvironmentToolsRouteScreen", () => {
+  it("lists turned-off discovered and unlisted agent MCP servers and lets mobile turn them back on", async () => {
+    mocks.settings = {
+      ...settingsWithServers({ github: GITHUB_SERVER }),
+      disabledAgentMcpServers: ["figma", "plugin-only", "plugin-only", "github"],
+    };
+    mocks.agentMcpServers = [
+      {
+        name: "figma",
+        transport: { type: "http", url: "https://mcp.figma.com", headers: [] },
+        sources: [{ agent: "claude", file: "~/.claude.json" }],
+      },
+    ];
+    const route = { params: { environmentId: ENV_ID } } as never;
+    act(() => root.render(<SettingsEnvironmentToolsRouteScreen route={route} />));
+
+    const figmaTurnOn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Turn figma back on for agents in Onicode"]',
+    );
+    const unlistedTurnOn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Turn plugin-only back on for agents in Onicode"]',
+    );
+    expect(figmaTurnOn).not.toBeNull();
+    expect(unlistedTurnOn).not.toBeNull();
+    expect(
+      container.querySelectorAll(
+        'button[aria-label="Turn plugin-only back on for agents in Onicode"]',
+      ),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector('button[aria-label="Turn github back on for agents in Onicode"]'),
+    ).toBeNull();
+
+    await act(async () => figmaTurnOn!.click());
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: {
+        patch: { disabledAgentMcpServers: ["plugin-only", "plugin-only", "github"] },
+      },
+    });
+
+    // Managed policy locking disabledAgentMcpServers disables the Turn on buttons.
+    mocks.managedPolicy = {
+      organization: "Acme",
+      lockedSettings: ["disabledAgentMcpServers"],
+    };
+    act(() => mocks.notify());
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Turn figma back on for agents in Onicode"]',
+      )?.disabled,
+    ).toBe(true);
   });
 });
