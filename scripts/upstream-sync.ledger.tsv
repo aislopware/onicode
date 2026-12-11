@@ -8391,3 +8391,4 @@ be899a3194	take	Ported; adapted useCopyToClipboard.test.ts thread links to forma
 ce1ad9b6d7	take	Terminal quoted paths keep word-internal apostrophe (preserved NFD combining-mark lookbehind)
 d9855f76b3	take	git.cafe subpages no longer read as repository roots
 7692aa8a2e	take	EPUB audio/video data URLs (swapped JSZip to TestArchive)
+833567278f	take	kept Onicode's pullCurrentBranchWhenIdle + switchingCheckout + SharedCheckoutGuard design: already serializes manual and automatic pulls while guarding active runs and avoiding status-refresh stalls; tightened stillEligible, dropped duplicate startup working-tree scan, and ported overlapping-pull + switched-branch tests

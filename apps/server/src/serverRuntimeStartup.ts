@@ -183,13 +183,11 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const skip = (reason: string) =>
           Effect.logDebug("Skipped automatic project pull", { cwd, reason });
         if (!remote.isRepo) return yield* skip("not-a-repository");
-        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
+        if (!remote.isDefaultBranch || remote.branch === null)
+          return yield* skip("not-on-default-branch");
         if (!remote.hasUpstream) return yield* skip("no-upstream");
         if (remote.aheadCount > 0) return yield* skip("local-commits");
-        if (remote.behindCount <= 0 || remote.branch === null) return;
-
-        const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
-        if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
+        if (remote.behindCount <= 0) return;
 
         // Recovered runs and scheduled tasks may already be working in the checkout.
         const result = yield* workflow.pullCurrentBranchWhenIdle(cwd, remote.branch);

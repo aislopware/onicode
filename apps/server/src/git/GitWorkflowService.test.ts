@@ -49,7 +49,14 @@ interface CheckoutHarness {
   /** The guard cannot read which threads are working. */
   unverified?: boolean;
   /** The checkout's local state when a pull rechecks it. */
-  local?: { readonly hasWorkingTreeChanges: boolean; readonly aheadCount: number };
+  local?: {
+    readonly isRepo?: boolean;
+    readonly isDefaultBranch?: boolean;
+    readonly hasUpstream?: boolean;
+    readonly hasWorkingTreeChanges?: boolean;
+    readonly aheadCount?: number;
+    readonly behindCount?: number;
+  };
   onGuard: Effect.Effect<void>;
 }
 
@@ -142,9 +149,13 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) =>
           Effect.sync(
             () =>
               ({
+                isRepo: true,
+                isDefaultBranch: true,
                 branch: "main",
+                hasUpstream: true,
                 hasWorkingTreeChanges: false,
                 aheadCount: 0,
+                behindCount: 1,
                 ...harness.local,
               }) as GitVcsDriver.GitStatusDetails,
           ),
@@ -405,6 +416,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       for (const local of [
         { hasWorkingTreeChanges: true, aheadCount: 0 },
         { hasWorkingTreeChanges: false, aheadCount: 1 },
+        { isDefaultBranch: false },
+        { behindCount: 0 },
       ]) {
         harness.local = local;
         assert.strictEqual(yield* workflow.pullCurrentBranchWhenIdle("/repo", "main"), null);

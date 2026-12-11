@@ -556,9 +556,13 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.map(
               (status) =>
+                status.isRepo &&
+                status.isDefaultBranch &&
                 status.branch === branch &&
+                status.hasUpstream &&
                 !status.hasWorkingTreeChanges &&
-                status.aheadCount === 0,
+                status.aheadCount === 0 &&
+                status.behindCount > 0,
             ),
           );
         return ensureGitCommand("GitWorkflowService.pullCurrentBranchWhenIdle", cwd).pipe(
