@@ -2659,6 +2659,113 @@ describe("writeAgentMcpServerOff", () => {
             expect(seen).toEqual([{ disabledAgentMcpServers: ["c", "d"] }]);
           }),
         );
+
+        // Pre-reply settingsUpdated (emitted before RPC reply resolves) must keep prior snapshot stale
+        // so queued call #2 builds on call #1 instead of clobbering it, and external in-flight edits survive.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-prereply", []);
+            const seen: Array<unknown> = [];
+            let releaseFirst!: () => void;
+            let firstEnteredResolve!: () => void;
+            const firstGate = new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+            const firstEntered = new Promise<void>((resolve) => {
+              firstEnteredResolve = resolve;
+            });
+
+            const writes = Promise.all([
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "github", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  firstEnteredResolve();
+                  await firstGate;
+                  return Exit.succeed({ disabledAgentMcpServers: ["github"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "linear", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["github", "linear"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            ]);
+
+            yield* Effect.promise(() => firstEntered);
+            // Server broadcasts settingsUpdated BEFORE Call 1's RPC reply resolves.
+            yield* push(["github"]);
+            releaseFirst();
+            yield* Effect.promise(() => writes);
+
+            expect(seen).toEqual([
+              { disabledAgentMcpServers: ["github"] },
+              { disabledAgentMcpServers: ["github", "linear"] },
+            ]);
+          }),
+        );
+
+        // External device change arriving while Call 1 fails must be preserved by queued Call 2.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { environmentId, push } = yield* makeStreamHarness(
+              "env-mcp-stream-external-inflight",
+              [],
+            );
+            const seen: Array<unknown> = [];
+            let releaseFirst!: () => void;
+            let firstEnteredResolve!: () => void;
+            const firstGate = new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+            const firstEntered = new Promise<void>((resolve) => {
+              firstEnteredResolve = resolve;
+            });
+
+            const writes = Promise.all([
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "github", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  firstEnteredResolve();
+                  await firstGate;
+                  return Exit.fail("locked");
+                },
+                { supportsAtomicChanges: false },
+              ),
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "linear", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["slack", "linear"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            ]);
+
+            yield* Effect.promise(() => firstEntered);
+            yield* push(["slack"]);
+            releaseFirst();
+            yield* Effect.promise(() => writes);
+
+            expect(seen).toEqual([
+              { disabledAgentMcpServers: ["github"] },
+              { disabledAgentMcpServers: ["slack", "linear"] },
+            ]);
+          }),
+        );
       }),
   );
 });
