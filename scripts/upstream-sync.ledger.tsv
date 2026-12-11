@@ -8434,3 +8434,4 @@ b11e8c475a	take	clean port
 c5e0e838d5	take	swapped JSZip to TestArchive in FilePreviewPanel.test.ts
 f407009db6	take	clean port
 82d0ef70f0	take	clean port
+337024ecfd	skip	T3 Connect / Clerk desktop first-run sign-in (removed surface)
