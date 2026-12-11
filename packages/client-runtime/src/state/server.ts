@@ -1218,6 +1218,8 @@ export type AgentMcpServerOffPatch = Pick<
 
 interface AgentMcpServersOffPending {
   confirmed?: ReadonlyArray<string> | undefined;
+  activeWriteKey?: string | undefined;
+  activeWriteStreamSeen: boolean;
   readonly staleKeys: Set<string>;
   readonly expectedStreamKeys: Array<string>;
   inFlight: number;
@@ -1264,6 +1266,21 @@ function reconcileAgentMcpServersOff(
   if (pending === undefined) return;
   const nextKey = serverSetKey(next);
   if (previous !== undefined && serverSetKey(previous) === nextKey) return;
+  if (pending.activeWriteKey === nextKey) {
+    // The server emits `settingsUpdated` before returning the RPC reply.
+    if (previous !== undefined) {
+      const previousKey = serverSetKey(previous);
+      if (previousKey !== nextKey) pending.staleKeys.add(previousKey);
+    }
+    if (pending.confirmed !== undefined) {
+      const confirmedKey = serverSetKey(pending.confirmed);
+      if (confirmedKey !== nextKey) pending.staleKeys.add(confirmedKey);
+    }
+    pending.activeWriteStreamSeen = true;
+    pending.expectedStreamKeys.length = 0;
+    pending.confirmed = Array.from(new Set(next));
+    return;
+  }
   const matchIndex = pending.expectedStreamKeys.indexOf(nextKey);
   if (matchIndex >= 0) {
     pending.expectedStreamKeys.splice(0, matchIndex + 1);
@@ -1277,6 +1294,14 @@ function reconcileAgentMcpServersOff(
   if (pending.inFlight === 0) {
     agentMcpServersOffPending.delete(environmentId);
   } else {
+    if (previous !== undefined) {
+      const previousKey = serverSetKey(previous);
+      if (previousKey !== nextKey) pending.staleKeys.add(previousKey);
+    }
+    if (pending.confirmed !== undefined) {
+      const confirmedKey = serverSetKey(pending.confirmed);
+      if (confirmedKey !== nextKey) pending.staleKeys.add(confirmedKey);
+    }
     pending.expectedStreamKeys.length = 0;
     pending.confirmed = Array.from(new Set(next));
   }
@@ -1310,7 +1335,12 @@ export async function writeAgentMcpServerOff<A>(
 
   let pending = agentMcpServersOffPending.get(environmentId);
   if (pending === undefined) {
-    pending = { staleKeys: new Set(), expectedStreamKeys: [], inFlight: 0 };
+    pending = {
+      activeWriteStreamSeen: false,
+      staleKeys: new Set(),
+      expectedStreamKeys: [],
+      inFlight: 0,
+    };
     agentMcpServersOffPending.set(environmentId, pending);
   }
   pending.inFlight += 1;
@@ -1343,27 +1373,40 @@ export async function writeAgentMcpServerOff<A>(
       supportsAtomicChanges: false,
     });
     const next = patch.disabledAgentMcpServers ?? [];
+    const targetKey = serverSetKey(next);
+    pending.activeWriteKey = targetKey;
+    pending.activeWriteStreamSeen = false;
     const result = await write(patch);
     if (!isCommandFailureResult(result)) {
       const confirmed = Array.from(new Set(extractReturnedDisabledAgentMcpServers(result) ?? next));
       const confirmedKey = serverSetKey(confirmed);
+      const streamAlreadyDelivered = pending.activeWriteStreamSeen && confirmedKey === targetKey;
       if (pending.confirmed === undefined) {
         if (confirmedKey !== currentKey) {
           pending.staleKeys.add(currentKey);
           pending.confirmed = confirmed;
-          pending.expectedStreamKeys.push(confirmedKey);
+          if (!streamAlreadyDelivered) {
+            pending.expectedStreamKeys.push(confirmedKey);
+          }
         }
       } else {
+        if (currentKey !== confirmedKey) {
+          pending.staleKeys.add(currentKey);
+        }
         const previousConfirmedKey = serverSetKey(pending.confirmed);
         if (confirmedKey !== previousConfirmedKey) {
           pending.staleKeys.add(previousConfirmedKey);
           pending.confirmed = confirmed;
-          pending.expectedStreamKeys.push(confirmedKey);
+          if (!streamAlreadyDelivered) {
+            pending.expectedStreamKeys.push(confirmedKey);
+          }
         }
       }
     }
     return result;
   } finally {
+    pending.activeWriteKey = undefined;
+    pending.activeWriteStreamSeen = false;
     pending.inFlight -= 1;
     if (
       pending.inFlight === 0 &&
