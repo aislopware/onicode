@@ -18,10 +18,10 @@ describe("reading qualifiers out of a typed query", () => {
         parsePullRequestQuery(query),
       ),
     ).toEqual([
-      { text: "fix bug", filters: {} },
-      { text: "docs", filters: {} },
-      { text: 'say "hi" now', filters: { labels: [["ui"]] } },
-      { text: 'role="button"', filters: {} },
+      { text: "fix bug", filters: {}, ignoredQualifiers: [] },
+      { text: "docs", filters: {}, ignoredQualifiers: [] },
+      { text: 'say "hi" now', filters: { labels: [["ui"]] }, ignoredQualifiers: [] },
+      { text: 'role="button"', filters: {}, ignoredQualifiers: [] },
     ]);
   });
 
