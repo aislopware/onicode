@@ -8464,3 +8464,4 @@ bdc769fa49	take	clean port
 285ca4f7d7	take	preserved (isNotice || wrapLabel) mt-[3px]
 06b8d5a04f	take	clean port
 d3f6c9d48c	take	kept Onicode IMPLIED_END table alongside ruby closing check
+4636f3e471	take	preserved Onicode Capy sidebar styling and appended forced-colors classes
