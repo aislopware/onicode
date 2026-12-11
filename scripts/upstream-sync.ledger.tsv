@@ -8420,3 +8420,4 @@ cb8156a4af	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wo
 af19583c25	take	omitted mobile-nitro and T3 Connect approval/connectOnly, mapped CloudOffIcon in ~/icons, rebranded linkPairingNotice to Onicode across 11 web+mobile locales, preserved throughFailed/prefilledPairs/LabeledConnectionField
 79acbe1af8	take	preserved Onicode automatic regeneration rule in textGenerationPrompts.ts
 ec69cacfea	take	clean port
+5e416e7581	take	clean port
