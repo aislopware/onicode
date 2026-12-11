@@ -8432,3 +8432,4 @@ b11e8c475a	take	clean port
 0a039e5c61	take	kept fflate zipFixture in sheet-resize.browser.test.ts
 1235b0cbba	take	adapted selectMarkedMacOsDescendants to Onicode's shared ProcessTableRow
 c5e0e838d5	take	swapped JSZip to TestArchive in FilePreviewPanel.test.ts
+f407009db6	take	clean port
