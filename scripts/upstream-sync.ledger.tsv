@@ -8398,3 +8398,4 @@ d9855f76b3	take	git.cafe subpages no longer read as repository roots
 d0b7e85296	take	EPUB previews keep table frame and rules attributes (swapped JSZip to TestArchive)
 67a7cd86c5	take	Unwrap OpenRouterSignInError from RemoteEnvironmentAuthFetchError
 824e02ab2a	take	Mobile unrelated hosts no longer force open messages to re-render (adapted peerLinks.ts to linkNamesQuery without Relay)
+72a0d164e0	take	Compact monotonic UUIDv7 event IDs via SecureRandom
