@@ -90,7 +90,9 @@ import {
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
 import { issueSurfaceRef } from "~/lib/openIssueLink";
@@ -526,12 +528,27 @@ export function IssuesPage() {
     selectSurfaceInUrl(panelSurface);
   };
 
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: rightPanelRef,
+    fallbackEnvironmentId: panelEnvironmentId,
+    fallbackIssueUrl: panelListEntry?.url ?? null,
+    thread: null,
+  });
+
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return;
+    }
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;

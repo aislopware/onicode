@@ -1,4 +1,5 @@
 import { sha1 } from "@noble/hashes/legacy.js";
+import { graphemeFloor } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
 import {
   archivePath,
@@ -78,6 +79,7 @@ const htmlAttrs = [
   "name",
   "colspan",
   "rowspan",
+  "span",
   "scope",
   "type",
   "headers",
@@ -189,15 +191,25 @@ const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
-const shortTitle = (value: string) =>
-  value
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120)
-    .replace(/[\uD800-\uDBFF]$/, "") || undefined;
+const shortTitle = (value: string) => {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.slice(0, graphemeFloor(normalized, 120)) || undefined;
+};
+
+// An epub:switch shows its first supported case, or else its default.
+const switchBranch = (node: XmlNode) =>
+  node.children.find((child) => {
+    if (child.name !== "epub:case" || child.attrs["required-modules"]?.trim()) return false;
+    const required = child.attrs["required-namespace"]?.trim();
+    return (
+      required === "http://www.w3.org/1998/Math/MathML" || required === "http://www.w3.org/2000/svg"
+    );
+  }) ?? node.children.find((child) => child.name === "epub:default");
 
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
+  if (node.name === "epub:switch")
+    return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
   if (node.name === "ruby") return rubyText(node, navLabelText);
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
@@ -860,17 +872,8 @@ export async function openEpub(archive: OfficeArchive) {
       if (omitted.has(tag) || (mode === "svg" && tag === "metadata")) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
       if (namespace === undefined && node.name === "epub:switch") {
-        const branch =
-          node.children.find((child) => {
-            if (child.name !== "epub:case" || child.attrs["required-modules"]?.trim()) return false;
-            const required = child.attrs["required-namespace"]?.trim();
-            return (
-              required === "http://www.w3.org/1998/Math/MathML" ||
-              required === "http://www.w3.org/2000/svg"
-            );
-          }) ?? node.children.find((child) => child.name === "epub:default");
         let children = "";
-        for (const child of branch?.children ?? [])
+        for (const child of switchBranch(node)?.children ?? [])
           children += await render(child, base, namespace, insideLink);
         return children;
       }

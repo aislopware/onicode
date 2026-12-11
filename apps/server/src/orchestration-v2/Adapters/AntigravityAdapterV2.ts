@@ -896,6 +896,9 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferSessionResume: true,
+    // agy auto-resumes interrupted sessions during startup before session/resume attaches Onicode MCP;
+    // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
+    cancelResumedSessionBeforeRestartContinuation: true,
     appliesModelSelectionLive: true,
     ...(options.mcpSessions === undefined
       ? {}
@@ -934,6 +937,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.
     preserveRuntimeOnSettledInterrupt: true,
+    // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
+    restartRuntimeAfterInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     // agy steers a running turn with the next prompt from 1.5.0, below the oldest it serves.
     steersWithPrompt: () => true,
@@ -1112,6 +1117,8 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
+          // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
+          unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           watchPromptSteerDelivery: ({ sessionId, isContinuationTurn }) =>

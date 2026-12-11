@@ -30,6 +30,7 @@ import {
   getDesktopUpdateActionError,
   getDesktopUpdateAwayInstallVersion,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDisabledReason,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
@@ -603,6 +604,10 @@ function SidebarUpdateControl() {
     />
   );
 
+  const canShowIdleDesktopUpdate =
+    state !== null && getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
+  const showControl = canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon;
+
   if (run !== null) {
     const local: UpdateRunLocalState =
       run.localVersion === null
@@ -611,22 +616,24 @@ function SidebarUpdateControl() {
           ? { status: "downloading", percent: state.downloadPercent }
           : { status: "waiting" };
     return (
-      <SidebarMenuItem className="ml-auto shrink-0">
-        <SidebarUpdateCapsule
-          run={run}
-          current={everything.machines}
-          local={local}
-          {...(run.localVersion === null && action === "install" && window.desktopBridge
-            ? {
-                onRestart: async () => {
-                  await installLocalUpdateWithNotice(window.desktopBridge!, localUpdateVersion);
-                },
-              }
-            : {})}
-        />
+      <>
+        <SidebarMenuItem className="ml-auto shrink-0">
+          <SidebarUpdateCapsule
+            run={run}
+            current={everything.machines}
+            local={local}
+            {...(run.localVersion === null && action === "install" && window.desktopBridge
+              ? {
+                  onRestart: async () => {
+                    await installLocalUpdateWithNotice(window.desktopBridge!, localUpdateVersion);
+                  },
+                }
+              : {})}
+          />
+        </SidebarMenuItem>
         {confirmDialog}
         {requiredDialog}
-      </SidebarMenuItem>
+      </>
     );
   }
 
@@ -681,78 +688,82 @@ function SidebarUpdateControl() {
   );
 
   return (
-    <SidebarMenuItem className="ml-auto shrink-0">
-      <Popover
-        handle={releaseNotesPopoverHandle}
-        open={releaseNotesOpen && showReleaseNotesPopover}
-        triggerId={releaseNotesTriggerId}
-        onOpenChange={(open, details) => {
-          if (open && !showReleaseNotesPopover) {
-            details.cancel();
-            return;
-          }
-          handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
-          if (!details.isCanceled) setReleaseNotesOpen(open);
-        }}
-      >
-        <Tooltip disabled={showReleaseNotesPopover}>
-          <TooltipTrigger
-            id={releaseNotesTriggerId}
-            render={
-              <PopoverTrigger
-                {...(!showReleaseNotesPopover
-                  ? {
-                      "aria-controls": undefined,
-                      "aria-expanded": undefined,
-                      "aria-haspopup": undefined,
-                    }
-                  : {})}
-                closeDelay={150}
-                handle={releaseNotesPopoverHandle}
-                id={releaseNotesTriggerId}
-                openOnHover={showReleaseNotesPopover}
-                render={updateButton}
-              />
-            }
-          />
-          {!showReleaseNotesPopover ? (
-            <TooltipPopup
-              align="center"
-              side="top"
-              variant={showUpdateDetails ? "glass" : "default"}
-              {...(idleTooltip?.detail ? { description: idleTooltip.detail } : {})}
-            >
-              {idleTooltip?.detail ? (
-                idleTooltip.title
-              ) : (
-                <span className="whitespace-pre-line tabular-nums">{tooltip}</span>
-              )}
-            </TooltipPopup>
-          ) : null}
-        </Tooltip>
-        {showReleaseNotesPopover && state ? (
-          <PopoverPopup
-            align="center"
-            aria-label={gt`Update release notes`}
-            initialFocus={false}
-            onKeyDownCapture={(event) => {
-              if (
-                event.key === "Escape" &&
-                releaseNotesPopupRef.current?.contains(document.activeElement)
-              ) {
-                suppressReleaseNotesFocusOpen.current = true;
+    <>
+      {showControl ? (
+        <SidebarMenuItem className="ml-auto shrink-0">
+          <Popover
+            handle={releaseNotesPopoverHandle}
+            open={releaseNotesOpen && showReleaseNotesPopover}
+            triggerId={releaseNotesTriggerId}
+            onOpenChange={(open, details) => {
+              if (open && !showReleaseNotesPopover) {
+                details.cancel();
+                return;
               }
+              handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
+              if (!details.isCanceled) setReleaseNotesOpen(open);
             }}
-            ref={releaseNotesPopupRef}
-            side="top"
-            tooltipStyle
           >
-            <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
-          </PopoverPopup>
-        ) : null}
-      </Popover>
+            <Tooltip disabled={showReleaseNotesPopover}>
+              <TooltipTrigger
+                id={releaseNotesTriggerId}
+                render={
+                  <PopoverTrigger
+                    {...(!showReleaseNotesPopover
+                      ? {
+                          "aria-controls": undefined,
+                          "aria-expanded": undefined,
+                          "aria-haspopup": undefined,
+                        }
+                      : {})}
+                    closeDelay={150}
+                    handle={releaseNotesPopoverHandle}
+                    id={releaseNotesTriggerId}
+                    openOnHover={showReleaseNotesPopover}
+                    render={updateButton}
+                  />
+                }
+              />
+              {!showReleaseNotesPopover ? (
+                <TooltipPopup
+                  align="center"
+                  side="top"
+                  variant={showUpdateDetails ? "glass" : "default"}
+                  {...(idleTooltip?.detail ? { description: idleTooltip.detail } : {})}
+                >
+                  {idleTooltip?.detail ? (
+                    idleTooltip.title
+                  ) : (
+                    <span className="whitespace-pre-line tabular-nums">{tooltip}</span>
+                  )}
+                </TooltipPopup>
+              ) : null}
+            </Tooltip>
+            {showReleaseNotesPopover && state ? (
+              <PopoverPopup
+                align="center"
+                aria-label={gt`Update release notes`}
+                initialFocus={false}
+                onKeyDownCapture={(event) => {
+                  if (
+                    event.key === "Escape" &&
+                    releaseNotesPopupRef.current?.contains(document.activeElement)
+                  ) {
+                    suppressReleaseNotesFocusOpen.current = true;
+                  }
+                }}
+                ref={releaseNotesPopupRef}
+                side="top"
+                tooltipStyle
+              >
+                <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
+              </PopoverPopup>
+            ) : null}
+          </Popover>
+        </SidebarMenuItem>
+      ) : null}
       {confirmDialog}
       {requiredDialog}
-    </SidebarMenuItem>
+    </>
   );
 }

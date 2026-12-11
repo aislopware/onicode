@@ -145,12 +145,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
       }
       // A >256-byte shebang crosses the read buffer boundary; skip pre-checking instead of
-      // rejecting the truncated prefix with NotFound (ENOENT). On Linux, env handles ENOEXEC
-      // after spawn rather than failing at spawn time like libuv's execve.
+      // rejecting the truncated prefix with NotFound (ENOENT). Match `/usr/bin/env` directly:
+      // glibc execvp falls back to `/bin/sh` on ENOEXEC, while other `env` builds output "".
+      const longShebangEnv = yield* outcome(
+        ChildProcess.make("/usr/bin/env", ["--", `${root}/long-shebang`]),
+      ).pipe(Effect.provide(NodeServices.layer));
       const longShebangOutcome = yield* outcome(ChildProcess.make(`${root}/long-shebang`, [])).pipe(
         Effect.provide(wrapped),
       );
-      expect(longShebangOutcome).toEqual({ output: "" });
+      expect(longShebangOutcome).toEqual(longShebangEnv);
+      expect(longShebangOutcome).toHaveProperty("output");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

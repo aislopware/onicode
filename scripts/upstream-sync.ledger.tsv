@@ -8372,3 +8372,16 @@ e43d3d18a9	take	Ported cleanly
 6dab28ba91	take	Ported cleanly
 7c5475d7b9	take	Ported cleanly
 9e9bbb2eef	take	Ported cleanly
+d6f99606c1	take	Ported; integrated readParentInbox + stoppedByNotice into Onicode's ChildMessageSchema, reportedChildId, childAtWorkSinceReport, and unreceiptedIsUnread readUnreadWakingInboxMessage
+984c1485af	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
+397bc4c96f	take	Ported test + doc; kept Onicode's rendersEmptyMarkdown(body) in visibleBody
+1be0ab78ab	skip	Onicode does not have FeedbackRequestCard (upstream T3 team feedback feature)
+b2074cd3cb	take	Ported cleanly; kept Onicode's [false, true] test matrix
+56df309ba1	take	Ported cleanly
+3e8c4de41a	take	Ported; adapted JSZip -> TestArchive in FilePreviewPanel.test.ts
+2541e5a6a8	take	Ported; used Onicode's graphemeFloor from @onicode/shared/String, kept @noble/hashes/legacy.js, and adapted JSZip -> TestArchive
+5f21365eea	take	Ported mobile/web/client-runtime changes (skipped apps/mobile-nitro/ which Onicode does not have); kept Onicode's reportDraftActivity, nowMinuteMs, and useServerConfig mock
+219872156c	take	Ported; adapted SidebarUpdatePill to Onicode's Electron-only layout keeping confirmDialog/requiredDialog mounted, and omitted upstream's nightly track switch from desktopUpdate.logic.ts
+be899a3194	take	Ported; adapted useCopyToClipboard.test.ts thread links to formatThreadLink, omitted unused isElectron import in IssuesPage.tsx, and synced all 11 web i18n catalogs
+127925c624	take	Ported cleanly; integrated cancelResumedSessionBeforeRestartContinuation, restartRuntimeAfterInterrupt, and unsettledReplyVerifyGrace into Onicode's preferSessionResume, spawnedForSession, finishClaimedTurn, and sendSteerNow paths
+7fa71d7ebe	skip	apps/mobile-nitro/ only (Onicode does not have mobile-nitro)

@@ -159,6 +159,8 @@ vi.mock("./entities", () => ({
   useServerConfig: (_environmentId: unknown, select: (config: undefined) => unknown) =>
     select(undefined),
 }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),

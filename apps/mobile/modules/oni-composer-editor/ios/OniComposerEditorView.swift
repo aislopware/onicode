@@ -617,6 +617,8 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
   private let textView = ComposerTextView()
   private let placeholderLabel = UILabel()
+  private var placeholder = ""
+  private var placeholderHint = ""
   private var value = ""
   private var tokensJson = "[]"
   private var tokens: [ComposerTokenPayload] = []
@@ -837,16 +839,12 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
     }
     let placeholderX = textView.textContainerInset.left + textView.textContainer.lineFragmentPadding
     let placeholderY = textView.textContainerInset.top
-    let placeholderWidth = max(
-      0,
-      bounds.width - placeholderX - textView.textContainerInset.right -
-        textView.textContainer.lineFragmentPadding
-    )
+    let lineHeight = max(lineHeight, placeholderLabel.font.lineHeight)
     placeholderLabel.frame = CGRect(
       x: placeholderX,
       y: placeholderY,
-      width: placeholderWidth,
-      height: max(lineHeight, placeholderLabel.font.lineHeight)
+      width: placeholderWidth(),
+      height: placeholderHint.isEmpty ? lineHeight : max(lineHeight, fittedPlaceholderSize().height)
     )
     emitContentSizeIfNeeded()
   }
@@ -919,9 +917,50 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
   }
 
   func setPlaceholder(_ placeholder: String) {
-    placeholderLabel.text = placeholder
-    textView.accessibilityLabel = placeholder
+    self.placeholder = placeholder
+    applyPlaceholder()
+  }
+
+  func setPlaceholderHint(_ placeholderHint: String) {
+    self.placeholderHint = placeholderHint
+    applyPlaceholder()
+  }
+
+  // A hinted placeholder is an offer the user can take, so it wraps to show whole, and an empty
+  // draft reports its size. A plain one stays on the first line.
+  private func applyPlaceholder() {
+    if placeholderHint.isEmpty {
+      placeholderLabel.numberOfLines = 0
+      placeholderLabel.text = placeholder
+      textView.accessibilityLabel = placeholder
+    } else {
+      let color = UIColor(composerHex: theme.placeholder) ?? .placeholderText
+      var attributes = baseAttributes()
+      attributes[.foregroundColor] = color
+      let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
+      text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+      let pill = NSMutableAttributedString(
+        attributedString: composerHintPill(placeholderHint, font: placeholderLabel.font, color: color))
+      pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
+      text.append(pill)
+      placeholderLabel.numberOfLines = 4
+      placeholderLabel.lineBreakMode = .byTruncatingTail
+      placeholderLabel.attributedText = text
+      textView.accessibilityLabel = placeholder + ", " + placeholderHint
+    }
     setNeedsLayout()
+  }
+
+  private func placeholderWidth() -> CGFloat {
+    max(
+      0,
+      bounds.width - 2 * textView.textContainer.lineFragmentPadding -
+        textView.textContainerInset.left - textView.textContainerInset.right
+    )
+  }
+
+  private func fittedPlaceholderSize() -> CGSize {
+    placeholderLabel.sizeThatFits(CGSize(width: placeholderWidth(), height: .greatestFiniteMagnitude))
   }
 
   func setFontFamily(_ fontFamily: String) {
@@ -1351,7 +1390,7 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
     textView.font = font
     restoreBaseTypingAttributes()
     placeholderLabel.font = font
-    setNeedsLayout()
+    applyPlaceholder()
   }
 
   private func restoreBaseTypingAttributes() {
@@ -1364,6 +1403,7 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
   private func applyTheme() {
     textView.textColor = UIColor(composerHex: theme.text) ?? .label
     placeholderLabel.textColor = UIColor(composerHex: theme.placeholder) ?? .placeholderText
+    applyPlaceholder()
     tintColor = UIColor.systemBlue
   }
 
@@ -1486,14 +1526,22 @@ public final class OniComposerEditorView: ExpoView, UITextViewDelegate, UITextDr
 
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
-    // Fit independently of the animated viewport: when scrolling is disabled,
-    // its current height can clip TextKit's laid-out line fragments.
-    let fittedHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
-      - textView.textContainerInset.top - textView.textContainerInset.bottom
-    let measuredHeight = min(lineHeight * 4, fittedHeight)
-    let width = fittedHeight <= lineHeight + 0.5
-      ? textView.layoutManager.usedRect(for: textView.textContainer).width
-      : 0
+    let measuredHeight: CGFloat
+    let width: CGFloat
+    if value.isEmpty && !placeholderHint.isEmpty {
+      let fitted = fittedPlaceholderSize()
+      measuredHeight = min(lineHeight * 4, max(lineHeight, fitted.height))
+      width = fitted.height <= lineHeight + 0.5 ? fitted.width : 0
+    } else {
+      // Fit independently of the animated viewport: when scrolling is disabled,
+      // its current height can clip TextKit's laid-out line fragments.
+      let fittedHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        - textView.textContainerInset.top - textView.textContainerInset.bottom
+      measuredHeight = min(lineHeight * 4, fittedHeight)
+      width = fittedHeight <= lineHeight + 0.5
+        ? textView.layoutManager.usedRect(for: textView.textContainer).width
+        : 0
+    }
     let nextSize = CGSize(width: ceil(width), height: ceil(measuredHeight))
     guard abs(nextSize.width - lastContentSize.width) > 0.5 ||
       abs(nextSize.height - lastContentSize.height) > 0.5 else {
@@ -1591,4 +1639,24 @@ private extension UIColor {
       )
     }
   }
+}
+
+/// An outlined pill around `text`, like web's keyboard hint, as one unbreakable attachment.
+private func composerHintPill(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
+  let label = NSAttributedString(
+    string: text, attributes: [.font: font.withSize(round(font.pointSize * 0.8)), .foregroundColor: color])
+  let textSize = label.size()
+  let padding = CGSize(width: 7, height: 1)
+  let size = CGSize(
+    width: ceil(textSize.width) + 2 * padding.width, height: ceil(textSize.height) + 2 * padding.height)
+  let image = UIGraphicsImageRenderer(size: size).image { _ in
+    let outline = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: size.height / 2)
+    color.withAlphaComponent(0.4).setStroke()
+    outline.stroke()
+    label.draw(at: CGPoint(x: padding.width, y: padding.height))
+  }
+  let attachment = NSTextAttachment(image: image)
+  attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+  return NSAttributedString(attachment: attachment)
 }
