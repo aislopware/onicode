@@ -5,7 +5,7 @@ import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@onicode/shared/authScopeOptions";
 import { buildPairingAppLink } from "@onicode/shared/remote";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
-import { PlugIcon, PlusIcon, QrCodeIcon } from "~/icons";
+import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "~/icons";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -209,10 +209,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     window.isSecureContext &&
     navigator.clipboard?.writeText != null;
 
-  const { copyToClipboard } = useCopyToClipboard<{
+  const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<{
     value: string;
     kind: "code" | "link";
   }>({
+    onCopy: ({ value }) => setCopiedValue(value),
     onError: (error, { value, kind }) => {
       // Captured per attempt so concurrent copies cannot make the dialog
       // reveal a different value than the one that failed.
@@ -239,6 +241,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const handleCopyCode = () => {
     if (credential) copyPairingValue(credential, "code");
   };
+  const isCodeCopied = isCopied && copiedValue === credential;
 
   const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt, timestampFormat, locale);
 
@@ -249,6 +252,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     defaultEndpointKey,
   );
   const qrPairingUrl = selectedQrOption?.url ?? shareablePairingUrl;
+  const isLinkCopied = isCopied && copiedValue === qrPairingUrl;
   const canRenderQrForSelection = selectedQrOption?.qrShareable ?? true;
   if (expiresAtMs <= nowMs) {
     return null;
@@ -308,7 +312,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             {!credential ? null : canCopyToClipboard ? (
               shareablePairingUrl ? null : (
                 <Button size="xs" variant="outline" onClick={handleCopyCode}>
-                  <T>Copy code</T>
+                  {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+                  {isCodeCopied ? gt`Copied` : gt`Copy code`}
                 </Button>
               )
             ) : (
@@ -351,7 +356,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 </Button>
                 {canCopyToClipboard ? (
                   <Button variant="outline" onClick={handleCopyCode}>
-                    <T>Copy code</T>
+                    {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+                    {isCodeCopied ? gt`Copied` : gt`Copy code`}
                   </Button>
                 ) : null}
               </DialogFooter>
@@ -429,11 +435,13 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 className="shrink-0"
                 onClick={() => copyPairingValue(qrPairingUrl, "link")}
               >
-                <T>Copy link</T>
+                {isLinkCopied ? <CheckIcon aria-hidden /> : null}
+                {isLinkCopied ? gt`Copied` : gt`Copy link`}
               </Button>
             </div>
             <Button size="xs" variant="ghost" onClick={handleCopyCode}>
-              <T>Copy code only</T>
+              {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+              {isCodeCopied ? gt`Copied` : gt`Copy code only`}
             </Button>
           </div>
           {canRenderQrForSelection ? (
