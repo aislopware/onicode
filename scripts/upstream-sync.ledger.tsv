@@ -8408,3 +8408,4 @@ ac667ca426	take	Double-quoted terminal paths keep straight apostrophe (preserved
 321ae585f7	skip	Removed T3 nightly/AUR release workflow and check-nightly-release.cjs (Onicode ships single-channel better-update releases)
 7baf3b25d0	take	Spreadsheet hyperlink test omits text from A1 to avoid font fetch wait (kept zipFixture/fflate)
 8d74e552e5	take	Thread find breaks lines inside user HTML h1/h2 headings
+8d2dc993d4	take	keep skill chips inside bold/italic/strikethrough; preserved full char-class escape in SKILL_TRAILING_BOUNDARY
