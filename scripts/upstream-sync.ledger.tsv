@@ -8466,3 +8466,6 @@ bdc769fa49	take	clean port
 d3f6c9d48c	take	kept Onicode IMPLIED_END table alongside ruby closing check
 4636f3e471	take	preserved Onicode Capy sidebar styling and appended forced-colors classes
 b6ee13864f	take	clean port
+3c490b591e	skip	removed apps/docs surface; docs/user/images/how-it-works.svg absent in Onicode
+49a5684aa8	skip	removed apps/mobile-nitro surface; classic RN apps/mobile already shows static Retry or remove the failed attachment message
+c12b72a74f	skip	removed apps/mobile-nitro surface
