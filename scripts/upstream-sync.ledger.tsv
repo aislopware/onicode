@@ -8442,3 +8442,4 @@ a44b590ad6	take	clean port
 150095ec5d	take	Ported cleanly
 90c52d93ad	take	Ported cleanly; synced key c58b93a7d1fc5b54 across all 11 web + 11 mobile locales
 030e6abc33	take	clean port
+fa64024a12	take	adapted forced-colors classes onto Onicode Capy switch.tsx preserving border/p-[1.5px]/shadow-plate and not-data-[mixed] guard
