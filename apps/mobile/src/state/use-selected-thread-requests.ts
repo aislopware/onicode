@@ -1,7 +1,7 @@
 import * as Dialog from "../components/ui/Dialog";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
-import { useServerConfig } from "./entities";
+import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
   questionAttachmentDraftPrefix,
@@ -222,9 +222,8 @@ export function useSelectedThreadRequests() {
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
-  const questionServerConfig = useServerConfig(
-    selectedThreadShell?.environmentId,
-    (config) => config,
+  const questionServerConfig = useEnvironmentServerConfig(
+    activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );
   const attachmentDrafts = useAtomValue(
     questionAttachmentDraftsAtom(
@@ -263,7 +262,7 @@ export function useSelectedThreadRequests() {
             const uploadInput = {
               environmentId: selectedThreadShell.environmentId,
               attachments,
-              serverConfig: questionServerConfig ?? null,
+              serverConfig: questionServerConfig,
               states: uploadStates,
             };
             return [
@@ -272,7 +271,7 @@ export function useSelectedThreadRequests() {
                 ...activePendingUserInputAnswerDrafts[question.id],
                 attachmentCount: attachments.length,
                 attachmentsBlocked:
-                  (attachments.length > 0 && questionServerConfig === undefined) ||
+                  (attachments.length > 0 && questionServerConfig === null) ||
                   (preparationCounts[key] ?? 0) > 0 ||
                   composerAttachmentsStillUploading(uploadInput) ||
                   composerAttachmentUploadBlockReason({

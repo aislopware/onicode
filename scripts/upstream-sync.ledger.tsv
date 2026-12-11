@@ -8397,3 +8397,4 @@ d9855f76b3	take	git.cafe subpages no longer read as repository roots
 90840d7f8a	take	kept Onicode's 32-entry htmlFlowMarkers LRU cache and incremental nextMarkdownSplit/extendMarkdownSplit: keyed flowLineMarkers by parseWithMath and threaded mathHtmlBlocks through splitMarkdown/extendMarkdownSplit/FilePreviewPanel/LargeFilePreview
 d0b7e85296	take	EPUB previews keep table frame and rules attributes (swapped JSZip to TestArchive)
 67a7cd86c5	take	Unwrap OpenRouterSignInError from RemoteEnvironmentAuthFetchError
+824e02ab2a	take	Mobile unrelated hosts no longer force open messages to re-render (adapted peerLinks.ts to linkNamesQuery without Relay)
