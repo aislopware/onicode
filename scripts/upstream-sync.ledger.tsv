@@ -8414,3 +8414,4 @@ c3b5a1cb20	take	keep skill menu closed for bn, mn, and tn amounts
 523011f0d9	take	kept Onicode's rubyTextWithFallback: handles wrapped readings, empty <rp/>, nested <rtc><rt>, and adjacent <rt>/<rtc>; added inner non-empty <rp> check on <rtc> and ported upstream rtc test cases
 7fb7dd5182	take	wait for title lookup before rendering transfer-only rows with missing shells
 a3bd62a786	take	upload 16-bit PCM on mobile with wire-safe voicePcm16 capability; omitted removed mobile-nitro files and updated cloudTranscribeClientTimeoutMs for SpeechPcm
+34a8888c77	take	fall back SVG attachment chips on load failure and include suffix in aria-label
