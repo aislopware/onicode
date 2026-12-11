@@ -158,12 +158,16 @@ const SCRIPT_PUNCTUATION_END = new RegExp(String.raw`${SCRIPT_PUNCTUATION.source
 
 export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   let searchFrom = token.length - 1;
+  let checkedEnd = token.length;
   while (searchFrom >= 0) {
     const atIndex = token.lastIndexOf("@", searchFrom);
     if (atIndex < 0) return null;
-    const query = token.slice(atIndex + 1);
-    if (/\s/.test(query)) return null;
-    if (atIndex === 0 || SCRIPT_PUNCTUATION_END.test(token.slice(0, atIndex))) {
+    if (/\s/.test(token.slice(atIndex + 1, checkedEnd))) return null;
+    if (
+      atIndex === 0 ||
+      SCRIPT_PUNCTUATION_END.test(token.slice(Math.max(0, atIndex - 2), atIndex))
+    ) {
+      const query = token.slice(atIndex + 1);
       if (isLineReferenceQuery(query)) return null;
       return {
         kind: "path" as const,
@@ -172,6 +176,7 @@ export function detectComposerPathTrigger(token: string, tokenStart: number, cur
         rangeEnd: cursor,
       };
     }
+    checkedEnd = atIndex;
     searchFrom = atIndex - 1;
   }
   return null;

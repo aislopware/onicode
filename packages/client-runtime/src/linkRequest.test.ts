@@ -297,6 +297,12 @@ describe("linkPairing", () => {
       kind: "unavailable",
       reason: "unsupported",
     });
+    expect(reason(saved({ phase: "unsupported", error: "Update Onicode on Box." }, false))).toEqual(
+      {
+        kind: "unavailable",
+        reason: "unsupported",
+      },
+    );
     expect(reason(saved({ phase: "connecting" }))).toMatchObject({ reason: "connecting" });
     expect(
       linkPairingNotice(

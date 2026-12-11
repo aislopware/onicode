@@ -2365,7 +2365,7 @@ describe("writeAgentMcpServerOff", () => {
     expect(seen).toEqual([{ disabledAgentMcpServers: ["slack"] }]);
   });
 
-  it("omits rejected legacy writes from subsequent queued patches and clears pending state on stream reconciliation", async () => {
+  it("omits rejected legacy writes from subsequent queued patches", async () => {
     const envId = EnvironmentId.make("env-mcp-legacy-throw");
     const seen: Array<unknown> = [];
     let releaseFirst!: () => void;
@@ -2403,4 +2403,262 @@ describe("writeAgentMcpServerOff", () => {
       { disabledAgentMcpServers: ["linear"] },
     ]);
   });
+
+  it.effect(
+    "preserves pending legacy writes across intermediate settings-stream events (inFlight === 0, inFlight > 0, and off-then-on toggle)",
+    () =>
+      Effect.gen(function* () {
+        const makeStreamHarness = (id: string, initialOff: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const environmentId = EnvironmentId.make(id);
+            const target = new PrimaryConnectionTarget({
+              environmentId,
+              label: id,
+              httpBaseUrl: "https://environment.example.test",
+              wsBaseUrl: "wss://environment.example.test",
+            });
+            const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+            const client = {
+              [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
+            } as unknown as WsRpcProtocolClient;
+            const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+              target,
+              state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+              session: yield* SubscriptionRef.make(Option.some(session(client))),
+              prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+              connect: Effect.void,
+              disconnect: Effect.void,
+              retryNow: Effect.void,
+              closed: Effect.never,
+            } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+            const cache = Persistence.EnvironmentCacheStore.of({
+              loadShell: () => Effect.succeedNone,
+              saveShell: () => Effect.void,
+              loadThread: () => Effect.succeedNone,
+              saveThread: () => Effect.void,
+              removeThread: () => Effect.void,
+              loadServerConfig: () => Effect.succeedNone,
+              saveServerConfig: () => Effect.void,
+              loadVcsRefs: () => Effect.succeedNone,
+              saveVcsRefs: () => Effect.void,
+              removeVcsRefs: () => Effect.void,
+              clearVcsRefs: () => Effect.void,
+              clear: () => Effect.void,
+            });
+            const state = yield* makeEnvironmentServerConfigState({}).pipe(
+              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+              Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+            );
+            const push = (disabledAgentMcpServers: ReadonlyArray<string>) =>
+              Effect.gen(function* () {
+                const expected = JSON.stringify(disabledAgentMcpServers);
+                const nextConfig = {
+                  ...CONFIG,
+                  settings: { ...CONFIG.settings, disabledAgentMcpServers },
+                } as unknown as ServerConfig;
+                yield* Queue.offer(events, snapshotEvent(nextConfig));
+                yield* SubscriptionRef.changes(state).pipe(
+                  Stream.filter((value) =>
+                    Option.match(value, {
+                      onNone: () => false,
+                      onSome: (projection) =>
+                        JSON.stringify(projection.config.settings.disabledAgentMcpServers) ===
+                        expected,
+                    }),
+                  ),
+                  Stream.runHead,
+                );
+              });
+            yield* push(initialOff);
+            return { environmentId, push };
+          });
+
+        // Trace A: intermediate stream event arrives after both writes finished (inFlight === 0).
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-a", []);
+            const seen: Array<unknown> = [];
+            yield* Effect.promise(() =>
+              Promise.all([
+                writeAgentMcpServerOff(
+                  environmentId,
+                  [],
+                  { server: "figma", off: true },
+                  async (patch) => {
+                    seen.push(patch);
+                    return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
+                  },
+                  { supportsAtomicChanges: false },
+                ),
+                writeAgentMcpServerOff(
+                  environmentId,
+                  [],
+                  { server: "linear", off: true },
+                  async (patch) => {
+                    seen.push(patch);
+                    return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
+                  },
+                  { supportsAtomicChanges: false },
+                ),
+              ]),
+            );
+            // Stream delivers intermediate ["figma"] before ["figma", "linear"].
+            yield* push(["figma"]);
+            yield* Effect.promise(() =>
+              writeAgentMcpServerOff(
+                environmentId,
+                ["figma"],
+                { server: "slack", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear", "slack"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            );
+            expect(seen).toEqual([
+              { disabledAgentMcpServers: ["figma"] },
+              { disabledAgentMcpServers: ["figma", "linear"] },
+              { disabledAgentMcpServers: ["figma", "linear", "slack"] },
+            ]);
+          }),
+        );
+
+        // Trace B: intermediate stream event arrives while write #2 is still in flight (inFlight > 0).
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-b", []);
+            const seen: Array<unknown> = [];
+            let releaseSecond!: () => void;
+            let secondStarted!: () => void;
+            const secondGate = new Promise<void>((resolve) => {
+              releaseSecond = resolve;
+            });
+            const secondEntered = new Promise<void>((resolve) => {
+              secondStarted = resolve;
+            });
+
+            const writes = Promise.all([
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "figma", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+              writeAgentMcpServerOff(
+                environmentId,
+                [],
+                { server: "linear", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  secondStarted();
+                  await secondGate;
+                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            ]);
+
+            yield* Effect.promise(() => secondEntered);
+            // Stream delivers ["figma"] while write #2 is awaiting RPC.
+            yield* push(["figma"]);
+            releaseSecond();
+            yield* Effect.promise(() => writes);
+
+            // UI currently holds ["figma"]; write #3 must still build on ["figma", "linear"].
+            yield* Effect.promise(() =>
+              writeAgentMcpServerOff(
+                environmentId,
+                ["figma"],
+                { server: "slack", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear", "slack"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            );
+            expect(seen).toEqual([
+              { disabledAgentMcpServers: ["figma"] },
+              { disabledAgentMcpServers: ["figma", "linear"] },
+              { disabledAgentMcpServers: ["figma", "linear", "slack"] },
+            ]);
+          }),
+        );
+
+        // Trace C: toggle off then back on before stream event #1 arrives must not resurrect the server.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-c", ["a"]);
+            const seen: Array<unknown> = [];
+            yield* Effect.promise(() =>
+              Promise.all([
+                writeAgentMcpServerOff(
+                  environmentId,
+                  ["a"],
+                  { server: "b", off: true },
+                  async (patch) => {
+                    seen.push(patch);
+                    return Exit.succeed({ disabledAgentMcpServers: ["a", "b"] });
+                  },
+                  { supportsAtomicChanges: false },
+                ),
+                writeAgentMcpServerOff(
+                  environmentId,
+                  ["a"],
+                  { server: "b", off: false },
+                  async (patch) => {
+                    seen.push(patch);
+                    return Exit.succeed({ disabledAgentMcpServers: ["a"] });
+                  },
+                  { supportsAtomicChanges: false },
+                ),
+              ]),
+            );
+            // Stream delivers intermediate ["a", "b"] before ["a"]; write #3 must not resurrect "b".
+            yield* push(["a", "b"]);
+            yield* Effect.promise(() =>
+              writeAgentMcpServerOff(
+                environmentId,
+                ["a", "b"],
+                { server: "c", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["a", "c"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            );
+            expect(seen).toEqual([
+              { disabledAgentMcpServers: ["a", "b"] },
+              { disabledAgentMcpServers: ["a"] },
+              { disabledAgentMcpServers: ["a", "c"] },
+            ]);
+            // Once stream delivers ["a"] then ["a", "c"], pending state reconciles and clears.
+            yield* push(["a"]);
+            yield* push(["a", "c"]);
+            // External change clears "a" -> subsequent write builds on the fresh external state ["c"].
+            yield* push(["c"]);
+            seen.length = 0;
+            yield* Effect.promise(() =>
+              writeAgentMcpServerOff(
+                environmentId,
+                ["c"],
+                { server: "d", off: true },
+                async (patch) => {
+                  seen.push(patch);
+                  return Exit.succeed({ disabledAgentMcpServers: ["c", "d"] });
+                },
+                { supportsAtomicChanges: false },
+              ),
+            );
+            expect(seen).toEqual([{ disabledAgentMcpServers: ["c", "d"] }]);
+          }),
+        );
+      }),
+  );
 });
