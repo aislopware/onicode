@@ -13,7 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@onicode/contracts";
-import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import { appImageRuntimeScrub, stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { causeErrorTag } from "@onicode/shared/observability";
@@ -67,7 +67,33 @@ const CommandLookupEnvConfig = Config.all({
   PATHEXT: Config.String("PATHEXT").pipe(Config.option),
 }).pipe(Config.map(compactEnv));
 
-const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
+function mergeAppImageFreeEnv(
+  hostEnv: NodeJS.ProcessEnv,
+  overlay: NodeJS.ProcessEnv | undefined,
+): NodeJS.ProcessEnv {
+  const scrub = appImageRuntimeScrub(hostEnv);
+  if (scrub === undefined) {
+    return overlay ? { ...hostEnv, ...overlay } : hostEnv;
+  }
+  const merged: NodeJS.ProcessEnv = { ...stripAppImageRuntimeEnv(hostEnv) };
+  if (overlay) {
+    for (const [name, value] of Object.entries(overlay)) {
+      merged[name] = value === undefined ? undefined : scrub(name, value);
+    }
+  }
+  return merged;
+}
+
+const readCommandLookupEnv = Effect.gen(function* () {
+  const lookupEnv = yield* CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
+  const scrub = appImageRuntimeScrub(yield* HostProcess.Environment);
+  if (scrub === undefined) return lookupEnv;
+  const scrubbed: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(lookupEnv)) {
+    scrubbed[name] = value === undefined ? undefined : scrub(name, value);
+  }
+  return scrubbed;
+});
 
 export interface ProviderMaintenanceResolutionContext {
   readonly binaryPath: string;
@@ -422,8 +448,9 @@ const runProbe = Effect.fn("runProbe")(function* (
   timeoutMs: number | null = PROBE_TIMEOUT_MS,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // Callers may pass only PATH, so the server's AppImage runtime is removed here.
-  const probeEnv = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...env };
+  // Callers may pass only PATH (including unscrubbed host PATH), so the server's AppImage runtime
+  // is removed from both the host env and the overlay here.
+  const probeEnv = mergeAppImageFreeEnv(yield* HostProcess.Environment, env);
   const collect = Effect.gen(function* () {
     // Windows package managers are `.cmd` shims that need the shell.
     const resolved = yield* resolveSpawnCommand(command, args, { env: probeEnv, extendEnv: true });
@@ -487,7 +514,7 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
 ) {
   // Match the updater's pnpm and environment.
   const pnpmPath = yield* resolveCommandPath("pnpm", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
   });
   if (!pnpmPath) return null;
   // Silent reporting keeps project package-manager warnings out of the JSON.
@@ -596,7 +623,7 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
 ): Effect.fn.Return<string | null, never, ProviderMaintenanceResolverServices> {
   // Match the updater's npm and environment.
   const npmPath = yield* resolveCommandPath("npm", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
   });
   if (!npmPath) return null;
   // Claude's driver sets its own variables and drops ELECTRON_RUN_AS_NODE; npm reads neither.
@@ -696,7 +723,7 @@ const resolveBunGlobalLatestVersion = Effect.fn("resolveBunGlobalLatestVersion")
 ) {
   // Match the updater's bun and environment.
   const bunPath = yield* resolveCommandPath("bun", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: mergeAppImageFreeEnv(yield* HostProcess.Environment, env),
   });
   if (!bunPath) return null;
   // FORCE_COLOR=1 draws the table with box characters and splits versions with ANSI codes.
@@ -1349,10 +1376,7 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   if (!packageName || capabilities.latestVersion !== undefined) {
     return capabilities;
   }
-  const env = {
-    ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
-    ...capabilities.update?.env,
-  };
+  const env = mergeAppImageFreeEnv(yield* HostProcess.Environment, capabilities.update?.env);
   const npmPath = yield* resolveCommandPath("npm", { env });
   if (!npmPath) return capabilities;
   const services = yield* Effect.context<ProviderMaintenanceResolverServices>();

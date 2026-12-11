@@ -202,6 +202,86 @@ describe("mergeProviderInstanceEnvironment", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("keeps unresolved secrets out of a spawn that extends the server's environment", () =>
+    Effect.gen(function* () {
+      const secretKey = "ONICODE_TEST_UNRESOLVED_SECRET_KEY";
+      const lateSecretKey = "ONICODE_TEST_LATE_UNRESOLVED_SECRET_KEY";
+      const keys = [secretKey, lateSecretKey];
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          replaceServerEnv({
+            [secretKey]: "inherited-secret",
+            [lateSecretKey]: undefined,
+          }),
+        ),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const env = yield* mergeProviderInstanceEnvironment([
+        {
+          name: secretKey,
+          value: {
+            provider: SecretProviderId.make("personal"),
+            reference: "op://Private/Test/credential",
+          },
+          sensitive: true,
+        },
+        {
+          name: lateSecretKey,
+          value: {
+            provider: SecretProviderId.make("personal"),
+            reference: "op://Private/Test/late",
+          },
+          sensitive: true,
+        },
+      ]);
+      // A desktop shell snapshot arriving later still must not leak back through extendEnv.
+      replaceServerEnv({ [lateSecretKey]: "late-inherited-secret" });
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const seen = yield* spawner.string(
+        ChildProcess.make(
+          process.execPath,
+          [
+            "-e",
+            `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)))`,
+          ],
+          { env, extendEnv: true },
+        ),
+      );
+
+      expect(JSON.parse(seen)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "emits explicit undefined for mixed-case base spellings of an unresolved secret on Windows",
+    () =>
+      Effect.gen(function* () {
+        const host: NodeJS.ProcessEnv = { OpenAI_Api_Key: "inherited", PATH: "C:\\bin" };
+        const merged = yield* mergeProviderInstanceEnvironment(
+          [
+            {
+              name: "openai_api_key",
+              value: {
+                provider: SecretProviderId.make("personal"),
+                reference: "op://Private/OpenAI/credential",
+              },
+              sensitive: true,
+            },
+          ],
+          host,
+        ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+
+        expect(merged.OpenAI_Api_Key).toBeUndefined();
+        expect(merged.OPENAI_API_KEY).toBeUndefined();
+        expect(Object.entries(merged)).toEqual([
+          ["OpenAI_Api_Key", undefined],
+          ["PATH", "C:\\bin"],
+          ["OPENAI_API_KEY", undefined],
+        ]);
+        expect({ ...merged }).toEqual({ PATH: "C:\\bin" });
+      }),
+  );
+
   it.effect("replaces every inherited spelling of a name on Windows, and only there", () =>
     Effect.gen(function* () {
       const merge = (platform: NodeJS.Platform) =>

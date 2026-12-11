@@ -894,6 +894,21 @@ describe("withMessageSenderNote", () => {
     ],
     [
       thread,
+      "$40mn raised",
+      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$40mn raised',
+    ],
+    [
+      thread,
+      "£12bn target",
+      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n£12bn target',
+    ],
+    [
+      thread,
+      "$3tn, total",
+      '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$3tn, total',
+    ],
+    [
+      thread,
       "$HOME, is unset",
       '[Onicode: the agent in Onicode thread "t" sent this message, not the user.]\n\n$HOME, is unset',
     ],

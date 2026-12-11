@@ -190,6 +190,9 @@ describe("detectComposerTrigger", () => {
     "a £1.2bn",
     "about $40mn",
     "worth $3tn.",
+    "a £1.2BN",
+    "about $40MN",
+    "worth $3TN.",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );

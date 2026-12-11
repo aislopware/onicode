@@ -658,6 +658,10 @@ describe("Pi skill references", () => {
   it("leaves unknown references and native skill commands for Pi", async () => {
     const hook = await loadInputHook([
       { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },
+      { name: "skill:40mn", source: "skill", sourceInfo: { path: "/unused" } },
+      { name: "skill:1.2bn", source: "skill", sourceInfo: { path: "/unused" } },
+      { name: "skill:3tn", source: "skill", sourceInfo: { path: "/unused" } },
+      { name: "skill:40MN", source: "skill", sourceInfo: { path: "/unused" } },
     ]);
     for (const text of [
       "Explain $HOME",
@@ -666,6 +670,10 @@ describe("Pi skill references", () => {
       "$missing",
       "Use ($alpha)",
       "Use the formula $alpha$ here.",
+      "Raised $40mn yesterday",
+      "Valued at £1.2bn today",
+      "Worth $3tn.",
+      "Raised $40MN yesterday",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }

@@ -109,10 +109,10 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
 ) {
   const baseEnvironment = environmentView(hostEnvironment, yield* HostProcess.Platform);
   baseEnvironment.CLAUDE_CODE_ENTRYPOINT = ONICODE_CLAUDE_ENTRYPOINT;
-  for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
+  for (const name of CLAUDE_HOST_SESSION_VARIABLES) baseEnvironment[name] = undefined;
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (Onicode itself, VS Code) would run as Node and exit.
-  delete baseEnvironment.ELECTRON_RUN_AS_NODE;
+  baseEnvironment.ELECTRON_RUN_AS_NODE = undefined;
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
@@ -132,8 +132,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
       settingsEnv.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
     ) !== undefined;
   if (apiCredentials) {
-    // A delete on the view, so host variables set later still show through.
-    delete environment.CLAUDE_CODE_ENTRYPOINT;
+    // Explicit undefined on the view, so host variables set later still show through and
+    // `extendEnv: true` spawns do not copy a host CLAUDE_CODE_ENTRYPOINT back.
+    environment.CLAUDE_CODE_ENTRYPOINT = undefined;
     return environment;
   }
   // Claude Code applies settings `env` over the process env, so a user's value there still wins.
