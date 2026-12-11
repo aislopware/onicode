@@ -8399,3 +8399,4 @@ d0b7e85296	take	EPUB previews keep table frame and rules attributes (swapped JSZ
 67a7cd86c5	take	Unwrap OpenRouterSignInError from RemoteEnvironmentAuthFetchError
 824e02ab2a	take	Mobile unrelated hosts no longer force open messages to re-render (adapted peerLinks.ts to linkNamesQuery without Relay)
 72a0d164e0	take	Compact monotonic UUIDv7 event IDs via SecureRandom
+af09b14532	take	Move OpenRouterSignIn out of nested key form in CloudVoiceConfiguration
