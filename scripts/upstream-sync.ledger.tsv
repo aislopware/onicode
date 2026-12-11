@@ -8451,3 +8451,4 @@ e4996e4cb9	take	kept Onicode's data-driven IMPLIED_END/openSibling table in word
 0dbad6b5fd	take	omitted removed mobile-nitro files; reused typedParsed.filters in classic RN PullRequestsScreen.tsx; preserved ignoredQualifiers in pullRequestQuery.ts
 0cd275aea9	take	clean port
 a3efe4f640	take	took packages/contracts/src/project.ts NonBlankString relaxation; kept Onicode's non-trimming ProjectService.ts/cli/project.ts/WorkspacePaths.test.ts (refuses trailing-space folders instead of silently matching neighbour)
+ac3f6a0d95	take	preserved onProblem + DesktopTelemetryReceiver in tailscale.ts/server.ts and serverConfig.mode === desktop branch in serverRuntimeStartup.ts
