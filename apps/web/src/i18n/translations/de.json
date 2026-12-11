@@ -373,6 +373,13 @@
   "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
   "123b603bb41f3798": "Verknüpfen fehlgeschlagen",
   "778771cda9fabf61": "einen Rechner",
+  "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
+  "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
+  "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
+  "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
+  "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
+  "6538bdf6524ad6e5": [["target"], " ist in Onicode nicht online."],
+  "d88b746dcb0ad0c3": "Starte Onicode dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
   "c2214771bde36125": "Rechner verknüpft",
   "2cf067643b7be5e5": [["target"], " verknüpft"],
@@ -7812,7 +7819,6 @@
   "0a11016604287688": "Auf der Seite im Browser suchen",
   "1e4799a24780496c": "Prompt-Link kopieren",
   "e7c030ee935e6eff": "Prompt-Link mit Repo und Modell kopieren",
-  "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
   "1157f537c401b4c1": "Subagenten anzeigen",
@@ -10272,10 +10278,92 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "Die Zwischenablage-API ist beim Kopieren des Pull-Request-Links nicht verfügbar.",
-  "094eb44f1a7fd0a1": "Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden.",
+  "0105dde41a49394c": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Die Zwischenablage-API ist beim Kopieren des Änderungsanfrage-Links nicht verfügbar.",
+        "mr": "Die Zwischenablage-API ist beim Kopieren des Merge-Request-Links nicht verfügbar.",
+        "other": "Die Zwischenablage-API ist beim Kopieren des Pull-Request-Links nicht verfügbar."
+      }
+    ]
+  ],
+  "107f6f2346d8a602": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Der Änderungsanfrage-Link konnte nicht in die Zwischenablage kopiert werden.",
+        "mr": "Der Merge-Request-Link konnte nicht in die Zwischenablage kopiert werden.",
+        "other": "Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden."
+      }
+    ]
+  ],
+  "ade31d8f3cd4a6ba": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change-Request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    "-Link kopieren"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change-Request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    "-Link kopiert"
+  ],
+  "0132728080519974": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage-Link konnte nicht kopiert werden",
+        "mr": "MR-Link konnte nicht kopiert werden",
+        "other": "PR-Link konnte nicht kopiert werden"
+      }
+    ]
+  ],
   "4bb536911ff6387f": "Die Zwischenablage-API ist beim Kopieren des Threads nicht verfügbar.",
   "c9a0425e19eb9812": "Der Thread konnte nicht in die Zwischenablage kopiert werden.",
+  "646a8bc95b317f8c": "Thread kopieren",
+  "48bc18e9f974edac": "Die Zwischenablage-API ist beim Kopieren des Dateipfads nicht verfügbar.",
+  "368555ae3a707e23": "Der Dateipfad konnte nicht in die Zwischenablage kopiert werden.",
+  "11e0375b8134ab22": "Dateipfad kopiert",
+  "b8cf40695721fb68": "Dateipfad konnte nicht kopiert werden",
+  "2eb72a7acdbc040b": "Die Zwischenablage-API ist beim Kopieren der Browser-URL nicht verfügbar.",
+  "1ea98fb1513b6a6b": "Browser-URL konnte nicht in die Zwischenablage kopiert werden.",
+  "59cd571af059f811": "Browser-URL kopieren",
+  "c0f31b9d40b4aa85": "Browser-URL kopiert",
+  "d5b4e63a37c269b0": "Browser-URL konnte nicht kopiert werden",
+  "b05ae817465ddd3d": "Die Zwischenablage-API ist beim Kopieren des Issue-Links nicht verfügbar.",
+  "8b6b2e00da0850df": "Issue-Link konnte nicht in die Zwischenablage kopiert werden.",
+  "00db45070352eb0e": "Issue-Link kopieren",
+  "c1239f4991e5cfc4": "Issue-Link kopiert",
+  "6e4585dde54a2de5": "Issue-Link konnte nicht kopiert werden",
+  "05194d9cc16021dc": "Die Zwischenablage-API ist beim Kopieren des Ordnerpfads nicht verfügbar.",
+  "d5e3da8fe4351191": "Ordnerpfad konnte nicht in die Zwischenablage kopiert werden.",
+  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
+  "0a764ad416af5d9f": "Ordnerpfad kopiert",
+  "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
+  "105692901fd804b5": "Die Zwischenablage-API ist beim Kopieren des Commit-SHA nicht verfügbar.",
+  "6073fdce618424d0": "Commit-SHA konnte nicht in die Zwischenablage kopiert werden.",
+  "2c3e0ec0fbb00819": "Commit-SHA kopieren",
+  "a045b52b2f442f74": "Commit-SHA kopiert",
+  "04e228d8ab05eeb2": "Commit-SHA konnte nicht kopiert werden",
+  "7bd8c69e96c39d0f": "Die Zwischenablage-API ist beim Kopieren des Pull-Request-Links nicht verfügbar.",
+  "094eb44f1a7fd0a1": "Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden.",
   "7f7093c3dd4d29db": "Diese Datei hat sich seit dem Laden des Diffs geändert. Aktualisiere den Diff, um sie auszuklappen.",
   "faeae1a4eb3f9ca2": "Nicht unterstütztes Diff-Format. Roher Patch wird angezeigt.",
   "75e52cedfdbdcedd": "Patch konnte nicht geparst werden. Roher Patch wird angezeigt.",
@@ -10994,6 +11082,14 @@
     ", die ein anderer Rechner erreichen kann. Gib die https- oder Tailscale-Adresse ein."
   ],
   "7ebb23e6bf9b19e8": "Kopplungscode",
+  "fa895ba7c209a3e5": [
+    "Deine Sitzung auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann keine Kopplungscodes erstellen."
+  ],
   "e8235ebb43ad7228": "Erstelle auf einem Rechner einen Link: Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen, und füge dann seinen Code hier ein.",
   "328711cef53afae8": [
     "Erstelle einen Link auf ",
@@ -13936,8 +14032,6 @@
   "f689ede1f84bc14f": "URL konnte nicht kopiert werden",
   "1b8f492d69c748bf": "Konnte nicht im Dateibetrachter geöffnet werden",
   "8e895f4bf587d789": "Medienaktion konnte nicht abgeschlossen werden",
-  "48bc18e9f974edac": "Die Zwischenablage-API ist beim Kopieren des Dateipfads nicht verfügbar.",
-  "368555ae3a707e23": "Der Dateipfad konnte nicht in die Zwischenablage kopiert werden.",
   "1e881dda0ba6c531": "Die Zwischenablage-API ist beim Kopieren der URL nicht verfügbar.",
   "bcc11c0a63bb6a3c": "Die URL konnte nicht in die Zwischenablage kopiert werden.",
   "f4595aabc7a61377": "Bild wird kopiert…",
@@ -14591,17 +14685,6 @@
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
   "49c4ec00e1d9271b": "Hänge einen Pull Request über seine URL an diesen Thread an oder über seine Nummer im Repository dieses Threads.",
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
-  "0132728080519974": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage-Link konnte nicht kopiert werden",
-        "mr": "MR-Link konnte nicht kopiert werden",
-        "other": "PR-Link konnte nicht kopiert werden"
-      }
-    ]
-  ],
   "df7748381aa2e73b": [
     [
       "term",
@@ -16136,28 +16219,6 @@
   "ab01f9bb26df7457": "Alle",
   "b665a3402d3b6132": "Pull Requests aktualisieren",
   "3e68dc9ebf575f54": "Pull Requests",
-  "0105dde41a49394c": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Die Zwischenablage-API ist beim Kopieren des Änderungsanfrage-Links nicht verfügbar.",
-        "mr": "Die Zwischenablage-API ist beim Kopieren des Merge-Request-Links nicht verfügbar.",
-        "other": "Die Zwischenablage-API ist beim Kopieren des Pull-Request-Links nicht verfügbar."
-      }
-    ]
-  ],
-  "107f6f2346d8a602": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Der Änderungsanfrage-Link konnte nicht in die Zwischenablage kopiert werden.",
-        "mr": "Der Merge-Request-Link konnte nicht in die Zwischenablage kopiert werden.",
-        "other": "Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden."
-      }
-    ]
-  ],
   "a29603c0eaad2794": "Pull Requests durchsuchen oder label:bug",
   "15ee8bc75c1646fe": "Wähle zuerst einen Pull Request",
   "f82aa131f3934780": [
@@ -16816,6 +16877,7 @@
   "0f789aa53e979191": "Wird widerrufen…",
   "c3634a39f8c033a6": "Widerrufen",
   "09ba343962484e0f": "Endpunkt, den QR-Code und URL der Kopplung verwenden",
+  "a04b8b310b86dada": "Nur Code kopieren",
   "dd89d1ad1667ec1e": ["Seit ", ["duration"], " verbunden"],
   "923433741e1c10a2": "Verbunden",
   "4c036a30f07c7caf": ["Zuletzt verbunden um ", ["time"]],
@@ -16836,7 +16898,6 @@
   "c70997735272aa6c": "Kopiere das Token und kopple von einem anderen Client über den erreichbaren Host dieses Backends.",
   "13488d9b83ff07dc": "Teilen",
   "5adbfd44f824ee4e": "Diesen Rechner erreichen über",
-  "a04b8b310b86dada": "Nur Code kopieren",
   "ee9a4237b04b3cf5": "Kein QR-Code für diesen Endpunkt. Ein anderes Gerät, das einen Loopback-Link scannt, würde sich selbst anwählen; kopiere stattdessen die URL zur Verwendung auf diesem Rechner.",
   "415be9664d98e332": "Dieses Gerät",
   "ee9249732796c1e0": "In einer anderen App verwenden (MCP)",
@@ -17594,7 +17655,6 @@
   "6f07262f55e55748": "Verbunden",
   "d0ff3301635f91ab": "Fehler anzeigen",
   "2a2a42b92a143046": "Dieser Geräte-Host existiert nicht mehr.",
-  "ab997b43212e2afa": "Dieser Geräte-Host existiert nicht mehr.",
   "22ae7f418a124cfb": "Host speichern",
   "95ba87d3f22e9cdd": "Geräteliste ist möglicherweise unvollständig",
   "265a9156386708bf": "iOS-Liste ist möglicherweise unvollständig",
@@ -17982,8 +18042,8 @@
   "f72516a40690ca9b": "Verknüpfungen werden geladen…",
   "d3f32dede5097df3": "Verknüpfungen konnten nicht geladen werden",
   "7ca1a1e2fc0fd299": "Durch Richtlinie deaktiviert",
-  "ace01fdee2b450c6": "Verknüpfte Umgebungen nicht verfügbar",
   "f35cf967407cad8c": "Verknüpfte Umgebungen sind aus",
+  "ace01fdee2b450c6": "Verknüpfte Umgebungen nicht verfügbar",
   "106b99257587dee9": "Verknüpfungen von hier nicht lesbar",
   "0a3b4afb481a9c50": [
     [
@@ -18417,6 +18477,7 @@
   "b5bff551bd7a6858": "Eingabefeld: Diktat starten oder beenden",
   "2f33fd4ba878579a": "Warteschlange: Erste eingereihte Nachricht senden",
   "f86dc7ceaa1160a9": "Warteschlange: Letzte eingereihte Nachricht bearbeiten",
+  "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
   "7becdc6f3255bcdb": "Seitenleiste: Umschalten",
   "1f7a97cb2d7aeefd": "Navigation: Zurück",
   "c772c85d5f2f8eea": "Navigation: Vorwärts",
@@ -18555,6 +18616,7 @@
   "3aea27773d2ebc38": "Andere Adresse…",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
   "30b696434167411f": "Verknüpft",
   "80bbda74ee500b82": "Rechner",
   "e0938ca882a5efc5": [
@@ -18767,7 +18829,6 @@
   "cfda9bd75efbf07a": "Gesamtes Gedächtnis",
   "79e8f76fda024093": "Ordnerpfad konnte nicht kopiert werden",
   "1d5257cdb4a5c923": "Ordnerpfad kopiert",
-  "bffc0568e5a8a02f": "Ordnerpfad kopieren",
   "67d8d81163c601bc": [
     [
       "count",
@@ -22851,6 +22912,7 @@
     "“ wird doppelt verwendet."
   ],
   "5f56e603cfa1d39e": "Mehrere Hosts passen zu diesem SSH-Ziel. Wähle die Umgebung, um ihre Hosts zu bearbeiten.",
+  "ab997b43212e2afa": "Dieser Geräte-Host existiert nicht mehr.",
   "95718a00df63ac3d": "Expo-Simulatoren",
   "7d2a93d7aab29b08": [
     "Bis zu ",
@@ -24758,51 +24820,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "ade31d8f3cd4a6ba": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change-Request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    "-Link kopieren"
-  ],
-  "c1326b53eb15df5e": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change-Request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    "-Link kopiert"
-  ],
-  "11e0375b8134ab22": "Dateipfad kopiert",
-  "b8cf40695721fb68": "Dateipfad konnte nicht kopiert werden",
-  "2eb72a7acdbc040b": "Die Zwischenablage-API ist beim Kopieren der Browser-URL nicht verfügbar.",
-  "1ea98fb1513b6a6b": "Browser-URL konnte nicht in die Zwischenablage kopiert werden.",
-  "59cd571af059f811": "Browser-URL kopieren",
-  "c0f31b9d40b4aa85": "Browser-URL kopiert",
-  "d5b4e63a37c269b0": "Browser-URL konnte nicht kopiert werden",
-  "b05ae817465ddd3d": "Die Zwischenablage-API ist beim Kopieren des Issue-Links nicht verfügbar.",
-  "8b6b2e00da0850df": "Issue-Link konnte nicht in die Zwischenablage kopiert werden.",
-  "00db45070352eb0e": "Issue-Link kopieren",
-  "c1239f4991e5cfc4": "Issue-Link kopiert",
-  "6e4585dde54a2de5": "Issue-Link konnte nicht kopiert werden",
-  "05194d9cc16021dc": "Die Zwischenablage-API ist beim Kopieren des Ordnerpfads nicht verfügbar.",
-  "d5e3da8fe4351191": "Ordnerpfad konnte nicht in die Zwischenablage kopiert werden.",
-  "0a764ad416af5d9f": "Ordnerpfad kopiert",
-  "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
-  "105692901fd804b5": "Die Zwischenablage-API ist beim Kopieren des Commit-SHA nicht verfügbar.",
-  "6073fdce618424d0": "Commit-SHA konnte nicht in die Zwischenablage kopiert werden.",
-  "2c3e0ec0fbb00819": "Commit-SHA kopieren",
-  "a045b52b2f442f74": "Commit-SHA kopiert",
-  "04e228d8ab05eeb2": "Commit-SHA konnte nicht kopiert werden",
-  "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

@@ -453,6 +453,13 @@
   "8e4409d2062d8f3d": "Nie udało się otrzymać tam kodu parowania",
   "123b603bb41f3798": "Nie udało się powiązać",
   "778771cda9fabf61": "komputer",
+  "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " jest wyłączone w tej aplikacji."],
+  "99cddd640ca89e9f": "Włącz je, aby połączyć bez kodu parowania.",
+  "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
+  "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
+  "6538bdf6524ad6e5": [["target"], " nie jest online w Onicode."],
+  "d88b746dcb0ad0c3": "Uruchom tam Onicode, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "3286abe604774ebb": "Oczekiwanie na odpowiedź w pierwotnym wątku",
   "c2214771bde36125": "Powiązano komputer",
   "2cf067643b7be5e5": ["Powiązano ", ["target"]],
@@ -8721,7 +8728,6 @@
   "0a11016604287688": "Znajdź na stronie w przeglądarce",
   "1e4799a24780496c": "Skopiuj link do promptu",
   "e7c030ee935e6eff": "Skopiuj link do promptu z repo i modelem",
-  "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
   "1157f537c401b4c1": "Pokaż subagentów",
@@ -11386,10 +11392,96 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "Clipboard API jest niedostępne podczas kopiowania linku pull requesta.",
-  "094eb44f1a7fd0a1": "Nie udało się skopiować linku pull requesta do schowka.",
+  "0105dde41a49394c": [
+    "API schowka jest niedostępne podczas kopiowania linku do ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "107f6f2346d8a602": [
+    "Nie udało się skopiować linku do ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " do schowka."
+  ],
+  "ade31d8f3cd4a6ba": [
+    "Kopiuj link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "żądania zmiany",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Skopiowano link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "żądania zmiany",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "0132728080519974": [
+    "Nie udało się skopiować linku do ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmiany",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
   "4bb536911ff6387f": "Clipboard API jest niedostępne podczas kopiowania wątku.",
   "c9a0425e19eb9812": "Nie udało się skopiować wątku do schowka.",
+  "646a8bc95b317f8c": "Skopiuj wątek",
+  "48bc18e9f974edac": "Clipboard API jest niedostępne podczas kopiowania ścieżki pliku.",
+  "368555ae3a707e23": "Nie udało się skopiować ścieżki pliku do schowka.",
+  "11e0375b8134ab22": "Skopiowano ścieżkę pliku",
+  "b8cf40695721fb68": "Nie udało się skopiować ścieżki pliku",
+  "2eb72a7acdbc040b": "Interfejs API schowka jest niedostępny podczas kopiowania adresu URL przeglądarki.",
+  "1ea98fb1513b6a6b": "Nie udało się skopiować adresu URL przeglądarki do schowka.",
+  "59cd571af059f811": "Kopiuj URL przeglądarki",
+  "c0f31b9d40b4aa85": "Skopiowano URL przeglądarki",
+  "d5b4e63a37c269b0": "Nie udało się skopiować URL przeglądarki",
+  "b05ae817465ddd3d": "Interfejs API schowka jest niedostępny podczas kopiowania linku zgłoszenia.",
+  "8b6b2e00da0850df": "Nie udało się skopiować linku zgłoszenia do schowka.",
+  "00db45070352eb0e": "Kopiuj link zgłoszenia",
+  "c1239f4991e5cfc4": "Skopiowano link zgłoszenia",
+  "6e4585dde54a2de5": "Nie udało się skopiować linku zgłoszenia",
+  "05194d9cc16021dc": "Interfejs API schowka jest niedostępny podczas kopiowania ścieżki folderu.",
+  "d5e3da8fe4351191": "Nie udało się skopiować ścieżki folderu do schowka.",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
+  "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
+  "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
+  "105692901fd804b5": "Interfejs API schowka jest niedostępny podczas kopiowania SHA commita.",
+  "6073fdce618424d0": "Nie udało się skopiować SHA commita do schowka.",
+  "2c3e0ec0fbb00819": "Kopiuj SHA commita",
+  "a045b52b2f442f74": "Skopiowano SHA commita",
+  "04e228d8ab05eeb2": "Nie udało się skopiować SHA commita",
+  "7bd8c69e96c39d0f": "Clipboard API jest niedostępne podczas kopiowania linku pull requesta.",
+  "094eb44f1a7fd0a1": "Nie udało się skopiować linku pull requesta do schowka.",
   "7f7093c3dd4d29db": "Ten plik zmienił się od wczytania diff. Odśwież diff, aby go rozwinąć.",
   "faeae1a4eb3f9ca2": "Nieobsługiwany format diff. Wyświetlanie surowej łatki.",
   "75e52cedfdbdcedd": "Nie udało się przeanalizować łatki. Wyświetlanie surowej łatki.",
@@ -12128,6 +12220,14 @@
     " osiągalnego z innego komputera. Podaj jej adres https lub Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Kod parowania",
+  "fa895ba7c209a3e5": [
+    "Twoja sesja na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie może tworzyć kodów parowania."
+  ],
   "e8235ebb43ad7228": "Utwórz link parowania na komputerze: Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz link parowania, a potem wklej tutaj jego kod.",
   "328711cef53afae8": [
     "Utwórz link parowania na ",
@@ -15139,8 +15239,6 @@
   "f689ede1f84bc14f": "Nie udało się skopiować adresu URL",
   "1b8f492d69c748bf": "Nie udało się otworzyć w przeglądarce plików",
   "8e895f4bf587d789": "Nie udało się wykonać działania na multimediach",
-  "48bc18e9f974edac": "Clipboard API jest niedostępne podczas kopiowania ścieżki pliku.",
-  "368555ae3a707e23": "Nie udało się skopiować ścieżki pliku do schowka.",
   "1e881dda0ba6c531": "Clipboard API jest niedostępne podczas kopiowania adresu URL.",
   "bcc11c0a63bb6a3c": "Nie udało się skopiować adresu URL do schowka.",
   "f4595aabc7a61377": "Kopiowanie obrazu…",
@@ -15822,18 +15920,6 @@
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
   "49c4ec00e1d9271b": "Dołącz pull request do tego wątku przez jego adres URL lub numer w repozytorium tego wątku.",
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
-  "0132728080519974": [
-    "Nie udało się skopiować linku do ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "zgłoszenia zmiany",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
   "df7748381aa2e73b": [
     "Nie udało się skopiować numeru ",
     [
@@ -17638,31 +17724,6 @@
   "ab01f9bb26df7457": "Wszystkie",
   "b665a3402d3b6132": "Odśwież pull requesty",
   "3e68dc9ebf575f54": "Pull requesty",
-  "0105dde41a49394c": [
-    "API schowka jest niedostępne podczas kopiowania linku do ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ]
-  ],
-  "107f6f2346d8a602": [
-    "Nie udało się skopiować linku do ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " do schowka."
-  ],
   "a29603c0eaad2794": "Szukaj pull requestów albo label:bug",
   "15ee8bc75c1646fe": "Najpierw wybierz pull request",
   "f82aa131f3934780": [
@@ -18354,6 +18415,7 @@
   "0f789aa53e979191": "Unieważnianie…",
   "c3634a39f8c033a6": "Unieważnij",
   "09ba343962484e0f": "Punkt końcowy używany przez kod QR i adres URL parowania",
+  "a04b8b310b86dada": "Kopiuj tylko kod",
   "dd89d1ad1667ec1e": ["Połączono od ", ["duration"]],
   "923433741e1c10a2": "Połączono",
   "4c036a30f07c7caf": ["Ostatnio połączono ", ["time"]],
@@ -18374,7 +18436,6 @@
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
   "13488d9b83ff07dc": "Udostępnij",
   "5adbfd44f824ee4e": "Można dotrzeć do tego komputera przez",
-  "a04b8b310b86dada": "Kopiuj tylko kod",
   "ee9a4237b04b3cf5": "Brak kodu QR dla tego punktu końcowego. Inne urządzenie skanujące link pętli zwrotnej wybrałoby samo siebie; zamiast tego skopiuj adres URL do użycia na tym komputerze.",
   "415be9664d98e332": "To urządzenie",
   "ee9249732796c1e0": "Użyj w innej aplikacji (MCP)",
@@ -19159,7 +19220,6 @@
   "6f07262f55e55748": "Połączono",
   "d0ff3301635f91ab": "Pokaż błąd",
   "2a2a42b92a143046": "Ten host urządzenia już nie istnieje.",
-  "ab997b43212e2afa": "Ten host urządzenia już nie istnieje.",
   "22ae7f418a124cfb": "Zapisz host",
   "95ba87d3f22e9cdd": "Lista urządzeń może być niekompletna",
   "265a9156386708bf": "Lista iOS może być niekompletna",
@@ -19559,8 +19619,8 @@
   "f72516a40690ca9b": "Wczytywanie powiązań…",
   "d3f32dede5097df3": "Nie udało się wczytać powiązań",
   "7ca1a1e2fc0fd299": "Wyłączone przez politykę",
-  "ace01fdee2b450c6": "Powiązane środowiska są niedostępne",
   "f35cf967407cad8c": "Powiązane środowiska są wyłączone",
+  "ace01fdee2b450c6": "Powiązane środowiska są niedostępne",
   "106b99257587dee9": "Stąd nie można odczytać powiązań",
   "0a3b4afb481a9c50": [
     [
@@ -20011,6 +20071,7 @@
   "b5bff551bd7a6858": "Composer: Rozpocznij lub zakończ dyktowanie",
   "2f33fd4ba878579a": "Kolejka: Wyślij pierwszą wiadomość w kolejce",
   "f86dc7ceaa1160a9": "Kolejka: Edytuj ostatnią wiadomość w kolejce",
+  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
   "7becdc6f3255bcdb": "Panel boczny: Przełącz",
   "1f7a97cb2d7aeefd": "Nawigacja: Wstecz",
   "c772c85d5f2f8eea": "Nawigacja: Naprzód",
@@ -20149,6 +20210,7 @@
   "3aea27773d2ebc38": "Inny adres…",
   "9cab5bd6475291cf": "Sprawdź ten adres",
   "03ce9bea5f88ddbd": "Ta aplikacja nie może potwierdzić, że to jeden z Twoich komputerów. Wklejany kod parowania jest tam wysyłany.",
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "30b696434167411f": "Powiązany",
   "80bbda74ee500b82": "Komputer",
   "e0938ca882a5efc5": [
@@ -20370,7 +20432,6 @@
   "cfda9bd75efbf07a": "Cała pamięć",
   "79e8f76fda024093": "Nie można skopiować ścieżki folderu",
   "1d5257cdb4a5c923": "Skopiowano ścieżkę folderu",
-  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
   "67d8d81163c601bc": [
     [
       "count",
@@ -24558,6 +24619,7 @@
     "\" jest używany dwukrotnie."
   ],
   "5f56e603cfa1d39e": "Wiele hostów pasuje do tego celu SSH. Wybierz środowisko, aby edytować jego hosty.",
+  "ab997b43212e2afa": "Ten host urządzenia już nie istnieje.",
   "95718a00df63ac3d": "Symulatory Expo",
   "7d2a93d7aab29b08": [
     "Do ",
@@ -26591,51 +26653,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "ade31d8f3cd4a6ba": [
-    "Kopiuj link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "żądania zmiany",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
-  "c1326b53eb15df5e": [
-    "Skopiowano link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "żądania zmiany",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
-  "11e0375b8134ab22": "Skopiowano ścieżkę pliku",
-  "b8cf40695721fb68": "Nie udało się skopiować ścieżki pliku",
-  "2eb72a7acdbc040b": "Interfejs API schowka jest niedostępny podczas kopiowania adresu URL przeglądarki.",
-  "1ea98fb1513b6a6b": "Nie udało się skopiować adresu URL przeglądarki do schowka.",
-  "59cd571af059f811": "Kopiuj URL przeglądarki",
-  "c0f31b9d40b4aa85": "Skopiowano URL przeglądarki",
-  "d5b4e63a37c269b0": "Nie udało się skopiować URL przeglądarki",
-  "b05ae817465ddd3d": "Interfejs API schowka jest niedostępny podczas kopiowania linku zgłoszenia.",
-  "8b6b2e00da0850df": "Nie udało się skopiować linku zgłoszenia do schowka.",
-  "00db45070352eb0e": "Kopiuj link zgłoszenia",
-  "c1239f4991e5cfc4": "Skopiowano link zgłoszenia",
-  "6e4585dde54a2de5": "Nie udało się skopiować linku zgłoszenia",
-  "05194d9cc16021dc": "Interfejs API schowka jest niedostępny podczas kopiowania ścieżki folderu.",
-  "d5e3da8fe4351191": "Nie udało się skopiować ścieżki folderu do schowka.",
-  "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
-  "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
-  "105692901fd804b5": "Interfejs API schowka jest niedostępny podczas kopiowania SHA commita.",
-  "6073fdce618424d0": "Nie udało się skopiować SHA commita do schowka.",
-  "2c3e0ec0fbb00819": "Kopiuj SHA commita",
-  "a045b52b2f442f74": "Skopiowano SHA commita",
-  "04e228d8ab05eeb2": "Nie udało się skopiować SHA commita",
-  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

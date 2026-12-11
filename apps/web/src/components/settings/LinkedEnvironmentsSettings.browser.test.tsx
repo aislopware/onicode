@@ -183,6 +183,7 @@ describe("LinkedEnvironmentsSettings", () => {
         machine: "server",
         connected: false,
         linked: false,
+        saved: null,
         urls: [storedUrl],
       },
     ];

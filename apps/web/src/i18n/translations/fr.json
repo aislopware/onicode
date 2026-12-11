@@ -373,6 +373,13 @@
   "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
   "123b603bb41f3798": "Association impossible",
   "778771cda9fabf61": "une machine",
+  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
+  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
+  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
+  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
+  "6538bdf6524ad6e5": [["target"], " n’est pas en ligne dans Onicode."],
+  "d88b746dcb0ad0c3": "Lancez Onicode dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
   "c2214771bde36125": "Machine associée",
   "2cf067643b7be5e5": [["target"], " associé"],
@@ -7808,7 +7815,6 @@
   "0a11016604287688": "Rechercher dans la page du navigateur",
   "1e4799a24780496c": "Copier le lien du prompt",
   "e7c030ee935e6eff": "Copier le lien du prompt avec le dépôt et le modèle",
-  "646a8bc95b317f8c": "Copier le fil",
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
   "1157f537c401b4c1": "Afficher les sous-agents",
@@ -10264,10 +10270,98 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "L’API Presse-papiers n’est pas disponible pour copier le lien de la pull request.",
-  "094eb44f1a7fd0a1": "Impossible de copier le lien de la pull request dans le presse-papiers.",
+  "0105dde41a49394c": [
+    "L’API Presse-papiers n’est pas disponible pour copier le lien de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "107f6f2346d8a602": [
+    "Impossible de copier le lien de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " dans le presse-papiers."
+  ],
+  "ade31d8f3cd4a6ba": [
+    "Copier le lien ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "de la demande de changement",
+        "mr": "de la MR",
+        "other": "de la PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Lien ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "de la demande de changement",
+        "mr": "de la MR",
+        "other": "de la PR"
+      }
+    ],
+    " copié"
+  ],
+  "0132728080519974": [
+    "Impossible de copier le lien de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
   "4bb536911ff6387f": "L’API Presse-papiers n’est pas disponible pour copier le fil.",
   "c9a0425e19eb9812": "Impossible de copier le fil dans le presse-papiers.",
+  "646a8bc95b317f8c": "Copier le fil",
+  "48bc18e9f974edac": "L’API Presse-papiers n’est pas disponible pour copier le chemin du fichier.",
+  "368555ae3a707e23": "Impossible de copier le chemin du fichier dans le presse-papiers.",
+  "11e0375b8134ab22": "Chemin du fichier copié",
+  "b8cf40695721fb68": "Impossible de copier le chemin du fichier",
+  "2eb72a7acdbc040b": "L'API du presse-papiers est indisponible lors de la copie de l'URL du navigateur.",
+  "1ea98fb1513b6a6b": "Impossible de copier l'URL du navigateur dans le presse-papiers.",
+  "59cd571af059f811": "Copier l'URL du navigateur",
+  "c0f31b9d40b4aa85": "URL du navigateur copiée",
+  "d5b4e63a37c269b0": "Impossible de copier l'URL du navigateur",
+  "b05ae817465ddd3d": "L'API du presse-papiers est indisponible lors de la copie du lien du ticket.",
+  "8b6b2e00da0850df": "Impossible de copier le lien du ticket dans le presse-papiers.",
+  "00db45070352eb0e": "Copier le lien du ticket",
+  "c1239f4991e5cfc4": "Lien du ticket copié",
+  "6e4585dde54a2de5": "Impossible de copier le lien du ticket",
+  "05194d9cc16021dc": "L'API du presse-papiers est indisponible lors de la copie du chemin du dossier.",
+  "d5e3da8fe4351191": "Impossible de copier le chemin du dossier dans le presse-papiers.",
+  "bffc0568e5a8a02f": "Copier le chemin du dossier",
+  "0a764ad416af5d9f": "Chemin du dossier copié",
+  "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
+  "105692901fd804b5": "L'API du presse-papiers est indisponible lors de la copie du SHA du commit.",
+  "6073fdce618424d0": "Impossible de copier le SHA du commit dans le presse-papiers.",
+  "2c3e0ec0fbb00819": "Copier le SHA du commit",
+  "a045b52b2f442f74": "SHA du commit copié",
+  "04e228d8ab05eeb2": "Impossible de copier le SHA du commit",
+  "7bd8c69e96c39d0f": "L’API Presse-papiers n’est pas disponible pour copier le lien de la pull request.",
+  "094eb44f1a7fd0a1": "Impossible de copier le lien de la pull request dans le presse-papiers.",
   "7f7093c3dd4d29db": "Ce fichier a changé depuis le chargement du diff. Actualisez le diff pour le développer.",
   "faeae1a4eb3f9ca2": "Format de diff non pris en charge. Affichage du patch brut.",
   "75e52cedfdbdcedd": "Échec de l’analyse du patch. Affichage du patch brut.",
@@ -10993,6 +11087,14 @@
     " aucune adresse joignable par une autre machine. Saisissez son adresse https ou Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Code d’appairage",
+  "fa895ba7c209a3e5": [
+    "Votre session sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ne peut pas créer de codes d’appairage."
+  ],
   "e8235ebb43ad7228": "Créez un lien sur une machine : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici.",
   "328711cef53afae8": [
     "Créez un lien sur ",
@@ -13915,8 +14017,6 @@
   "f689ede1f84bc14f": "Impossible de copier l’URL",
   "1b8f492d69c748bf": "Impossible d’ouvrir dans la visionneuse de fichiers",
   "8e895f4bf587d789": "Impossible de terminer l’action sur le média",
-  "48bc18e9f974edac": "L’API Presse-papiers n’est pas disponible pour copier le chemin du fichier.",
-  "368555ae3a707e23": "Impossible de copier le chemin du fichier dans le presse-papiers.",
   "1e881dda0ba6c531": "L’API Presse-papiers n’est pas disponible pour copier l’URL.",
   "bcc11c0a63bb6a3c": "Impossible de copier l’URL dans le presse-papiers.",
   "f4595aabc7a61377": "Copie de l’image…",
@@ -14558,18 +14658,6 @@
   "2fa87a620c5db1e0": "Associer une pull request",
   "49c4ec00e1d9271b": "Rattachez une pull request à ce fil par son URL, ou par son numéro pour le dépôt de ce fil.",
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
-  "0132728080519974": [
-    "Impossible de copier le lien de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
   "df7748381aa2e73b": [
     "Impossible de copier le numéro de la ",
     [
@@ -16178,32 +16266,6 @@
   "ab01f9bb26df7457": "Tous",
   "b665a3402d3b6132": "Actualiser les pull requests",
   "3e68dc9ebf575f54": "Pull requests",
-  "0105dde41a49394c": [
-    "L’API Presse-papiers n’est pas disponible pour copier le lien de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
-  "107f6f2346d8a602": [
-    "Impossible de copier le lien de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " dans le presse-papiers."
-  ],
   "a29603c0eaad2794": "Rechercher des pull requests, ou label:bug",
   "15ee8bc75c1646fe": "Sélectionnez d’abord une pull request",
   "f82aa131f3934780": [
@@ -16862,6 +16924,7 @@
   "0f789aa53e979191": "Révocation…",
   "c3634a39f8c033a6": "Révoquer",
   "09ba343962484e0f": "Point de terminaison utilisé par le QR code et l’URL d’appairage",
+  "a04b8b310b86dada": "Copier uniquement le code",
   "dd89d1ad1667ec1e": ["Connecté depuis ", ["duration"]],
   "923433741e1c10a2": "Connecté",
   "4c036a30f07c7caf": ["Dernière connexion à ", ["time"]],
@@ -16882,7 +16945,6 @@
   "c70997735272aa6c": "Copiez le jeton et appairez-vous depuis un autre client avec l’hôte joignable de ce backend.",
   "13488d9b83ff07dc": "Partager",
   "5adbfd44f824ee4e": "Joindre cette machine via",
-  "a04b8b310b86dada": "Copier uniquement le code",
   "ee9a4237b04b3cf5": "Pas de QR code pour ce point de terminaison. Un autre appareil qui scannerait un lien de loopback s’appellerait lui-même ; copiez plutôt l’URL pour l’utiliser sur cette machine.",
   "415be9664d98e332": "Cet appareil",
   "ee9249732796c1e0": "Utiliser dans une autre app (MCP)",
@@ -17636,7 +17698,6 @@
   "6f07262f55e55748": "Connecté",
   "d0ff3301635f91ab": "Afficher l’erreur",
   "2a2a42b92a143046": "Cet hôte d’appareils n’existe plus.",
-  "ab997b43212e2afa": "Cet hôte d’appareils n’existe plus.",
   "22ae7f418a124cfb": "Enregistrer l’hôte",
   "95ba87d3f22e9cdd": "La liste des appareils est peut-être incomplète",
   "265a9156386708bf": "La liste iOS est peut-être incomplète",
@@ -18023,8 +18084,8 @@
   "f72516a40690ca9b": "Chargement des associations…",
   "d3f32dede5097df3": "Impossible de charger les associations",
   "7ca1a1e2fc0fd299": "Désactivé par une stratégie",
-  "ace01fdee2b450c6": "Environnements associés indisponibles",
   "f35cf967407cad8c": "Environnements associés est désactivé",
+  "ace01fdee2b450c6": "Environnements associés indisponibles",
   "106b99257587dee9": "Associations illisibles d’ici",
   "0a3b4afb481a9c50": [
     [
@@ -18453,6 +18514,7 @@
   "b5bff551bd7a6858": "Zone de saisie : démarrer ou terminer la dictée",
   "2f33fd4ba878579a": "File d’attente : envoyer le premier message en attente",
   "f86dc7ceaa1160a9": "File d’attente : modifier le dernier message en attente",
+  "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
   "7becdc6f3255bcdb": "Barre latérale : afficher/masquer",
   "1f7a97cb2d7aeefd": "Navigation : précédent",
   "c772c85d5f2f8eea": "Navigation : suivant",
@@ -18591,6 +18653,7 @@
   "3aea27773d2ebc38": "Autre adresse…",
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
+  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "30b696434167411f": "Associé",
   "80bbda74ee500b82": "Machine",
   "e0938ca882a5efc5": [
@@ -18808,7 +18871,6 @@
   "cfda9bd75efbf07a": "Toute la mémoire",
   "79e8f76fda024093": "Impossible de copier le chemin du dossier",
   "1d5257cdb4a5c923": "Chemin du dossier copié",
-  "bffc0568e5a8a02f": "Copier le chemin du dossier",
   "67d8d81163c601bc": [
     [
       "count",
@@ -22935,6 +22997,7 @@
     " » est utilisé deux fois."
   ],
   "5f56e603cfa1d39e": "Plusieurs hôtes correspondent à cette destination SSH. Sélectionnez l’environnement pour modifier ses hôtes.",
+  "ab997b43212e2afa": "Cet hôte d’appareils n’existe plus.",
   "95718a00df63ac3d": "Expo Simulators",
   "7d2a93d7aab29b08": [
     "Jusqu’à ",
@@ -24847,52 +24910,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "ade31d8f3cd4a6ba": [
-    "Copier le lien ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "de la demande de changement",
-        "mr": "de la MR",
-        "other": "de la PR"
-      }
-    ]
-  ],
-  "c1326b53eb15df5e": [
-    "Lien ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "de la demande de changement",
-        "mr": "de la MR",
-        "other": "de la PR"
-      }
-    ],
-    " copié"
-  ],
-  "11e0375b8134ab22": "Chemin du fichier copié",
-  "b8cf40695721fb68": "Impossible de copier le chemin du fichier",
-  "2eb72a7acdbc040b": "L'API du presse-papiers est indisponible lors de la copie de l'URL du navigateur.",
-  "1ea98fb1513b6a6b": "Impossible de copier l'URL du navigateur dans le presse-papiers.",
-  "59cd571af059f811": "Copier l'URL du navigateur",
-  "c0f31b9d40b4aa85": "URL du navigateur copiée",
-  "d5b4e63a37c269b0": "Impossible de copier l'URL du navigateur",
-  "b05ae817465ddd3d": "L'API du presse-papiers est indisponible lors de la copie du lien du ticket.",
-  "8b6b2e00da0850df": "Impossible de copier le lien du ticket dans le presse-papiers.",
-  "00db45070352eb0e": "Copier le lien du ticket",
-  "c1239f4991e5cfc4": "Lien du ticket copié",
-  "6e4585dde54a2de5": "Impossible de copier le lien du ticket",
-  "05194d9cc16021dc": "L'API du presse-papiers est indisponible lors de la copie du chemin du dossier.",
-  "d5e3da8fe4351191": "Impossible de copier le chemin du dossier dans le presse-papiers.",
-  "0a764ad416af5d9f": "Chemin du dossier copié",
-  "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
-  "105692901fd804b5": "L'API du presse-papiers est indisponible lors de la copie du SHA du commit.",
-  "6073fdce618424d0": "Impossible de copier le SHA du commit dans le presse-papiers.",
-  "2c3e0ec0fbb00819": "Copier le SHA du commit",
-  "a045b52b2f442f74": "SHA du commit copié",
-  "04e228d8ab05eeb2": "Impossible de copier le SHA du commit",
-  "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

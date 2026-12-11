@@ -344,6 +344,13 @@
   "8e4409d2062d8f3d": "Could not get a pairing code there",
   "123b603bb41f3798": "Could not link",
   "778771cda9fabf61": "a machine",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "6538bdf6524ad6e5": [["target"], " is not online in Onicode."],
+  "d88b746dcb0ad0c3": "Start Onicode there, then reconnect to link without a pairing code.",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
   "c2214771bde36125": "Linked a machine",
   "2cf067643b7be5e5": ["Linked ", ["target"]],
@@ -7646,7 +7653,6 @@
   "0a11016604287688": "Find on page in browser",
   "1e4799a24780496c": "Copy prompt link",
   "e7c030ee935e6eff": "Copy prompt link with repo and model",
-  "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
   "1157f537c401b4c1": "Show subagents",
@@ -10082,10 +10088,99 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "Clipboard API is unavailable while copying pull request link.",
-  "094eb44f1a7fd0a1": "Failed to copy pull request link to the clipboard.",
+  "0105dde41a49394c": [
+    "Clipboard API is unavailable while copying ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " link."
+  ],
+  "107f6f2346d8a602": [
+    "Failed to copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " link to the clipboard."
+  ],
+  "ade31d8f3cd4a6ba": [
+    "Copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link copied"
+  ],
+  "0132728080519974": [
+    "Failed to copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link"
+  ],
   "4bb536911ff6387f": "Clipboard API is unavailable while copying thread.",
   "c9a0425e19eb9812": "Failed to copy thread to the clipboard.",
+  "646a8bc95b317f8c": "Copy thread",
+  "48bc18e9f974edac": "Clipboard API is unavailable while copying file path.",
+  "368555ae3a707e23": "Failed to copy file path to the clipboard.",
+  "11e0375b8134ab22": "File path copied",
+  "b8cf40695721fb68": "Failed to copy file path",
+  "2eb72a7acdbc040b": "Clipboard API is unavailable while copying browser URL.",
+  "1ea98fb1513b6a6b": "Failed to copy browser URL to the clipboard.",
+  "59cd571af059f811": "Copy browser URL",
+  "c0f31b9d40b4aa85": "Browser URL copied",
+  "d5b4e63a37c269b0": "Failed to copy browser URL",
+  "b05ae817465ddd3d": "Clipboard API is unavailable while copying issue link.",
+  "8b6b2e00da0850df": "Failed to copy issue link to the clipboard.",
+  "00db45070352eb0e": "Copy issue link",
+  "c1239f4991e5cfc4": "Issue link copied",
+  "6e4585dde54a2de5": "Failed to copy issue link",
+  "05194d9cc16021dc": "Clipboard API is unavailable while copying folder path.",
+  "d5e3da8fe4351191": "Failed to copy folder path to the clipboard.",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "0a764ad416af5d9f": "Folder path copied",
+  "8b7fe7c0b46f87af": "Failed to copy folder path",
+  "105692901fd804b5": "Clipboard API is unavailable while copying commit SHA.",
+  "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
+  "2c3e0ec0fbb00819": "Copy commit SHA",
+  "a045b52b2f442f74": "Commit SHA copied",
+  "04e228d8ab05eeb2": "Failed to copy commit SHA",
+  "7bd8c69e96c39d0f": "Clipboard API is unavailable while copying pull request link.",
+  "094eb44f1a7fd0a1": "Failed to copy pull request link to the clipboard.",
   "7f7093c3dd4d29db": "This file changed since the diff was loaded. Refresh the diff to expand it.",
   "faeae1a4eb3f9ca2": "Unsupported diff format. Showing raw patch.",
   "75e52cedfdbdcedd": "Failed to parse patch. Showing raw patch.",
@@ -10788,6 +10883,14 @@
     " that another machine can reach. Enter its https or Tailscale address."
   ],
   "7ebb23e6bf9b19e8": "Pairing code",
+  "fa895ba7c209a3e5": [
+    "Your session on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot create pairing codes."
+  ],
   "e8235ebb43ad7228": "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
   "328711cef53afae8": [
     "Create a link on ",
@@ -13639,8 +13742,6 @@
   "f689ede1f84bc14f": "Could not copy url",
   "1b8f492d69c748bf": "Could not open in file viewer",
   "8e895f4bf587d789": "Could not complete media action",
-  "48bc18e9f974edac": "Clipboard API is unavailable while copying file path.",
-  "368555ae3a707e23": "Failed to copy file path to the clipboard.",
   "1e881dda0ba6c531": "Clipboard API is unavailable while copying URL.",
   "bcc11c0a63bb6a3c": "Failed to copy URL to the clipboard.",
   "f4595aabc7a61377": "Copying image…",
@@ -14267,19 +14368,6 @@
   "2fa87a620c5db1e0": "Link pull request",
   "49c4ec00e1d9271b": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
-  "0132728080519974": [
-    "Failed to copy ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    " link"
-  ],
   "df7748381aa2e73b": [
     "Failed to copy ",
     [
@@ -15910,32 +15998,6 @@
   "ab01f9bb26df7457": "All",
   "b665a3402d3b6132": "Refresh pull requests",
   "3e68dc9ebf575f54": "Pull requests",
-  "0105dde41a49394c": [
-    "Clipboard API is unavailable while copying ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " link."
-  ],
-  "107f6f2346d8a602": [
-    "Failed to copy ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " link to the clipboard."
-  ],
   "a29603c0eaad2794": "Search pull requests, or label:bug",
   "15ee8bc75c1646fe": "Select a pull request first",
   "f82aa131f3934780": [
@@ -16592,6 +16654,7 @@
   "0f789aa53e979191": "Revoking…",
   "c3634a39f8c033a6": "Revoke",
   "09ba343962484e0f": "Endpoint the pairing QR code and URL use",
+  "a04b8b310b86dada": "Copy code only",
   "dd89d1ad1667ec1e": ["Connected for ", ["duration"]],
   "923433741e1c10a2": "Connected",
   "4c036a30f07c7caf": ["Last connected at ", ["time"]],
@@ -16612,7 +16675,6 @@
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "13488d9b83ff07dc": "Share",
   "5adbfd44f824ee4e": "Reach this machine via",
-  "a04b8b310b86dada": "Copy code only",
   "ee9a4237b04b3cf5": "No QR for this endpoint. Another device scanning a loopback link would dial itself; copy the URL for use on this machine instead.",
   "415be9664d98e332": "This device",
   "ee9249732796c1e0": "Use in another app (MCP)",
@@ -17353,7 +17415,6 @@
   "6f07262f55e55748": "Connected",
   "d0ff3301635f91ab": "Show error",
   "2a2a42b92a143046": "This device host no longer exists.",
-  "ab997b43212e2afa": "This device host no longer exists.",
   "22ae7f418a124cfb": "Save host",
   "95ba87d3f22e9cdd": "Device list may be incomplete",
   "265a9156386708bf": "iOS list may be incomplete",
@@ -17733,8 +17794,8 @@
   "f72516a40690ca9b": "Loading links…",
   "d3f32dede5097df3": "Links could not be loaded",
   "7ca1a1e2fc0fd299": "Disabled by policy",
-  "ace01fdee2b450c6": "Linked environments unavailable",
   "f35cf967407cad8c": "Linked environments is off",
+  "ace01fdee2b450c6": "Linked environments unavailable",
   "106b99257587dee9": "Links not readable from here",
   "0a3b4afb481a9c50": [
     [
@@ -18160,6 +18221,7 @@
   "b5bff551bd7a6858": "Composer: Start or Finish Dictation",
   "2f33fd4ba878579a": "Queue: Send First Queued Message",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
+  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
   "1f7a97cb2d7aeefd": "Navigation: Back",
   "c772c85d5f2f8eea": "Navigation: Forward",
@@ -18298,6 +18360,7 @@
   "3aea27773d2ebc38": "Another address…",
   "9cab5bd6475291cf": "Check this address",
   "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
+  "906ff163a619191c": "Use a pairing code instead",
   "30b696434167411f": "Linked",
   "80bbda74ee500b82": "Machine",
   "e0938ca882a5efc5": [
@@ -18503,7 +18566,6 @@
   "cfda9bd75efbf07a": "All memory",
   "79e8f76fda024093": "Could not copy folder path",
   "1d5257cdb4a5c923": "Copied folder path",
-  "bffc0568e5a8a02f": "Copy folder path",
   "67d8d81163c601bc": [
     [
       "count",
@@ -22540,6 +22602,7 @@
   "34a4998e4c2bc901": ["Option ", ["position"], " has a choice without a value."],
   "57566b470456f551": ["Option ", ["position"], ": choice \"", ["choiceId"], "\" is used twice."],
   "5f56e603cfa1d39e": "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
+  "ab997b43212e2afa": "This device host no longer exists.",
   "95718a00df63ac3d": "Expo Simulators",
   "7d2a93d7aab29b08": [
     "Up to ",
@@ -24425,52 +24488,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "ade31d8f3cd4a6ba": [
-    "Copy ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    " link"
-  ],
-  "c1326b53eb15df5e": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    " link copied"
-  ],
-  "11e0375b8134ab22": "File path copied",
-  "b8cf40695721fb68": "Failed to copy file path",
-  "2eb72a7acdbc040b": "Clipboard API is unavailable while copying browser URL.",
-  "1ea98fb1513b6a6b": "Failed to copy browser URL to the clipboard.",
-  "59cd571af059f811": "Copy browser URL",
-  "c0f31b9d40b4aa85": "Browser URL copied",
-  "d5b4e63a37c269b0": "Failed to copy browser URL",
-  "b05ae817465ddd3d": "Clipboard API is unavailable while copying issue link.",
-  "8b6b2e00da0850df": "Failed to copy issue link to the clipboard.",
-  "00db45070352eb0e": "Copy issue link",
-  "c1239f4991e5cfc4": "Issue link copied",
-  "6e4585dde54a2de5": "Failed to copy issue link",
-  "05194d9cc16021dc": "Clipboard API is unavailable while copying folder path.",
-  "d5e3da8fe4351191": "Failed to copy folder path to the clipboard.",
-  "0a764ad416af5d9f": "Folder path copied",
-  "8b7fe7c0b46f87af": "Failed to copy folder path",
-  "105692901fd804b5": "Clipboard API is unavailable while copying commit SHA.",
-  "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
-  "2c3e0ec0fbb00819": "Copy commit SHA",
-  "a045b52b2f442f74": "Commit SHA copied",
-  "04e228d8ab05eeb2": "Failed to copy commit SHA",
-  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }
