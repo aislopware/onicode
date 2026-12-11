@@ -8413,3 +8413,4 @@ f7682d2464	take	exclude rolled-back runs from recovery handoff coveredRunOrdinal
 c3b5a1cb20	take	keep skill menu closed for bn, mn, and tn amounts
 523011f0d9	take	kept Onicode's rubyTextWithFallback: handles wrapped readings, empty <rp/>, nested <rtc><rt>, and adjacent <rt>/<rtc>; added inner non-empty <rp> check on <rtc> and ported upstream rtc test cases
 7fb7dd5182	take	wait for title lookup before rendering transfer-only rows with missing shells
+a3bd62a786	take	upload 16-bit PCM on mobile with wire-safe voicePcm16 capability; omitted removed mobile-nitro files and updated cloudTranscribeClientTimeoutMs for SpeechPcm
