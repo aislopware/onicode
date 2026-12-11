@@ -8457,3 +8457,4 @@ f659314285	take	clean port (Resource Telemetry is kept in Onicode)
 12a68cfbfd	take	clean port using existing Kbd/KbdGroup and preserving Search… ellipsis in browser test
 923d288cba	take	omitted removed mobile-nitro file; kept classic RN composerChipPresentation.ts; preserved Onicode formatAttachmentSize(sizeBytes, locale, messages) arg order and @onicode/shared/composerContextLegacy import
 eee0bb25aa	take	clean port
+b68218e5e9	take	omitted removed apps/mobile-nitro/* and start-screen StageBackdropButtonArt; preserved Onicode Capy styling, recallPrompt/heldSend mobile composer hooks, startRequestRef cancel guard, Apple Speech test row, and desktop-only voice-input docs

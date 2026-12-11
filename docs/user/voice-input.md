@@ -13,7 +13,9 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 ## Choose where audio goes
 
 On desktop, you choose where transcription runs.
-Nothing is sent until you choose one: open **Settings → Voice** and set
+When the desktop app runs on the computer you are using, the first microphone press picks
+this computer, downloads its speech model once, and keeps your audio here. Anywhere else,
+nothing is recorded or sent until you choose one: open **Settings → Voice** and set
 **Transcribe with** to the environment that should transcribe for you.
 On a new device, the microphone or dictation shortcut opens that setting from the composer.
 Microphone audio recorded on this device is sent to that environment over your
@@ -84,17 +86,17 @@ browse without a language preference. Filtering does not switch your model.
 and selected and loads again when you next transcribe. With hardware set to
 **Auto**, a recording that fails on the GPU is retried once on that same
 environment's CPU; a GPU you picked yourself reports the error instead. Nothing
-is ever retried on another environment. Models marked **Live preview** show
-text while you speak. On desktop, turn off **Advanced → Streaming transcription**
-to transcribe with the same model after stopping instead. This may help when live
-transcription falls behind. The preference is saved on this device and only applies
+is ever retried on another environment. **Advanced → Streaming transcription**
+transcribes while you record so the text is ready sooner; turn it off if your
+machine falls behind. The preference is saved on this device and only applies
 to models that support native streaming. Other models can process long recordings in chunks at pauses
 while you record; models with built-in long-form support transcribe when you stop.
 
 ## Dictate
 
 Press the microphone in the composer, or `mod+shift+d` (`mod` is Command on
-macOS and Ctrl elsewhere). Press again, or the check mark, to finish; `Esc`
+macOS and Ctrl elsewhere). While you record, the microphone becomes **Stop**: press it
+or the shortcut again to put the transcript in your draft without sending; `Esc`
 discards the recording and leaves your draft unchanged. Recordings last up to
 five minutes. Text is inserted at the cursor or replaces the selection you had
 when recording started, and the editor is read-only while dictation runs.
@@ -105,11 +107,11 @@ chip and pressing Backspace or Delete.
 
 On desktop, a recording in a thread's composer keeps going when you switch to
 another thread or open Settings. A pill at the top of the window shows it while
-its thread is off screen: finish or cancel it there, or click the thread's name
-to go back. The words land in that thread's draft. Other editors stop their
+its thread is off screen: stop it there, or click the pill to go back to its
+thread. The words land in that thread's draft. Other editors stop their
 recording when you leave them.
 
-Pressing Send while dictating finishes the recording and sends the draft once
+Pressing **Send** while dictating finishes the recording and sends the draft once
 the transcript has been inserted. Cancelling also cancels that queued send. In
 the other editors, Save, Comment, Reply, Submit review, or Attach works the
 same way, and the shortcut targets the editor that has focus, or the composer
