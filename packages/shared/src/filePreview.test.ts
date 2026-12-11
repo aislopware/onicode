@@ -166,6 +166,7 @@ describe("attachment preview classification", () => {
     ["setup.csh", "application/x-csh", "text"],
     ["main.dart", "application/vnd.dart", "text"],
     ["setup.ps1", "application/x-powershell", "text"],
+    ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
     ["build.bat", "application/x-bat", "text"],
     ["install.cmd", "", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
