@@ -1004,40 +1004,28 @@ export const make = Effect.gen(function* () {
     policyCwds: ReadonlyArray<string>,
   ) {
     const remote = remoteRead?.value ?? null;
-    let pullAttempted = false;
+    if (
+      remote === null ||
+      !remoteRead?.branch ||
+      // Kept counts may describe other commits.
+      remoteRead.divergenceUnknown === true ||
+      !remote.hasUpstream ||
+      remote.aheadCount > 0 ||
+      remote.behindCount <= 0
+    ) {
+      return null;
+    }
+    const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
+      concurrency: "unbounded",
+    })).some(Boolean);
+    if (!autoPullEnabled) return null;
+
+    const expectedBranch = remoteRead.branch;
     return yield* Effect.gen(function* () {
-      const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
-        concurrency: "unbounded",
-      })).some(Boolean);
-      if (
-        remote === null ||
-        // Kept counts may describe other commits.
-        remoteRead?.divergenceUnknown === true ||
-        !remote.hasUpstream ||
-        remote.aheadCount > 0 ||
-        remote.behindCount <= 0 ||
-        !autoPullEnabled
-      ) {
-        return null;
-      }
-
-      yield* workflow.invalidateLocalStatus(cwd);
-      const local = yield* workflow.localStatus({ cwd });
-      if (
-        !local.isRepo ||
-        !local.isDefaultRef ||
-        local.hasWorkingTreeChanges ||
-        local.refName === null ||
-        local.refName !== remoteRead?.branch
-      )
-        return null;
-
-      pullAttempted = true;
-      if (
-        (yield* withoutRoutineSpans(workflow.pullCurrentBranchWhenIdle(cwd, local.refName))) ===
-        null
-      )
-        return null;
+      const result = yield* withoutRoutineSpans(
+        workflow.pullCurrentBranchWhenIdle(cwd, expectedBranch),
+      );
+      if (typeof result === "string" && result !== "checkout-changed") return null;
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(
@@ -1054,7 +1042,6 @@ export const make = Effect.gen(function* () {
             cwdLength: cwd.length,
             errorTag: error._tag,
           });
-          if (!pullAttempted) return null;
           // A pull or its follow-up reads can fail after local state has changed.
           // Let a failed reconciliation reach the caller instead of publishing old status.
           yield* refreshLocalStatusCore(cwd);

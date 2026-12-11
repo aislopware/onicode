@@ -49,7 +49,7 @@ const linkNamesQueryAtom = Atom.family((environmentId: EnvironmentId) =>
   ).pipe(Atom.withLabel(`mobile-peer-links:query:${environmentId}`)),
 );
 
-const NO_LINK_NAMES_QUERY_ATOM = Atom.make<ReturnType<typeof linkNamesQuery>>("none").pipe(
+const NO_LINK_NAMES_QUERY_ATOM = Atom.make<ReturnType<typeof linkNamesQuery>>(null).pipe(
   Atom.withLabel("mobile-peer-links:query:none"),
 );
 const EMPTY_IDENTITIES_ATOM = Atom.make<
@@ -72,7 +72,7 @@ export function useLinkedEnvironments(
   const query = useAtomValue(
     environmentId === null ? NO_LINK_NAMES_QUERY_ATOM : linkNamesQueryAtom(environmentId),
   );
-  const offered = query !== "none";
+  const offered = query !== null;
   // Older servers answer only the full list, which asks every linked machine, so only names reread.
   const queried = query === "names" ? environmentId : null;
   const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);

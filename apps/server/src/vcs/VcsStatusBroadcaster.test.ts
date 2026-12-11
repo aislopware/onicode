@@ -936,6 +936,51 @@ describe("VcsStatusBroadcaster", () => {
     },
   );
 
+  it.effect(
+    "refreshes status instead of publishing stale behind counts when checkout changes before automatic pull",
+    () => {
+      let remoteStatus: VcsStatusRemoteResult = { ...baseRemoteStatus, behindCount: 1 };
+      let pullCalls = 0;
+      const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(layerBackgroundPolicy(() => true)),
+        Layer.provide(
+          Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+            isEnabled: () => Effect.succeed(true),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            localStatus: () =>
+              Effect.succeed({ ...baseLocalStatus, isDefaultRef: true, refName: "main" }),
+            currentBranch: () => Effect.succeed("main"),
+            readStatusRefreshRefs: () => Effect.succeed("refs"),
+            readStatusPoll: () => Effect.succeed(null),
+            readRefSnapshot: () => Effect.succeed("refs"),
+            remoteStatus: () => Effect.succeed(remoteStatus),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+            pullCurrentBranchWhenIdle: () =>
+              Effect.sync(() => {
+                pullCalls += 1;
+                // A concurrent pull already fast-forwarded the branch before the lease was acquired.
+                remoteStatus = { ...remoteStatus, behindCount: 0 };
+                return "checkout-changed" as const;
+              }),
+          }),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const status = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 1);
+        assert.equal(status.behindCount, 0);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
   it.effect("waits for an automatic pull before pulling manually in the same checkout", () => {
     const driverLayer = GitVcsDriver.layer.pipe(
       Layer.provide(VcsProcess.layer),

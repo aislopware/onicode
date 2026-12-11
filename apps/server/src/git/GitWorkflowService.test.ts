@@ -412,22 +412,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const workflow = yield* checkoutWorkflow(harness);
       // Another Git action moved the checkout off the branch the caller checked, or left it with
       // changed files or a local commit.
-      assert.strictEqual(yield* workflow.pullCurrentBranchWhenIdle("/repo", "release"), null);
-      for (const local of [
-        { hasWorkingTreeChanges: true, aheadCount: 0 },
-        { hasWorkingTreeChanges: false, aheadCount: 1 },
-        { isDefaultBranch: false },
-        { behindCount: 0 },
-      ]) {
+      assert.strictEqual(
+        yield* workflow.pullCurrentBranchWhenIdle("/repo", "release"),
+        "checkout-changed",
+      );
+      for (const [local, expected] of [
+        [{ hasWorkingTreeChanges: true, aheadCount: 0 }, "working-tree-changes"],
+        [{ hasWorkingTreeChanges: false, aheadCount: 1 }, "checkout-changed"],
+        [{ isDefaultBranch: false }, "not-on-default-branch"],
+        [{ behindCount: 0 }, "checkout-changed"],
+      ] as const) {
         harness.local = local;
-        assert.strictEqual(yield* workflow.pullCurrentBranchWhenIdle("/repo", "main"), null);
+        assert.strictEqual(yield* workflow.pullCurrentBranchWhenIdle("/repo", "main"), expected);
       }
       delete harness.local;
       assert.deepEqual(harness.events, []);
-      assert.strictEqual(
-        (yield* workflow.pullCurrentBranchWhenIdle("/repo", "main"))?.status,
-        "pulled",
-      );
+      const pulled = yield* workflow.pullCurrentBranchWhenIdle("/repo", "main");
+      assert.strictEqual(typeof pulled === "object" ? pulled.status : pulled, "pulled");
       assert.deepEqual(harness.events, ["pull"]);
       // Another Git action holding the checkout skips the pull instead of waiting for it.
       const path = yield* Path.Path;
@@ -438,7 +439,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           "/repo",
           workflow.pullCurrentBranchWhenIdle("/repo", "main"),
         ),
-        null,
+        "checkout-busy",
       );
       assert.deepEqual(harness.events, ["pull"]);
       // A guard that could not check fails the pull instead of skipping it quietly.

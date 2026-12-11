@@ -191,7 +191,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 
         // Recovered runs and scheduled tasks may already be working in the checkout.
         const result = yield* workflow.pullCurrentBranchWhenIdle(cwd, remote.branch);
-        if (result === null) return yield* skip("checkout-busy");
+        if (typeof result === "string") return yield* skip(result);
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
