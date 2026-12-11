@@ -8453,3 +8453,4 @@ e4996e4cb9	take	kept Onicode's data-driven IMPLIED_END/openSibling table in word
 a3efe4f640	take	took packages/contracts/src/project.ts NonBlankString relaxation; kept Onicode's non-trimming ProjectService.ts/cli/project.ts/WorkspacePaths.test.ts (refuses trailing-space folders instead of silently matching neighbour)
 ac3f6a0d95	take	preserved onProblem + DesktopTelemetryReceiver in tailscale.ts/server.ts and serverConfig.mode === desktop branch in serverRuntimeStartup.ts
 f659314285	take	clean port (Resource Telemetry is kept in Onicode)
+9dee6353d1	take	clean port
