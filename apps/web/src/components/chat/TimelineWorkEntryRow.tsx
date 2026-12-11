@@ -846,6 +846,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 "flex size-4 shrink-0 items-center justify-center",
                 // Centred on the first line of a wrapping label.
                 (isNotice || wrapLabel) && "mt-[3px]",
+                !expanded &&
+                  "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
               )}
               aria-hidden
             >
