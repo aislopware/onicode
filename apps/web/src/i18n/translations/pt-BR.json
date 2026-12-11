@@ -360,6 +360,13 @@
   "8e4409d2062d8f3d": "Não foi possível obter um código de pareamento lá",
   "123b603bb41f3798": "Não foi possível vincular",
   "778771cda9fabf61": "uma máquina",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "6538bdf6524ad6e5": [["target"], " não está online no Onicode."],
+  "d88b746dcb0ad0c3": "Inicie o Onicode lá e reconecte para vincular sem um código de pareamento.",
   "3286abe604774ebb": "Aguardando uma resposta na thread original",
   "c2214771bde36125": "Máquina vinculada",
   "2cf067643b7be5e5": [["target"], " vinculado"],
@@ -7774,7 +7781,6 @@
   "0a11016604287688": "Localizar na página do navegador",
   "1e4799a24780496c": "Copiar link do prompt",
   "e7c030ee935e6eff": "Copiar link do prompt com repositório e modelo",
-  "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
   "1157f537c401b4c1": "Mostrar subagentes",
@@ -10257,10 +10263,98 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "A API da área de transferência não está disponível ao copiar o link do pull request.",
-  "094eb44f1a7fd0a1": "Falha ao copiar o link do pull request para a área de transferência.",
+  "0105dde41a49394c": [
+    "A API da área de transferência não está disponível ao copiar o link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ],
+    "."
+  ],
+  "107f6f2346d8a602": [
+    "Falha ao copiar o link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ],
+    " para a área de transferência."
+  ],
+  "ade31d8f3cd4a6ba": [
+    "Copiar link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ],
+    " copiado"
+  ],
+  "0132728080519974": [
+    "Falha ao copiar o link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ]
+  ],
   "4bb536911ff6387f": "A API da área de transferência não está disponível ao copiar a thread.",
   "c9a0425e19eb9812": "Falha ao copiar a thread para a área de transferência.",
+  "646a8bc95b317f8c": "Copiar thread",
+  "48bc18e9f974edac": "A API da área de transferência não está disponível ao copiar o caminho do arquivo.",
+  "368555ae3a707e23": "Falha ao copiar o caminho do arquivo para a área de transferência.",
+  "11e0375b8134ab22": "Caminho do arquivo copiado",
+  "b8cf40695721fb68": "Falha ao copiar o caminho do arquivo",
+  "2eb72a7acdbc040b": "A API da área de transferência está indisponível ao copiar a URL do navegador.",
+  "1ea98fb1513b6a6b": "Falha ao copiar a URL do navegador para a área de transferência.",
+  "59cd571af059f811": "Copiar URL do navegador",
+  "c0f31b9d40b4aa85": "URL do navegador copiada",
+  "d5b4e63a37c269b0": "Falha ao copiar a URL do navegador",
+  "b05ae817465ddd3d": "A API da área de transferência está indisponível ao copiar o link da issue.",
+  "8b6b2e00da0850df": "Falha ao copiar o link da issue para a área de transferência.",
+  "00db45070352eb0e": "Copiar link da issue",
+  "c1239f4991e5cfc4": "Link da issue copiado",
+  "6e4585dde54a2de5": "Falha ao copiar o link da issue",
+  "05194d9cc16021dc": "A API da área de transferência está indisponível ao copiar o caminho da pasta.",
+  "d5e3da8fe4351191": "Falha ao copiar o caminho da pasta para a área de transferência.",
+  "bffc0568e5a8a02f": "Copiar caminho da pasta",
+  "0a764ad416af5d9f": "Caminho da pasta copiado",
+  "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
+  "105692901fd804b5": "A API da área de transferência está indisponível ao copiar o SHA do commit.",
+  "6073fdce618424d0": "Falha ao copiar o SHA do commit para a área de transferência.",
+  "2c3e0ec0fbb00819": "Copiar SHA do commit",
+  "a045b52b2f442f74": "SHA do commit copiado",
+  "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
+  "7bd8c69e96c39d0f": "A API da área de transferência não está disponível ao copiar o link do pull request.",
+  "094eb44f1a7fd0a1": "Falha ao copiar o link do pull request para a área de transferência.",
   "7f7093c3dd4d29db": "Este arquivo mudou desde que o diff foi carregado. Atualize o diff para expandi-lo.",
   "faeae1a4eb3f9ca2": "Formato de diff não compatível. Mostrando o patch bruto.",
   "75e52cedfdbdcedd": "Falha ao analisar o patch. Mostrando o patch bruto.",
@@ -10975,6 +11069,14 @@
     " que outra máquina consiga acessar. Informe o endereço https ou do Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Código de pareamento",
+  "fa895ba7c209a3e5": [
+    "Sua sessão em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não pode criar códigos de pareamento."
+  ],
   "e8235ebb43ad7228": "Crie um link em uma máquina: Configurações → Compartilhamento e acesso → Clientes autorizados → Criar link e cole o código aqui.",
   "328711cef53afae8": [
     "Crie um link em ",
@@ -11092,9 +11194,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Desativar ", ["server"], " para os agentes no Onicode"],
   "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
   "83be7aade7ff6360": "Conectado",
+  "f43fa890850a3e27": "Desativado",
   "ec21b232e0eacd4a": "Entrar",
+  "34866ffe6c166212": "Desativar",
   "7833bb766b06f6d4": "Não perguntar novamente",
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "1433798d6416fb4a": [["server"], " precisa de login no Onicode"],
@@ -13869,8 +13974,6 @@
   "f689ede1f84bc14f": "Não foi possível copiar a URL",
   "1b8f492d69c748bf": "Não foi possível abrir no visualizador de arquivos",
   "8e895f4bf587d789": "Não foi possível concluir a ação de mídia",
-  "48bc18e9f974edac": "A API da área de transferência não está disponível ao copiar o caminho do arquivo.",
-  "368555ae3a707e23": "Falha ao copiar o caminho do arquivo para a área de transferência.",
   "1e881dda0ba6c531": "A API da área de transferência não está disponível ao copiar a URL.",
   "bcc11c0a63bb6a3c": "Falha ao copiar a URL para a área de transferência.",
   "f4595aabc7a61377": "Copiando a imagem…",
@@ -14505,18 +14608,6 @@
   "2fa87a620c5db1e0": "Vincular pull request",
   "49c4ec00e1d9271b": "Anexe um pull request a esta thread pela URL ou pelo número, no repositório desta thread.",
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
-  "0132728080519974": [
-    "Falha ao copiar o link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de alteração",
-        "mr": "do MR",
-        "other": "do PR"
-      }
-    ]
-  ],
   "df7748381aa2e73b": [
     "Falha ao copiar o número ",
     [
@@ -16125,32 +16216,6 @@
   "ab01f9bb26df7457": "Todos",
   "b665a3402d3b6132": "Atualizar pull requests",
   "3e68dc9ebf575f54": "Pull requests",
-  "0105dde41a49394c": [
-    "A API da área de transferência não está disponível ao copiar o link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de alteração",
-        "mr": "do merge request",
-        "other": "do pull request"
-      }
-    ],
-    "."
-  ],
-  "107f6f2346d8a602": [
-    "Falha ao copiar o link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de alteração",
-        "mr": "do merge request",
-        "other": "do pull request"
-      }
-    ],
-    " para a área de transferência."
-  ],
   "a29603c0eaad2794": "Pesquise pull requests ou label:bug",
   "15ee8bc75c1646fe": "Selecione um pull request primeiro",
   "f82aa131f3934780": [
@@ -16810,6 +16875,7 @@
   "0f789aa53e979191": "Revogando…",
   "c3634a39f8c033a6": "Revogar",
   "09ba343962484e0f": "Endpoint usado pelo QR code e pela URL de pareamento",
+  "a04b8b310b86dada": "Copiar só o código",
   "dd89d1ad1667ec1e": ["Conectado há ", ["duration"]],
   "923433741e1c10a2": "Conectado",
   "4c036a30f07c7caf": ["Última conexão às ", ["time"]],
@@ -16830,7 +16896,6 @@
   "c70997735272aa6c": "Copie o token e faça o pareamento em outro cliente usando o host acessível deste backend.",
   "13488d9b83ff07dc": "Compartilhar",
   "5adbfd44f824ee4e": "Acessar esta máquina via",
-  "a04b8b310b86dada": "Copiar só o código",
   "ee9a4237b04b3cf5": "Sem QR code para este endpoint. Outro dispositivo que escaneasse um link de loopback chamaria a si mesmo; copie a URL para usar nesta máquina.",
   "415be9664d98e332": "Este dispositivo",
   "ee9249732796c1e0": "Usar em outro app (MCP)",
@@ -17580,7 +17645,6 @@
   "6f07262f55e55748": "Conectado",
   "d0ff3301635f91ab": "Mostrar erro",
   "2a2a42b92a143046": "Este host de dispositivos não existe mais.",
-  "ab997b43212e2afa": "Este host de dispositivos não existe mais.",
   "22ae7f418a124cfb": "Salvar host",
   "95ba87d3f22e9cdd": "A lista de dispositivos pode estar incompleta",
   "265a9156386708bf": "A lista de iOS pode estar incompleta",
@@ -17959,8 +18023,8 @@
   "f72516a40690ca9b": "Carregando vínculos…",
   "d3f32dede5097df3": "Não foi possível carregar os vínculos",
   "7ca1a1e2fc0fd299": "Desativado por política",
-  "ace01fdee2b450c6": "Ambientes vinculados indisponíveis",
   "f35cf967407cad8c": "Ambientes vinculados está desativado",
+  "ace01fdee2b450c6": "Ambientes vinculados indisponíveis",
   "106b99257587dee9": "Vínculos não legíveis daqui",
   "0a3b4afb481a9c50": [
     [
@@ -18386,6 +18450,7 @@
   "b5bff551bd7a6858": "Editor: iniciar ou terminar ditado",
   "2f33fd4ba878579a": "Fila: enviar primeira mensagem da fila",
   "f86dc7ceaa1160a9": "Fila: editar última mensagem da fila",
+  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
   "1f7a97cb2d7aeefd": "Navegação: voltar",
   "c772c85d5f2f8eea": "Navegação: avançar",
@@ -18524,6 +18589,7 @@
   "3aea27773d2ebc38": "Outro endereço…",
   "9cab5bd6475291cf": "Verifique este endereço",
   "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "30b696434167411f": "Vinculado",
   "80bbda74ee500b82": "Máquina",
   "e0938ca882a5efc5": [
@@ -18737,7 +18803,6 @@
   "cfda9bd75efbf07a": "Toda a memória",
   "79e8f76fda024093": "Não foi possível copiar o caminho da pasta",
   "1d5257cdb4a5c923": "Caminho da pasta copiado",
-  "bffc0568e5a8a02f": "Copiar caminho da pasta",
   "67d8d81163c601bc": [
     [
       "count",
@@ -22522,6 +22587,7 @@
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
   "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
+  "79c8f2527d4fa7d0": ["Reativar ", ["server"], " para os agentes no Onicode"],
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "23fa9d06fc1c0567": "Já está no Onicode.",
@@ -22578,6 +22644,7 @@
   "36fad970eee80a94": "Mostrar aviso de login novamente",
   "37059d149bb3450b": "Os agentes deixam de recebê-lo do Onicode, e o Onicode sai da conta nele.",
   "8c5c52778b03ca0e": "Os agentes deixam de recebê-lo do Onicode.",
+  "6e033e6754f40bdd": "Ativar",
   "df6a5361d1d78d30": "Servidores que as configurações dos seus agentes indicam. O Onicode os copia quando os encontra e os desativa nas sessões, para que todo agente os acesse pelo Onicode com um só login. A configuração do agente não muda.",
   "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
   "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",
@@ -22816,6 +22883,7 @@
     "\" está sendo usada duas vezes."
   ],
   "5f56e603cfa1d39e": "Vários hosts correspondem a este destino SSH. Selecione o ambiente para editar os hosts dele.",
+  "ab997b43212e2afa": "Este host de dispositivos não existe mais.",
   "95718a00df63ac3d": "Expo Simulators",
   "7d2a93d7aab29b08": [
     "Até ",
@@ -24724,52 +24792,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "ade31d8f3cd4a6ba": [
-    "Copiar link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de mudança",
-        "mr": "do MR",
-        "other": "do PR"
-      }
-    ]
-  ],
-  "c1326b53eb15df5e": [
-    "Link ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "da solicitação de mudança",
-        "mr": "do MR",
-        "other": "do PR"
-      }
-    ],
-    " copiado"
-  ],
-  "11e0375b8134ab22": "Caminho do arquivo copiado",
-  "b8cf40695721fb68": "Falha ao copiar o caminho do arquivo",
-  "2eb72a7acdbc040b": "A API da área de transferência está indisponível ao copiar a URL do navegador.",
-  "1ea98fb1513b6a6b": "Falha ao copiar a URL do navegador para a área de transferência.",
-  "59cd571af059f811": "Copiar URL do navegador",
-  "c0f31b9d40b4aa85": "URL do navegador copiada",
-  "d5b4e63a37c269b0": "Falha ao copiar a URL do navegador",
-  "b05ae817465ddd3d": "A API da área de transferência está indisponível ao copiar o link da issue.",
-  "8b6b2e00da0850df": "Falha ao copiar o link da issue para a área de transferência.",
-  "00db45070352eb0e": "Copiar link da issue",
-  "c1239f4991e5cfc4": "Link da issue copiado",
-  "6e4585dde54a2de5": "Falha ao copiar o link da issue",
-  "05194d9cc16021dc": "A API da área de transferência está indisponível ao copiar o caminho da pasta.",
-  "d5e3da8fe4351191": "Falha ao copiar o caminho da pasta para a área de transferência.",
-  "0a764ad416af5d9f": "Caminho da pasta copiado",
-  "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
-  "105692901fd804b5": "A API da área de transferência está indisponível ao copiar o SHA do commit.",
-  "6073fdce618424d0": "Falha ao copiar o SHA do commit para a área de transferência.",
-  "2c3e0ec0fbb00819": "Copiar SHA do commit",
-  "a045b52b2f442f74": "SHA do commit copiado",
-  "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
-  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

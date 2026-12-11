@@ -1935,15 +1935,12 @@ const NO_NATIVE_MCP_SERVERS: CodexNativeMcpServers = { stdio: [], names: [] };
 function codexNativeMcpServers(mcpServers: unknown): CodexNativeMcpServers {
   if (mcpServers === null || typeof mcpServers !== "object") return NO_NATIVE_MCP_SERVERS;
   // Codex splits config override keys on every dot, so such a name can't be addressed.
-  const entries = Object.entries(mcpServers).filter(([name]) => !name.includes("."));
+  const entries = Object.entries(mcpServers).filter(
+    ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
+  );
   return {
     stdio: entries
-      .filter(
-        ([, server]) =>
-          server !== null &&
-          typeof server === "object" &&
-          typeof Reflect.get(server, "command") === "string",
-      )
+      .filter(([, server]) => typeof Reflect.get(server as object, "command") === "string")
       .map(([name]) => name),
     names: entries.map(([name]) => name),
   };
@@ -9558,6 +9555,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
                 Effect.map(({ cwd }) => cwd),
                 Effect.orElseSucceed(() => undefined),
+                withAppServerDeadline("thread/read"),
                 Effect.flatMap((cwd) =>
                   Effect.all([
                     readMcpSession(providerThread.appThreadId),

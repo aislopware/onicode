@@ -12,6 +12,7 @@ import {
 } from "@onicode/contracts";
 import {
   applyThreadToolOverrides,
+  isOniMcpServer,
   isSkillDisabled,
   withThreadToolOverride,
 } from "@onicode/shared/agentTools";
@@ -49,15 +50,23 @@ export function resolveAgentTools(
   threadOverrides?: ThreadToolOverrides,
   plugins: PluginToolsSnapshot = EMPTY_PLUGIN_TOOLS,
 ): McpProviderSessionTools {
+  const withPlugins = withPluginServers(settings, plugins);
   const effective = applyThreadToolOverrides(
-    resolveProjectSettings(withPluginServers(settings, plugins), projectId).settings,
+    resolveProjectSettings(withPlugins, projectId).settings,
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills, [], plugins);
+  // A server Onicode itself gives the agent has its own switch; the list only reaches the agent's own.
+  const disabledAgentMcpServers = settings.disabledAgentMcpServers.filter(
+    (name) => !isOniMcpServer(withPlugins, name),
+  );
+  return agentTools(servers, effective.disabledSkills, [], {
+    ...plugins,
+    ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
+  });
 }
 
 /**
@@ -78,11 +87,16 @@ export function agentTools(
   leftOut: ReadonlyArray<McpLeftOutServer> = [],
   extra: Pick<
     McpProviderSessionTools,
-    "fullAccessOnly" | "repositoryMcpServerNames" | "plugins" | "nativePluginsOff"
+    | "fullAccessOnly"
+    | "repositoryMcpServerNames"
+    | "plugins"
+    | "nativePluginsOff"
+    | "disabledAgentMcpServers"
   > = {},
   onicodeSkills: ReadonlyArray<OnicodeSessionSkill> = [],
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const disabledAgentMcpServers = [...new Set(extra.disabledAgentMcpServers ?? [])].toSorted();
   const fullAccessOnly = [...new Set(extra.fullAccessOnly ?? [])].toSorted();
   const repositoryMcpServerNames = [...new Set(extra.repositoryMcpServerNames ?? [])].toSorted();
   const delivered = onicodeSkills.map((skill) => `${skill.slug}@${skill.contentHash}`);
@@ -93,6 +107,7 @@ export function agentTools(
   const fingerprint =
     servers.length === 0 &&
     disabledSkills.length === 0 &&
+    disabledAgentMcpServers.length === 0 &&
     fullAccessOnly.length === 0 &&
     repositoryMcpServerNames.length === 0 &&
     delivered.length === 0 &&
@@ -102,6 +117,7 @@ export function agentTools(
       : JSON.stringify({
           servers,
           disabledSkills,
+          ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
           ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
           ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
           ...(delivered.length === 0 ? {} : { onicodeSkills: delivered }),
@@ -115,6 +131,7 @@ export function agentTools(
     disabledSkills,
     fingerprint,
     ...(leftOut.length === 0 ? {} : { leftOut }),
+    ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
     ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
     ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
     ...(onicodeSkills.length === 0 ? {} : { onicodeSkills }),
@@ -182,7 +199,11 @@ export const agentToolExtras = (
   tools: McpProviderSessionTools,
 ): Pick<
   McpProviderSessionTools,
-  "fullAccessOnly" | "repositoryMcpServerNames" | "plugins" | "nativePluginsOff"
+  | "fullAccessOnly"
+  | "repositoryMcpServerNames"
+  | "plugins"
+  | "nativePluginsOff"
+  | "disabledAgentMcpServers"
 > => ({
   ...(tools.fullAccessOnly === undefined ? {} : { fullAccessOnly: tools.fullAccessOnly }),
   ...(tools.repositoryMcpServerNames === undefined
@@ -190,6 +211,9 @@ export const agentToolExtras = (
     : { repositoryMcpServerNames: tools.repositoryMcpServerNames }),
   ...(tools.plugins === undefined ? {} : { plugins: tools.plugins }),
   ...(tools.nativePluginsOff === undefined ? {} : { nativePluginsOff: tools.nativePluginsOff }),
+  ...(tools.disabledAgentMcpServers === undefined
+    ? {}
+    : { disabledAgentMcpServers: tools.disabledAgentMcpServers }),
 });
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>

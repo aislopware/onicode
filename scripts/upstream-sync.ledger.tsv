@@ -8417,3 +8417,13 @@ a3bd62a786	take	upload 16-bit PCM on mobile with wire-safe voicePcm16 capability
 34a8888c77	take	fall back SVG attachment chips on load failure and include suffix in aria-label
 c1194d7d48	take	keep scrubbed AppImage keys as undefined for extendEnv spawns across stripAppImageRuntimeEnv and environmentView; preserved appImageRuntimeScrub and Onicode externalLauncher test; scrubbed T3 mount dir fixture
 cb8156a4af	take	kept Onicode's data-driven IMPLIED_END + openSibling table in wordsHast.ts (already closes td/th/tr/caption/section inside TABLE_SCOPE); ported both table tests in wordsHast.test.ts
+af19583c25	take	omitted mobile-nitro and T3 Connect approval/connectOnly, mapped CloudOffIcon in ~/icons, rebranded linkPairingNotice to Onicode across 11 web+mobile locales, preserved throughFailed/prefilledPairs/LabeledConnectionField
+79acbe1af8	take	preserved Onicode automatic regeneration rule in textGenerationPrompts.ts
+ec69cacfea	take	clean port
+5e416e7581	take	clean port
+e0a958d510	take	kept Onicode O(n) Unicode-safe isLineReferenceQuery (PR #1062) while adopting detectComposerPathTrigger
+c51557c993	take	clean port
+104633f6d2	take	clean port
+bd68ff382e	take	preserved NFD \p{M}* lookbehind in QUOTED_CHAR
+f19f5594bb	take	omitted mobile-nitro and retired McpGateway, kept Onicode #968 CodexNativeMcpServers + Claude strictMcpConfig/env + McpSignInFlowSheet + managed policy checks, classified disabledAgentMcpServers local in profileSync, translated 11 web+mobile locales
+684a53a795	take	clean port

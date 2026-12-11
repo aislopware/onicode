@@ -993,20 +993,29 @@ const TEST_COMPUTER_MCP_SERVER = {
   args: ["mcp", "--embedded", "--socket", "/tmp/d1.sock"],
   env: {},
 };
-// Every settings read fails, as when the secret store can't be read.
-const unreadableSettings = (layer: ReturnType<typeof ServerSettings.layerTest>) =>
-  Layer.effect(
-    ServerSettings.ServerSettingsService,
-    Effect.gen(function* () {
-      const service = yield* ServerSettings.ServerSettingsService;
-      return ServerSettings.ServerSettingsService.of({
-        ...service,
-        getSettings: Effect.fail(
-          new ServerSettingsError({ settingsPath: "settings.json", operation: "read-secret" }),
-        ),
-      });
-    }),
-  ).pipe(Layer.provide(layer));
+// Settings reads fail after the first `readsBeforeFailure`, as when the secret store can't be read.
+const unreadableSettings =
+  (readsBeforeFailure: number) => (layer: ReturnType<typeof ServerSettings.layerTest>) =>
+    Layer.effect(
+      ServerSettings.ServerSettingsService,
+      Effect.gen(function* () {
+        const service = yield* ServerSettings.ServerSettingsService;
+        let reads = 0;
+        return ServerSettings.ServerSettingsService.of({
+          ...service,
+          getSettings: Effect.suspend(() =>
+            reads++ < readsBeforeFailure
+              ? service.getSettings
+              : Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: "settings.json",
+                    operation: "read-secret",
+                  }),
+                ),
+          ),
+        });
+      }),
+    ).pipe(Layer.provide(layer));
 
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
@@ -1029,8 +1038,10 @@ function runBrowserAccessScenario(input: {
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly settingsUnreadable?: boolean;
+  readonly settingsReadsBeforeFailure?: number;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1087,8 +1098,9 @@ function runBrowserAccessScenario(input: {
           browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
             ready: Effect.succeed(true),
           }),
-          serverSettingsLayer: (input.settingsUnreadable === true
-            ? unreadableSettings
+          serverSettingsLayer: (input.settingsUnreadable === true ||
+            input.settingsReadsBeforeFailure !== undefined
+            ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
@@ -1099,6 +1111,9 @@ function runBrowserAccessScenario(input: {
               enableAgentComputerAccess: input.computer?.enabled ?? false,
               agentComputerAccessProviders: input.computer?.providers ?? {},
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+              ...(input.disabledAgentMcpServers === undefined
+                ? {}
+                : { disabledAgentMcpServers: input.disabledAgentMcpServers }),
               ...(input.enableAgentDeviceAccess === undefined
                 ? {}
                 : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
@@ -3840,6 +3855,23 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps the agent's own servers off when the thread can't be read",
+  () =>
+    Effect.gen(function* () {
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        createThread: false,
+        disabledAgentMcpServers: ["figma"],
+        // A settings reload can fail after the first read; the list it already had must stay.
+        settingsReadsBeforeFailure: 1,
+      });
+      assert.equal(captured?.browserToolsAvailable, false);
+      assert.deepEqual(captured?.tools?.disabledAgentMcpServers, ["figma"]);
     }),
 );
 

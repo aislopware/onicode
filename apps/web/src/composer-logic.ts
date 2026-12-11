@@ -11,8 +11,8 @@ import {
 } from "@onicode/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
+  detectComposerPathTrigger,
   detectComposerSkillTrigger,
-  isLineReferenceQuery,
   isPathWord,
 } from "@onicode/shared/composerTrigger";
 import {
@@ -307,16 +307,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function pastedPathQueryLength(

@@ -21,6 +21,7 @@ import {
   type McpServerNote,
   type McpVariableDraft,
 } from "@onicode/client-runtime/mcp-servers";
+import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
@@ -30,7 +31,9 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ServerSettings,
 } from "@onicode/contracts";
+import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -238,8 +241,16 @@ function EnvironmentMcpServers({
   const dismissedSignInsLockedReason = isManagedSettingPath(policy, "dismissedMcpSignIns")
     ? managed
     : undefined;
+  const disabledAgentMcpServersLockedReason = isManagedSettingPath(
+    policy,
+    "disabledAgentMcpServers",
+  )
+    ? managed
+    : undefined;
   const canRestoreDismissedSignIns =
     canWriteSettings && settings !== null && dismissedSignInsLockedReason === undefined;
+  const canSwitchAgentMcpServers =
+    canWriteSettings && settings !== null && disabledAgentMcpServersLockedReason === undefined;
 
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -474,6 +485,10 @@ function EnvironmentMcpServers({
         <AgentMcpServersSection
           environmentId={environmentId}
           configs={configs}
+          serversOff={settings?.disabledAgentMcpServers ?? []}
+          projectOverrides={settings?.projectSettingsOverrides ?? {}}
+          canSwitch={canSwitchAgentMcpServers}
+          switchLockedReason={disabledAgentMcpServersLockedReason}
           canAdd={canEdit && !addLocked}
           onImport={(server) =>
             navigation.navigate("SettingsEnvironmentToolEdit", {
@@ -645,17 +660,54 @@ function mcpServerNoteLabel(note: McpServerNote, gt: ReturnType<typeof useGT>): 
 function AgentMcpServersSection({
   environmentId,
   configs,
+  serversOff,
+  projectOverrides,
+  canSwitch,
+  switchLockedReason,
   canAdd,
   onImport,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  /** The agents' own servers Onicode's agent sessions skip, by name. */
+  readonly serversOff: ReadonlyArray<string>;
+  readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
+  readonly canSwitch: boolean;
+  readonly switchLockedReason: string | undefined;
   readonly canAdd: boolean;
   readonly onImport: (server: AgentMcpServer) => void;
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const isOff = (name: string) =>
+    isAgentMcpServerOff(
+      {
+        disabledAgentMcpServers: serversOff,
+        mcpServers: configs,
+        projectSettingsOverrides: projectOverrides,
+      },
+      name,
+    );
+  const turnOnButton = (name: string) => (
+    <Button
+      label={gt({ context: "lets agents load an MCP server again" })`Turn on`}
+      accessibilityLabel={gt`Turn ${{ server: name }} back on for agents in Onicode`}
+      size="compact"
+      tone="secondary"
+      disabled={!canSwitch}
+      onPress={() =>
+        void writeAgentMcpServerOff(
+          environmentId,
+          serversOff,
+          { server: name, off: false },
+          (disabledAgentMcpServers) =>
+            updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+        )
+      }
+    />
   );
   if (query.data === null) {
     if (query.error === null) return null;
@@ -670,16 +722,22 @@ function AgentMcpServersSection({
       </SettingsSection>
     );
   }
-  if (query.data.servers.length === 0) return null;
+  const found = new Set(query.data.servers.map((server) => server.name));
+  const unlisted = [...new Set(serversOff)].filter((name) => isOff(name) && !found.has(name));
+  if (query.data.servers.length === 0 && unlisted.length === 0) return null;
   const sorted = sortAgentMcpServers(query.data.servers, configs);
+  const hasOffServer = unlisted.length > 0 || sorted.some((server) => isOff(server.name));
+  const footerBase = gt`Servers found in your agents' own config files. Adding one copies it into Onicode without changing the original file.`;
+  const footer =
+    hasOffServer && switchLockedReason !== undefined
+      ? `${footerBase} ${switchLockedReason}`
+      : footerBase;
   return (
-    <SettingsSection
-      title={gt`From your agents`}
-      footer={gt`Servers found in your agents' own config files. Adding one copies it into Onicode without changing the original file.`}
-    >
+    <SettingsSection title={gt`From your agents`} footer={footer}>
       {sorted.map((server) => {
         const added = isAgentMcpServerInOnicode(server, configs);
         const unsupported = server.transport === undefined;
+        const off = isOff(server.name);
         const summary =
           server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport);
         const from = formatAgentSourcesCompact(server.sources);
@@ -697,10 +755,16 @@ function AgentMcpServersSection({
             label={server.name}
             description={description}
             detail={
-              added ? gt({ context: "MCP server already added to Onicode" })`Added` : undefined
+              off
+                ? gt`Turned off`
+                : added
+                  ? gt({ context: "MCP server already added to Onicode" })`Added`
+                  : undefined
             }
             accessory={
-              !added && !unsupported && canAdd ? (
+              off ? (
+                turnOnButton(server.name)
+              ) : !added && !unsupported && canAdd ? (
                 <Button
                   label={gt({ context: "import MCP server into Onicode" })`Add`}
                   size="compact"
@@ -712,6 +776,15 @@ function AgentMcpServersSection({
           />
         );
       })}
+      {unlisted.map((name) => (
+        <ListRowLayout
+          key={`off:${name}`}
+          icon="tray.and.arrow.down"
+          label={name}
+          detail={gt`Turned off`}
+          accessory={turnOnButton(name)}
+        />
+      ))}
     </SettingsSection>
   );
 }

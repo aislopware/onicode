@@ -208,6 +208,7 @@ export const SERVER_SETTINGS_SYNC = {
   workflowsEnabled: "local",
   mcpGatewayEnabled: "local",
   dismissedMcpSignIns: "local",
+  disabledAgentMcpServers: "local",
   backgroundActivity: "local",
   automaticGitFetchInterval: "local",
   providerHealthRefreshInterval: "local",

@@ -360,6 +360,13 @@
   "8e4409d2062d8f3d": "No se pudo obtener un código de emparejamiento allí",
   "123b603bb41f3798": "No se pudo vincular",
   "778771cda9fabf61": "una máquina",
+  "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desactivado en esta app."],
+  "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
+  "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
+  "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
+  "6538bdf6524ad6e5": [["target"], " no está en línea en Onicode."],
+  "d88b746dcb0ad0c3": "Inicia Onicode allí y vuelve a conectar para vincular sin un código de emparejamiento.",
   "3286abe604774ebb": "Esperando una respuesta en el hilo original",
   "c2214771bde36125": "Se vinculó una máquina",
   "2cf067643b7be5e5": ["Se vinculó ", ["target"]],
@@ -7772,7 +7779,6 @@
   "0a11016604287688": "Buscar en la página del navegador",
   "1e4799a24780496c": "Copiar enlace del prompt",
   "e7c030ee935e6eff": "Copiar enlace del prompt con repositorio y modelo",
-  "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
   "1157f537c401b4c1": "Mostrar subagentes",
@@ -10219,10 +10225,98 @@
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "La API del portapapeles no está disponible al copiar el enlace de la pull request.",
-  "094eb44f1a7fd0a1": "No se pudo copiar el enlace de la pull request al portapapeles.",
+  "0105dde41a49394c": [
+    "La API del portapapeles no está disponible al copiar el enlace de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "107f6f2346d8a602": [
+    "No se pudo copiar el enlace de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " al portapapeles."
+  ],
+  "ade31d8f3cd4a6ba": [
+    "Copiar enlace de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambio",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Enlace de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambio",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " copiado"
+  ],
+  "0132728080519974": [
+    "No se pudo copiar el enlace de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
   "4bb536911ff6387f": "La API del portapapeles no está disponible al copiar el hilo.",
   "c9a0425e19eb9812": "No se pudo copiar el hilo al portapapeles.",
+  "646a8bc95b317f8c": "Copiar hilo",
+  "48bc18e9f974edac": "La API del portapapeles no está disponible al copiar la ruta del archivo.",
+  "368555ae3a707e23": "No se pudo copiar la ruta del archivo al portapapeles.",
+  "11e0375b8134ab22": "Ruta de archivo copiada",
+  "b8cf40695721fb68": "No se pudo copiar la ruta del archivo",
+  "2eb72a7acdbc040b": "La API del portapapeles no está disponible al copiar la URL del navegador.",
+  "1ea98fb1513b6a6b": "No se pudo copiar la URL del navegador al portapapeles.",
+  "59cd571af059f811": "Copiar URL del navegador",
+  "c0f31b9d40b4aa85": "URL del navegador copiada",
+  "d5b4e63a37c269b0": "No se pudo copiar la URL del navegador",
+  "b05ae817465ddd3d": "La API del portapapeles no está disponible al copiar el enlace del issue.",
+  "8b6b2e00da0850df": "No se pudo copiar el enlace del issue al portapapeles.",
+  "00db45070352eb0e": "Copiar enlace del issue",
+  "c1239f4991e5cfc4": "Enlace del issue copiado",
+  "6e4585dde54a2de5": "No se pudo copiar el enlace del issue",
+  "05194d9cc16021dc": "La API del portapapeles no está disponible al copiar la ruta de la carpeta.",
+  "d5e3da8fe4351191": "No se pudo copiar la ruta de la carpeta al portapapeles.",
+  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
+  "0a764ad416af5d9f": "Ruta de la carpeta copiada",
+  "8b7fe7c0b46f87af": "No se pudo copiar la ruta de la carpeta",
+  "105692901fd804b5": "La API del portapapeles no está disponible al copiar el SHA del commit.",
+  "6073fdce618424d0": "No se pudo copiar el SHA del commit al portapapeles.",
+  "2c3e0ec0fbb00819": "Copiar SHA del commit",
+  "a045b52b2f442f74": "SHA del commit copiado",
+  "04e228d8ab05eeb2": "No se pudo copiar el SHA del commit",
+  "7bd8c69e96c39d0f": "La API del portapapeles no está disponible al copiar el enlace de la pull request.",
+  "094eb44f1a7fd0a1": "No se pudo copiar el enlace de la pull request al portapapeles.",
   "7f7093c3dd4d29db": "Este archivo cambió desde que se cargó el diff. Actualiza el diff para expandirlo.",
   "faeae1a4eb3f9ca2": "Formato de diff no compatible. Se muestra el parche sin procesar.",
   "75e52cedfdbdcedd": "No se pudo analizar el parche. Se muestra el parche sin procesar.",
@@ -10935,6 +11029,14 @@
     " a la que pueda acceder otra máquina. Introduce su dirección https o de Tailscale."
   ],
   "7ebb23e6bf9b19e8": "Código de emparejamiento",
+  "fa895ba7c209a3e5": [
+    "Tu sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no puede crear códigos de emparejamiento."
+  ],
   "e8235ebb43ad7228": "Crea un enlace en una máquina: Ajustes → Compartir y acceso → Clientes autorizados → Crear enlace, y pega aquí su código.",
   "328711cef53afae8": [
     "Crea un enlace en ",
@@ -11051,9 +11153,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Desactivar ", ["server"], " para los agentes en Onicode"],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "83be7aade7ff6360": "Sesión iniciada",
+  "f43fa890850a3e27": "Desactivado",
   "ec21b232e0eacd4a": "Iniciar sesión",
+  "34866ffe6c166212": "Desactivar",
   "7833bb766b06f6d4": "No volver a preguntar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "1433798d6416fb4a": [["server"], " necesita un inicio de sesión en Onicode"],
@@ -13854,8 +13959,6 @@
   "f689ede1f84bc14f": "No se pudo copiar la URL",
   "1b8f492d69c748bf": "No se pudo abrir en el visor de archivos",
   "8e895f4bf587d789": "No se pudo completar la acción",
-  "48bc18e9f974edac": "La API del portapapeles no está disponible al copiar la ruta del archivo.",
-  "368555ae3a707e23": "No se pudo copiar la ruta del archivo al portapapeles.",
   "1e881dda0ba6c531": "La API del portapapeles no está disponible al copiar la URL.",
   "bcc11c0a63bb6a3c": "No se pudo copiar la URL al portapapeles.",
   "f4595aabc7a61377": "Copiando la imagen…",
@@ -14502,18 +14605,6 @@
   "2fa87a620c5db1e0": "Vincular pull request",
   "49c4ec00e1d9271b": "Adjunta una pull request a este hilo por su URL, o por su número para el repositorio de este hilo.",
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
-  "0132728080519974": [
-    "No se pudo copiar el enlace de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
   "df7748381aa2e73b": [
     "No se pudo copiar el número de la ",
     [
@@ -16121,32 +16212,6 @@
   "ab01f9bb26df7457": "Todos",
   "b665a3402d3b6132": "Actualizar pull requests",
   "3e68dc9ebf575f54": "Pull requests",
-  "0105dde41a49394c": [
-    "La API del portapapeles no está disponible al copiar el enlace de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
-  "107f6f2346d8a602": [
-    "No se pudo copiar el enlace de la ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " al portapapeles."
-  ],
   "a29603c0eaad2794": "Busca pull requests, o label:bug",
   "15ee8bc75c1646fe": "Selecciona primero una pull request",
   "f82aa131f3934780": [
@@ -16806,6 +16871,7 @@
   "0f789aa53e979191": "Revocando…",
   "c3634a39f8c033a6": "Revocar",
   "09ba343962484e0f": "Endpoint que usan el código QR y la URL de emparejamiento",
+  "a04b8b310b86dada": "Copiar solo el código",
   "dd89d1ad1667ec1e": ["Conectado durante ", ["duration"]],
   "923433741e1c10a2": "Conectado",
   "4c036a30f07c7caf": ["Última conexión a las ", ["time"]],
@@ -16826,7 +16892,6 @@
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
   "13488d9b83ff07dc": "Compartir",
   "5adbfd44f824ee4e": "Acceder a esta máquina mediante",
-  "a04b8b310b86dada": "Copiar solo el código",
   "ee9a4237b04b3cf5": "No hay QR para este endpoint. Otro dispositivo que escanee un enlace de loopback se conectaría a sí mismo; copia la URL para usarla en esta máquina.",
   "415be9664d98e332": "Este dispositivo",
   "ee9249732796c1e0": "Usar en otra app (MCP)",
@@ -17568,7 +17633,6 @@
   "6f07262f55e55748": "Conectado",
   "d0ff3301635f91ab": "Mostrar error",
   "2a2a42b92a143046": "Este host de dispositivos ya no existe.",
-  "ab997b43212e2afa": "Este host de dispositivos ya no existe.",
   "22ae7f418a124cfb": "Guardar host",
   "95ba87d3f22e9cdd": "La lista de dispositivos puede estar incompleta",
   "265a9156386708bf": "La lista de iOS puede estar incompleta",
@@ -17955,8 +18019,8 @@
   "f72516a40690ca9b": "Cargando vínculos…",
   "d3f32dede5097df3": "No se pudieron cargar los vínculos",
   "7ca1a1e2fc0fd299": "Desactivado por política",
-  "ace01fdee2b450c6": "Entornos vinculados no disponible",
   "f35cf967407cad8c": "Entornos vinculados está desactivado",
+  "ace01fdee2b450c6": "Entornos vinculados no disponible",
   "106b99257587dee9": "Vínculos no legibles desde aquí",
   "0a3b4afb481a9c50": [
     [
@@ -18382,6 +18446,7 @@
   "b5bff551bd7a6858": "Cuadro de mensaje: iniciar o terminar dictado",
   "2f33fd4ba878579a": "Cola: enviar el primer mensaje en cola",
   "f86dc7ceaa1160a9": "Cola: editar el último mensaje en cola",
+  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
   "1f7a97cb2d7aeefd": "Navegación: atrás",
   "c772c85d5f2f8eea": "Navegación: adelante",
@@ -18520,6 +18585,7 @@
   "3aea27773d2ebc38": "Otra dirección…",
   "9cab5bd6475291cf": "Comprobar esta dirección",
   "03ce9bea5f88ddbd": "Esta app no puede confirmar que sea una de tus máquinas. El código de emparejamiento que pegues se envía allí.",
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "30b696434167411f": "Vinculado",
   "80bbda74ee500b82": "Máquina",
   "e0938ca882a5efc5": [
@@ -18737,7 +18803,6 @@
   "cfda9bd75efbf07a": "Toda la memoria",
   "79e8f76fda024093": "No se pudo copiar la ruta de la carpeta",
   "1d5257cdb4a5c923": "Ruta de carpeta copiada",
-  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
   "67d8d81163c601bc": [
     [
       "count",
@@ -22535,6 +22600,7 @@
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
   "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "79c8f2527d4fa7d0": ["Volver a activar ", ["server"], " para los agentes en Onicode"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "23fa9d06fc1c0567": "Ya está en Onicode.",
@@ -22591,6 +22657,7 @@
   "36fad970eee80a94": "Volver a mostrar el aviso de inicio de sesión",
   "37059d149bb3450b": "Los agentes dejan de recibirlo de Onicode, y Onicode cierra su sesión en él.",
   "8c5c52778b03ca0e": "Los agentes dejan de recibirlo de Onicode.",
+  "6e033e6754f40bdd": "Activar",
   "df6a5361d1d78d30": "Servidores que nombran las configuraciones de tus agentes. Onicode los copia al encontrarlos y los desactiva en las sesiones, para que todos los agentes los usen a través de Onicode con un solo inicio de sesión. La configuración del agente no cambia.",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
   "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
@@ -22820,6 +22887,7 @@
     "\" se usa dos veces."
   ],
   "5f56e603cfa1d39e": "Varios hosts coinciden con este destino SSH. Selecciona el entorno para editar sus hosts.",
+  "ab997b43212e2afa": "Este host de dispositivos ya no existe.",
   "95718a00df63ac3d": "Simuladores de Expo",
   "7d2a93d7aab29b08": [
     "Hasta ",
@@ -24741,52 +24809,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "ade31d8f3cd4a6ba": [
-    "Copiar enlace de ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambio",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
-  "c1326b53eb15df5e": [
-    "Enlace de ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambio",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ],
-    " copiado"
-  ],
-  "11e0375b8134ab22": "Ruta de archivo copiada",
-  "b8cf40695721fb68": "No se pudo copiar la ruta del archivo",
-  "2eb72a7acdbc040b": "La API del portapapeles no está disponible al copiar la URL del navegador.",
-  "1ea98fb1513b6a6b": "No se pudo copiar la URL del navegador al portapapeles.",
-  "59cd571af059f811": "Copiar URL del navegador",
-  "c0f31b9d40b4aa85": "URL del navegador copiada",
-  "d5b4e63a37c269b0": "No se pudo copiar la URL del navegador",
-  "b05ae817465ddd3d": "La API del portapapeles no está disponible al copiar el enlace del issue.",
-  "8b6b2e00da0850df": "No se pudo copiar el enlace del issue al portapapeles.",
-  "00db45070352eb0e": "Copiar enlace del issue",
-  "c1239f4991e5cfc4": "Enlace del issue copiado",
-  "6e4585dde54a2de5": "No se pudo copiar el enlace del issue",
-  "05194d9cc16021dc": "La API del portapapeles no está disponible al copiar la ruta de la carpeta.",
-  "d5e3da8fe4351191": "No se pudo copiar la ruta de la carpeta al portapapeles.",
-  "0a764ad416af5d9f": "Ruta de la carpeta copiada",
-  "8b7fe7c0b46f87af": "No se pudo copiar la ruta de la carpeta",
-  "105692901fd804b5": "La API del portapapeles no está disponible al copiar el SHA del commit.",
-  "6073fdce618424d0": "No se pudo copiar el SHA del commit al portapapeles.",
-  "2c3e0ec0fbb00819": "Copiar SHA del commit",
-  "a045b52b2f442f74": "SHA del commit copiado",
-  "04e228d8ab05eeb2": "No se pudo copiar el SHA del commit",
-  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

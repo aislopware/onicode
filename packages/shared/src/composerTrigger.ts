@@ -106,7 +106,7 @@ const TRAILING_LINE_REFERENCE_CHAR = /^[^\p{L}\p{N}_/\\]$/u;
 const LINE_REFERENCE_NUMBERS = /^\d+(?:-\d+)?$/;
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
-export function isLineReferenceQuery(query: string): boolean {
+function isLineReferenceQuery(query: string): boolean {
   const chars = [...query];
   while (chars.length > 0 && TRAILING_LINE_REFERENCE_CHAR.test(chars.at(-1)!)) {
     chars.pop();
@@ -153,6 +153,25 @@ export function detectComposerSkillTrigger(token: string, tokenStart: number, cu
   };
 }
 
+// File chips also start right after full-width punctuation, as in `请看，@src`.
+const PATH_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
+  "u",
+);
+
+export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = PATH_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (isLineReferenceQuery(query)) return null;
+  return {
+    kind: "path" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -180,16 +199,7 @@ export function detectComposerTrigger(
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function replaceTextRange(

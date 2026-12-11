@@ -3377,6 +3377,15 @@ export function claudeMcpQueryOverrides(input: {
               tools.disabledSkills.map((name) => [name, "off" as const]),
             ),
           }),
+      // Claude merges this list from every settings source, so a server from `.claude.json`, a
+      // repository's `.mcp.json` or a plugin stays out without editing that file.
+      ...((tools.disabledAgentMcpServers ?? []).length === 0
+        ? {}
+        : {
+            deniedMcpServers: (tools.disabledAgentMcpServers ?? []).map((serverName) => ({
+              serverName,
+            })),
+          }),
       // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
       ...(repositoryServers.length === 0 ? {} : { disabledMcpjsonServers: [...repositoryServers] }),
       // Installed plugins Onicode imported reach the session as its own copies instead.
@@ -3387,7 +3396,7 @@ export function claudeMcpQueryOverrides(input: {
           }),
       // A user's settings.json env outranks the process env, so this rides in both.
       env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-    },
+    } satisfies ClaudeSdkSettings,
   };
 }
 
@@ -4468,6 +4477,14 @@ function withThreadSkillSettings(
       ? {}
       : { env: { ...launch.env, ...thread.env } }),
     ...(disabledMcpjsonServers.length === 0 ? {} : { disabledMcpjsonServers }),
+    ...(launch.deniedMcpServers === undefined && thread.deniedMcpServers === undefined
+      ? {}
+      : {
+          deniedMcpServers: [
+            ...(launch.deniedMcpServers ?? []),
+            ...(thread.deniedMcpServers ?? []),
+          ],
+        }),
   };
 }
 

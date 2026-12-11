@@ -116,6 +116,8 @@ export interface McpProviderSessionTools {
   readonly repositoryMcpServerNames?: ReadonlyArray<string>;
   /** Enabled plugins, by id; their MCP servers are already in `servers`. */
   readonly plugins?: ReadonlyArray<SessionPlugin>;
+  /** Servers of the agent's own config the session skips, sorted; absent means none. */
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
    * Plugins providers installed themselves that Onicode imported, by the provider's id. Sessions
    * turn these copies off through flags, so the agent sees each plugin once, from Onicode.
