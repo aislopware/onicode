@@ -937,9 +937,14 @@ describe("VcsStatusBroadcaster", () => {
   );
 
   it.effect(
-    "refreshes status instead of publishing stale behind counts when checkout changes before automatic pull",
+    "refreshes status and keeps refsRevision instead of publishing stale behind counts when checkout changes before automatic pull",
     () => {
-      let remoteStatus: VcsStatusRemoteResult = { ...baseRemoteStatus, behindCount: 1 };
+      let remoteStatus: GitManager.GitRemoteStatusRead = {
+        ...baseRemoteStatus,
+        behindCount: 1,
+        isDefaultBranch: true,
+        refsRevision: 7,
+      };
       let pullCalls = 0;
       const layerTest = VcsStatusBroadcaster.layer.pipe(
         Layer.provide(NodeServices.layer),
@@ -965,7 +970,8 @@ describe("VcsStatusBroadcaster", () => {
               Effect.sync(() => {
                 pullCalls += 1;
                 // A concurrent pull already fast-forwarded the branch before the lease was acquired.
-                remoteStatus = { ...remoteStatus, behindCount: 0 };
+                const { refsRevision: _omitted, ...withoutRevision } = remoteStatus;
+                remoteStatus = { ...withoutRevision, behindCount: 0 };
                 return "checkout-changed" as const;
               }),
           }),
@@ -977,6 +983,88 @@ describe("VcsStatusBroadcaster", () => {
         const status = yield* broadcaster.refreshStatus("/repo");
         assert.equal(pullCalls, 1);
         assert.equal(status.behindCount, 0);
+        assert.equal(status.refsRevision, 7);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect(
+    "skips known non-default branches before reserving the checkout and keeps pre-pull failures out of post-pull recovery",
+    () => {
+      let pullCalls = 0;
+      let localStatusCalls = 0;
+      let failLocal = false;
+      let remoteStatus: GitManager.GitRemoteStatusRead = {
+        ...baseRemoteStatus,
+        behindCount: 2,
+        isDefaultBranch: false,
+      };
+      const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(layerBackgroundPolicy(() => true)),
+        Layer.provide(
+          Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+            isEnabled: () => Effect.succeed(true),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            localStatus: () =>
+              Effect.suspend(() => {
+                localStatusCalls += 1;
+                return failLocal
+                  ? Effect.fail(
+                      new GitCommandError({
+                        operation: "GitWorkflowService.localStatus",
+                        command: "git status",
+                        cwd: "/repo",
+                        detail: "index.lock held",
+                      }),
+                    )
+                  : Effect.succeed({ ...baseLocalStatus, isDefaultRef: false, refName: "feature" });
+              }),
+            currentBranch: () => Effect.succeed("feature"),
+            readStatusRefreshRefs: () => Effect.succeed("refs"),
+            readStatusPoll: () => Effect.succeed(null),
+            readRefSnapshot: () => Effect.succeed("refs"),
+            remoteStatus: () => Effect.succeed(remoteStatus),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+            pullCurrentBranchWhenIdle: () =>
+              Effect.suspend(() => {
+                pullCalls += 1;
+                // Lock acquired after initial local read; fail before onPullStart to simulate a
+                // pre-pull eligibility scan failure.
+                failLocal = true;
+                return Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriverCore.statusDetailsLocal",
+                    command: "git status",
+                    cwd: "/repo",
+                    detail: "index.lock held",
+                  }),
+                );
+              }),
+          }),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const featureStatus = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 0);
+        assert.equal(featureStatus.behindCount, 2);
+
+        // On the default branch, a pre-pull failure logs and still publishes remote counts
+        // without forcing a post-pull local scan while the lock is held.
+        remoteStatus = { ...baseRemoteStatus, behindCount: 3, isDefaultBranch: true };
+        const localCallsBefore = localStatusCalls;
+        const status = yield* broadcaster.refreshStatus("/repo");
+        assert.equal(pullCalls, 1);
+        assert.equal(status.behindCount, 3);
+        // Only the initial refreshStatus local read ran; maybeAutoPull did not force a second one.
+        assert.equal(localStatusCalls, localCallsBefore + 1);
       }).pipe(Effect.provide(layerTest));
     },
   );

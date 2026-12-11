@@ -143,7 +143,10 @@ export interface GitRemoteStatusOptions extends GitVcsDriver.GitRemoteStatusOpti
 }
 
 /** Server-only: `divergenceUnknown` says the ahead/behind read failed and its zeros mean nothing. */
-export type GitRemoteStatusRead = VcsStatusRemoteResult & { readonly divergenceUnknown?: true };
+export type GitRemoteStatusRead = VcsStatusRemoteResult & {
+  readonly divergenceUnknown?: true;
+  readonly isDefaultBranch?: boolean;
+};
 
 export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
   readonly repositoryKey: string | null;
@@ -2056,6 +2059,7 @@ export const make = Effect.gen(function* () {
       behindCount: details.behindCount,
       aheadOfDefaultCount: shippedByMergedPr ? 0 : details.aheadOfDefaultCount,
       pr,
+      isDefaultBranch: details.isDefaultBranch,
       ...(details.divergenceUnknown === true ? { divergenceUnknown: true as const } : {}),
     } satisfies GitRemoteStatusRead;
   });

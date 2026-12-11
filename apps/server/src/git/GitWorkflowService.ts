@@ -91,6 +91,10 @@ export class GitWorkflowService extends Context.Service<
     readonly pullCurrentBranchWhenIdle: (
       cwd: string,
       branch: string,
+      options?: {
+        /** Runs right before `git.pullCurrentBranch` so callers can tell pre-pull failures from post-mutation ones. */
+        readonly onPullStart?: () => void;
+      },
     ) => Effect.Effect<
       | VcsPullResult
       | "checkout-busy"
@@ -556,7 +560,7 @@ export const make = Effect.gen(function* () {
       );
     }),
     pullCurrentBranchWhenIdle: Effect.fn("GitWorkflowService.pullCurrentBranchWhenIdle")(
-      function (cwd, branch) {
+      function (cwd, branch, options) {
         // The caller checked before taking the checkout, and another Git action may have moved it since.
         const pullIfEligible = Effect.gen(function* () {
           const local = yield* git.statusDetailsLocal(cwd);
@@ -570,6 +574,7 @@ export const make = Effect.gen(function* () {
             return "checkout-changed" as const;
           if (!local.isDefaultBranch) return "not-on-default-branch" as const;
           if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+          options?.onPullStart?.();
           return yield* git.pullCurrentBranch(cwd);
         });
         return ensureGitCommand("GitWorkflowService.pullCurrentBranchWhenIdle", cwd).pipe(

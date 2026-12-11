@@ -765,7 +765,9 @@ function xml(
           (node.name === "frame" &&
             namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
             ODP_NOTES_PLACEHOLDERS.has(
-              odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? "",
+              (
+                odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? ""
+              ).trim(),
             ))) &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
       node.odfSheetHidden ||
