@@ -11153,9 +11153,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Desactivar ", ["server"], " para los agentes en Onicode"],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "83be7aade7ff6360": "Sesión iniciada",
+  "f43fa890850a3e27": "Desactivado",
   "ec21b232e0eacd4a": "Iniciar sesión",
+  "34866ffe6c166212": "Desactivar",
   "7833bb766b06f6d4": "No volver a preguntar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "1433798d6416fb4a": [["server"], " necesita un inicio de sesión en Onicode"],
@@ -22597,6 +22600,7 @@
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
   "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "79c8f2527d4fa7d0": ["Volver a activar ", ["server"], " para los agentes en Onicode"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "23fa9d06fc1c0567": "Ya está en Onicode.",
@@ -22653,6 +22657,7 @@
   "36fad970eee80a94": "Volver a mostrar el aviso de inicio de sesión",
   "37059d149bb3450b": "Los agentes dejan de recibirlo de Onicode, y Onicode cierra su sesión en él.",
   "8c5c52778b03ca0e": "Los agentes dejan de recibirlo de Onicode.",
+  "6e033e6754f40bdd": "Activar",
   "df6a5361d1d78d30": "Servidores que nombran las configuraciones de tus agentes. Onicode los copia al encontrarlos y los desactiva en las sesiones, para que todos los agentes los usen a través de Onicode con un solo inicio de sesión. La configuración del agente no cambia.",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
   "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",

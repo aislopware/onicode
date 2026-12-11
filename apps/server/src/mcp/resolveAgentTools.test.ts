@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@onicode/contracts";
+import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
@@ -221,6 +222,20 @@ describe("listAgentTools", () => {
     expect(tools.onicodeSkills?.map((entry) => [entry.name, entry.nativeTo])).toEqual([
       ["deploy", undefined],
       ["lint", PLUGIN_SKILL_NATIVE_DRIVERS],
+    ]);
+  });
+});
+
+describe("resolveAgentTools", () => {
+  it("turns off only the agents' own servers, never one Onicode gives them", () => {
+    const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
+    const tools = resolveAgentTools(off, projectId);
+    expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+    // The notice and every project agree: a name Onicode defines in a project is never "turned off".
+    expect(resolveAgentTools(off, null).disabledAgentMcpServers).toEqual(["figma"]);
+    expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
+      "figma",
     ]);
   });
 });

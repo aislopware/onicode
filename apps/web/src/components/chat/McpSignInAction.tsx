@@ -7,6 +7,8 @@ import {
 } from "@onicode/contracts";
 import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import { useAtomValue } from "@effect/atom-react";
+import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
+import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 
@@ -23,9 +25,9 @@ import { useMcpSignInDialog } from "./McpSignInDialog";
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
 /**
- * Signs an MCP server in from the notice that says it needs one. The agent keeps the
- * credential, or Onicode does when the Labs MCP gateway serves the server. "Don't ask again" stops
- * the notice in new threads on this environment, until the server is signed in.
+ * Signs an MCP server in from the notice that says it needs one. "Turn off" keeps the agent's
+ * own server out of Onicode's sessions on this environment without editing its config; a server Onicode
+ * gives agents offers "Don't ask again", which stops the notice until it is signed in.
  */
 export function McpSignInAction({
   environmentId,
@@ -52,9 +54,13 @@ export function McpSignInAction({
     useEnvironment(environmentId)?.serverConfig?.environment.capabilities
       .mcpSignInDismissalChanges === true;
   const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(environmentId),
-  )?.dismissedMcpSignIns;
+  const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server Onicode gives agents is switched in Settings → Tools; the agent's own one is turned off.
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer = settings != null && !isOniMcpServer(settings, server) && !server.includes(".");
+  const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const [dismissing, setDismissing] = useState(false);
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
@@ -83,6 +89,10 @@ export function McpSignInAction({
         <span className="shrink-0 text-sm text-success-foreground">
           <T>Signed in</T>
         </span>
+      ) : turnedOff ? (
+        <span className="shrink-0 text-sm text-muted-foreground">
+          <T context="an MCP server agents no longer load">Turned off</T>
+        </span>
       ) : (
         <>
           <InlineButton
@@ -95,7 +105,27 @@ export function McpSignInAction({
           >
             <T>Sign in</T>
           </InlineButton>
-          {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+          {canTurnOff && settings != null && ownServer ? (
+            <InlineButton
+              aria-label={gt`Turn off ${{ server }} for agents in Onicode`}
+              onClick={(event) => {
+                event.stopPropagation();
+                void writeAgentMcpServerOff(
+                  environmentId,
+                  settings.disabledAgentMcpServers,
+                  { server, off: true },
+                  (disabledAgentMcpServers) =>
+                    updateSettings({
+                      environmentId,
+                      input: { patch: { disabledAgentMcpServers } },
+                    }),
+                );
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T context="stops agents loading an MCP server">Turn off</T>
+            </InlineButton>
+          ) : canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
             <InlineButton
               aria-label={gt`Don't ask to sign in to ${{ server }} again`}
               disabled={dismissing}

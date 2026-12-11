@@ -11118,9 +11118,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Stäng av ", ["server"], " för agenter i Onicode"],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "83be7aade7ff6360": "Inloggad",
+  "f43fa890850a3e27": "Avstängd",
   "ec21b232e0eacd4a": "Logga in",
+  "34866ffe6c166212": "Stäng av",
   "7833bb766b06f6d4": "Fråga inte igen",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "1433798d6416fb4a": [["server"], " behöver en inloggning i Onicode"],
@@ -22475,6 +22478,7 @@
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
   "4f9386d0bebc066a": ["Mer för ", ["server"]],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "79c8f2527d4fa7d0": ["Slå på ", ["server"], " igen för agenter i Onicode"],
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
   "23fa9d06fc1c0567": "Redan i Onicode.",
@@ -22531,6 +22535,7 @@
   "36fad970eee80a94": "Visa inloggningsuppmaning igen",
   "37059d149bb3450b": "Agenterna slutar få den från Onicode, och Onicode loggar ut från den.",
   "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
+  "6e033e6754f40bdd": "Slå på",
   "df6a5361d1d78d30": "Servrar som dina agenters egna konfigurationer nämner. Onicode kopierar in dem när den hittar dem och stänger av dem i sessioner, så att varje agent når dem via Onicode med en inloggning. Agentens egen konfiguration förblir som den är.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",

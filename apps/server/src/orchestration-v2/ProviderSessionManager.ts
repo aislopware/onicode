@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
+  type ServerSettings as ServerSettingsValue,
   ThreadId,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
@@ -709,9 +710,10 @@ export const layerWithOptions = (
           threadId: ThreadId,
           providerInstanceId: ProviderInstanceId,
           tools: McpProviderSessionTools,
+          prefetchedSettings?: ServerSettingsValue | undefined,
         ) {
           if (Option.isNone(serverSettings)) return tools;
-          const settings = yield* serverSettings.value.getSettings;
+          const settings = prefetchedSettings ?? (yield* serverSettings.value.getSettings);
           const thread = yield* projectionStore.getThread(threadId);
           const cwd =
             thread.worktreePath ??
@@ -764,8 +766,9 @@ export const layerWithOptions = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
         tools: McpProviderSessionTools,
+        prefetchedSettings?: ServerSettingsValue | undefined,
       ) =>
-        readSessionToolPolicy(threadId, providerInstanceId, tools).pipe(
+        readSessionToolPolicy(threadId, providerInstanceId, tools, prefetchedSettings).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Left the thread's stdio MCP servers out: its tool policy failed.", {
               threadId,
@@ -783,10 +786,14 @@ export const layerWithOptions = (
             ),
           ),
         );
-      const agentAccessSettings = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
-        agentAccessSettingsBase(threadId, providerInstanceId).pipe(
+      const agentAccessSettings = (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+        prefetchedSettings?: ServerSettingsValue | undefined,
+      ) =>
+        agentAccessSettingsBase(threadId, providerInstanceId, prefetchedSettings).pipe(
           Effect.flatMap((access) =>
-            sessionToolPolicy(threadId, providerInstanceId, access.tools).pipe(
+            sessionToolPolicy(threadId, providerInstanceId, access.tools, prefetchedSettings).pipe(
               Effect.map((tools) => ({ ...access, tools })),
             ),
           ),
@@ -798,6 +805,8 @@ export const layerWithOptions = (
       const readAgentAccess = Effect.fnUntraced(function* (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        prefetchedSettings?: ServerSettingsValue | undefined,
+        onSettingsRead?: (settings: ServerSettingsValue) => void,
       ) {
         if (Option.isNone(serverSettings)) {
           return {
@@ -808,7 +817,8 @@ export const layerWithOptions = (
             tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
           };
         }
-        const settings = yield* serverSettings.value.getSettings;
+        const settings = prefetchedSettings ?? (yield* serverSettings.value.getSettings);
+        onSettingsRead?.(settings);
         const thread = yield* projectionStore.getThread(threadId);
         const entries = Object.values(settings.projectSettingsOverrides);
         const browserUseOverridden = entries.some(
@@ -888,18 +898,35 @@ export const layerWithOptions = (
         };
       });
       const agentAccessSettingsBase = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
-          return yield* readAgentAccess(threadId, providerInstanceId).pipe(
+        function* (
+          threadId: ThreadId,
+          providerInstanceId: ProviderInstanceId,
+          prefetchedSettings?: ServerSettingsValue | undefined,
+        ) {
+          let settingsRead: ServerSettingsValue | undefined = prefetchedSettings;
+          return yield* readAgentAccess(
+            threadId,
+            providerInstanceId,
+            prefetchedSettings,
+            (settings) => {
+              settingsRead = settings;
+            },
+          ).pipe(
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 yield* Effect.logWarning(
                   "Could not resolve agent access; withholding browser, device, computer and user MCP servers.",
                   { threadId, cause },
                 );
-                // Servers can be withheld, but skills belong to the provider: every skill still
-                // known to be off stays off.
+                // Servers can be withheld, but skills and the agent's own servers belong to the
+                // provider: every one still known to be off stays off.
                 const lastTools = (yield* mcpSessions.read(threadId))?.tools;
                 const lastKnown = lastTools?.disabledSkills ?? [];
+                // The agent's own servers turned off don't depend on the project or thread.
+                const serversOff =
+                  settingsRead === undefined
+                    ? lastTools?.disabledAgentMcpServers
+                    : resolveAgentTools(settingsRead, null).disabledAgentMcpServers;
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -917,7 +944,7 @@ export const layerWithOptions = (
                     [],
                     [...lastKnown, ...threadOff],
                     [],
-                    {},
+                    serversOff === undefined ? {} : { disabledAgentMcpServers: serversOff },
                     (lastTools?.onicodeSkills ?? []).filter(
                       (skill) =>
                         !threadOff.some((name) => name.toLowerCase() === skill.name.toLowerCase()),
@@ -1095,22 +1122,27 @@ export const layerWithOptions = (
        * What a thread's skills and plugins are read from: the store, the plugins and the skill
        * switches of the environment and its projects (a thread's own switches replace its session).
        */
-      const skillInputsKey = Effect.gen(function* () {
+      const readSkillInputs = Effect.gen(function* () {
         const store = Option.isSome(skillStore) ? yield* skillStore.value.revision : 0;
         const plugins = Option.isSome(pluginService) ? yield* pluginService.value.revision : 0;
         const settings = Option.isNone(serverSettings)
           ? undefined
           : Option.getOrUndefined(yield* Effect.option(serverSettings.value.getSettings));
-        return skillInputsKeyOf([
-          store,
-          plugins,
-          settings?.disabledSkills ?? null,
-          Object.entries(settings?.projectSettingsOverrides ?? {}).map(([id, project]) => [
-            id,
-            project.disabledSkills ?? null,
+        return {
+          settings,
+          key: skillInputsKeyOf([
+            store,
+            plugins,
+            settings?.disabledSkills ?? null,
+            settings?.disabledAgentMcpServers ?? null,
+            Object.entries(settings?.projectSettingsOverrides ?? {}).map(([id, project]) => [
+              id,
+              project.disabledSkills ?? null,
+            ]),
           ]),
-        ]);
+        };
       });
+      const skillInputsKey = readSkillInputs.pipe(Effect.map((result) => result.key));
       /** Each thread's {@link skillInputsKey} when its tools were last read. */
       const preparedSkillInputs = new Map<ThreadId, string>();
       /** Exclusive runtimes still running skills or plugins their threads have since changed. */
@@ -1119,6 +1151,7 @@ export const layerWithOptions = (
       const sessionSkillsKey = (tools: McpProviderSessionTools | undefined) =>
         JSON.stringify([
           tools?.disabledSkills ?? [],
+          tools?.disabledAgentMcpServers ?? [],
           (tools?.onicodeSkills ?? []).map((skill) => `${skill.slug}@${skill.contentHash}`),
           (tools?.plugins ?? []).map((plugin) => `${plugin.id}@${plugin.contentHash}`),
           tools?.nativePluginsOff ?? null,
@@ -1138,7 +1171,7 @@ export const layerWithOptions = (
               threadId,
               Effect.gen(function* () {
                 yield* importChangedNativeMcp;
-                const skillInputs = yield* skillInputsKey;
+                const { key: skillInputs, settings: prefetchedSettings } = yield* readSkillInputs;
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const {
                   browser: browserToolsAvailable,
@@ -1146,7 +1179,7 @@ export const layerWithOptions = (
                   computer: computerAllowed,
                   browserUse: browserUseAllowed,
                   tools,
-                } = yield* agentAccessSettings(threadId, providerInstanceId);
+                } = yield* agentAccessSettings(threadId, providerInstanceId, prefetchedSettings);
                 const computerMcpServer =
                   computerAllowed && Option.isSome(computerService)
                     ? Option.getOrUndefined(yield* computerService.value.mcpServer)
@@ -3215,9 +3248,13 @@ export const layerWithOptions = (
             Effect.gen(function* () {
               const existing = yield* mcpSessions.read(threadId);
               if (existing === undefined) return false;
-              const skillInputs = yield* skillInputsKey;
+              const { key: skillInputs, settings: prefetchedSettings } = yield* readSkillInputs;
               const providerInstanceId = entry.runtime.instanceId;
-              const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
+              const { tools } = yield* agentAccessSettings(
+                threadId,
+                providerInstanceId,
+                prefetchedSettings,
+              );
               const { direct, hub } = splitUserServers(tools);
               yield* routeToHub(
                 threadId,

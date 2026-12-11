@@ -11212,9 +11212,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Désactiver ", ["server"], " pour les agents dans Onicode"],
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
   "83be7aade7ff6360": "Connecté",
+  "f43fa890850a3e27": "Désactivé",
   "ec21b232e0eacd4a": "Se connecter",
+  "34866ffe6c166212": "Désactiver",
   "7833bb766b06f6d4": "Ne plus demander",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "1433798d6416fb4a": [["server"], " nécessite une connexion dans Onicode"],
@@ -22709,6 +22712,7 @@
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
   "4f9386d0bebc066a": ["Plus d’options pour ", ["server"]],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
+  "79c8f2527d4fa7d0": ["Réactiver ", ["server"], " pour les agents dans Onicode"],
   "ed16b7112186fcee": "Trouvés dans vos agents",
   "ac0e43322ffe0fa7": "Afficher les serveurs de",
   "23fa9d06fc1c0567": "Déjà dans Onicode.",
@@ -22765,6 +22769,7 @@
   "36fad970eee80a94": "Réafficher l'invite de connexion",
   "37059d149bb3450b": "Les agents ne le reçoivent plus de Onicode, et Onicode s’y déconnecte.",
   "8c5c52778b03ca0e": "Les agents ne le reçoivent plus de Onicode.",
+  "6e033e6754f40bdd": "Activer",
   "df6a5361d1d78d30": "Serveurs que nomment les configurations de vos agents. Onicode les copie dès qu’il les trouve et les désactive dans les sessions, afin que chaque agent les atteigne via Onicode avec une seule connexion. La configuration de l’agent reste inchangée.",
   "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
   "14f96c8b70800339": "Impossible de lire les configurations de vos agents",

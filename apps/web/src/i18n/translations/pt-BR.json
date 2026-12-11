@@ -11194,9 +11194,12 @@
       "v": "v"
     }
   ],
+  "8bbd24adc9ce605b": ["Desativar ", ["server"], " para os agentes no Onicode"],
   "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
   "83be7aade7ff6360": "Conectado",
+  "f43fa890850a3e27": "Desativado",
   "ec21b232e0eacd4a": "Entrar",
+  "34866ffe6c166212": "Desativar",
   "7833bb766b06f6d4": "Não perguntar novamente",
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "1433798d6416fb4a": [["server"], " precisa de login no Onicode"],
@@ -22584,6 +22587,7 @@
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
   "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
+  "79c8f2527d4fa7d0": ["Reativar ", ["server"], " para os agentes no Onicode"],
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "23fa9d06fc1c0567": "Já está no Onicode.",
@@ -22640,6 +22644,7 @@
   "36fad970eee80a94": "Mostrar aviso de login novamente",
   "37059d149bb3450b": "Os agentes deixam de recebê-lo do Onicode, e o Onicode sai da conta nele.",
   "8c5c52778b03ca0e": "Os agentes deixam de recebê-lo do Onicode.",
+  "6e033e6754f40bdd": "Ativar",
   "df6a5361d1d78d30": "Servidores que as configurações dos seus agentes indicam. O Onicode os copia quando os encontra e os desativa nas sessões, para que todo agente os acesse pelo Onicode com um só login. A configuração do agente não muda.",
   "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
   "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",

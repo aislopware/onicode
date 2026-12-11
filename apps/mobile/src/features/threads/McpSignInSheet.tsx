@@ -8,6 +8,8 @@ import {
 } from "@onicode/contracts";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
+import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
+import { isOniMcpServer } from "@onicode/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -57,19 +59,41 @@ export function McpSignInSheet(props: {
   });
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const policy = config?.managedPolicy;
-  const canDismiss =
-    useEnvironmentScope(props.environmentId, AuthSettingsWriteScope) &&
-    !isManagedSettingPath(policy, "dismissedMcpSignIns");
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(props.environmentId),
-  )?.dismissedMcpSignIns;
+  const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
+  const canTurnOff = canWriteSettings && !isManagedSettingPath(policy, "disabledAgentMcpServers");
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server Onicode gives agents is switched in Settings; the agent's own one is turned off.
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer =
+    settings != null &&
+    !isOniMcpServer(settings, props.target.server) &&
+    !props.target.server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,
     reportDefect: false,
   });
+  const turnOff =
+    canTurnOff && settings != null && ownServer
+      ? () =>
+          writeAgentMcpServerOff(
+            props.environmentId,
+            settings.disabledAgentMcpServers,
+            { server: props.target.server, off: true },
+            (disabledAgentMcpServers) =>
+              updateSettings({
+                environmentId: props.environmentId,
+                input: { patch: { disabledAgentMcpServers } },
+              }),
+          )
+      : undefined;
   const dismiss =
-    canDismiss && dismissedServers !== undefined && !dismissedServers.includes(props.target.server)
+    turnOff === undefined &&
+    canDismiss &&
+    dismissedServers !== undefined &&
+    !dismissedServers.includes(props.target.server)
       ? () =>
           updateSettings({
             environmentId: props.environmentId,
@@ -94,6 +118,7 @@ export function McpSignInSheet(props: {
           input: { ...props.target, callbackUrl },
         })
       }
+      turnOff={turnOff}
       dismiss={dismiss}
       onClose={props.onClose}
     />
@@ -139,6 +164,7 @@ function McpSignInFlowSheet(props: {
     AtomCommandResult<{ readonly authorizationUrl: string | null }, unknown>
   >;
   readonly complete: (callbackUrl: string) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly turnOff?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   readonly dismiss?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   readonly onClose: () => void;
 }) {
@@ -265,7 +291,26 @@ function McpSignInFlowSheet(props: {
             fullWidth
           />
         ) : null}
-        {props.dismiss !== undefined ? (
+        {props.turnOff !== undefined ? (
+          <Button
+            label={gt`Turn off`}
+            accessibilityLabel={gt`Turn off ${{ server }} for agents in Onicode`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              const turnOff = props.turnOff;
+              if (turnOff === undefined) return;
+              setBusy(true);
+              setError(null);
+              const result = await turnOff();
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
+            fullWidth
+          />
+        ) : props.dismiss !== undefined ? (
           <Button
             label={gt`Don't ask again`}
             tone="secondary"
