@@ -505,7 +505,7 @@ export function SettingsRow({
         keys={settingKeys}
         field={settingField}
         overridingProjects={overridingProjects}
-        {...(canWriteSettings
+        {...(writable
           ? {
               onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
                 clearProjectOverrides(entries, scopedKeys, settingField),

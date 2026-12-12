@@ -433,7 +433,6 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
         number={1}
         status={null}
         project={repositoryProject}
-        label="#1"
         onOpen={vi.fn()}
       />,
     );

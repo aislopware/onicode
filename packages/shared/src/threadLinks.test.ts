@@ -309,10 +309,14 @@ describe("thread links", () => {
     const origins = ["https://onicode.example.com:8443"];
     const thread = { environmentId: "env-1", threadId: "thread-1", exact: true };
     for (const path of ["/threads/env-1/thread-1", "/env-1/thread-1"]) {
-      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`, origins)).toEqual(thread);
+      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`, origins)).toEqual(
+        thread,
+      );
       expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}`)).toBeNull();
       expect(parseThreadLinkHref(`https://onicode.example.com:9443${path}`, origins)).toBeNull();
-      expect(parseThreadLinkHref(`https://onicode.example.com:8443${path}?x=1`, origins)).toBeNull();
+      expect(
+        parseThreadLinkHref(`https://onicode.example.com:8443${path}?x=1`, origins),
+      ).toBeNull();
     }
     for (const path of [
       "/api/environment",

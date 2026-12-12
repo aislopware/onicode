@@ -63,7 +63,7 @@ export function ThreadHoverCard({
     <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div
         className="line-clamp-3 min-w-0 wrap-break-word text-xs leading-tight font-medium text-foreground"
-        dir={textDirection(title)}
+        dir={typeof title === "string" ? textDirection(title) : undefined}
       >
         {title}
       </div>
