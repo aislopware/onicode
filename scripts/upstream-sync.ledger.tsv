@@ -8865,3 +8865,4 @@ f52be6faaa	take	preserve Capy border/accent tokens with forced-colors outline
 eecdc4ac0b	take	fix(web): the current Workflows inbox row shows in high contrast mode (#54096)
 7da7ba4342	take	fix(shared): preview GNUmakefile, Pipfile, Podfile, Caddyfile and Tiltfile as text (#54092)
 36df167dc7	take	fix(models): prompt for a Codex update when GPT-6.3 Astra is missing (#54108)
+a76626422d	take	preserve SPEECH_ANSWER_TIMEOUT in stream.ts and replayable CPU-recovery cap in SpeechService.ts

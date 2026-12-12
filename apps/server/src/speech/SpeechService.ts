@@ -4,10 +4,12 @@ import {
   type EnvironmentSpeechModelDownload,
   type EnvironmentSpeechStatus,
   type SpeechAcceleration,
+  type SpeechAudioEncoding,
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { speechPcm16ToFloat32 } from "@onicode/shared/speech";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -54,7 +56,22 @@ export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAud
   { byteLength: Schema.Number, message: Schema.String },
 ) {}
 
-export function decodeSpeechPcm(pcmBytes: Uint8Array): Float32Array {
+const isPcm16Length = Schema.is(
+  Schema.Number.check(Schema.isGreaterThan(0), Schema.isMultipleOf(Int16Array.BYTES_PER_ELEMENT)),
+);
+
+export function decodeSpeechPcm(
+  pcmBytes: Uint8Array,
+  encoding: SpeechAudioEncoding = "float32",
+): Float32Array {
+  if (encoding === "pcm16") {
+    if (!isPcm16Length(pcmBytes.byteLength))
+      throw new SpeechInvalidAudioError({
+        byteLength: pcmBytes.byteLength,
+        message: "audio must be 16 kHz mono PCM16",
+      });
+    return new Float32Array(speechPcm16ToFloat32(pcmBytes).buffer);
+  }
   if (pcmBytes.byteLength === 0 || pcmBytes.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
     throw new SpeechInvalidAudioError({
       byteLength: pcmBytes.byteLength,
@@ -132,6 +149,12 @@ export type SpeechStream = {
   readonly finish: Effect.Effect<string, SpeechError>;
 };
 
+export type SpeechStreamWire = {
+  readonly audioEncoding: SpeechAudioEncoding;
+  readonly partialText: boolean;
+};
+const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
+
 export class SpeechService extends Context.Service<
   SpeechService,
   {
@@ -153,6 +176,7 @@ export class SpeechService extends Context.Service<
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
+      wire?: SpeechStreamWire,
     ) => Effect.Effect<SpeechStream, SpeechError, Scope.Scope>;
     readonly updateAcceleration: (
       acceleration: SpeechAcceleration,
@@ -480,6 +504,7 @@ const make = Effect.gen(function* () {
       supportsStreaming: definition.supportsStreaming,
       supportsBufferedStreaming: true,
       supportsModelLinking: true,
+      supportsStreamPcm16: true,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
       supportsLanguageDetection: definition.supportsLanguageDetection,
@@ -711,7 +736,10 @@ const make = Effect.gen(function* () {
   );
 
   // Stream setup shares the public startStream span.
-  const openStream = Effect.fnUntraced(function* (options: SpeechTranscriptionOptions) {
+  const openStream = Effect.fnUntraced(function* (
+    options: SpeechTranscriptionOptions,
+    wire: SpeechStreamWire,
+  ) {
     const operation = "streaming transcription";
     yield* requireSupported;
     const released = Promise.withResolvers<void>();
@@ -863,7 +891,7 @@ const make = Effect.gen(function* () {
               byteLength: bytes.byteLength,
               message: "Speech stream audio limit exceeded.",
             });
-          const pcm = decodeSpeechPcm(bytes);
+          const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
           if (replayable) {
             if (receivedBytes + pcm.byteLength <= MAX_STREAM_CPU_RECOVERY_BYTES) {
               received.push(pcm);
@@ -883,12 +911,13 @@ const make = Effect.gen(function* () {
           if (update) lastNativeRevision = update.revision;
           return {
             revision: revisionBase + (update?.revision ?? lastNativeRevision),
-            text: update?.text
-              ? {
-                  committed: correct(update.text.committed),
-                  tentative: correct(update.text.tentative),
-                }
-              : null,
+            text:
+              wire.partialText && update?.text
+                ? {
+                    committed: correct(update.text.committed),
+                    tentative: correct(update.text.tentative),
+                  }
+                : null,
           };
         }),
       finish: run(async () => {
@@ -929,9 +958,12 @@ const make = Effect.gen(function* () {
       ),
     ),
     transcribe,
-    startStream: Effect.fn("SpeechService.startStream")(function* (options) {
+    startStream: Effect.fn("SpeechService.startStream")(function* (
+      options,
+      wire = DEFAULT_STREAM_WIRE,
+    ) {
       const session = yield* Scope.fork(yield* Effect.scope);
-      return yield* openStream(options).pipe(
+      return yield* openStream(options, wire).pipe(
         Scope.provide(session),
         Effect.onError((cause) => Scope.close(session, Exit.failCause(cause))),
       );
