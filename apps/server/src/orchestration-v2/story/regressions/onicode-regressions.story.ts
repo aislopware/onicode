@@ -806,7 +806,7 @@ describe("Regressions: Onicode orchestration", () => {
         Story.call(Provider.steerTurn, { threadId: parent }),
 
         // Provider drops the steer, and Stop interrupts turn 2 before steerTurn returns.
-        Story.emit(Provider.steerUpdated(parent, { status: "cancelled" })),
+        Story.emit(Provider.steerUpdated(parent, { status: "cancelled", notification: true })),
         Story.when(Thread.stop(parent)),
         Story.turnInterrupts(parent),
 

@@ -18,7 +18,6 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
-import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -939,7 +938,7 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { messages, runs, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { messages, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         if (input.notification === true) {
           const notificationMessage = messages.findLast(
             (message) => message.delegatedCompletion !== undefined && message.runId === turn.runId,
@@ -980,34 +979,13 @@ export const ProviderEvents = {
               event.payload.status === input.status,
           };
         }
-        const runById = new Map(runs.map((run) => [run.id, run] as const));
-        const messageIdByTurnItemId = new Map(
-          messages
-            .filter((message) => message.role === "user")
-            .map(
-              (message) =>
-                [IdAllocator.derive.userTurnItem({ messageId: message.id }), message.id] as const,
-            ),
+        const steer = turnItems.findLast(
+          (item) =>
+            item.runId === turn.runId &&
+            item.type === "user_message" &&
+            item.inputIntent === "steer",
         );
-        const steer = turnItems.findLast((item) => {
-          if (item.runId !== turn.runId) return false;
-          if (item.type === "user_message" && item.inputIntent === "steer") return true;
-          if (item.type !== "notification") return false;
-          const messageId = messageIdByTurnItemId.get(item.id);
-          const ownerRun = runById.get(item.runId);
-          return (
-            messageId !== undefined &&
-            ownerRun !== undefined &&
-            ownerRun.userMessageId !== messageId
-          );
-        });
-        const messageId =
-          steer?.type === "user_message"
-            ? steer.messageId
-            : steer?.type === "notification"
-              ? messageIdByTurnItemId.get(steer.id)
-              : undefined;
-        if (steer === undefined || steer.runId === null || messageId === undefined) {
+        if (steer === undefined || steer.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -1019,7 +997,7 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId,
+              messageId: steer.messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
