@@ -3933,14 +3933,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { run, delayMs } = retry;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
     // A start retry is not a crash: carry the crash budget forward unchanged.
-    const previous =
-      run.restartContinuationOfRunId === undefined
-        ? undefined
-        : Option.getOrUndefined(
-            yield* effectOutbox.get(
-              `effect:restart-continuation:${run.restartContinuationOfRunId}`,
-            ),
-          )?.request;
+    let previous: EffectOutbox.OrchestrationEffectV2["request"] | undefined;
+    if (run.restartContinuationOfRunId !== undefined) {
+      const restartPrev = yield* effectOutbox.get(
+        `effect:restart-continuation:${run.restartContinuationOfRunId}`,
+      );
+      const prevEffect = Option.isSome(restartPrev)
+        ? restartPrev
+        : yield* effectOutbox.get(`effect:crash-continuation:${run.restartContinuationOfRunId}`);
+      previous = Option.getOrUndefined(prevEffect)?.request;
+    }
     const processLossCount =
       previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
     yield* writeSystemEvents(
@@ -4008,19 +4010,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (held.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
-      ["runs", "messages", "turnItems"],
+      ["runs", "messages", "providerTurns", "turnItems"],
       {
         messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        turnItemTypes: ["run_interrupt_request", "error"],
       },
+    );
+    const completedRunInterrupts = projection.turnItems.filter(
+      (item) =>
+        item.type === "run_interrupt_request" &&
+        item.status === "completed" &&
+        item.runId === completedRunId,
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
       latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
+      completedRunInterrupts.length > 0 ||
       worktreeSetupPending(projection)
     )
       return;
@@ -4029,9 +4035,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedRun?.restartContinuationOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === completedRun.restartContinuationOfRunId);
-    // A crash auto-continuation recovering a failed mid-turn exit releases all queued runs
-    // (including unread user steers and follow-ups) once it completes cleanly.
-    const releasesAllHoldsAfterCrashContinuation = sourceRun?.status === "failed";
+    // Only a crash auto-continuation (whose root source failed from an unexpected mid-turn
+    // provider exit) releases queued runs held after that crash; server-restart continuations
+    // (including retries of failed starts) keep user holds intact for human review.
+    const releasesCrashHolds =
+      sourceRun !== undefined &&
+      sourceRun.restartContinuationOfRunId === undefined &&
+      isProviderExitContinuationSource(
+        sourceRun,
+        projection.providerTurns,
+        latestRootProviderFailure(sourceRun, projection.turnItems),
+      );
+    const settings = releasesCrashHolds
+      ? yield* serverSettings.getSettings.pipe(Effect.orDie)
+      : null;
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -4039,9 +4056,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = releasesAllHoldsAfterCrashContinuation
-      ? held
-      : held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter(
+      (run) =>
+        unattended.has(run.userMessageId) ||
+        (releasesCrashHolds &&
+          sourceRun !== undefined &&
+          run.ordinal > sourceRun.ordinal &&
+          !(
+            run.workspacePreparation?.type === "worktree" && projection.thread.worktreePath === null
+          ) &&
+          (settings === null ||
+            !instanceDisabledForProject(
+              settings,
+              projection.thread.projectId,
+              run.providerInstanceId,
+            ))),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -4217,6 +4247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
+    options?: { readonly ignoreCrashContinuationOfRunId?: RunId },
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message", "notification"],
@@ -4252,7 +4283,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
-      if (run === undefined || isActiveRun(run) || (yield* awaitsCheckpointCapture(run))) continue;
+      if (
+        run === undefined ||
+        isActiveRun(run) ||
+        (yield* awaitsCheckpointCapture(run)) ||
+        (run.status === "failed" &&
+          run.id !== options?.ignoreCrashContinuationOfRunId &&
+          (yield* awaitsRestartContinuation(run)))
+      )
+        continue;
       const message = (item.type === "user_message" ? projection.messages : notices).find(
         (candidate) =>
           candidate.runId === item.runId &&
@@ -9720,9 +9759,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
-      const steerFollowUpHeldByCrashContinuation =
-        steerFollowUpSource?.status === "failed" &&
-        (yield* awaitsCrashContinuation(steerFollowUpSource).pipe(mapDispatchError(command)));
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -9737,12 +9773,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
-        // A pending crash continuation also holds unread steers until recovery completes.
         ...(worktreeMissingRun !== undefined ||
         failedHostRun !== undefined ||
         steerMissedHeld ||
         steerFollowUpSource?.status === "cancelled" ||
-        steerFollowUpHeldByCrashContinuation ||
         noticeFollowsStop ||
         (steerWhenReadyRunId === undefined &&
           heldRunsToRelease.length === 0 &&
@@ -18094,9 +18128,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
 
-  const awaitsCrashContinuation = (run: OrchestrationV2Run) =>
-    getCrashContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
-
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     Effect.all([getRestartContinuation(run), getCrashContinuation(run)]).pipe(
       Effect.map(
@@ -21444,6 +21475,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
         }
+        // Unread steers deferred while a crash continuation was pending either queue behind the
+        // dispatched continuation or fall back to normal post-failure requeue if it declined.
+        yield* threadDispatch
+          .withLock(
+            threadId,
+            requeueUnreadSteers(threadId, [sourceRunId], {
+              ignoreCrashContinuationOfRunId: sourceRunId,
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to requeue unread steers after continuation", {
+                threadId,
+                sourceRunId,
+                cause,
+              }),
+            ),
+          );
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;

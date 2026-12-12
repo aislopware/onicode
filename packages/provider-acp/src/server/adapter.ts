@@ -431,6 +431,17 @@ export function acpDefaultPromptFailureClass(cause: unknown): OrchestrationV2Pro
   }
 }
 
+const isInitialPromptDropped = (context: {
+  readonly promptSentAt: number | null;
+  readonly promptSequence: number;
+  readonly promptDispatched: Deferred.Deferred<void, never>;
+}): Effect.Effect<boolean> =>
+  context.promptSentAt === null
+    ? Effect.succeed(true)
+    : context.promptSequence <= 1
+      ? Effect.map(Deferred.isDone(context.promptDispatched), (done) => !done)
+      : Effect.succeed(false);
+
 export function acpProcessExitFailureCode(
   cause: unknown,
 ): "process_killed_by_signal" | "process_exited_nonzero" | undefined {
@@ -4462,11 +4473,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   yield* terminalizeOpenSubagents(held, "failed");
+                  const heldPromptDropped = yield* isInitialPromptDropped(held);
                   yield* finalizeTurn(
                     held,
                     "failed",
                     terminationFailure,
-                    held.promptSentAt === null ? { promptDropped: true } : undefined,
+                    heldPromptDropped ? { promptDropped: true } : undefined,
                   );
                 }
                 yield* clearTerminatedBackgroundWork(exitedBetweenTurns);
@@ -4494,11 +4506,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* terminalizeOpenForegroundTools(context, "failed");
                   yield* terminalizeOpenSubagents(context, "failed");
                 }
+                const activePromptDropped = yield* isInitialPromptDropped(context);
                 yield* finalizeTurn(
                   context,
                   "failed",
                   terminationFailure,
-                  context.promptSentAt === null ? { promptDropped: true } : undefined,
+                  activePromptDropped ? { promptDropped: true } : undefined,
                 );
               }
             }),
@@ -14461,6 +14474,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         exitCode !== undefined
                           ? { ...rawPromptError, code: exitCode }
                           : rawPromptError;
+                      const promptDropped =
+                        !interrupted && (yield* isInitialPromptDropped(context));
                       yield* finalizeTurn(
                         context,
                         interrupted ? "interrupted" : "failed",
@@ -14469,9 +14484,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           ...(agentAnswered && !interrupted
                             ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
                             : {}),
-                          ...(!interrupted && context.promptSentAt === null
-                            ? { promptDropped: true }
-                            : {}),
+                          ...(promptDropped ? { promptDropped: true } : {}),
                           ...(promptError.code === "CORRUPTED_MEDIA"
                             ? { threadDisposition: "broken" as const }
                             : {}),

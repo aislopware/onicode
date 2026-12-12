@@ -593,6 +593,12 @@ export function continuationStartRetryDelayMs(
   },
 ): number | undefined {
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
+  // Crash auto-continuations are strictly bounded to 1 attempt; never schedule a 60s start retry.
+  let root: OrchestrationV2Run | undefined = run;
+  while (root?.restartContinuationOfRunId !== undefined) {
+    root = projection.runs.find((candidate) => candidate.id === root?.restartContinuationOfRunId);
+  }
+  if (root?.status === "failed") return;
   // These fail the same way however often they start.
   const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
   if (

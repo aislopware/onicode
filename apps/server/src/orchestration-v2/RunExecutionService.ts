@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -899,11 +900,18 @@ export const layer: Layer.Layer<
         // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
         // Mid-turn unexpected CLI crashes enqueue a separate crash-continuation effect (capped at 1
         // per chain via `restartContinuationOfRunId === undefined`) atomically with the failed run.
-        const crashContinuationEffect =
+        const eligibleMidTurnCrash =
           input.terminal.status === "failed" &&
           input.terminal.promptDropped !== true &&
-          input.run.restartContinuationOfRunId === undefined &&
-          isCrashContinuationEligibleFailure(input.terminal.failure)
+          isCrashContinuationEligibleFailure(input.terminal.failure);
+        if (eligibleMidTurnCrash && input.run.restartContinuationOfRunId !== undefined) {
+          yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+            provider: FeatureMetrics.providerKind(input.providerThread.driver),
+            outcome: "capped",
+          });
+        }
+        const crashContinuationEffect =
+          eligibleMidTurnCrash && input.run.restartContinuationOfRunId === undefined
             ? [
                 {
                   id: `effect:crash-continuation:${input.run.id}`,

@@ -1238,11 +1238,16 @@ it.effect(
         },
       };
 
-      const runWith = (projection: OrchestrationV2ThreadProjection) => {
+      const runWith = (
+        projection: OrchestrationV2ThreadProjection,
+        options?: { readonly continueThreadsAfterServerUpdate?: boolean },
+      ) => {
         const storedMessages: Array<{ readonly id: MessageId }> = [];
         const localDispatched: Array<OrchestrationV2Command> = [];
         const layer = Layer.mergeAll(
-          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: false }),
+          ServerSettings.layerTest({
+            continueThreadsAfterServerUpdate: options?.continueThreadsAfterServerUpdate ?? false,
+          }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadRecords: () =>
               Effect.succeed({ ...projection, messages: storedMessages } as never),
@@ -1253,7 +1258,12 @@ it.effect(
                     storedMessages.push({ id: command.messageId });
                     localDispatched.push(command);
                     dispatched.push(command);
+                    return {
+                      sequence: 1,
+                      storedEvents: [{ event: { type: "run.created" } }],
+                    } as never;
                   }
+                  return { sequence: 1, storedEvents: [], replayed: true as const } as never;
                 }
                 return { sequence: 1, storedEvents: [] } as never;
               }),
@@ -1274,7 +1284,8 @@ it.effect(
         };
       };
 
-      // Concurrent execution of both restart-continuation and crash-continuation dispatches once.
+      // Concurrent execution of both restart-continuation and crash-continuation dispatches once
+      // and records telemetry exactly once (not double-counted on replay).
       const concurrent = runWith(crashProj);
       yield* Effect.all([concurrent.run(), concurrent.run()], { concurrency: "unbounded" });
       assert.lengthOf(concurrent.localDispatched, 1);
@@ -1287,23 +1298,101 @@ it.effect(
         );
         assert.equal(msg.restartContinuationOfRunId, runId);
       }
-      assert.isTrue(
-        metrics.some(
+      assert.lengthOf(
+        metrics.filter(
           (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "continued",
         ),
+        1,
       );
-      assert.isTrue(metrics.some((m) => m.name === "provider.crash_continue.uptime"));
+      assert.lengthOf(
+        metrics.filter((m) => m.name === "provider.crash_continue.uptime"),
+        1,
+      );
+
+      // Custom providerInstanceId maps telemetry provider attribute from providerThread.driver.
+      metrics.length = 0;
+      const customInstanceProj = {
+        ...crashProj,
+        thread: { ...crashProj.thread, providerInstanceId: ProviderInstanceId.make("claudeTeam") },
+        runs: [
+          {
+            ...crashProj.runs[0]!,
+            providerInstanceId: ProviderInstanceId.make("claudeTeam"),
+          },
+        ],
+        providerThreads: [
+          {
+            ...crashProj.providerThreads[0]!,
+            driver: "claudeAgent" as const,
+            providerInstanceId: ProviderInstanceId.make("claudeTeam"),
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const customRun = runWith(customInstanceProj);
+      yield* customRun.run();
+      assert.lengthOf(customRun.localDispatched, 1);
+      assert.deepEqual(metrics.find((m) => m.name === "provider.crash_continue")?.attributes, {
+        provider: "claudeAgent",
+        outcome: "continued",
+      });
 
       // Hard cap of 1 per chain: a crashed continuation does NOT continue again.
+      metrics.length = 0;
       const capped = runWith(
         makeCrashProjection({ restartContinuationOfRunId: RunId.make("run:0") }),
       );
       yield* capped.run();
       assert.lengthOf(capped.localDispatched, 0);
-      assert.isTrue(
-        metrics.some(
-          (m) => m.name === "provider.crash_continue" && m.attributes.outcome === "capped",
-        ),
+      assert.deepEqual(
+        metrics
+          .filter((m) => m.name === "provider.crash_continue")
+          .map((m) => m.attributes.outcome),
+        ["capped"],
+      );
+
+      // A failed-before-prompt server-restart continuation is NOT shadowed by the crash cap.
+      metrics.length = 0;
+      const failedBeforePromptProj = {
+        ...makeCrashProjection({
+          restartContinuationOfRunId: RunId.make("run:0"),
+        }),
+        providerTurns: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const failedBeforePromptRetry = runWith(failedBeforePromptProj, {
+        continueThreadsAfterServerUpdate: true,
+      });
+      yield* failedBeforePromptRetry.run();
+      assert.lengthOf(failedBeforePromptRetry.localDispatched, 1);
+      assert.lengthOf(metrics, 0);
+
+      // continuationStartRetryDelayMs refuses to schedule a 60s retry for crash continuations.
+      const crashRoot = {
+        ...crashProj.runs[0]!,
+        id: RunId.make("run:crash-root"),
+        status: "failed" as const,
+      };
+      const failedCrashCont = {
+        ...crashProj.runs[0]!,
+        id: RunId.make("run:crash-cont"),
+        status: "failed" as const,
+        restartContinuationOfRunId: crashRoot.id,
+        activeAttemptId: RunAttemptId.make("attempt:crash-cont"),
+      };
+      assert.isUndefined(
+        continuationStartRetryDelayMs(failedCrashCont, {
+          runs: [crashRoot, failedCrashCont],
+          providerTurns: [],
+          turnItems: [],
+        }),
+      );
+      const restartRoot = { ...crashRoot, status: "cancelled" as const };
+      assert.equal(
+        continuationStartRetryDelayMs(failedCrashCont, {
+          runs: [restartRoot, failedCrashCont],
+          providerTurns: [],
+          turnItems: [],
+        }),
+        60_000,
       );
 
       // promptDropped or non-crash transport error does NOT continue.

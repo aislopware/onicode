@@ -2,6 +2,7 @@ import { latestRootProviderFailure, runRanAfter } from "@onicode/shared/orchestr
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
   CommandId,
+  isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
@@ -257,21 +258,38 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
-      ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
+      [
+        "messages",
+        "runs",
+        "providerThreads",
+        "providerTurns",
+        "attempts",
+        "runtimeRequests",
+        "turnItems",
+      ],
       { messageIds: [messageId], turnItemTypes: ["secret_request", "error"] },
     );
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return;
     const rootFailure = latestRootProviderFailure(source, projection.turnItems);
+    const hasDeliveredTurn = projection.providerTurns.some(
+      (turn) => turn.runAttemptId === source.activeAttemptId && isDeliveredProviderTurn(turn),
+    );
     const isProviderCrashCandidate =
       input.cause === "provider_exit" &&
       source.status === "failed" &&
+      hasDeliveredTurn &&
       isCrashContinuationEligibleFailure(rootFailure);
     const providerCrash =
       input.cause === "provider_exit" &&
       isProviderExitContinuationSource(source, projection.providerTurns, rootFailure);
-    const crashMetricProvider = FeatureMetrics.providerKind(source.providerInstanceId);
+    const sourceProviderThread = projection.providerThreads.find(
+      (candidate) => candidate.id === source.providerThreadId,
+    );
+    const crashMetricProvider = FeatureMetrics.providerKind(
+      sourceProviderThread?.driver ?? source.providerInstanceId,
+    );
     const recordCrashOutcome = (
       outcome: "continued" | "blocked" | "capped" | "stopped" | "superseded",
     ) =>
@@ -282,7 +300,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           })
         : Effect.void;
     const continueBody = Effect.gen(function* () {
-      if (isProviderCrashCandidate && source.restartContinuationOfRunId !== undefined) {
+      if (
+        isProviderCrashCandidate &&
+        source.restartContinuationOfRunId !== undefined &&
+        !continuationFailedBeforePrompt(source, projection.providerTurns)
+      ) {
         yield* recordCrashOutcome("capped");
         return;
       }
@@ -380,8 +402,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           : note.settled
             ? noteText
             : `${noteText}\n\n${CONTINUE_PROMPT}`;
-      let dispatched = true;
-      yield* threads
+      const receipt = yield* threads
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
@@ -413,33 +434,27 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           // cleanup so delegated children recover without futile retries.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
-              Effect.sync(() => {
-                dispatched = false;
-              }).pipe(
-                Effect.andThen(
-                  Effect.logInfo("orchestration-v2.restart-continuation.instance-disabled", {
-                    threadId: input.threadId,
-                    sourceRunId: input.sourceRunId,
-                    projectId: error.projectId,
-                    instanceId: error.instanceId,
-                  }),
-                ),
-              ),
+              Effect.logInfo("orchestration-v2.restart-continuation.instance-disabled", {
+                threadId: input.threadId,
+                sourceRunId: input.sourceRunId,
+                projectId: error.projectId,
+                instanceId: error.instanceId,
+              }).pipe(Effect.as(undefined)),
             OrchestratorRuntimeModeAboveCeilingError: () =>
-              Effect.sync(() => {
-                dispatched = false;
-              }).pipe(
-                Effect.andThen(
-                  Effect.logInfo("orchestration-v2.restart-continuation.above-ceiling", {
-                    threadId: input.threadId,
-                    sourceRunId: input.sourceRunId,
-                  }),
-                ),
-              ),
+              Effect.logInfo("orchestration-v2.restart-continuation.above-ceiling", {
+                threadId: input.threadId,
+                sourceRunId: input.sourceRunId,
+              }).pipe(Effect.as(undefined)),
           }),
         );
       if (isProviderCrashCandidate) {
-        if (dispatched) {
+        if (receipt === undefined) {
+          yield* recordCrashOutcome("blocked");
+        } else if (
+          receipt.replayed !== true &&
+          (receipt.storedEvents === undefined ||
+            receipt.storedEvents.some((stored) => stored.event.type === "run.created"))
+        ) {
           yield* recordCrashOutcome("continued");
           const uptimeMs = Math.max(
             0,
@@ -449,8 +464,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           yield* FeatureMetrics.sample(FeatureMetrics.providerCrashContinueUptime, uptimeMs, {
             provider: crashMetricProvider,
           });
-        } else {
-          yield* recordCrashOutcome("blocked");
         }
       }
     });
