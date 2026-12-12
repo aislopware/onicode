@@ -8487,3 +8487,4 @@ bbb6955c16	skip	removed apps/mobile-nitro surface; classic RN apps/mobile/src/li
 a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced-colors highlight classes
 9b01848064	take	kept Onicode's @onicode/shared/String graphemeFloor over local Intl.Segmenter.containing: O(1) boundary scan without scanning full cell text
 740b60a9d7	take	fix(web): long project action names truncate inside the thread details run button (#53199)
+9eb0625328	take	fix(acp): typed answers fill the folded Other field when allowOther is set (#53188)
