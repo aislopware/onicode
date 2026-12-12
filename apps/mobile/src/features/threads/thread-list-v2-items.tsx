@@ -1515,12 +1515,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
-
-  const swipeContainerStyle =
-    grouped && rowAppearance.swipeContainerStyle
-      ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
-      : rowAppearance.swipeContainerStyle;
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, grouped);
+  const swipeContainerStyle = rowAppearance.swipeContainerStyle;
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);

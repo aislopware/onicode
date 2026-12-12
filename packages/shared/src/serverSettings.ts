@@ -475,7 +475,7 @@ function patchedIdleCompaction(
 }
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-export function setProjectMcpServer(
+function setProjectMcpServer(
   settings: ServerSettings,
   projectId: ProjectId,
   name: McpServerName,
