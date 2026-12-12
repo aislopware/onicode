@@ -8546,3 +8546,4 @@ f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer
 52c69fa110	take	fix(web): the timeline minimap tooltip runs inline HTML text together (#53314)
 9077b8374b	take	clean port (preserved onicode.diffFileTreeOpen)
 352bab1a00	skip	kept Onicode's composerInlineTokens.ts: already uses [mMbBtT][nN]? supporting uppercase MN/BN/TN with 7 tests
+59713472c2	take	fix(web): terminal links drop nested closing brackets around sentence punctuation (#53315)
