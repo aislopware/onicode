@@ -8768,3 +8768,4 @@ a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill includ
 420b6d3f94	take	fix(web): mixed source control writer model settings show a mixed switch and picker (#53845)
 9aa0cd88cf	skip	removed surface: analytics/ToolFailures.ts absent; zero user/agent-visible change
 d395837a10	take	fix(shared): SubRip subtitle attachments preview as text without a file type (#53866)
+77dc5b42bc	take	fix(web): Cite Selection shortcut works while the selection toolbar has focus (#53864)
