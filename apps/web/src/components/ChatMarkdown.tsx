@@ -99,6 +99,8 @@ import React, {
 import { parseAssistantCitationHref } from "@onicode/shared/assistantCitations";
 import { parseComposerContextHref } from "@onicode/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@onicode/shared/threadLinks";
+import { parseWorkflowRunHref } from "@onicode/shared/workflowRunLinks";
+import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@onicode/shared/codexArtifactTemplates";
@@ -1544,6 +1546,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    const workflowRun = href ? parseWorkflowRunHref(href) : null;
+    if (workflowRun) {
+      return (
+        <Link
+          to="/workflows"
+          search={{ env: workflowRun.environmentId, run: workflowRun.runId }}
+          className={props.className}
+          data-markdown-image-link={!hastHasText(node) || undefined}
+        >
+          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+        </Link>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
