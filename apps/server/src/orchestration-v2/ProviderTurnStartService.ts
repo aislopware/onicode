@@ -1016,15 +1016,22 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      return yield* Effect.acquireUseRelease(
-        backgroundCompactions.take(compaction),
-        (taken) => (taken ? applyTaken : Effect.succeed("unused" as const)),
-        (taken) =>
-          !taken || committed
-            ? Effect.void
-            : backgroundCompactions
-                .release(compaction)
-                .pipe(Effect.andThen(input.discard?.(compaction.prepared) ?? Effect.void)),
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          // Hold the copy's native session ID across `release -> writeIfRunCurrent` (and across
+          // `discard` when uncommitted) so orphan compaction cleanup never races the commit window.
+          yield* backgroundCompactions.hold(compaction.prepared.nativeThreadId);
+          const taken = yield* Effect.acquireRelease(
+            backgroundCompactions.take(compaction),
+            (wasTaken) =>
+              !wasTaken || committed
+                ? Effect.void
+                : backgroundCompactions
+                    .release(compaction)
+                    .pipe(Effect.andThen(input.discard?.(compaction.prepared) ?? Effect.void)),
+          );
+          return taken ? yield* applyTaken : ("unused" as const);
+        }),
       );
     });
 
