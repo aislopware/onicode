@@ -97,22 +97,20 @@ describe("deriveLiveRecentSteps", () => {
       windowsHost: false,
     });
 
-    expect(result.hiddenCount).toBe(2);
+    expect(result.hiddenCount).toBe(7);
     expect(result.steps.map((s) => ({ kind: s.kind, text: s.text, active: s.active }))).toEqual([
-      { kind: "thought", text: "Step three", active: false },
-      { kind: "thought", text: "Step four", active: false },
-      { kind: "thought", text: "Step five", active: true },
+      { kind: "thought", text: "Checking dark mode tokens.", active: false },
+      { kind: "thought", text: "Step five", active: false },
+      { kind: "thought", text: "Writing unit tests.", active: true },
     ]);
   });
 
   it("interleaves recent completed tool calls with live thinking steps", () => {
     const tool1 = makeToolEntry("cmd-1", "git status");
     const tool2 = makeToolEntry("cmd-2", "rg liveThoughtLine");
-    const reasoning = makeReasoningEntry(
-      "reason-2",
-      "**Analyzing results**\nChecking matches.\n\n**Preparing fix**\nDrafting patch.",
-      { inProgress: true },
-    );
+    const reasoning = makeReasoningEntry("reason-2", "**Analyzing results**\n**Preparing fix**", {
+      inProgress: true,
+    });
 
     const result = deriveLiveRecentSteps({
       groupedEntries: [tool1, tool2, reasoning],
@@ -142,9 +140,9 @@ describe("deriveLiveRecentSteps", () => {
     const threeSteps = makeReasoningEntry(
       "reason-stable",
       [
-        "First paragraph summary. Extra details.",
+        "First paragraph summary.",
         "",
-        "Second paragraph summary. Extra details.",
+        "Second paragraph summary.",
         "",
         "Third paragraph still strea",
       ].join("\n"),
@@ -153,9 +151,9 @@ describe("deriveLiveRecentSteps", () => {
     const threeStepsGrown = makeReasoningEntry(
       "reason-stable",
       [
-        "First paragraph summary. Extra details.",
+        "First paragraph summary.",
         "",
-        "Second paragraph summary. Extra details.",
+        "Second paragraph summary.",
         "",
         "Third paragraph still streaming smoothly.",
       ].join("\n"),
@@ -164,9 +162,9 @@ describe("deriveLiveRecentSteps", () => {
     const fourSteps = makeReasoningEntry(
       "reason-stable",
       [
-        "First paragraph summary. Extra details.",
+        "First paragraph summary.",
         "",
-        "Second paragraph summary. Extra details.",
+        "Second paragraph summary.",
         "",
         "Third paragraph still streaming smoothly.",
         "",
@@ -222,7 +220,7 @@ describe("deriveLiveRecentSteps", () => {
     ]);
   });
 
-  it("namespaces keys by extraction mode so heading transitions never reuse paragraph keys", () => {
+  it("preserves surviving keys monotonically when a second heading arrives", () => {
     const oneHeading = makeReasoningEntry("reason-mode", "**Plan**\nChecking layout.", {
       inProgress: true,
     });
@@ -249,7 +247,10 @@ describe("deriveLiveRecentSteps", () => {
       windowsHost: false,
     });
 
-    expect(before.steps[1]?.key).not.toBe(after.steps[1]?.key);
+    // "Checking layout." survives as the first visible step under its exact original key.
+    expect(after.steps[0]?.key).toBe(before.steps[1]?.key);
+    expect(after.steps[0]?.text).toBe("Checking layout.");
+    expect(after.hiddenCount).toBe(1);
   });
 });
 

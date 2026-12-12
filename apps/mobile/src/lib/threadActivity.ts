@@ -34,7 +34,6 @@ import {
   contextCompactionLabel,
   liveThoughtLine,
   liveThoughtSteps,
-  sliceThoughtTailSource,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -2813,20 +2812,14 @@ function appendToolGroupRows(
       ? latestActivity
       : undefined;
   const latestReasoningDetail = latestReasoningActivity?.workEntry.detail?.trim() ?? "";
-  const latestReasoningSliced = latestReasoningDetail.length > 128_000;
   const extractedThought =
     latestReasoningActivity !== undefined && latestReasoningDetail !== ""
-      ? liveThoughtSteps(
-          latestReasoningSliced
-            ? sliceThoughtTailSource(latestReasoningDetail)
-            : latestReasoningDetail,
-          3,
-        )
+      ? liveThoughtSteps(latestReasoningDetail, 3)
       : null;
   const thoughtSteps: ReadonlyArray<LiveThoughtStep> | undefined =
     extractedThought && extractedThought.steps.length > 0 && latestReasoningActivity !== undefined
       ? extractedThought.steps.map((text, idx) => ({
-          key: `${latestReasoningActivity.id}:thought:${latestReasoningSliced ? "tail:" : ""}${extractedThought.mode}:${extractedThought.startIndex + idx}`,
+          key: `${latestReasoningActivity.id}:thought:${extractedThought.startIndex + idx}`,
           text: compactWorkEntryText(text),
           active: active && idx === extractedThought.steps.length - 1,
         }))

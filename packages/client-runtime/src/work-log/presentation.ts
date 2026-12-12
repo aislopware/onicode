@@ -1266,56 +1266,6 @@ function stripFencedCodeBlocks(markdown: string, initialFence?: FenceState): str
   return out.join("\n");
 }
 
-/**
- * Slices the tail of a very long streaming reasoning trace on a valid UTF-16 & line
- * boundary while preserving fenced-code-block parity so prose is never inverted into code.
- */
-export function sliceThoughtTailSource(text: string, maxChars = 16_384): string {
-  if (text.length <= maxChars) return text;
-  let start = text.length - maxChars;
-  // Avoid splitting a UTF-16 surrogate pair.
-  const code = text.charCodeAt(start);
-  if (code >= 0xdc00 && code <= 0xdfff && start + 1 < text.length) {
-    start += 1;
-  }
-  // Advance to the next line boundary so we never start mid-heading or mid-fence.
-  const nextLine = text.indexOf("\n", start);
-  if (nextLine !== -1 && nextLine + 1 < text.length) {
-    start = nextLine + 1;
-  }
-  // Track fence parity before `start` so slicing inside a fenced block keeps parity intact.
-  const state: FenceState = { char: null, len: 0 };
-  const prefix = text.slice(0, start);
-  if (prefix.includes("```") || prefix.includes("~~~")) {
-    for (const line of prefix.split(/\r?\n/)) {
-      advanceFenceState(state, line);
-    }
-  }
-  const tail = text.slice(start);
-  if (state.char !== null) {
-    return `${state.char.repeat(state.len)}\n${tail}`;
-  }
-  return tail;
-}
-
-function splitThoughtSentences(text: string): string[] {
-  const parts: string[] = [];
-  let rest = text;
-  while (rest.length > 0) {
-    const match = THOUGHT_SENTENCE_END.exec(rest);
-    if (!match) {
-      const trimmed = rest.trim();
-      if (trimmed) parts.push(trimmed);
-      break;
-    }
-    const end = match.index + match[0].length;
-    const sentence = rest.slice(0, end).trim();
-    if (sentence) parts.push(sentence);
-    rest = rest.slice(end).trimStart();
-  }
-  return parts;
-}
-
 function parseStandaloneBoldHeading(line: string): string | null {
   const trimmed = line.trim();
   if (trimmed.length < 5 || !trimmed.startsWith("**") || !trimmed.endsWith("**")) return null;
@@ -1341,109 +1291,140 @@ function parseAtxHeading(line: string): string | null {
   return rest || null;
 }
 
-function dedupeConsecutive(items: ReadonlyArray<string>): string[] {
-  const out: string[] = [];
-  for (const item of items) {
-    if (item && out.at(-1) !== item) out.push(item);
+function isThematicBreakLine(trimmed: string): boolean {
+  if (trimmed.length < 3) return false;
+  const marker = trimmed[0];
+  if (marker !== "-" && marker !== "*" && marker !== "_") return false;
+  let count = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === marker) count += 1;
+    else if (ch !== " " && ch !== "\t") return false;
   }
-  return out;
+  return count >= 3;
 }
 
-export type LiveThoughtStepsMode = "heading" | "paragraph" | "sentence";
-
-export interface LiveThoughtSteps {
-  readonly steps: ReadonlyArray<string>;
-  readonly hiddenCount: number;
-  /** Zero-based index of `steps[0]` in the full extracted thought sequence, for stable row keys. */
-  readonly startIndex: number;
-  /** Extraction mode used, included in row keys to prevent key collisions on structure shifts. */
-  readonly mode: LiveThoughtStepsMode;
+function isReferenceDefLine(trimmed: string): boolean {
+  if (!trimmed.startsWith("[")) return false;
+  const closeIdx = trimmed.indexOf("]:");
+  if (closeIdx <= 1) return false;
+  const label = trimmed.slice(1, closeIdx);
+  if (label.includes("[") || label.includes("]")) return false;
+  return trimmed.slice(closeIdx + 2).trim().length > 0;
 }
 
-/**
- * Extracts the most recent reasoning progress beats from a live streaming thought trace
- * so long-thinking models (e.g. Antigravity) visibly advance instead of freezing on line 1.
- */
-export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSteps {
-  const limit = Math.max(1, maxSteps);
-  const withoutFences = stripFencedCodeBlocks(markdown);
-  if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0, mode: "paragraph" };
-  const referenceLabels = collectReferenceLabels(markdown);
+function isBulletLine(trimmed: string): boolean {
+  return trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ");
+}
 
-  const headings: string[] = [];
+function splitThoughtSentences(text: string): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > 0) {
+    const match = THOUGHT_SENTENCE_END.exec(rest);
+    if (!match) {
+      const trimmed = rest.trim();
+      if (trimmed) parts.push(trimmed);
+      break;
+    }
+    const end = match.index + match[0].length;
+    const sentence = rest.slice(0, end).trim();
+    if (sentence) parts.push(sentence);
+    rest = rest.slice(end).trimStart();
+  }
+  return parts;
+}
+
+function extractRawThoughtBeats(withoutFences: string): string[] {
+  const beats: string[] = [];
+  let proseBuffer: string[] = [];
+
+  const flushProse = () => {
+    if (proseBuffer.length === 0) return;
+    const joined = proseBuffer.join(" ");
+    proseBuffer = [];
+    for (const sentence of splitThoughtSentences(joined)) {
+      if (sentence) beats.push(sentence);
+    }
+  };
+
   for (const line of withoutFences.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushProse();
+      continue;
+    }
+    if (isReferenceDefLine(trimmed) || isThematicBreakLine(trimmed)) {
+      flushProse();
+      continue;
+    }
     const bold = parseStandaloneBoldHeading(line);
     if (bold) {
-      const cleaned = normalizeThoughtFragment(referenceLabels, bold);
-      if (cleaned) headings.push(cleaned);
+      flushProse();
+      beats.push(bold);
       continue;
     }
     const atx = parseAtxHeading(line);
     if (atx) {
-      const cleaned = normalizeThoughtFragment(referenceLabels, atx);
-      if (cleaned) headings.push(cleaned);
-    }
-  }
-
-  const uniqueHeadings = dedupeConsecutive(headings);
-  if (uniqueHeadings.length >= 2) {
-    const steps = uniqueHeadings.slice(-limit);
-    const hiddenCount = Math.max(0, uniqueHeadings.length - steps.length);
-    return { steps, hiddenCount, startIndex: hiddenCount, mode: "heading" };
-  }
-
-  const rawParagraphs = withoutFences
-    .split(/\r?\n[ \t]*\r?\n/)
-    .map((block) => block.trim())
-    .filter((block) => block.length > 0);
-
-  const paragraphSteps: string[] = [];
-  for (let idx = 0; idx < rawParagraphs.length; idx += 1) {
-    const paragraph = rawParagraphs[idx]!;
-    const isLastParagraph = idx === rawParagraphs.length - 1;
-    const firstLine = paragraph.split(/\r?\n/, 1)[0] ?? "";
-    const leadingBold = parseStandaloneBoldHeading(firstLine);
-    const leadingAtx = parseAtxHeading(firstLine);
-    if (leadingBold || leadingAtx) {
-      const headingText = normalizeThoughtFragment(referenceLabels, (leadingBold ?? leadingAtx)!);
-      if (headingText) paragraphSteps.push(headingText);
-      const rest = paragraph.slice(firstLine.length).trim();
-      if (rest) {
-        const restClean = normalizeThoughtFragment(referenceLabels, rest);
-        const restSentence = isLastParagraph
-          ? (splitThoughtSentences(restClean).at(-1) ?? firstThoughtSentence(restClean))
-          : firstThoughtSentence(restClean);
-        if (restSentence) paragraphSteps.push(restSentence);
-      }
+      flushProse();
+      beats.push(atx);
       continue;
     }
-    const cleaned = normalizeThoughtFragment(referenceLabels, paragraph);
-    if (!cleaned) continue;
-    const sentence =
-      isLastParagraph && rawParagraphs.length > 1
-        ? (splitThoughtSentences(cleaned).at(-1) ?? firstThoughtSentence(cleaned))
-        : firstThoughtSentence(cleaned);
-    if (sentence) paragraphSteps.push(sentence);
-  }
-
-  let allSteps = dedupeConsecutive(paragraphSteps);
-  let mode: LiveThoughtStepsMode = "paragraph";
-  if (allSteps.length <= 1 && rawParagraphs.length === 1) {
-    const cleanedSingle = normalizeThoughtFragment(referenceLabels, rawParagraphs[0]!);
-    const sentences = dedupeConsecutive(splitThoughtSentences(cleanedSingle));
-    if (sentences.length >= 2) {
-      allSteps = sentences;
-      mode = "sentence";
+    if (isBulletLine(trimmed)) {
+      flushProse();
     }
+    proseBuffer.push(trimmed);
   }
+  flushProse();
+  return beats;
+}
 
-  if (allSteps.length === 0) {
+export interface LiveThoughtSteps {
+  readonly steps: ReadonlyArray<string>;
+  readonly hiddenCount: number;
+  /** Strictly monotonic zero-based index of `steps[0]` in the extracted thought sequence. */
+  readonly startIndex: number;
+}
+
+/**
+ * Extracts the most recent reasoning progress beats from a live streaming thought trace
+ * as a single monotonic document-order sequence so long-thinking models visibly advance
+ * without mode switches, key collisions, or shrinking counters.
+ */
+export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSteps {
+  const limit = Math.max(1, maxSteps);
+  const withoutFences = stripFencedCodeBlocks(markdown);
+  if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0 };
+
+  const rawBeats = extractRawThoughtBeats(withoutFences);
+  if (rawBeats.length === 0) {
     const fallback = liveThoughtLine(markdown);
     return fallback
-      ? { steps: [fallback], hiddenCount: 0, startIndex: 0, mode: "paragraph" }
-      : { steps: [], hiddenCount: 0, startIndex: 0, mode: "paragraph" };
+      ? { steps: [fallback], hiddenCount: 0, startIndex: 0 }
+      : { steps: [], hiddenCount: 0, startIndex: 0 };
   }
-  const steps = allSteps.slice(-limit);
-  const hiddenCount = Math.max(0, allSteps.length - steps.length);
-  return { steps, hiddenCount, startIndex: hiddenCount, mode };
+
+  const referenceLabels = collectReferenceLabels(markdown);
+  const collected: Array<{ readonly index: number; readonly text: string }> = [];
+  for (let i = rawBeats.length - 1; i >= 0 && collected.length < limit; i -= 1) {
+    const cleaned = normalizeThoughtFragment(referenceLabels, rawBeats[i]!);
+    if (!cleaned) continue;
+    if (collected.length > 0 && collected[collected.length - 1]!.text === cleaned) continue;
+    collected.push({ index: i, text: cleaned });
+  }
+
+  if (collected.length === 0) {
+    const fallback = liveThoughtLine(markdown);
+    return fallback
+      ? { steps: [fallback], hiddenCount: 0, startIndex: 0 }
+      : { steps: [], hiddenCount: 0, startIndex: 0 };
+  }
+
+  collected.reverse();
+  const startIndex = collected[0]!.index;
+  return {
+    steps: collected.map((item) => item.text),
+    hiddenCount: startIndex,
+    startIndex,
+  };
 }

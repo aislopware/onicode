@@ -1,9 +1,5 @@
 import { toServerClock } from "@onicode/client-runtime/clock";
-import {
-  liveThoughtLine,
-  liveThoughtSteps,
-  sliceThoughtTailSource,
-} from "@onicode/client-runtime/work-log/presentation";
+import { liveThoughtLine, liveThoughtSteps } from "@onicode/client-runtime/work-log/presentation";
 import type { EnvironmentId } from "@onicode/contracts";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
@@ -44,8 +40,6 @@ export interface LiveRecentStepsWindow {
 }
 
 const DEFAULT_MAX_LIVE_STEPS = 3;
-// Bounds work on pathologically huge reasoning logs (>128 KB) by tail-slicing on a fence-safe boundary.
-const MAX_LIVE_THOUGHT_SCAN_CHARS = 128_000;
 
 /**
  * Builds the rolling window of the most recent live progress steps (prior tools +
@@ -73,16 +67,14 @@ export function deriveLiveRecentSteps(input: {
       const raw = entry.detail ?? "";
       if (!raw.trim()) continue;
       if (isCurrentEntry) {
-        const sliced = raw.length > MAX_LIVE_THOUGHT_SCAN_CHARS;
-        const source = sliced ? sliceThoughtTailSource(raw) : raw;
-        const extracted = liveThoughtSteps(source, maxVisible);
+        const extracted = liveThoughtSteps(raw, maxVisible);
         hiddenFromThoughtTail += extracted.hiddenCount;
         for (let stepIdx = 0; stepIdx < extracted.steps.length; stepIdx += 1) {
           const text = extracted.steps[stepIdx]!;
           const isLastBeat = stepIdx === extracted.steps.length - 1;
           const globalIndex = extracted.startIndex + stepIdx;
           items.push({
-            key: `${entry.id}:thought:${sliced ? "tail:" : ""}${extracted.mode}:${globalIndex}`,
+            key: `${entry.id}:thought:${globalIndex}`,
             kind: "thought",
             text,
             active: isLastBeat && input.active,

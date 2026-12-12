@@ -32,7 +32,16 @@ import {
 import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
 import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
-import { memo, use, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -244,14 +253,45 @@ const toolCallExpandedBodyClassName =
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
+interface ResolvedTextStore {
+  readonly get: (id: string) => string | undefined;
+  readonly set: (id: string, text: string | undefined) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+function createResolvedTextStore(): ResolvedTextStore {
+  const map = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  return {
+    get: (id) => map.get(id),
+    set: (id, text) => {
+      const prev = map.get(id);
+      if (text === undefined) {
+        if (!map.has(id)) return;
+        map.delete(id);
+      } else {
+        if (prev === text) return;
+        map.set(id, text);
+      }
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 function ReasoningTraceEntry({
   entry,
   isStreaming,
-  onResolvedText,
+  resolvedStore,
 }: {
   readonly entry: TimelineWorkEntry;
   readonly isStreaming: boolean;
-  readonly onResolvedText: (id: string, text: string | null) => void;
+  readonly resolvedStore: ResolvedTextStore;
 }) {
   const ctx = use(TimelineRowCtx);
   const projected = entry.projectedItem;
@@ -276,17 +316,18 @@ function ReasoningTraceEntry({
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
-
+  // Store empty string when fetched reasoning resolves empty so sibling entries can still copy;
+  // store undefined while pending, errored, or unavailable so copy stays hidden until ready.
   const resolvedText =
-    fetchedReasoning !== null ? fetchedReasoning.text : fetches ? null : (entry.detail ?? null);
+    fetchedReasoning !== null ? fetchedReasoning.text : fetches ? undefined : (entry.detail ?? "");
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers resolved reasoning text (including fetched textOmitted items) for parent copy button
   useEffect(() => {
-    onResolvedText(entry.id, resolvedText && resolvedText.trim().length > 0 ? resolvedText : null);
+    resolvedStore.set(entry.id, resolvedText);
     return () => {
-      onResolvedText(entry.id, null);
+      resolvedStore.set(entry.id, undefined);
     };
-  }, [entry.id, onResolvedText, resolvedText]);
+  }, [entry.id, resolvedStore, resolvedText]);
 
   return (
     <>
@@ -317,6 +358,7 @@ const MAX_REVEALED_TRACE_CACHE = 64;
 const revealedReasoningTraces = new Set<string>();
 
 function markReasoningTraceRevealed(key: string): boolean {
+  if (!key) return false;
   if (revealedReasoningTraces.has(key)) return true;
   if (revealedReasoningTraces.size >= MAX_REVEALED_TRACE_CACHE) {
     const oldest = revealedReasoningTraces.values().next().value;
@@ -326,28 +368,75 @@ function markReasoningTraceRevealed(key: string): boolean {
   return false;
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+function computeCopyableReasoningText(
+  entries: ReadonlyArray<TimelineWorkEntry>,
+  resolvedStore: ResolvedTextStore,
+): string | null {
+  const resolvedParts: string[] = [];
+  for (const entry of entries) {
+    const needsFetch =
+      entry.projectedItem !== undefined &&
+      entry.projectedItem.item.type === "reasoning" &&
+      turnItemNeedsDetailFetch(entry.projectedItem.item);
+    const resolved = resolvedStore.get(entry.id);
+    if (needsFetch && resolved === undefined) {
+      return null;
+    }
+    const text = (resolved ?? (needsFetch ? "" : (entry.detail ?? ""))).trim();
+    if (text.length > 0) resolvedParts.push(text);
+  }
+  const joined = resolvedParts.join("\n\n");
+  return joined.length > 0 ? joined : null;
+}
+
+function ReasoningTraceCopyButton({
+  entries,
+  resolvedStore,
+}: {
+  readonly entries: ReadonlyArray<TimelineWorkEntry>;
+  readonly resolvedStore: ResolvedTextStore;
+}) {
   const gt = useGT();
+  const copyableText = useSyncExternalStore(resolvedStore.subscribe, () =>
+    computeCopyableReasoningText(entries, resolvedStore),
+  );
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
+    target: THOUGHT_CLIPBOARD_TARGET,
+  });
+
+  if (!copyableText) return null;
+
+  return (
+    <div className="pointer-events-none absolute top-0.5 end-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
+            onClick={(event) => {
+              event.stopPropagation();
+              copyToClipboard(copyableText, undefined);
+            }}
+          />
+        }
+        label={isCopied ? gt`Copied` : gt`Copy thought`}
+      >
+        {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
+export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const traceRef = useRef<HTMLDivElement>(null);
-  const resolvedTextsRef = useRef(new Map<string, string>());
+  const [resolvedStore] = useState(createResolvedTextStore);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   const anyStreaming = entries.some(isStreaming);
-  const traceKey = entries.map((entry) => entry.id).join("\0");
-  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
-    target: THOUGHT_CLIPBOARD_TARGET,
-  });
-  const handleResolvedText = (id: string, text: string | null) => {
-    if (text === null) resolvedTextsRef.current.delete(id);
-    else resolvedTextsRef.current.set(id, text);
-  };
-  const hasCopyableSource = entries.some(
-    (entry) =>
-      (entry.detail?.trim().length ?? 0) > 0 ||
-      (entry.projectedItem?.item.type === "reasoning" &&
-        entry.projectedItem.item.textOmitted === true),
-  );
+  const traceKey = entries[0]?.id ?? "";
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on first reveal without replaying on virtualized remounts or clipping live streams
   useLayoutEffect(() => {
@@ -398,50 +487,14 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
       data-reasoning-trace=""
       className="group/reasoning-trace relative ms-3 mt-1 mb-1.5 border-s border-border/75 ps-3.5"
     >
-      {hasCopyableSource ? (
-        <div className="pointer-events-none absolute top-0.5 end-1 z-10 rounded-md bg-background/85 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover/reasoning-trace:pointer-events-auto group-hover/reasoning-trace:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  const resolvedParts: string[] = [];
-                  for (const entry of entries) {
-                    const needsFetch =
-                      entry.projectedItem !== undefined &&
-                      entry.projectedItem.item.type === "reasoning" &&
-                      turnItemNeedsDetailFetch(entry.projectedItem.item);
-                    const resolved = resolvedTextsRef.current.get(entry.id);
-                    if (needsFetch && resolved === undefined) {
-                      return;
-                    }
-                    const text = (resolved ?? (needsFetch ? "" : (entry.detail ?? ""))).trim();
-                    if (text.length > 0) resolvedParts.push(text);
-                  }
-                  const fullText = resolvedParts.join("\n\n");
-                  if (fullText) {
-                    copyToClipboard(fullText, undefined);
-                  }
-                }}
-              />
-            }
-            label={isCopied ? gt`Copied` : gt`Copy thought`}
-          >
-            {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-          </SharedTooltipTrigger>
-        </div>
-      ) : null}
+      <ReasoningTraceCopyButton entries={entries} resolvedStore={resolvedStore} />
       <WorkLogDetails followLive={anyStreaming} kind="reasoning">
         {entries.map((entry) => (
           <ReasoningTraceEntry
             key={entry.id}
             entry={entry}
             isStreaming={isStreaming(entry)}
-            onResolvedText={handleResolvedText}
+            resolvedStore={resolvedStore}
           />
         ))}
       </WorkLogDetails>

@@ -2790,10 +2790,10 @@ it("shows rolling recent thinking steps live and clean left-railed trace when ex
   await vi.waitFor(() => {
     const rail = screen.container.querySelector("[data-live-thinking-rail]");
     expect(rail).not.toBeNull();
-    expect(rail?.textContent).toContain("2 earlier steps");
-    expect(rail?.textContent).toContain("Checking WireProjection");
-    expect(rail?.textContent).toContain("Designing recent steps rail");
+    expect(rail?.textContent).toContain("7 earlier steps");
+    expect(rail?.textContent).toContain("Showing last 3 milestones while live.");
     expect(rail?.textContent).toContain("Verifying dark mode contrast");
+    expect(rail?.textContent).toContain("Keeping native Onicode semantic tokens.");
     expect(rail?.textContent).not.toContain("Inspecting sidebar layout");
   });
 
