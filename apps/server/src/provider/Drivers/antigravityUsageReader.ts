@@ -514,6 +514,8 @@ export interface AntigravityUsageCache {
   readonly dirtyKeys: Set<string>;
   resolved: AntigravityResolvedSnapshot | undefined;
   lastScannedAtMs: number;
+  /** Monotonic counter incremented whenever cached DB usage changes. */
+  generation: number;
   dirty: boolean;
 }
 
@@ -523,6 +525,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirtyKeys: new Set(),
   resolved: undefined,
   lastScannedAtMs: 0,
+  generation: 0,
   dirty: false,
 });
 
@@ -1397,6 +1400,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           goneAt: null,
         });
         cache!.dirtyKeys.add(item.canonical);
+        cache!.generation += 1;
         cache!.dirty = true;
         allCacheHit = false;
       } else if (cached.root === undefined) {
@@ -1442,6 +1446,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           goneAt: null,
         });
         cache.dirtyKeys.add(item.canonical);
+        cache.generation += 1;
         cache.dirty = true;
       }
     }
@@ -1480,6 +1485,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
             goneAt,
           });
           cache.dirtyKeys.add(canonical);
+          cache.generation += 1;
           cache.dirty = true;
           allCacheHit = false;
         }

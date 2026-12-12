@@ -20390,7 +20390,8 @@ it.effect(
         [freshHealthyThreadId],
       );
 
-      // Corrupting one pending subagent item skips only that row across shell/awareness/settlement.
+      // Corrupting one owed subagent item skips it in shell/awareness, but excludes that thread
+      // from automatic settlement eligibility while readable owed items continue to hold completion.
       yield* sql`
         UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
         WHERE thread_id = ${corruptPendingThreadId}
@@ -20409,7 +20410,19 @@ it.effect(
         degradedHealthyPending?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true,
       );
       assert.isAbove((yield* store.getAgentAwarenessSnapshot()).threads.length, 0);
-      assert.isArray(yield* store.getSettlementCandidates());
+
+      const settlementCandidates = yield* store.getSettlementCandidates();
+      assert.isUndefined(settlementCandidates.find((c) => c.id === corruptPendingThreadId));
+      assert.deepStrictEqual(yield* store.getSettlementCandidates(corruptPendingThreadId), []);
+      const healthySettlementCandidate = settlementCandidates.find(
+        (c) => c.id === healthyPendingThreadId,
+      );
+      assert.isDefined(healthySettlementCandidate);
+      assert.isTrue(
+        healthySettlementCandidate?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") ===
+          true,
+      );
+      assert.isDefined(settlementCandidates.find((c) => c.id === freshHealthyThreadId));
     }).pipe(Effect.provide(layerTest)),
 );
 

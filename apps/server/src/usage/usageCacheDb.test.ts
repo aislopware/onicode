@@ -2391,4 +2391,666 @@ describe("UsageCacheDb", () => {
       }
     });
   });
+
+  it("does not let a newly scanned file on a replacement volume adopt volume_id or mark pre-existing files missing", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        // Case A: source.volume_id IS NULL with a pre-existing file.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/legacy", volumeId: null }],
+          dirtyFiles: [
+            {
+              path: "/legacy/old.jsonl",
+              root: "/legacy",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-leg-old" })]),
+              seq: 1,
+            },
+            {
+              path: "/legacy/gone.jsonl",
+              root: "/legacy",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-leg-gone" })]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+
+        // Brand-new file scanned from a replacement volume in the same commitBatch MUST NOT adopt volume_id.
+        const legacyReplace = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          sources: [{ provider: "claude", root: "/legacy", volumeId: "dev-replace:1" }],
+          dirtyFiles: [
+            {
+              path: "/legacy/new-on-replace.jsonl",
+              root: "/legacy",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-leg-new" })]),
+              seq: 3,
+            },
+          ],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/legacy",
+              walkedVolumeId: "dev-replace:1",
+              presentPaths: new Set(["/legacy/new-on-replace.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        expect(legacyReplace.skippedUnmountedCount).toBe(2);
+        expect(db.listSources().find((s) => s.root === "/legacy")?.volumeId).toBeNull();
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/legacy/old.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+
+        // Case B: Descendant synthetic source (volume_id IS NULL) with no parent source yet.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/ext/sub", volumeId: null }],
+          dirtyFiles: [
+            {
+              path: "/ext/sub/old.jsonl",
+              root: "/ext/sub",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-ext-old" })]),
+              seq: 4,
+            },
+          ],
+          runMaintenance: false,
+        });
+        const extReplace = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 2_000,
+          dirtyFiles: [
+            {
+              path: "/ext/new.jsonl",
+              root: "/ext",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-ext-new" })]),
+              seq: 5,
+            },
+          ],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-replace:2",
+              presentPaths: new Set(["/ext/new.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 2_000,
+            },
+          ],
+        });
+        expect(extReplace.skippedUnmountedCount).toBe(1);
+        expect(db.listSources().find((s) => s.root === "/ext")?.volumeId).toBeNull();
+        expect(db.listSources().find((s) => s.root === "/ext/sub")?.volumeId).toBeNull();
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/ext/sub/old.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+
+        // Case C: Existing source with saved volume_id = "dev-orig" and a new file on "dev-replace".
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/vol", volumeId: "dev-orig:10" }],
+          dirtyFiles: [
+            {
+              path: "/vol/old.jsonl",
+              root: "/vol",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-vol-old" })]),
+              seq: 6,
+            },
+          ],
+          runMaintenance: false,
+        });
+        const volReplace = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 3_000,
+          dirtyFiles: [
+            {
+              path: "/vol/new.jsonl",
+              root: "/vol",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-vol-new" })]),
+              seq: 7,
+            },
+          ],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/vol",
+              walkedVolumeId: "dev-replace:3",
+              presentPaths: new Set(["/vol/new.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 3_000,
+            },
+          ],
+        });
+        expect(volReplace.skippedUnmountedCount).toBe(1);
+        expect(db.listSources().find((s) => s.root === "/vol")?.volumeId).toBe("dev-orig");
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/vol/old.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+
+        // Case D: A previously known active file (even if modified in dirtyFiles) DOES authorize adoption.
+        const legacyValid = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 4_000,
+          dirtyFiles: [
+            {
+              path: "/legacy/old.jsonl",
+              root: "/legacy",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-leg-old" })], {
+                size: 512,
+                mtimeMs: BASE_MS + 4_000,
+              }),
+              seq: 1,
+            },
+          ],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/legacy",
+              walkedVolumeId: "dev-real:7",
+              presentPaths: new Set(["/legacy/old.jsonl"]),
+              fullWalk: true,
+              nowMs: BASE_MS + 4_000,
+            },
+          ],
+        });
+        expect(legacyValid.skippedUnmountedCount).toBe(0);
+        expect(db.listSources().find((s) => s.root === "/legacy")?.volumeId).toBe("dev-real");
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/legacy/gone.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBe(BASE_MS + 4_000);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("propagates retirement deferrals across long transitive chains via O(N) BFS while retiring independent files", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+        // First retire a key under /rootC to exercise retired_key cross-root seeding too.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/rootA", volumeId: "dev-1:1" },
+            { provider: "claude", root: "/rootB", volumeId: "dev-1:2" },
+            { provider: "claude", root: "/rootC", volumeId: "dev-1:3" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/rootC/retired-seed.jsonl",
+              root: "/rootC",
+              entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "k-ret-seed" })]),
+              seq: 1,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootC",
+              walkedVolumeId: "dev-1:3",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetireSeed = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        expect(
+          db.commitBatch({
+            formats: TEST_FORMAT_MAP,
+            nowMs: tRetireSeed,
+            walkObservations: [
+              {
+                provider: "claude",
+                root: "/rootC",
+                walkedVolumeId: "dev-1:3",
+                presentPaths: new Set(),
+                fullWalk: true,
+                nowMs: tRetireSeed,
+              },
+            ],
+          }).retiredPaths,
+        ).toEqual(["/rootC/retired-seed.jsonl"]);
+
+        const tSetup = tRetireSeed + 1_000;
+        const chainLen = 30;
+        const dirtyFiles: Array<{
+          readonly path: string;
+          readonly root: string;
+          readonly entry: CachedFile;
+          readonly seq: number;
+        }> = [];
+        let seq = 10;
+
+        // Live file anchoring a 30-hop transitive chain in /rootA.
+        dirtyFiles.push({
+          path: "/rootA/live-anchor.jsonl",
+          root: "/rootA",
+          entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "live-0" })]),
+          seq: seq++,
+        });
+        for (let i = 0; i < chainLen; i++) {
+          dirtyFiles.push({
+            path: `/rootA/live-chain-${i}.jsonl`,
+            root: "/rootA",
+            entry: makeCachedFile([
+              makeRecord({ timestampMs: slotTs, dedupeKey: `live-${i}` }),
+              makeRecord({ timestampMs: slotTs, dedupeKey: `live-${i + 1}` }),
+            ]),
+            seq: seq++,
+          });
+        }
+
+        // Cross-root conflict between /rootA and /rootB propagating through a 30-hop chain in /rootA.
+        dirtyFiles.push({
+          path: "/rootB/cross-seed.jsonl",
+          root: "/rootB",
+          entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "cross-0" })]),
+          seq: seq++,
+        });
+        for (let i = 0; i < chainLen; i++) {
+          dirtyFiles.push({
+            path: `/rootA/cross-chain-${i}.jsonl`,
+            root: "/rootA",
+            entry: makeCachedFile([
+              makeRecord({ timestampMs: slotTs, dedupeKey: `cross-${i}` }),
+              makeRecord({ timestampMs: slotTs, dedupeKey: `cross-${i + 1}` }),
+            ]),
+            seq: seq++,
+          });
+        }
+
+        // Retired-key conflict from /rootC propagating through a 2-hop chain in /rootA.
+        dirtyFiles.push(
+          {
+            path: "/rootA/ret-hop-0.jsonl",
+            root: "/rootA",
+            entry: makeCachedFile([
+              makeRecord({ timestampMs: slotTs, dedupeKey: "k-ret-seed" }),
+              makeRecord({ timestampMs: slotTs, dedupeKey: "k-ret-link" }),
+            ]),
+            seq: seq++,
+          },
+          {
+            path: "/rootA/ret-hop-1.jsonl",
+            root: "/rootA",
+            entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "k-ret-link" })]),
+            seq: seq++,
+          },
+        );
+
+        // Two independent files in /rootA sharing a same-root key + one independent file in /rootB.
+        dirtyFiles.push(
+          {
+            path: "/rootA/ind-1.jsonl",
+            root: "/rootA",
+            entry: makeCachedFile([
+              makeRecord({ timestampMs: slotTs, dedupeKey: "ind-same-root" }),
+            ]),
+            seq: seq++,
+          },
+          {
+            path: "/rootA/ind-2.jsonl",
+            root: "/rootA",
+            entry: makeCachedFile([
+              makeRecord({ timestampMs: slotTs, dedupeKey: "ind-same-root" }),
+            ]),
+            seq: seq++,
+          },
+          {
+            path: "/rootB/ind-b.jsonl",
+            root: "/rootB",
+            entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "ind-b-key" })]),
+            seq: seq++,
+          },
+        );
+
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tSetup,
+          dirtyFiles,
+          runMaintenance: false,
+        });
+
+        // Mark everything missing except /rootA/live-anchor.jsonl.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tSetup + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(["/rootA/live-anchor.jsonl"]),
+              fullWalk: true,
+              nowMs: tSetup + 1_000,
+            },
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tSetup + 1_000,
+            },
+          ],
+        });
+
+        const tRetireAll = tSetup + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const res = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetireAll,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(["/rootA/live-anchor.jsonl"]),
+              fullWalk: true,
+              nowMs: tRetireAll,
+            },
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetireAll,
+            },
+          ],
+        });
+
+        expect(res.retiredPaths).toEqual([
+          "/rootA/ind-1.jsonl",
+          "/rootA/ind-2.jsonl",
+          "/rootB/ind-b.jsonl",
+        ]);
+        // 30 live-chain + 1 cross-seed + 30 cross-chain + 2 ret-hop = 63 deferred candidates.
+        expect(res.skippedIneligibleCount).toBe(chainLen + 1 + chainLen + 2);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("reconciles fallback legacy JSON on restart when import_state is complete while preserving surviving SQLite history", () => {
+    withTempDir((stateDir) => {
+      const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+      const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+      const slot = Math.floor(slotTs / QUARTER_HOUR_MS);
+
+      // 1. Seed a complete SQLite DB with surviving retired history, active files, and Antigravity DBs.
+      const initial = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(initial.mode).toBe("sqlite");
+      const db = initial.db!;
+      let revBeforeFailure: string;
+      try {
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/retired", volumeId: "dev-r:1" },
+            { provider: "claude", root: "/p", volumeId: "dev-p:2" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/retired/old.jsonl",
+              root: "/retired",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-retired",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 41,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 1,
+            },
+            {
+              path: "/p/a.jsonl",
+              root: "/p",
+              entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "k-a-1" })], {
+                size: 100,
+                mtimeMs: BASE_MS,
+              }),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/retired",
+              walkedVolumeId: "dev-r:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        expect(
+          db.commitBatch({
+            formats: TEST_FORMAT_MAP,
+            nowMs: tRetire,
+            walkObservations: [
+              {
+                provider: "claude",
+                root: "/retired",
+                walkedVolumeId: "dev-r:1",
+                presentPaths: new Set(),
+                fullWalk: true,
+                nowMs: tRetire,
+              },
+            ],
+          }).retiredPaths,
+        ).toEqual(["/retired/old.jsonl"]);
+
+        db.upsertAntigravityDatabases(
+          new Map<string, CachedDatabase>([
+            [
+              "/agy/existing.db",
+              {
+                root: "/agy",
+                fingerprint: "100:200:300/-",
+                data: { models: new Map(), candidates: [] },
+                goneAt: null,
+              },
+            ],
+          ]),
+        );
+        revBeforeFailure = db.getRevision();
+        expect(db.getRetiredRevision()).toBe("1");
+
+        // 2. Simulate runtime SQLite table drop (meta.import_state remains 'complete').
+        db.rawConnection.exec("DROP TABLE file_blob; DROP TABLE agy_database;");
+      } finally {
+        db.close();
+      }
+
+      // 3. Fallback JSON caches capture updated + newly discovered entries while SQLite was broken.
+      const fallbackScan: ScanCache = new Map([
+        [
+          "/p/a.jsonl",
+          makeCachedFile(
+            [
+              makeRecord({ timestampMs: slotTs, dedupeKey: "k-a-1" }),
+              makeRecord({ timestampMs: slotTs, dedupeKey: "k-a-2" }),
+            ],
+            { size: 220, mtimeMs: BASE_MS + 5_000 },
+          ),
+        ],
+        [
+          "/p/b-new.jsonl",
+          makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "k-b-1" })], {
+            size: 150,
+            mtimeMs: BASE_MS + 6_000,
+          }),
+        ],
+      ]);
+      NodeFS.writeFileSync(
+        scanJsonPath,
+        [...makeScanCacheWriter(TEST_FORMAT_MAP)(fallbackScan, {})].join(""),
+      );
+
+      const fallbackAgy = makeAntigravityUsageCache();
+      fallbackAgy.databases.set("/agy/existing.db", {
+        root: "/agy",
+        fingerprint: "100:200:300/-",
+        data: { models: new Map(), candidates: [] },
+      });
+      fallbackAgy.databases.set("/agy/fallback-new.db", {
+        root: "/agy",
+        fingerprint: "150:400:500/-",
+        data: {
+          models: new Map([[1026, "claude-opus-4-6"]]),
+          candidates: [
+            {
+              record: {
+                provider: "antigravity",
+                sessionId: "agy-fallback",
+                timestampMs: slotTs,
+                model: "claude-opus-4-6",
+                totals: {
+                  uncachedInputTokens: 30,
+                  cachedInputTokens: 0,
+                  cacheCreationTokens: 0,
+                  outputTokens: 19,
+                  reasoningTokens: 0,
+                },
+                reportedCostUsd: null,
+                speed: "standard",
+                dedupeKey: "antigravity:22:fb-1",
+              },
+              modelId: 1026,
+              modelQuality: 4,
+              keys: ["antigravity:22:fb-1"],
+              timestampQuality: 2,
+            },
+          ],
+        },
+      });
+      NodeFS.writeFileSync(agyJsonPath, encodeAntigravityUsageCache(fallbackAgy));
+
+      // Parity failure during reconciliation MUST preserve fallback JSON and roll back cleanly.
+      const failedReconcile = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        testHooks: {
+          corruptAfterImport: (rawDb) => {
+            rawDb.exec("DELETE FROM agy_database");
+          },
+        },
+      });
+      expect(failedReconcile.mode).toBe("fallback-json");
+      expect(failedReconcile.outcome).toBe("mismatch");
+      expect(NodeFS.existsSync(scanJsonPath)).toBe(true);
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(true);
+
+      // 4. Restart reconciles BOTH fallback JSON files into SQLite, verifies, removes them, and
+      // preserves surviving retired_rollup, retired_key, retired_revision, and source volume_ids!
+      const recovered = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(recovered.mode).toBe("sqlite");
+      expect(recovered.outcome).toBe("migrated");
+      expect(NodeFS.existsSync(scanJsonPath)).toBe(false);
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(false);
+
+      const recoveredDb = recovered.db!;
+      try {
+        expect(recoveredDb.getImportState()).toBe("complete");
+        expect(recoveredDb.getRetiredRevision()).toBe("1");
+        expect(Number(recoveredDb.getRevision())).toBeGreaterThan(Number(revBeforeFailure));
+
+        const active = recoveredDb.loadActiveFiles(TEST_FORMAT_MAP);
+        expect(active.complete).toBe(true);
+        expect(active.files.get("/p/a.jsonl")?.records).toHaveLength(2);
+        expect(active.files.get("/p/b-new.jsonl")?.records).toHaveLength(1);
+        expect(recoveredDb.listSources().find((s) => s.root === "/p")?.volumeId).toBe("dev-p");
+
+        const agyLoaded = recoveredDb.loadAntigravityDatabases();
+        expect(agyLoaded.has("/agy/existing.db")).toBe(true);
+        expect(agyLoaded.get("/agy/fallback-new.db")?.data?.candidates).toHaveLength(1);
+
+        const retiredSnap = recoveredDb.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/retired" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-retired"],
+        });
+        expect(retiredSnap.retiredKeys.has("k-retired")).toBe(true);
+        expect(retiredSnap.rollupsByDir[0]?.[0]?.totals.outputTokens).toBe(41);
+      } finally {
+        recoveredDb.close();
+      }
+
+      // 5. Antigravity-only fallback JSON reconciliation via openAntigravityUsageCacheDb also works
+      // without disturbing surviving transcript files.
+      const agyOnly = makeAntigravityUsageCache();
+      agyOnly.databases.set("/agy/extra-only.db", {
+        root: "/agy",
+        fingerprint: "200:500:600/-",
+        data: { models: new Map(), candidates: [] },
+      });
+      NodeFS.writeFileSync(agyJsonPath, encodeAntigravityUsageCache(agyOnly));
+      const agyRecovered = openAntigravityUsageCacheDb({ stateDir });
+      expect(agyRecovered.mode).toBe("sqlite");
+      expect(agyRecovered.outcome).toBe("migrated");
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(false);
+      try {
+        const agyDbs = agyRecovered.db!.loadAntigravityDatabases();
+        expect(agyDbs.has("/agy/existing.db")).toBe(true);
+        expect(agyDbs.has("/agy/fallback-new.db")).toBe(true);
+        expect(agyDbs.has("/agy/extra-only.db")).toBe(true);
+        expect(agyRecovered.db!.loadActiveFiles(TEST_FORMAT_MAP).files.has("/p/a.jsonl")).toBe(
+          true,
+        );
+      } finally {
+        agyRecovered.db!.close();
+      }
+      expect(NodeFS.existsSync(dbPath)).toBe(true);
+    });
+  });
 });

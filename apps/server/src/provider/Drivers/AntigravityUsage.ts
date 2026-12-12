@@ -22,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
+  hasPendingLegacyUsageJsonFiles,
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
   isSqliteFullError,
@@ -67,6 +68,8 @@ export class AntigravityUsage extends Context.Service<
       readonly maxStaleMs?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
     readonly awaitPersisted: Effect.Effect<void>;
+    readonly getCacheGeneration: Effect.Effect<number>;
+    readonly notifyCombinedMigrationFailed: Effect.Effect<void>;
   }
 >()("onicode/provider/Drivers/AntigravityUsage") {}
 
@@ -80,6 +83,7 @@ const make = Effect.gen(function* () {
   const usageCacheDbPath = path.join(host.paths.stateDir, USAGE_CACHE_DB_FILE_NAME);
   let cacheDb: UsageCacheDb | null = null;
   let loadedMode: "none" | "sqlite" | "deferred-json" | "fallback-json" = "none";
+  let combinedMigrationFailed = false;
   const loadLock = yield* Semaphore.make(1);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
@@ -136,11 +140,13 @@ const make = Effect.gen(function* () {
   /** Must be called while holding `loadLock`. */
   const tryPromoteDeferredToSqliteUnlocked = Effect.gen(function* () {
     if (loadedMode !== "deferred-json" || cacheDb !== null) return false;
-    const rev = yield* Effect.try({
-      try: () => readUsageCacheRevision(usageCacheDbPath),
+    const readyForSqlite = yield* Effect.try({
+      try: () =>
+        !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
+        readUsageCacheRevision(usageCacheDbPath) !== null,
       catch: (cause) => new AntigravityUsageSqliteError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => null));
-    if (rev === null) return false;
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (!readyForSqlite) return false;
 
     const openedResult = yield* Effect.try({
       try: () => {
@@ -197,6 +203,7 @@ const make = Effect.gen(function* () {
     }
     if (adoptedAny) {
       cache.resolved = undefined;
+      cache.generation += 1;
     }
     if (cache.dirtyKeys.size > 0) {
       cache.dirty = true;
@@ -384,12 +391,45 @@ const make = Effect.gen(function* () {
           }
           return;
         }
-        // Deferred migration (`outcome === null`) remains eligible for SQLite promotion on later calls.
-        loadedMode = opened.outcome === null ? "deferred-json" : "fallback-json";
+        // Deferred migration (`outcome === null`) remains eligible for SQLite promotion on later calls
+        // unless UsageService has already reported combined migration failure for this process.
+        loadedMode =
+          opened.outcome === null && !combinedMigrationFailed ? "deferred-json" : "fallback-json";
         yield* loadLegacyJsonIntoCache;
       }),
     )
     .pipe(Effect.tap(() => (cacheDb !== null && cache.dirty ? schedulePersist : Effect.void)));
+
+  const getCacheGeneration = Effect.sync(() => cache.generation);
+
+  const notifyCombinedMigrationFailed = loadLock
+    .withPermit(
+      Effect.gen(function* () {
+        if (loadedMode === "sqlite") return;
+        // Never fall back to writing legacy JSON if SQLite migration already succeeded cleanly.
+        const hasCompletedCleanSqlite = yield* Effect.try({
+          try: () =>
+            !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
+            readUsageCacheRevision(usageCacheDbPath) !== null,
+          catch: (cause) => new AntigravityUsageSqliteError({ cause }),
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (hasCompletedCleanSqlite) {
+          if (loadedMode === "deferred-json") {
+            yield* tryPromoteDeferredToSqliteUnlocked;
+          }
+          return;
+        }
+        combinedMigrationFailed = true;
+        if (loadedMode === "deferred-json") {
+          loadedMode = "fallback-json";
+        }
+      }),
+    )
+    .pipe(
+      Effect.tap(() =>
+        loadedMode === "fallback-json" && cache.dirty ? schedulePersist : Effect.void,
+      ),
+    );
 
   const awaitPersisted = Effect.suspend(() => {
     const waiting = debounceFiber;
@@ -583,7 +623,12 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return AntigravityUsage.of({ scan, awaitPersisted });
+  return AntigravityUsage.of({
+    scan,
+    awaitPersisted,
+    getCacheGeneration,
+    notifyCombinedMigrationFailed,
+  });
 });
 
 export const layer = Layer.effect(AntigravityUsage, make);

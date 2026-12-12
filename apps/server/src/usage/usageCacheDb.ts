@@ -1044,7 +1044,10 @@ export class UsageCacheDb {
     });
   }
 
-  #applyWalkInTransaction(observation: WalkObservation): {
+  #applyWalkInTransaction(
+    observation: WalkObservation,
+    newBatchFileKeys: ReadonlySet<string>,
+  ): {
     readonly changed: boolean;
     readonly skippedUnmounted: number;
     readonly observedSourceId: number | null;
@@ -1052,6 +1055,8 @@ export class UsageCacheDb {
     if (!observation.fullWalk) {
       return { changed: false, skippedUnmounted: 0, observedSourceId: null };
     }
+    const isPreExisting = (file: { readonly path: string }) =>
+      !newBatchFileKeys.has(`${observation.provider}\0${file.path}`);
     let changed = false;
     let source = this.#db
       .prepare("SELECT source_id, volume_id FROM source WHERE provider = ? AND root = ?")
@@ -1100,15 +1105,16 @@ export class UsageCacheDb {
         ).length;
         return { changed: false, skippedUnmounted: wouldMiss, observedSourceId: null };
       }
-      if (descendantActiveFiles.length > 0) {
-        const anyPresent = descendantActiveFiles.some((file) =>
+      const preExistingDescendants = descendantActiveFiles.filter(isPreExisting);
+      if (preExistingDescendants.length > 0) {
+        const anyPresent = preExistingDescendants.some((file) =>
           observation.presentPaths.has(file.path),
         );
         if (!anyPresent) {
           // Never create a parent volume_id or mark migrated descendant files missing on an empty walk.
           return {
             changed: false,
-            skippedUnmounted: descendantActiveFiles.length,
+            skippedUnmounted: preExistingDescendants.length,
             observedSourceId: null,
           };
         }
@@ -1132,6 +1138,7 @@ export class UsageCacheDb {
       descendantActiveFiles.length === 0
         ? directActiveFiles
         : [...directActiveFiles, ...descendantActiveFiles];
+    const preExistingActiveFiles = allActiveFiles.filter(isPreExisting);
     const savedDev = volumeDeviceId(source.volume_id);
 
     if (observedDev === null) {
@@ -1142,7 +1149,9 @@ export class UsageCacheDb {
     }
 
     if (savedDev !== null && savedDev !== observedDev) {
-      const anyPresent = allActiveFiles.some((file) => observation.presentPaths.has(file.path));
+      const anyPresent = preExistingActiveFiles.some((file) =>
+        observation.presentPaths.has(file.path),
+      );
       if (!anyPresent) {
         // Never mark files missing when the root's volume changed or is unmounted with no known files present.
         const wouldMiss = allActiveFiles.filter(
@@ -1156,8 +1165,10 @@ export class UsageCacheDb {
         .run(observedDev, source.source_id);
       changed = true;
     } else if (savedDev === null) {
-      const anyPresent = allActiveFiles.some((file) => observation.presentPaths.has(file.path));
-      if (allActiveFiles.length === 0 || anyPresent) {
+      const anyPresent = preExistingActiveFiles.some((file) =>
+        observation.presentPaths.has(file.path),
+      );
+      if (preExistingActiveFiles.length === 0 || anyPresent) {
         this.#db
           .prepare("UPDATE source SET volume_id = ? WHERE source_id = ?")
           .run(observedDev, source.source_id);
@@ -1427,61 +1438,78 @@ export class UsageCacheDb {
       }
     }
 
-    // Keep cross-root copies raw if any dedupeKey is already retired under another source_id.
-    let remaining: EligibleCandidate[] = [];
-    for (const item of eligible) {
-      let conflictsOtherRetiredSource = false;
+    // Index candidates by dedupeKey once and propagate deferrals via O(N) BFS so live-key
+    // and cross-root conflicts keep connected copies raw while independent candidates retire.
+    const candidatesByKey = new Map<string, number[]>();
+    const keySourceOwner = new Map<string, number>();
+    const crossRootBatchKeys = new Set<string>();
+    for (let idx = 0; idx < eligible.length; idx++) {
+      const item = eligible[idx]!;
       for (const key of item.dedupeKeys) {
-        const retiredSources = retiredSourcesByKey.get(key);
-        if (retiredSources !== undefined && retiredSources.some((id) => id !== item.sourceId)) {
-          conflictsOtherRetiredSource = true;
-          break;
+        let list = candidatesByKey.get(key);
+        if (list === undefined) {
+          list = [idx];
+          candidatesByKey.set(key, list);
+        } else {
+          list.push(idx);
         }
-      }
-      if (conflictsOtherRetiredSource) {
-        for (const key of item.dedupeKeys) liveKeys.add(key);
-        skippedIneligibleCount += 1;
-      } else {
-        remaining.push(item);
+        const prevSourceId = keySourceOwner.get(key);
+        if (prevSourceId === undefined) {
+          keySourceOwner.set(key, item.sourceId);
+        } else if (prevSourceId !== item.sourceId) {
+          crossRootBatchKeys.add(key);
+        }
       }
     }
 
-    // Fixed-point deferral: keep candidates raw if any dedupeKey overlaps a live/deferred file
-    // or another candidate from a different source_id so cross-root and channel-max dedupe stay exact.
-    while (remaining.length > 0) {
-      const keySourceOwner = new Map<string, number>();
-      const crossRootBatchKeys = new Set<string>();
-      for (const item of remaining) {
-        for (const key of item.dedupeKeys) {
-          const prevSourceId = keySourceOwner.get(key);
-          if (prevSourceId === undefined) {
-            keySourceOwner.set(key, item.sourceId);
-          } else if (prevSourceId !== item.sourceId) {
-            crossRootBatchKeys.add(key);
-          }
-        }
-      }
+    const deferred = new Uint8Array(eligible.length);
+    const queue: number[] = [];
+    const enqueue = (idx: number) => {
+      if (deferred[idx] === 1) return;
+      deferred[idx] = 1;
+      queue.push(idx);
+    };
 
-      const nextRemaining: EligibleCandidate[] = [];
-      let deferredAny = false;
-      for (const item of remaining) {
-        let shouldDefer = false;
-        for (const key of item.dedupeKeys) {
-          if (liveKeys.has(key) || crossRootBatchKeys.has(key)) {
-            shouldDefer = true;
-            break;
-          }
+    for (let idx = 0; idx < eligible.length; idx++) {
+      const item = eligible[idx]!;
+      for (const key of item.dedupeKeys) {
+        if (liveKeys.has(key) || crossRootBatchKeys.has(key)) {
+          enqueue(idx);
+          break;
         }
-        if (shouldDefer) {
-          for (const key of item.dedupeKeys) liveKeys.add(key);
-          skippedIneligibleCount += 1;
-          deferredAny = true;
-        } else {
-          nextRemaining.push(item);
+        const retiredSources = retiredSourcesByKey.get(key);
+        if (
+          retiredSources !== undefined &&
+          (retiredSources.length > 1 ||
+            (retiredSources.length === 1 && retiredSources[0] !== item.sourceId))
+        ) {
+          enqueue(idx);
+          break;
         }
       }
-      remaining = nextRemaining;
-      if (!deferredAny) break;
+    }
+
+    const visitedKeys = new Set<string>();
+    for (let head = 0; head < queue.length; head++) {
+      const item = eligible[queue[head]!]!;
+      for (const key of item.dedupeKeys) {
+        if (visitedKeys.has(key)) continue;
+        visitedKeys.add(key);
+        const neighbors = candidatesByKey.get(key);
+        if (neighbors === undefined) continue;
+        for (const neighborIdx of neighbors) {
+          enqueue(neighborIdx);
+        }
+      }
+    }
+
+    const remaining: EligibleCandidate[] = [];
+    for (let idx = 0; idx < eligible.length; idx++) {
+      if (deferred[idx] === 1) {
+        skippedIneligibleCount += 1;
+      } else {
+        remaining.push(eligible[idx]!);
+      }
     }
 
     if (remaining.length === 0) {
@@ -1691,6 +1719,28 @@ export class UsageCacheDb {
         }
       }
 
+      // Track brand-new batch files before inserting so replacement-volume adoption only
+      // trusts previously known active rows, never a newly scanned file on a different disk.
+      const newBatchFileKeys = new Set<string>();
+      if (
+        batch.walkObservations !== undefined &&
+        batch.walkObservations.length > 0 &&
+        batch.dirtyFiles !== undefined &&
+        batch.dirtyFiles.length > 0
+      ) {
+        const hasPreExistingActive = this.#db.prepare(
+          `SELECT 1 FROM file f
+           JOIN source s ON s.source_id = f.source_id
+           WHERE s.provider = ? AND f.path = ? AND f.retired_at IS NULL
+           LIMIT 1`,
+        );
+        for (const item of batch.dirtyFiles) {
+          if (hasPreExistingActive.get(item.entry.provider, item.path) === undefined) {
+            newBatchFileKeys.add(`${item.entry.provider}\0${item.path}`);
+          }
+        }
+      }
+
       const dirtyOverlayByPath = new Map<string, readonly string[]>();
       if (batch.dirtyFiles !== undefined && batch.dirtyFiles.length > 0) {
         for (const item of batch.dirtyFiles) {
@@ -1730,7 +1780,7 @@ export class UsageCacheDb {
       const observedSourceIds = new Set<number>();
       if (batch.walkObservations !== undefined) {
         for (const observation of batch.walkObservations) {
-          const res = this.#applyWalkInTransaction(observation);
+          const res = this.#applyWalkInTransaction(observation, newBatchFileKeys);
           if (res.changed) changed = true;
           skippedUnmountedCount += res.skippedUnmounted;
           if (res.observedSourceId !== null) observedSourceIds.add(res.observedSourceId);
@@ -2127,6 +2177,77 @@ function findLegacyTranscriptJsonFiles(stateDir: string): readonly LegacyScanJso
   return candidates;
 }
 
+export function hasPendingLegacyUsageJsonFiles(stateDir: string): boolean {
+  return (
+    findLegacyTranscriptJsonFiles(stateDir).length > 0 ||
+    NodeFS.existsSync(NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME))
+  );
+}
+
+function isExistingScanEntryNewer(existing: CachedFile, legacy: CachedFile): boolean {
+  return (
+    existing.provider === legacy.provider &&
+    (existing.mtimeMs > legacy.mtimeMs ||
+      (existing.mtimeMs === legacy.mtimeMs && existing.size > legacy.size))
+  );
+}
+
+function parseAgyFingerprintFreshness(
+  fingerprint: string,
+): { readonly maxMtimeMs: number; readonly totalSize: number } | null {
+  const slash = fingerprint.indexOf("/");
+  const mainPart = slash === -1 ? fingerprint : fingerprint.slice(0, slash);
+  const walPart = slash === -1 ? "-" : fingerprint.slice(slash + 1);
+  const parsePart = (part: string): { readonly size: number; readonly mtimeMs: number } | null => {
+    const pieces = part.split(":");
+    if (pieces.length < 2) return null;
+    const size = Number(pieces[0]);
+    const mtimeMs = Number(pieces[1]);
+    if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null;
+    return { size, mtimeMs };
+  };
+  const main = parsePart(mainPart);
+  if (main === null) return null;
+  if (walPart === "-" || walPart.length === 0) {
+    return { maxMtimeMs: main.mtimeMs, totalSize: main.size };
+  }
+  const wal = parsePart(walPart);
+  if (wal === null) return { maxMtimeMs: main.mtimeMs, totalSize: main.size };
+  return {
+    maxMtimeMs: Math.max(main.mtimeMs, wal.mtimeMs),
+    totalSize: main.size + wal.size,
+  };
+}
+
+function isExistingAgyEntryNewer(existing: CachedDatabase, legacy: CachedDatabase): boolean {
+  if (existing.fingerprint === legacy.fingerprint) {
+    return existing.data !== null || legacy.data === null;
+  }
+  const existingFresh = parseAgyFingerprintFreshness(existing.fingerprint);
+  const legacyFresh = parseAgyFingerprintFreshness(legacy.fingerprint);
+  if (existingFresh !== null && legacyFresh !== null) {
+    if (existingFresh.maxMtimeMs !== legacyFresh.maxMtimeMs) {
+      return existingFresh.maxMtimeMs > legacyFresh.maxMtimeMs;
+    }
+    if (existingFresh.totalSize !== legacyFresh.totalSize) {
+      return existingFresh.totalSize > legacyFresh.totalSize;
+    }
+  }
+  const existingCount = existing.data?.candidates.length ?? 0;
+  const legacyCount = legacy.data?.candidates.length ?? 0;
+  return existingCount > legacyCount;
+}
+
+function computeReconcileParity(
+  db: UsageCacheDb,
+  formats: FormatMap,
+  includeTranscripts: boolean,
+): MigrationParitySummary {
+  const files: ScanCache = includeTranscripts ? db.loadActiveFiles(formats).files : new Map();
+  const agy = db.loadAntigravityDatabases();
+  return computeParityFromCaches(files, agy);
+}
+
 function parseLegacySourcesAndCoverage(document: unknown): {
   readonly sourceAliases: Map<string, StoredSourceAlias>;
   readonly coveredSince: Map<string, number>;
@@ -2207,8 +2328,8 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
   }
 
   try {
-    // Fast read-only check for already-complete DBs (absorbing state).
-    if (db.getImportState() === "complete") {
+    // Fast read-only check for already-complete DBs with no leftover or fallback legacy JSON.
+    if (db.getImportState() === "complete" && !hasAnyLegacy) {
       return { mode: "sqlite", db, outcome: null };
     }
 
@@ -2353,24 +2474,237 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         } catch {}
         throw cause;
       }
-      if (alreadyComplete) {
+      if (alreadyComplete && !hasPendingLegacyUsageJsonFiles(options.stateDir)) {
         return { mode: "sqlite", db, outcome: null };
       }
       db.close();
       return { mode: "fallback-json", db: null, outcome: "mismatch" };
     }
 
-    const expectedParity = computeParityFromCaches(decodedScanCache, decodedAgyCache);
+    let expectedParity = computeParityFromCaches(decodedScanCache, decodedAgyCache);
     const codec = makeCachedFileBlobCodec(options.formats);
 
-    // Step 1 & 2: Import BOTH legacy caches in ONE transaction and verify parity before COMMIT.
+    // Step 1 & 2: Import or reconcile BOTH legacy caches in ONE transaction and verify parity.
     const rawDb = db.rawConnection;
     rawDb.exec("BEGIN IMMEDIATE");
     let alreadyImported = false;
+    let reconciledFallback = false;
+    let reconciledIncludeTranscripts = false;
     try {
       if (db.getImportState() === "complete") {
-        alreadyImported = true;
-        rawDb.exec("ROLLBACK");
+        const stillHasTranscript = legacyTranscriptFiles.some((c) => NodeFS.existsSync(c.filePath));
+        const stillHasAgy = hasLegacyAgy && NodeFS.existsSync(legacyAgyPath);
+        if (!stillHasTranscript && !stillHasAgy) {
+          alreadyImported = true;
+          rawDb.exec("ROLLBACK");
+        } else {
+          reconciledFallback = true;
+          reconciledIncludeTranscripts = stillHasTranscript;
+          const existingActive = reconciledIncludeTranscripts
+            ? db.loadActiveFiles(options.formats)
+            : null;
+          const existingAgy = db.loadAntigravityDatabases();
+          const expectedScanCache: ScanCache =
+            existingActive === null ? new Map() : new Map(existingActive.files);
+          const expectedAgyCache = new Map<string, CachedDatabase>(existingAgy);
+
+          const knownRootsByProvider = new Map<UsageProviderKind, string[]>();
+          const sourceIdByKey = new Map<string, number>();
+          for (const src of db.listSources()) {
+            const key = `${src.provider}\0${src.root}`;
+            sourceIdByKey.set(key, src.sourceId);
+            let roots = knownRootsByProvider.get(src.provider);
+            if (roots === undefined) {
+              roots = [];
+              knownRootsByProvider.set(src.provider, roots);
+            }
+            if (!roots.includes(src.root)) roots.push(src.root);
+          }
+
+          const insertSource = rawDb.prepare(
+            `INSERT INTO source (provider, root, volume_id, covered_since)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(provider, root) DO UPDATE SET
+               volume_id = COALESCE(source.volume_id, excluded.volume_id),
+               covered_since = CASE
+                 WHEN source.covered_since IS NULL THEN excluded.covered_since
+                 WHEN excluded.covered_since IS NULL THEN source.covered_since
+                 ELSE MIN(source.covered_since, excluded.covered_since)
+               END`,
+          );
+          const selectSourceId = rawDb.prepare(
+            "SELECT source_id FROM source WHERE provider = ? AND root = ?",
+          );
+          const ensureSource = (
+            provider: UsageProviderKind,
+            root: string,
+            volumeId: string | null,
+            covered: number | null,
+          ): number => {
+            const key = `${provider}\0${root}`;
+            const cachedId = sourceIdByKey.get(key);
+            if (cachedId !== undefined && volumeId === null && covered === null) return cachedId;
+            insertSource.run(provider, root, volumeDeviceId(volumeId), covered);
+            const row = selectSourceId.get(provider, root) as { readonly source_id: number };
+            sourceIdByKey.set(key, row.source_id);
+            let roots = knownRootsByProvider.get(provider);
+            if (roots === undefined) {
+              roots = [];
+              knownRootsByProvider.set(provider, roots);
+            }
+            if (!roots.includes(root)) roots.push(root);
+            return row.source_id;
+          };
+
+          for (const [aliasKey, alias] of sourceAliases) {
+            const sep = aliasKey.indexOf("\0");
+            if (sep <= 0) continue;
+            const provider = aliasKey.slice(0, sep) as UsageProviderKind;
+            const cov = coveredSince.get(`${provider}\0${alias.dir}`) ?? null;
+            ensureSource(provider, alias.dir, alias.volumeId, cov);
+          }
+          for (const [covKey, since] of coveredSince) {
+            const sep = covKey.indexOf("\0");
+            if (sep <= 0) continue;
+            const provider = covKey.slice(0, sep) as UsageProviderKind;
+            const root = covKey.slice(sep + 1);
+            ensureSource(provider, root, null, since);
+          }
+          if (sourceAliases.size > 0) {
+            const mergedAliases = db.getSourceAliases();
+            for (const [aliasKey, alias] of sourceAliases) {
+              if (!mergedAliases.has(aliasKey)) mergedAliases.set(aliasKey, alias);
+            }
+            db.setMeta("source_aliases", JSON.stringify(Object.fromEntries(mergedAliases)));
+          }
+
+          if (reconciledIncludeTranscripts) {
+            const maxSeqRow = rawDb
+              .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM file")
+              .get() as { readonly max_seq?: unknown } | undefined;
+            const maxFileSeq = typeof maxSeqRow?.max_seq === "number" ? maxSeqRow.max_seq : 0;
+            let nextSeq = Math.max(1, existingActive!.maxSeq + 1, maxFileSeq + 1);
+
+            const selectExistingFile = rawDb.prepare(
+              `SELECT f.file_id, f.source_id, f.seq
+               FROM file f
+               JOIN source s ON s.source_id = f.source_id
+               WHERE s.provider = ? AND f.path = ?
+               ORDER BY f.file_id ASC`,
+            );
+            const delBlobById = rawDb.prepare("DELETE FROM file_blob WHERE file_id = ?");
+            const delFileById = rawDb.prepare("DELETE FROM file WHERE file_id = ?");
+            const updateFileById = rawDb.prepare(
+              `UPDATE file
+               SET size = ?, mtime_ms = ?, seq = ?, missing_since = NULL, retired_at = NULL
+               WHERE file_id = ?`,
+            );
+            const insertFile = rawDb.prepare(
+              `INSERT INTO file (source_id, path, size, mtime_ms, seq, missing_since, retired_at)
+               VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+            );
+            const upsertBlob = rawDb.prepare(
+              `INSERT INTO file_blob (file_id, data) VALUES (?, ?)
+               ON CONFLICT(file_id) DO UPDATE SET data = excluded.data`,
+            );
+
+            for (const [filePath, legacyEntry] of decodedScanCache) {
+              const existingEntry = existingActive!.files.get(filePath);
+              if (
+                existingEntry !== undefined &&
+                isExistingScanEntryNewer(existingEntry, legacyEntry)
+              ) {
+                continue;
+              }
+              const blob = compressText(codec.encode(legacyEntry));
+              const existingRows = selectExistingFile.all(legacyEntry.provider, filePath) as Array<{
+                readonly file_id: number;
+                readonly source_id: number;
+                readonly seq: number;
+              }>;
+              if (existingRows.length > 0) {
+                const keep = existingRows[0]!;
+                for (let idx = 1; idx < existingRows.length; idx++) {
+                  const dup = existingRows[idx]!;
+                  delBlobById.run(dup.file_id);
+                  delFileById.run(dup.file_id);
+                }
+                updateFileById.run(legacyEntry.size, legacyEntry.mtimeMs, keep.seq, keep.file_id);
+                upsertBlob.run(keep.file_id, blob);
+              } else {
+                const root = resolveBestRootForFile(
+                  legacyEntry.provider,
+                  filePath,
+                  knownRootsByProvider,
+                );
+                const sourceId = ensureSource(legacyEntry.provider, root, null, null);
+                const inserted = insertFile.run(
+                  sourceId,
+                  filePath,
+                  legacyEntry.size,
+                  legacyEntry.mtimeMs,
+                  nextSeq++,
+                );
+                upsertBlob.run(Number(inserted.lastInsertRowid), blob);
+              }
+              expectedScanCache.set(filePath, legacyEntry);
+            }
+          }
+
+          if (stillHasAgy) {
+            const upsertAgy = rawDb.prepare(
+              `INSERT INTO agy_database (path, root, fingerprint, data, gone_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET
+                 root = excluded.root,
+                 fingerprint = excluded.fingerprint,
+                 data = excluded.data,
+                 gone_at = excluded.gone_at`,
+            );
+            for (const [canonical, legacyEntry] of decodedAgyCache) {
+              const existingEntry = existingAgy.get(canonical);
+              if (
+                existingEntry !== undefined &&
+                isExistingAgyEntryNewer(existingEntry, legacyEntry)
+              ) {
+                continue;
+              }
+              const root = legacyEntry.root ?? existingEntry?.root ?? NodePath.dirname(canonical);
+              const goneAt = legacyEntry.goneAt ?? null;
+              upsertAgy.run(
+                canonical,
+                root,
+                legacyEntry.fingerprint,
+                compressText(encodeAntigravityDatabasePayload(legacyEntry)),
+                goneAt,
+              );
+              expectedAgyCache.set(canonical, { ...legacyEntry, root, goneAt });
+            }
+          }
+
+          const currentRev = Number.parseInt(db.getRevision(), 10);
+          const nextRev = String(
+            Number.isFinite(currentRev) && currentRev >= 0 ? currentRev + 1 : 1,
+          );
+          db.setMeta("version", String(USAGE_CACHE_SCHEMA_VERSION));
+          db.setMeta("revision", nextRev);
+          if (db.getMeta("retired_revision") === null) db.setMeta("retired_revision", "0");
+
+          options.testHooks?.corruptAfterImport?.(rawDb);
+
+          expectedParity = computeParityFromCaches(expectedScanCache, expectedAgyCache);
+          const inTxnParity = computeReconcileParity(
+            db,
+            options.formats,
+            reconciledIncludeTranscripts,
+          );
+          if (!compareMigrationParity(expectedParity, inTxnParity)) {
+            rawDb.exec("ROLLBACK");
+            db.close();
+            return { mode: "fallback-json", db: null, outcome: "mismatch" };
+          }
+          rawDb.exec("COMMIT");
+        }
       } else {
         rawDb.exec(`
           DELETE FROM file_blob;
@@ -2494,8 +2828,14 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
     options.testHooks?.corruptAfterReopen?.(dbPath);
 
     db = UsageCacheDb.open(dbPath, options.openOptions);
-    const reopenedParity = db.computeParitySummary(options.formats);
+    const reopenedParity = reconciledFallback
+      ? computeReconcileParity(db, options.formats, reconciledIncludeTranscripts)
+      : db.computeParitySummary(options.formats);
     if (!compareMigrationParity(expectedParity, reopenedParity)) {
+      if (reconciledFallback) {
+        db.close();
+        return { mode: "fallback-json", db: null, outcome: "mismatch" };
+      }
       let alreadyComplete = false;
       try {
         db.rawConnection.exec("BEGIN IMMEDIATE");
@@ -2524,39 +2864,41 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
       return { mode: "fallback-json", db: null, outcome: "mismatch" };
     }
 
-    // Step 4: Both checks passed -> transition verifying -> complete atomically and delete legacy JSON files.
-    let adoptedComplete = false;
-    let transitionedToComplete = false;
-    db.rawConnection.exec("BEGIN IMMEDIATE");
-    try {
-      if (db.getImportState() === "complete") {
-        adoptedComplete = true;
-      } else {
-        const updated = db.rawConnection
-          .prepare(
-            "UPDATE meta SET value = 'complete' WHERE key = 'import_state' AND value = 'verifying'",
-          )
-          .run();
-        if (Number(updated.changes) > 0) {
-          transitionedToComplete = true;
-        } else if (db.getImportState() === "complete") {
-          adoptedComplete = true;
-        }
-      }
-      db.rawConnection.exec("COMMIT");
-    } catch (cause) {
+    if (!reconciledFallback) {
+      // Step 4: Both checks passed -> transition verifying -> complete atomically and delete legacy JSON files.
+      let adoptedComplete = false;
+      let transitionedToComplete = false;
+      db.rawConnection.exec("BEGIN IMMEDIATE");
       try {
-        if (db.rawConnection.isTransaction) db.rawConnection.exec("ROLLBACK");
-      } catch {}
-      throw cause;
-    }
+        if (db.getImportState() === "complete") {
+          adoptedComplete = true;
+        } else {
+          const updated = db.rawConnection
+            .prepare(
+              "UPDATE meta SET value = 'complete' WHERE key = 'import_state' AND value = 'verifying'",
+            )
+            .run();
+          if (Number(updated.changes) > 0) {
+            transitionedToComplete = true;
+          } else if (db.getImportState() === "complete") {
+            adoptedComplete = true;
+          }
+        }
+        db.rawConnection.exec("COMMIT");
+      } catch (cause) {
+        try {
+          if (db.rawConnection.isTransaction) db.rawConnection.exec("ROLLBACK");
+        } catch {}
+        throw cause;
+      }
 
-    if (adoptedComplete) {
-      return { mode: "sqlite", db, outcome: null };
-    }
-    if (!transitionedToComplete) {
-      db.close();
-      return { mode: "fallback-json", db: null, outcome: "mismatch" };
+      if (adoptedComplete) {
+        return { mode: "sqlite", db, outcome: null };
+      }
+      if (!transitionedToComplete) {
+        db.close();
+        return { mode: "fallback-json", db: null, outcome: "mismatch" };
+      }
     }
 
     for (const candidate of legacyTranscriptFiles) {
@@ -2597,7 +2939,15 @@ export function openAntigravityUsageCacheDb(options: {
   readonly testHooks?: MigrationTestHooks;
 }): OpenUsageCacheResult {
   const dbPath = NodePath.join(options.stateDir, USAGE_CACHE_DB_FILE_NAME);
-  if (readUsageCacheRevision(dbPath) !== null) {
+  const legacyTranscriptFiles = findLegacyTranscriptJsonFiles(options.stateDir);
+  const hasLegacyAgy = NodeFS.existsSync(
+    NodePath.join(options.stateDir, ANTIGRAVITY_CACHE_FILE_NAME),
+  );
+  if (
+    legacyTranscriptFiles.length === 0 &&
+    !hasLegacyAgy &&
+    readUsageCacheRevision(dbPath) !== null
+  ) {
     let db: UsageCacheDb | undefined;
     try {
       db = UsageCacheDb.open(dbPath, options.openOptions);
@@ -2618,9 +2968,8 @@ export function openAntigravityUsageCacheDb(options: {
       return { mode: "fallback-json", db: null, outcome: "failed" };
     }
   }
-  const legacyTranscriptFiles = findLegacyTranscriptJsonFiles(options.stateDir);
   if (legacyTranscriptFiles.length > 0) {
-    // Let UsageService migrate both legacy JSON caches together in a single atomic transaction.
+    // Let UsageService migrate or reconcile both legacy JSON caches together atomically.
     return { mode: "fallback-json", db: null, outcome: null };
   }
   return openUsageCacheWithMigration({

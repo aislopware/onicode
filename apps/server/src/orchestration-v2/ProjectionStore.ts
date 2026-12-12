@@ -12739,6 +12739,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const hydrateShellPendingTurnItemRows = (
       rows: ReadonlyArray<ShellPendingTurnItemRow>,
+      unreadableThreadIds?: Set<ThreadId>,
     ): Effect.Effect<ReadonlyArray<ShellPendingTurnItemRow>, SqlError.SqlError> => {
       if (rows.length === 0 || !rows.some((row) => isColdStubJson(row.payload_json))) {
         return Effect.succeed(rows);
@@ -12754,6 +12755,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const original = rows[index]!;
           const entry = hydrated[index]!;
           if (!entry.ok) {
+            unreadableThreadIds?.add(ThreadId.make(original.thread_id));
             yield* Effect.logWarning("Skipping unreadable cold pending turn item in shell query", {
               threadId: original.thread_id,
               reason: entry.error.reason,
@@ -12778,6 +12780,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
       activeRunIds: ReadonlyArray<string> = [],
+      unreadableThreadIds?: Set<ThreadId>,
     ) =>
       sql<ShellPendingTurnItemRow>`
       SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id,
@@ -12835,7 +12838,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND i.status IN ('running', 'waiting')
       `
       }
-    `.pipe(Effect.flatMap(hydrateShellPendingTurnItemRows));
+    `.pipe(Effect.flatMap((rows) => hydrateShellPendingTurnItemRows(rows, unreadableThreadIds)));
 
     const runMapsByThreadId = (input: {
       readonly runRows: ReadonlyArray<ShellRunRow>;
@@ -13034,13 +13037,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `;
             if (rows.length === 0) return [];
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
+            const unreadablePendingThreadIds = new Set<ThreadId>();
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
-                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
+                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(
+                  threadIds,
+                  [],
+                  unreadablePendingThreadIds,
+                ),
               });
             const candidates = yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
+                // Exclude threads whose pending/owed cold item failed to hydrate so they cannot auto-settle.
+                if (unreadablePendingThreadIds.has(ThreadId.make(row.thread_id))) return [];
                 const decoded = yield* decodeListedThreadRow(row);
                 if (Option.isNone(decoded)) return [];
                 const thread = decoded.value;
