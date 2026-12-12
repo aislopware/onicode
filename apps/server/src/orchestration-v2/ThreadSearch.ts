@@ -991,13 +991,13 @@ export const make = Effect.gen(function* () {
           threads.title,
           threads.updated_at,
           CASE
+            WHEN threads.archived_at IS NOT NULL THEN 'archived'
             WHEN json_valid(threads.payload_json) IS 1 AND (
               json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
               OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1
               OR json_extract(threads.payload_json, '$.lineage.workflowStep') IS 1
               OR json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
             ) THEN 'auxiliary'
-            WHEN threads.archived_at IS NOT NULL THEN 'archived'
             ELSE 'auxiliary'
           END AS kind
         FROM orchestration_v2_projection_threads AS threads

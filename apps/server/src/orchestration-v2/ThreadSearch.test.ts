@@ -702,6 +702,77 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       }),
   );
 
+  it.effect(
+    "classifies archived threads as archived (no 0.85 auxiliary demotion) even when auxiliary markers are present",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:recall-archived-priority");
+        yield* createProject(project);
+
+        const mainThread = ThreadId.make("thread:arch-prio-main");
+        const archivedSubagent = ThreadId.make("thread:arch-prio-subagent");
+        const archivedDelegated = ThreadId.make("thread:arch-prio-delegated");
+        const liveSubagent = ThreadId.make("thread:arch-prio-live-subagent");
+
+        yield* Effect.forEach(
+          [
+            thread(mainThread, project, { title: "Main" }),
+            message(mainThread, "ap-main", "user", "capybara deploy checklist", { minute: 1 }),
+            thread(archivedSubagent, project, {
+              title: "Archived Subagent",
+              subagentOf: mainThread,
+              archivedAt: at(10),
+            }),
+            message(archivedSubagent, "ap-arch-sub", "assistant", "capybara deploy checklist", {
+              minute: 3,
+            }),
+            thread(archivedDelegated, project, {
+              title: "Archived Delegated",
+              archivedAt: at(11),
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("env-remote"),
+                threadId: mainThread,
+                title: "Main",
+              },
+            }),
+            message(archivedDelegated, "ap-arch-del", "assistant", "capybara deploy checklist", {
+              minute: 4,
+            }),
+            thread(liveSubagent, project, {
+              title: "Live Subagent",
+              subagentOf: mainThread,
+            }),
+            message(liveSubagent, "ap-live-sub", "assistant", "capybara deploy checklist", {
+              minute: 8,
+            }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        const hits = yield* search.recall({
+          query: "capybara deploy checklist",
+          projectIds: [project],
+          limit: 10,
+        });
+
+        // Archived threads with auxiliary markers classify as "archived" and beat older main on
+        // recency without the 0.85 auxiliary demotion, while the newer non-archived subagent is
+        // classified as "auxiliary" and demoted below all of them.
+        assert.deepEqual(
+          hits.map((hit) => [hit.threadId, hit.hidden, hit.kind]),
+          [
+            [archivedDelegated, true, "archived"],
+            [archivedSubagent, true, "archived"],
+            [mainThread, false, "main"],
+            [liveSubagent, true, "auxiliary"],
+          ],
+        );
+      }),
+  );
+
   it.effect("matches the readable text of quotes and their comments", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

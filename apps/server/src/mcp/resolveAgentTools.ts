@@ -32,6 +32,7 @@ import type { LinkedNativeSkill } from "../skills/providerSkills.ts";
 import {
   applySkillOverrides,
   pluginNamesBySkill,
+  qualifiedNamesOfAgentSkill,
   resolveDeliveredSkills,
   resolveSkillCatalog,
 } from "../skills/resolveSkills.ts";
@@ -51,6 +52,9 @@ export function resolveAgentTools(
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
   plugins: PluginToolsSnapshot = EMPTY_PLUGIN_TOOLS,
+  stored?: ReadonlyArray<StoredSkill>,
+  providers?: ReadonlyArray<ServerProvider>,
+  cwd?: string,
 ): McpProviderSessionTools {
   const withPlugins = withPluginServers(settings, plugins);
   const project = resolveProjectSettings(withPlugins, projectId).settings;
@@ -58,7 +62,7 @@ export function resolveAgentTools(
   const disabledSkills = applySkillOverrides(
     project.disabledSkills,
     threadOverrides,
-    pluginNamesBySkill(undefined, plugins.plugins),
+    pluginNamesBySkill(stored, plugins.plugins, providers, cwd),
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
@@ -255,26 +259,50 @@ export function listAgentTools(input: {
   };
 }
 
+type SwitchableAgentToolsSkill = AgentToolsList["skills"][number] & {
+  readonly qualifiedNames?: ReadonlyArray<string> | undefined;
+};
+
+type SwitchableAgentToolsList = {
+  readonly mcpServers: AgentToolsList["mcpServers"];
+  readonly skills: ReadonlyArray<SwitchableAgentToolsSkill>;
+};
+
 /**
  * A thread's overrides with switches set by name, each as {@link withThreadToolOverride} sets one.
  * A name `listed` lacks is refused: a thread switches servers and skills, it never defines one.
  */
 export function withThreadToolSwitches(
-  listed: AgentToolsList,
+  listed: SwitchableAgentToolsList,
   overrides: ThreadToolOverrides | undefined,
   switches: ThreadToolOverrides,
 ): { readonly overrides: ThreadToolOverrides } | { readonly unknown: string } {
   let next = overrides ?? {};
-  for (const kind of ["mcpServers", "skills"] as const) {
-    const rows: ReadonlyArray<{ readonly name: string; readonly settingsEnabled: boolean }> =
-      kind === "mcpServers" ? listed.mcpServers : listed.skills;
-    for (const [name, on] of Object.entries(switches[kind] ?? {})) {
-      const row = rows.find((entry) =>
-        kind === "skills" ? entry.name.toLowerCase() === name.toLowerCase() : entry.name === name,
-      );
-      if (row === undefined) return { unknown: name };
-      next = withThreadToolOverride(next, kind, row.name, on, row.settingsEnabled);
+  for (const [name, on] of Object.entries(switches.mcpServers ?? {})) {
+    const row = listed.mcpServers.find((entry) => entry.name === name);
+    if (row === undefined) return { unknown: name };
+    next = withThreadToolOverride(next, "mcpServers", row.name, on, row.settingsEnabled);
+  }
+  for (const [name, on] of Object.entries(switches.skills ?? {})) {
+    const lowered = name.toLowerCase();
+    let matchedRow: SwitchableAgentToolsSkill | undefined = listed.skills.find(
+      (entry) => entry.name.toLowerCase() === lowered,
+    );
+    let matchedName = matchedRow?.name;
+    if (matchedRow === undefined) {
+      for (const entry of listed.skills) {
+        const qualified = qualifiedNamesOfAgentSkill(entry).find(
+          (candidate) => candidate.toLowerCase() === lowered,
+        );
+        if (qualified !== undefined) {
+          matchedRow = entry;
+          matchedName = qualified;
+          break;
+        }
+      }
     }
+    if (matchedRow === undefined || matchedName === undefined) return { unknown: name };
+    next = withThreadToolOverride(next, "skills", matchedName, on, matchedRow.settingsEnabled);
   }
   return { overrides: next };
 }
@@ -350,7 +378,8 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
   const overrides = input.thread?.toolOverrides;
   // Sessions read the login shell through the server's spawner; without one, only the environment.
   const leftOut = yield* leftOutEnvironmentReferences(
-    resolveAgentTools(settings, input.projectId, overrides, plugins).servers,
+    resolveAgentTools(settings, input.projectId, overrides, plugins, stored, providers, cwd)
+      .servers,
     yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
   );
   const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);

@@ -68,9 +68,10 @@ const starPromptServersAtom = Atom.make((get): ReadonlyArray<StarPromptServer> =
 
 let shownThisSession = false;
 let promptCheckInFlight = false;
-// Holds the dismissal when no store can save it.
+// Set only by an explicit user dismiss (or confirmed star check) during this session.
 let dismissedThisSession = false;
 let activeToastId: string | null = null;
+let closingToastSilently = false;
 // One write per connection: a server too old to know the field accepts the patch and drops it.
 const stampedGenerations = new Map<EnvironmentId, number>();
 
@@ -98,16 +99,40 @@ function isWaitingForServerSettings(): boolean {
     .some((server) => server.generation !== null && server.dismissed === null);
 }
 
-/** Copies a dismissal to server settings (authoritative) and local storage (offline fallback). */
+/**
+ * Suppresses the prompt locally whenever any local or server dismissal is present, and writes to
+ * connected servers ONLY on an explicit user dismiss action or already-confirmed server state.
+ * Stale localStorage and legacy client-settings flags stay local UI suppressors so connecting to a
+ * fresh or Profile-Sync-backed server never mutates server state unprompted.
+ */
 function syncDismissal(): void {
-  if (!isDismissedAnywhere()) return;
-  dismissedThisSession = true;
+  const servers = appAtomRegistry.get(starPromptServersAtom);
+  const confirmedOnServer = servers.some((server) => server.dismissed === true);
+  const shouldPropagate = dismissedThisSession || confirmedOnServer;
+  const suppressedLocally =
+    shouldPropagate ||
+    readLocalStorageDismissed() ||
+    getLegacyClientSettings().githubStarPromptDismissed === true;
+  if (!suppressedLocally) return;
+
+  if (activeToastId !== null) {
+    const id = activeToastId;
+    activeToastId = null;
+    closingToastSilently = true;
+    try {
+      toastManager.close(id);
+    } finally {
+      closingToastSilently = false;
+    }
+  }
+
+  if (!shouldPropagate) return;
+
   if (!readLocalStorageDismissed()) {
     try {
       setLocalStorageItem(DISMISSED_KEY, true, Schema.Boolean);
     } catch {}
   }
-  const servers = appAtomRegistry.get(starPromptServersAtom);
   for (const { environmentId, generation, dismissed, canWriteSettings } of servers) {
     if (generation === null || dismissed !== false || !canWriteSettings) continue;
     if (stampedGenerations.get(environmentId) === generation) continue;
@@ -129,11 +154,6 @@ function syncDismissal(): void {
     servers.every((server) => server.generation === null || server.dismissed === true)
   ) {
     void clearLegacyClientSettingsKeys(["githubStarPromptDismissed"]);
-  }
-  if (activeToastId !== null) {
-    const id = activeToastId;
-    activeToastId = null;
-    toastManager.close(id);
   }
 }
 
@@ -199,7 +219,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
     onClose: () => {
       closed = true;
       if (activeToastId === id) activeToastId = null;
-      dismiss();
+      if (!closingToastSilently) dismiss();
     },
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },
     data: {

@@ -365,10 +365,13 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
         : key === "appearance"
           ? ["defaultAppearance", "defaultAppearanceSetAt"]
           : [];
-    case "repo-exec":
-      if (key.endsWith("/defaultProjectScripts")) return ["defaultProjectScripts"];
-      if (key.includes("/mcp/")) return ["mcpServers"];
+    case "repo-exec": {
+      const parsed = parseRepoExecKey(key);
+      if (parsed === null) return [];
+      if (parsed.itemKey === "defaultProjectScripts") return ["defaultProjectScripts"];
+      if (parsed.itemKey.startsWith("mcp/")) return ["mcpServers"];
       return [];
+    }
     default:
       return [];
   }
@@ -1668,19 +1671,33 @@ export interface SyncedRepoSettingsPayload {
   readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
 }
 
+const DEFAULT_PROJECT_SCRIPTS_SUFFIX = "/defaultProjectScripts";
+
 /**
- * Splits a `repo-exec` key (`<repoScopeKey>/<itemKey>` or `<repoScopeKey>/mcp/<server>`) using the
- * last separator so `github.com/o/r/item` parses repo key `github.com/o/r` and item `item`.
+ * Splits a `repo-exec` key (`<repoScopeKey>/defaultProjectScripts` or `<repoScopeKey>/mcp/<server>`).
+ * Checks `/defaultProjectScripts` before `/mcp/` so repos literally named `mcp` never misparse.
  */
 export function parseRepoExecKey(
   key: string,
 ): { readonly repoScopeKey: string; readonly itemKey: string } | null {
+  if (
+    key.endsWith(DEFAULT_PROJECT_SCRIPTS_SUFFIX) &&
+    key.length > DEFAULT_PROJECT_SCRIPTS_SUFFIX.length
+  ) {
+    return {
+      repoScopeKey: key.slice(0, -DEFAULT_PROJECT_SCRIPTS_SUFFIX.length),
+      itemKey: "defaultProjectScripts",
+    };
+  }
   const mcpIdx = key.lastIndexOf("/mcp/");
   if (mcpIdx > 0 && mcpIdx + "/mcp/".length < key.length) {
-    return {
-      repoScopeKey: key.slice(0, mcpIdx),
-      itemKey: key.slice(mcpIdx + 1),
-    };
+    const serverName = key.slice(mcpIdx + "/mcp/".length);
+    if (!serverName.includes("/")) {
+      return {
+        repoScopeKey: key.slice(0, mcpIdx),
+        itemKey: `mcp/${serverName}`,
+      };
+    }
   }
   const sep = key.lastIndexOf("/");
   if (sep <= 0 || sep >= key.length - 1) return null;

@@ -174,6 +174,25 @@ describe("SyncedMachinesSettings.logic", () => {
       ),
     ).toBe("relay_unusable");
 
+    // Disabled relay (enabled: false) counts as no active relay -> still shows disconnected_peers.
+    expect(
+      deriveProfileSyncBannerState(
+        {
+          memberCount: 2,
+          connectedPeerCount: 0,
+          relay: {
+            kind: "folder",
+            enabled: false,
+            lastSyncedAt: null,
+          },
+          lastReconciledAt: null,
+        },
+        staleMembers,
+        new Set([envSelf]),
+        now,
+      ),
+    ).toBe("disconnected_peers");
+
     // Unusable relay does NOT count peers as reachable in sync health.
     const health = deriveProfileSyncHealth(
       {

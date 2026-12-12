@@ -138,6 +138,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as MemoryStore from "../memory/MemoryStore.ts";
+import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -1659,6 +1661,8 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
   const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const memoryStoreOpt = yield* Effect.serviceOption(MemoryStore.MemoryStore);
+  const repoBindingsOpt = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
 
   const publishSyncedSchedules = Effect.fnUntraced(function* (
     removedTaskIds?: ReadonlyArray<ScheduledTaskId>,
@@ -1666,17 +1670,36 @@ const make = Effect.gen(function* () {
     if (Option.isNone(profileSyncOpt) || scheduledTasks.exportOwnedScheduleReplicas === undefined) {
       return;
     }
-    const syncStatus = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
-    if (syncStatus === null || syncStatus.profileId === null || syncStatus.memberId === null) {
+    const identity = yield* profileSyncOpt.value.profileIdentity();
+    if (identity.profileId === null || identity.memberId === null) {
       return;
     }
     const ownerLabel = Option.isSome(serverEnvironmentOpt)
       ? (yield* serverEnvironmentOpt.value.getDescriptor).label
       : "Onicode";
+    const memoryConfig = Option.isSome(memoryStoreOpt)
+      ? yield* memoryStoreOpt.value.config.pipe(
+          Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+        )
+      : ({} as MemoryStore.MemoryConfig);
+    const memoryConsolidationTaskIds = new Set<string>(
+      Object.values(memoryConfig.consolidation ?? {}),
+    );
+    const repoBindings = Option.isSome(repoBindingsOpt)
+      ? yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []))
+      : [];
+    const repoScopeKeyByProjectId = new Map<ProjectId, string>();
+    for (const binding of repoBindings) {
+      if (binding.boundVia !== "unlinked" && binding.repoScopeKey !== null) {
+        repoScopeKeyByProjectId.set(binding.projectId, binding.repoScopeKey);
+      }
+    }
     const replicas = yield* scheduledTasks
       .exportOwnedScheduleReplicas({
-        ownerMemberId: syncStatus.memberId,
+        ownerMemberId: identity.memberId,
         ownerLabel,
+        repoScopeKeyForProject: (projectId) => repoScopeKeyByProjectId.get(projectId),
+        memoryConsolidationTaskIds,
       })
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ScheduledTaskService.ScheduleReplica>));
     yield* profileSyncOpt.value.publishLocalScheduleReplicas(replicas, removedTaskIds).pipe(

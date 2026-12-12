@@ -710,19 +710,7 @@ export const profileSyncRepoBind = counter(
   "Repository binding policy decisions and lifecycle events.",
   {
     via: ["clone", "worktree", "grandfathered", "confirmed", "manual", "unlinked", "none"],
-    outcome: [
-      "bind",
-      "bound",
-      "prompt",
-      "prompted",
-      "skipped",
-      "stay_local",
-      "kept_local",
-      "remote_changed",
-      "unlinked",
-      "undone",
-      "failed",
-    ],
+    outcome: ["bound", "prompted", "skipped", "remote_changed", "unlinked", "undone", "failed"],
     reason: [
       "onicode_clone",
       "reciprocal_worktree",
@@ -761,11 +749,12 @@ export const profileSyncBackfill = counter(
   },
 );
 
-export const profileSyncCoverage = counter(
+export const profileSyncCoverage = distribution(
   "profile_sync.coverage",
-  "Profile sync coverage counts by namespace and sync state.",
+  "none",
+  "Sampled profile sync coverage counts by namespace and sync state.",
   {
-    ns: ["repos", "notes", "memory", "instructions", "settings"],
+    ns: ["repos", "notes", "instructions", "settings"],
     state: ["bound", "unbound", "remote_changed", "local", "synced", "held"],
   },
 );

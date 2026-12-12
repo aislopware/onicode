@@ -672,31 +672,51 @@ export const layerWithOptions = (
       const skillStore = yield* Effect.serviceOption(SkillStore.SkillStore);
       const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
       /**
-       * The skills Onicode delivers join the thread's tools, so a store change restarts idle
-       * sessions: the store's own, and those linked from providers' folders for the thread's folder.
+       * Resolves a thread's agent tools with both stored skills and provider-native skills so
+       * `plugin:skill` overrides match the UI skill catalog, then attaches Onicode-delivered skills.
        */
-      const withStoreSkills = Effect.fn("ProviderSessionManagerV2.withStoreSkills")(function* (
-        tools: McpProviderSessionTools,
-        thread: { readonly worktreePath: string | null; readonly projectId: ProjectId },
-      ) {
-        if (Option.isNone(skillStore)) return tools;
-        const stored = yield* skillStore.value.list;
-        if (Option.isNone(providerRegistry)) return withOnicodeSkills(tools, stored);
-        const cwd =
-          thread.worktreePath ??
-          (Option.isSome(projectService)
-            ? Option.getOrUndefined(
-                Option.map(
-                  yield* projectService.value
-                    .getById(thread.projectId)
-                    .pipe(Effect.orElseSucceed(() => Option.none())),
-                  (project) => project.workspaceRoot,
-                ),
-              )
-            : undefined);
-        const providers = yield* providerRegistry.value.getProviders;
-        return withOnicodeSkills(tools, stored, linkedNativeSkills(providers, cwd));
-      });
+      const resolveThreadTools = Effect.fn("ProviderSessionManagerV2.resolveThreadTools")(
+        function* (
+          settings: ServerSettingsValue,
+          thread: {
+            readonly worktreePath: string | null;
+            readonly projectId: ProjectId;
+            readonly toolOverrides?: Parameters<typeof resolveAgentTools>[2];
+          },
+        ) {
+          const plugins = yield* pluginSessionTools;
+          const stored = Option.isSome(skillStore) ? yield* skillStore.value.list : undefined;
+          const providers = Option.isSome(providerRegistry)
+            ? yield* providerRegistry.value.getProviders
+            : undefined;
+          const cwd =
+            providers === undefined
+              ? undefined
+              : (thread.worktreePath ??
+                (Option.isSome(projectService)
+                  ? Option.getOrUndefined(
+                      Option.map(
+                        yield* projectService.value
+                          .getById(thread.projectId)
+                          .pipe(Effect.orElseSucceed(() => Option.none())),
+                        (project) => project.workspaceRoot,
+                      ),
+                    )
+                  : undefined));
+          const resolved = resolveAgentTools(
+            settings,
+            thread.projectId,
+            thread.toolOverrides,
+            plugins,
+            stored,
+            providers,
+            cwd,
+          );
+          if (stored === undefined) return resolved;
+          if (providers === undefined) return withOnicodeSkills(resolved, stored);
+          return withOnicodeSkills(resolved, stored, linkedNativeSkills(providers, cwd));
+        },
+      );
       /** A provider Onicode can't hand skill folders to gets a mentioned skill's instructions inline. */
       const skillInstructionsText = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
         function* (
@@ -948,15 +968,7 @@ export const layerWithOptions = (
               // Project tool settings are keyed by id, so they apply without the project.
               tools: yield* withEnvironmentReferences(
                 threadId,
-                yield* withStoreSkills(
-                  resolveAgentTools(
-                    settings,
-                    thread.projectId,
-                    thread.toolOverrides,
-                    yield* pluginSessionTools,
-                  ),
-                  thread,
-                ),
+                yield* resolveThreadTools(settings, thread),
               ),
             };
           }
@@ -972,15 +984,7 @@ export const layerWithOptions = (
           ),
           tools: yield* withEnvironmentReferences(
             threadId,
-            yield* withStoreSkills(
-              resolveAgentTools(
-                settings,
-                thread.projectId,
-                thread.toolOverrides,
-                yield* pluginSessionTools,
-              ),
-              thread,
-            ),
+            yield* resolveThreadTools(settings, thread),
           ),
         };
       });

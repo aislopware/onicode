@@ -23,6 +23,7 @@ const MAX_CANDIDATE_OIDS = 16;
 const LS_REMOTE_TIMEOUT = Duration.seconds(10);
 const CAT_FILE_TIMEOUT = Duration.seconds(5);
 const OID_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+const UTF8_ENCODER = new TextEncoder();
 
 export type ActiveRepoBindingVia = Exclude<RepoBindingVia, "unlinked">;
 
@@ -48,7 +49,17 @@ export type RepoBindingReason =
   | "oid_proof_failed"
   | "offline_or_unreachable";
 
-export type UnsafeGitConfigDirective = "include" | "includeIf" | "insteadOf" | "pushInsteadOf";
+export type UnsafeGitConfigDirective =
+  | "include"
+  | "includeIf"
+  | "insteadOf"
+  | "pushInsteadOf"
+  | "partialClone"
+  | "promisor"
+  | "protocolAllow"
+  | "uploadpack"
+  | "sshCommand"
+  | "credential";
 
 export interface GitConfigSafetyResult {
   readonly safe: boolean;
@@ -162,62 +173,299 @@ export function canonicalRepoKeyFromUrl(url: string): string | null {
 export function canonicalRepoKeyFromIdentity(identity: RepositoryIdentity | null): string | null {
   if (identity === null) return null;
   const key = repositoryGroupingKeyOf(identity).trim();
-  return key.length > 0 ? key : null;
+  if (key.length === 0 || key.includes("::") || /^local:/i.test(key)) return null;
+  return key;
 }
 
-function stripGitConfigComment(line: string): string {
-  let inQuotes = false;
-  let escaped = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (escaped) {
-      escaped = false;
-      continue;
+export type ManualRepoScopeKeyResult =
+  | { readonly ok: true; readonly repoScopeKey: string }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Validates and canonicalizes a manual or fallback repository scope key.
+ * Rejects `::subpath` keys, machine-local `local:` keys, and `file:` URLs.
+ */
+export function validateManualRepoScopeKey(rawKey: string): ManualRepoScopeKeyResult {
+  const trimmed = rawKey.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, reason: "Repository scope key must not be empty." };
+  }
+  if (trimmed.startsWith("-") || /\s/.test(trimmed)) {
+    return { ok: false, reason: "Repository scope key contains invalid characters." };
+  }
+  if (trimmed.includes("::")) {
+    return {
+      ok: false,
+      reason: "Repository scope key must not include a '::' subpath suffix.",
+    };
+  }
+  if (/^local:/i.test(trimmed)) {
+    return {
+      ok: false,
+      reason: "Repository scope key must not use a machine-local 'local:' prefix.",
+    };
+  }
+  if (/^file:/i.test(trimmed)) {
+    return {
+      ok: false,
+      reason: "Repository scope key must not use a local 'file:' URL.",
+    };
+  }
+  const fromUrl = canonicalRepoKeyFromUrl(trimmed);
+  if (fromUrl !== null) {
+    if (fromUrl.includes("::") || /^local:/i.test(fromUrl)) {
+      return { ok: false, reason: "Repository scope key is invalid." };
     }
-    if (ch === "\\" && inQuotes) {
-      escaped = true;
-      continue;
+    return { ok: true, repoScopeKey: fromUrl };
+  }
+  const normalized = trimmed
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.git$/i, "")
+    .toLowerCase();
+  if (normalized.length === 0 || normalized.includes("::") || /^local:/i.test(normalized)) {
+    return { ok: false, reason: "Repository scope key is invalid." };
+  }
+  return { ok: true, repoScopeKey: normalized };
+}
+
+/**
+ * Resolves and validates the canonical repository scope key for `bindRepoProject` / `repoBindingsBind`.
+ * Derives canonical identity through `canonicalRepoKeyFromIdentity` and rejects `::subpath` / `local:` keys.
+ */
+export function resolveBindRepoScopeKey(input: {
+  readonly boundVia: ActiveRepoBindingVia;
+  readonly requestedRepoScopeKey?: string;
+  readonly identity: RepositoryIdentity | null;
+}): ManualRepoScopeKeyResult {
+  const serverKey = canonicalRepoKeyFromIdentity(input.identity);
+  const rawRequested = input.requestedRepoScopeKey?.trim() ?? "";
+
+  if (input.boundVia === "manual") {
+    if (rawRequested.length > 0) {
+      return validateManualRepoScopeKey(rawRequested);
     }
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-      continue;
+    if (serverKey !== null) {
+      return validateManualRepoScopeKey(serverKey);
     }
-    if (!inQuotes && (ch === "#" || ch === ";")) {
-      return line.slice(0, i);
+    return {
+      ok: false,
+      reason: "Could not derive a canonical repository scope key for this project.",
+    };
+  }
+
+  const candidate = serverKey ?? rawRequested;
+  if (candidate.length === 0) {
+    return {
+      ok: false,
+      reason: "Could not derive a canonical repository scope key for this project.",
+    };
+  }
+  return validateManualRepoScopeKey(candidate);
+}
+
+/**
+ * Resolves canonical identity for an Onicode-initiated clone.
+ * When the cloned checkout's remote matches `withoutRemoteUrlCredentials(requestedCloneUrl)`,
+ * prefers `canonicalRepoKeyFromIdentity(resolvedIdentity)` so SSH host aliases (e.g.
+ * `git@work-gh:org/repo.git` refined to `github.com/org/repo`) bind under their canonical host.
+ */
+export function resolveCloneRepoBindingIdentity(input: {
+  readonly requestedCloneUrl: string;
+  readonly resolvedIdentity: RepositoryIdentity | null;
+}): {
+  readonly canonicalRepoKey: string | null;
+  readonly remoteUrl: string | null;
+} {
+  const cleanedRequested = withoutRemoteUrlCredentials(input.requestedCloneUrl.trim()).trim();
+  const fallbackKey = canonicalRepoKeyFromUrl(input.requestedCloneUrl);
+  const fallbackRemoteUrl = cleanedRequested.length > 0 ? cleanedRequested : null;
+
+  if (fallbackKey === null) {
+    return { canonicalRepoKey: null, remoteUrl: fallbackRemoteUrl };
+  }
+
+  if (input.resolvedIdentity !== null && cleanedRequested.length > 0) {
+    const resolvedRemote = input.resolvedIdentity.locator.remoteUrl?.trim() ?? "";
+    const cleanedResolvedRemote = withoutRemoteUrlCredentials(resolvedRemote).trim();
+    if (cleanedResolvedRemote === cleanedRequested) {
+      const identityKey = canonicalRepoKeyFromIdentity(input.resolvedIdentity);
+      if (identityKey !== null) {
+        return {
+          canonicalRepoKey: identityKey,
+          remoteUrl: cleanedResolvedRemote,
+        };
+      }
     }
   }
-  return line;
+
+  return {
+    canonicalRepoKey: fallbackKey,
+    remoteUrl: fallbackRemoteUrl,
+  };
 }
 
-/** Rejects repo-local `.git/config` files containing `include`, `includeIf`, or `*insteadOf`. */
-export function inspectGitConfigSafety(configText: string): GitConfigSafetyResult {
+function buildGitConfigLogicalLines(configText: string): ReadonlyArray<string> {
   const logicalLines: Array<string> = [];
   let pending = "";
+  let inQuotes = false;
+
   for (const rawLine of configText.split(/\r?\n/)) {
-    const cleaned = stripGitConfigComment(rawLine);
-    if (cleaned.endsWith("\\")) {
-      pending += cleaned.slice(0, -1);
-    } else {
-      logicalLines.push(pending + cleaned);
-      pending = "";
+    let continued = false;
+    let commentStart = -1;
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i]!;
+      if (ch === "\\") {
+        if (i === rawLine.length - 1) {
+          pending += rawLine.slice(0, i);
+          continued = true;
+          break;
+        }
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (!inQuotes && (ch === "#" || ch === ";")) {
+        commentStart = i;
+        break;
+      }
     }
+    if (continued) {
+      continue;
+    }
+    const piece = commentStart >= 0 ? rawLine.slice(0, commentStart) : rawLine;
+    logicalLines.push(pending + piece);
+    pending = "";
+    inQuotes = false;
   }
-  if (pending.length > 0) logicalLines.push(pending);
+  if (pending.length > 0) {
+    logicalLines.push(pending);
+  }
+  return logicalLines;
+}
+
+const isAsciiWhitespace = (ch: string): boolean =>
+  ch === " " || ch === "\t" || ch === "\r" || ch === "\v" || ch === "\f";
+
+const isGitConfigIdentChar = (ch: string): boolean => /[A-Za-z0-9-]/.test(ch);
+
+function unsafeDirectiveForSection(sectionName: string): UnsafeGitConfigDirective | null {
+  switch (sectionName) {
+    case "includeif":
+      return "includeIf";
+    case "include":
+      return "include";
+    case "credential":
+      return "credential";
+    case "promisor":
+      return "promisor";
+    case "uploadpack":
+      return "uploadpack";
+    default:
+      return null;
+  }
+}
+
+function unsafeDirectiveForKey(
+  currentSection: string,
+  keyName: string,
+): UnsafeGitConfigDirective | null {
+  switch (keyName) {
+    case "pushinsteadof":
+      return "pushInsteadOf";
+    case "insteadof":
+      return "insteadOf";
+    case "partialclone":
+    case "partialclonefilter":
+      return "partialClone";
+    case "promisor":
+      return "promisor";
+    case "uploadpack":
+      return "uploadpack";
+    case "sshcommand":
+      return "sshCommand";
+    case "allow":
+      return currentSection === "protocol" ? "protocolAllow" : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Inspects repo-local `.git/config` and `config.worktree` for dangerous directives.
+ * Scans `[section ...]` headers anywhere on a logical line (including chained headers and inline
+ * `key = value` remainders after `]`) so inline Git config syntax cannot bypass safety checks.
+ */
+export function inspectGitConfigSafety(configText: string): GitConfigSafetyResult {
+  const logicalLines = buildGitConfigLogicalLines(configText);
+  let currentSection = "";
 
   for (const line of logicalLines) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) continue;
-    if (/^\[\s*includeif\b/i.test(trimmed)) {
-      return { safe: false, directive: "includeIf" };
-    }
-    if (/^\[\s*include\b/i.test(trimmed)) {
-      return { safe: false, directive: "include" };
-    }
-    if (/^pushinsteadof\s*=/i.test(trimmed)) {
-      return { safe: false, directive: "pushInsteadOf" };
-    }
-    if (/^insteadof\s*=/i.test(trimmed)) {
-      return { safe: false, directive: "insteadOf" };
+    let pos = 0;
+    const len = line.length;
+
+    while (pos < len) {
+      while (pos < len && isAsciiWhitespace(line[pos]!)) pos += 1;
+      if (pos >= len) break;
+
+      if (line[pos] === "[") {
+        pos += 1;
+        while (pos < len && isAsciiWhitespace(line[pos]!)) pos += 1;
+        const nameStart = pos;
+        while (pos < len && isGitConfigIdentChar(line[pos]!)) pos += 1;
+        const sectionName = line.slice(nameStart, pos).toLowerCase();
+
+        const sectionDirective = unsafeDirectiveForSection(sectionName);
+        if (sectionDirective !== null) {
+          return { safe: false, directive: sectionDirective };
+        }
+
+        let headerInQuotes = false;
+        let foundClose = false;
+        while (pos < len) {
+          const ch = line[pos]!;
+          if (headerInQuotes) {
+            if (ch === "\\" && pos + 1 < len) {
+              pos += 2;
+              continue;
+            }
+            if (ch === '"') {
+              headerInQuotes = false;
+            }
+          } else {
+            if (ch === '"') {
+              headerInQuotes = true;
+            } else if (ch === "]") {
+              pos += 1;
+              foundClose = true;
+              break;
+            }
+          }
+          pos += 1;
+        }
+
+        if (!foundClose) {
+          return { safe: false };
+        }
+        currentSection = sectionName;
+        // Continue scanning the remainder of the same logical line for chained `[section]` or `key = value`.
+        continue;
+      }
+
+      const keyStart = pos;
+      while (pos < len && isGitConfigIdentChar(line[pos]!)) pos += 1;
+      const keyName = line.slice(keyStart, pos).toLowerCase();
+      while (pos < len && isAsciiWhitespace(line[pos]!)) pos += 1;
+      if (keyName.length > 0 && (pos >= len || line[pos] === "=")) {
+        const keyDirective = unsafeDirectiveForKey(currentSection, keyName);
+        if (keyDirective !== null) {
+          return { safe: false, directive: keyDirective };
+        }
+      }
+      // Everything remaining on this logical line belongs to the key's value.
+      break;
     }
   }
   return { safe: true };
@@ -495,6 +743,7 @@ function buildSafeGitEnv(
     ...unsetRepo,
     ...unsetConfig,
     GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_LAZY_FETCH: "1",
     GCM_INTERACTIVE: "never",
     SSH_ASKPASS_REQUIRE: "never",
   };
@@ -519,13 +768,50 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
   const realPathOf = (value: string) =>
     fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
 
+  type BoundedTextReadResult =
+    | { readonly status: "ok"; readonly text: string }
+    | { readonly status: "not_found" }
+    | { readonly status: "too_large" }
+    | { readonly status: "unreadable" };
+
   const readBoundedText = Effect.fn("RepoBindingPolicy.readBoundedText")(function* (
     filePath: string,
-  ) {
-    const info = yield* fs.stat(filePath).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File") return null;
-    if (Number(info.value.size) > MAX_GIT_CONFIG_BYTES) return null;
-    return yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => null));
+  ): Effect.fn.Return<BoundedTextReadResult> {
+    const statResult = yield* fs.stat(filePath).pipe(
+      Effect.map((info) => ({ ok: true as const, info })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          notFound: error.reason._tag === "NotFound",
+        }),
+      ),
+    );
+    if (!statResult.ok) {
+      return statResult.notFound ? { status: "not_found" } : { status: "unreadable" };
+    }
+    if (statResult.info.type !== "File") {
+      return { status: "unreadable" };
+    }
+    if (Number(statResult.info.size) > MAX_GIT_CONFIG_BYTES) {
+      return { status: "too_large" };
+    }
+    const readResult = yield* fs.readFileString(filePath).pipe(
+      Effect.map((text) => ({ status: "ok" as const, text })),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.reason._tag === "NotFound"
+            ? ({ status: "not_found" } as const)
+            : ({ status: "unreadable" } as const),
+        ),
+      ),
+    );
+    if (
+      readResult.status === "ok" &&
+      UTF8_ENCODER.encode(readResult.text).byteLength > MAX_GIT_CONFIG_BYTES
+    ) {
+      return { status: "too_large" };
+    }
+    return readResult;
   });
 
   const executeGit = (cmd: GitCommandRunInput): Effect.Effect<GitCommandRunOutput> => {
@@ -580,7 +866,7 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
   let realCommonDir: string | null = null;
   let reciprocalWorktreeParentRoot: string | null = null;
   let boundParentRepoKey: string | null = null;
-  const configsToInspect: Array<string> = [];
+  const configsToInspect: Array<{ readonly path: string; readonly required: boolean }> = [];
 
   if (dotGitStat.value.type === "Directory") {
     const headStat = yield* fs.stat(path.join(dotGitPath, "HEAD")).pipe(Effect.option);
@@ -596,10 +882,11 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
     }
     realGitDir = yield* realPathOf(dotGitPath);
     realCommonDir = realGitDir;
-    configsToInspect.push(path.join(realCommonDir, "config"));
+    configsToInspect.push({ path: path.join(realCommonDir, "config"), required: true });
   } else if (dotGitStat.value.type === "File") {
     isWorktree = true;
-    const dotGitText = yield* readBoundedText(dotGitPath);
+    const dotGitRead = yield* readBoundedText(dotGitPath);
+    const dotGitText = dotGitRead.status === "ok" ? dotGitRead.text : null;
     const match = dotGitText !== null ? /^gitdir:\s*(.+)$/m.exec(dotGitText) : null;
     if (match === null || match[1] === undefined) {
       return toProofEvidence({
@@ -626,8 +913,10 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
     realGitDir = yield* realPathOf(targetGitDir);
 
     // Reciprocal worktree verification: `<gitDir>/gitdir` must point back to `<workspaceRoot>/.git`.
-    const backPointerText = yield* readBoundedText(path.join(realGitDir, "gitdir"));
-    const commonDirText = yield* readBoundedText(path.join(realGitDir, "commondir"));
+    const backPointerRead = yield* readBoundedText(path.join(realGitDir, "gitdir"));
+    const commonDirRead = yield* readBoundedText(path.join(realGitDir, "commondir"));
+    const backPointerText = backPointerRead.status === "ok" ? backPointerRead.text : null;
+    const commonDirText = commonDirRead.status === "ok" ? commonDirRead.text : null;
     if (backPointerText !== null && commonDirText !== null) {
       const resolvedBack = yield* realPathOf(path.resolve(realGitDir, backPointerText.trim()));
       const realDotGit = yield* realPathOf(dotGitPath);
@@ -667,8 +956,8 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
       });
     }
 
-    configsToInspect.push(path.join(realCommonDir, "config"));
-    configsToInspect.push(path.join(realGitDir, "config.worktree"));
+    configsToInspect.push({ path: path.join(realCommonDir, "config"), required: true });
+    configsToInspect.push({ path: path.join(realGitDir, "config.worktree"), required: false });
   } else {
     return toProofEvidence({
       hasRealGit: false,
@@ -680,10 +969,30 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
     });
   }
 
-  for (const configPath of configsToInspect) {
-    const configText = yield* readBoundedText(configPath);
-    if (configText === null) continue;
-    const safety = inspectGitConfigSafety(configText);
+  for (const configEntry of configsToInspect) {
+    const readRes = yield* readBoundedText(configEntry.path);
+    if (readRes.status === "not_found") {
+      if (!configEntry.required) continue;
+      return toProofEvidence({
+        hasRealGit: true,
+        configSafe: false,
+        isWorktree,
+        reciprocalWorktreeParentRoot,
+        boundParentRepoKey,
+        oidProofStatus: "skipped",
+      });
+    }
+    if (readRes.status !== "ok") {
+      return toProofEvidence({
+        hasRealGit: true,
+        configSafe: false,
+        isWorktree,
+        reciprocalWorktreeParentRoot,
+        boundParentRepoKey,
+        oidProofStatus: "skipped",
+      });
+    }
+    const safety = inspectGitConfigSafety(readRes.text);
     if (!safety.safe) {
       return toProofEvidence({
         hasRealGit: true,
@@ -732,6 +1041,8 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
   const lsRemote = yield* executeGit({
     args: [
       "-c",
+      "protocol.ext.allow=never",
+      "-c",
       "core.sshCommand=",
       "-c",
       "core.fsmonitor=false",
@@ -772,6 +1083,13 @@ export const collectRepoBindingEvidence = Effect.fn("RepoBindingPolicy.collectEv
   for (const oid of candidateOids) {
     const check = yield* executeGit({
       args: [
+        "--no-lazy-fetch",
+        "--no-replace-objects",
+        "--no-optional-locks",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
         "-c",
         "core.fsmonitor=false",
         "-c",

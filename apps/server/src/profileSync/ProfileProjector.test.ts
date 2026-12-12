@@ -1928,6 +1928,25 @@ describe("ProfileProjector", () => {
             repoScopeKey: "github.com/o/r",
             itemKey: "mcp/linear",
           });
+          // Repos or orgs literally named `mcp` must not misparse defaultProjectScripts or nested paths.
+          expect(parseRepoExecKey("github.com/org/mcp/defaultProjectScripts")).toEqual({
+            repoScopeKey: "github.com/org/mcp",
+            itemKey: "defaultProjectScripts",
+          });
+          expect(parseRepoExecKey("github.com/org/mcp/mcp/linear")).toEqual({
+            repoScopeKey: "github.com/org/mcp",
+            itemKey: "mcp/linear",
+          });
+          expect(parseRepoExecKey("github.com/mcp/app/customItem")).toEqual({
+            repoScopeKey: "github.com/mcp/app",
+            itemKey: "customItem",
+          });
+          expect(parseRepoExecKey("github.com/mcp/app/defaultProjectScripts")).toEqual({
+            repoScopeKey: "github.com/mcp/app",
+            itemKey: "defaultProjectScripts",
+          });
+          expect(parseRepoExecKey("/defaultProjectScripts")).toBeNull();
+          expect(parseRepoExecKey("github.com/o/r/mcp/")).toBeNull();
           expect(parseRepoExecKey("noslash")).toBeNull();
 
           const { roster } = makeRosterFixture();

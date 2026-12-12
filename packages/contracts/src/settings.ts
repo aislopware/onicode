@@ -670,25 +670,59 @@ export const LegacyClientSettings = Schema.Struct({
 });
 export type LegacyClientSettings = typeof LegacyClientSettings.Type;
 
-/** Persistence-boundary schema carrying `ClientSettings` plus any unmigrated legacy keys. */
-export const StoredClientSettingsSchema = Schema.Struct({
+const StoredClientSettingsStruct = Schema.Struct({
   ...ClientSettingsSchema.fields,
   ...LegacyClientSettings.fields,
 });
+
+/**
+ * Persistence-boundary schema carrying `ClientSettings`, any unmigrated legacy keys, and unknown
+ * top-level keys from newer or older clients so mixed-version writes never drop them.
+ */
+export const StoredClientSettingsSchema: Schema.Codec<
+  typeof StoredClientSettingsStruct.Type,
+  typeof StoredClientSettingsStruct.Encoded,
+  typeof StoredClientSettingsStruct.DecodingServices,
+  typeof StoredClientSettingsStruct.EncodingServices
+> = Schema.StructWithRest(StoredClientSettingsStruct, [
+  Schema.Record(Schema.String, Schema.Unknown),
+]);
 export type StoredClientSettings = typeof StoredClientSettingsSchema.Type;
 
-/** Splits a persisted client settings record into pure `ClientSettings` and retired legacy keys. */
+const CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set(Struct.keys(ClientSettingsSchema.fields));
+const LEGACY_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set(
+  Struct.keys(LegacyClientSettings.fields),
+);
+
+/**
+ * Splits a persisted client settings record into pure `ClientSettings`, retired legacy keys,
+ * and unknown top-level keys preserved across client versions.
+ */
 export function splitStoredClientSettings(stored: StoredClientSettings): {
   readonly settings: ClientSettings;
   readonly legacy: LegacyClientSettings;
+  readonly unknown: Readonly<Record<string, unknown>>;
 } {
-  const { favorites, githubStarPromptDismissed, providerModelPreferences, ...settings } = stored;
-  const legacy: LegacyClientSettings = {
-    ...(githubStarPromptDismissed === undefined ? {} : { githubStarPromptDismissed }),
-    ...(favorites === undefined ? {} : { favorites }),
-    ...(providerModelPreferences === undefined ? {} : { providerModelPreferences }),
+  const settings: Record<string, unknown> = {};
+  const legacy: Record<string, unknown> = {};
+  const unknown: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === "__proto__") continue;
+    if (LEGACY_CLIENT_SETTINGS_KEYS.has(key)) {
+      if (value !== undefined) {
+        legacy[key] = value;
+      }
+    } else if (CLIENT_SETTINGS_KEYS.has(key)) {
+      settings[key] = value;
+    } else if (value !== undefined) {
+      unknown[key] = value;
+    }
+  }
+  return {
+    settings: settings as ClientSettings,
+    legacy: legacy as LegacyClientSettings,
+    unknown,
   };
-  return { settings, legacy };
 }
 
 const UsageModelTokenPrice = Schema.Number.check(

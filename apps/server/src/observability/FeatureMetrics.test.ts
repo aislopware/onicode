@@ -305,14 +305,14 @@ describe("FeatureMetrics", () => {
         FeatureMetrics.count(FeatureMetrics.memoryTidySuggestion, { action: "shown" }),
         FeatureMetrics.count(FeatureMetrics.profileSyncRepoBind, {
           via: "clone",
-          outcome: "bind",
+          outcome: "bound",
           reason: "onicode_clone",
         }),
         FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
           ns: "memory",
           outcome: "authored",
         }),
-        FeatureMetrics.count(FeatureMetrics.profileSyncCoverage, {
+        FeatureMetrics.sample(FeatureMetrics.profileSyncCoverage, 3, {
           ns: "notes",
           state: "synced",
         }),
@@ -341,7 +341,7 @@ describe("FeatureMetrics", () => {
           type: "count",
           name: "profile_sync.repo_bind",
           value: 1,
-          attributes: { via: "clone", outcome: "bind", reason: "onicode_clone" },
+          attributes: { via: "clone", outcome: "bound", reason: "onicode_clone" },
         },
         {
           type: "count",
@@ -350,9 +350,10 @@ describe("FeatureMetrics", () => {
           attributes: { ns: "memory", outcome: "authored" },
         },
         {
-          type: "count",
+          type: "distribution",
           name: "profile_sync.coverage",
-          value: 1,
+          value: 3,
+          unit: "none",
           attributes: { ns: "notes", state: "synced" },
         },
       ]);

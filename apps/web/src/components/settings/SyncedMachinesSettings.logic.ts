@@ -88,7 +88,11 @@ export function deriveProfileSyncBannerState(
   if (status.relay !== null && status.relay.enabled && status.relayUsable === false) {
     return "relay_unusable";
   }
-  if (status.memberCount > 1 && status.connectedPeerCount === 0 && status.relay === null) {
+  if (
+    status.memberCount > 1 &&
+    status.connectedPeerCount === 0 &&
+    (status.relay === null || !status.relay.enabled)
+  ) {
     const peers = members.filter((member) => member.status === "active" && !member.isSelf);
     const anyPeerConnectedOrRecent = peers.some((peer) => {
       if (peer.connected || connectedEnvironmentIds.has(peer.environmentId)) return true;

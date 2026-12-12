@@ -34,7 +34,12 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { buildSkillsList, readAnySkill } from "./listSkills.ts";
 import { linkedNativeSkills, withStoreSkills } from "./providerSkills.ts";
-import { isSkillOff } from "./resolveSkills.ts";
+import {
+  isSkillOff,
+  pluginNamesBySkill,
+  resolveSkillCatalog,
+  resolveSkillReadTarget,
+} from "./resolveSkills.ts";
 import { readSkillFile } from "./skillTree.ts";
 import * as SkillStore from "./SkillStore.ts";
 
@@ -455,4 +460,154 @@ describe("unified skill resolution across all four consumers", () => {
         assert.isFalse(agent1.skills.some((row) => row.providers.includes(codexId)));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("resolveSkills plugin qualification, native displayName, and Antigravity paths", () => {
+  it("indexes native plugin displayName in pluginNamesBySkill and matches qualifiedNames in resolveSkillReadTarget", () => {
+    const enabledProvider = makeProvider("claudeAgent", true, [
+      providerSkill("audit", "/plugins/beta/audit/SKILL.md", { displayName: "Beta:audit" }),
+      providerSkill("off-native", "/plugins/beta/off-native/SKILL.md", {
+        displayName: "Beta:off-native",
+        enabled: false,
+      }),
+    ]);
+    const disabledProvider = makeProvider("codex", false, [
+      providerSkill("hidden", "/plugins/gamma/hidden/SKILL.md", { displayName: "Gamma:hidden" }),
+    ]);
+
+    const map = pluginNamesBySkill(undefined, undefined, [enabledProvider, disabledProvider]);
+    assert.deepStrictEqual([...(map.get("audit") ?? [])], ["Beta"]);
+    assert.isUndefined(map.get("off-native"));
+    assert.isUndefined(map.get("hidden"));
+
+    const disabledSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Beta:audit"],
+    };
+    const catalogOff = resolveSkillCatalog({
+      providers: [enabledProvider],
+      settings: disabledSettings,
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(catalogOff.rows.find((row) => row.name === "audit")?.settingsEnabled, false);
+    assert.strictEqual(catalogOff.rows.find((row) => row.name === "audit")?.enabled, false);
+
+    // Re-enabling a native plugin skill by bare name clears its `Beta:audit` switch via pluginNamesBySkill.
+    const catalogReenabled = resolveSkillCatalog({
+      providers: [enabledProvider],
+      settings: disabledSettings,
+      projectId: null,
+      overrides: { skills: { audit: true } },
+    });
+    assert.strictEqual(catalogReenabled.rows.find((row) => row.name === "audit")?.enabled, true);
+
+    // resolveSkillReadTarget matches native plugin skills by qualifiedName (case-insensitive).
+    const qualifiedTarget = resolveSkillReadTarget(catalogOff, "beta:audit");
+    assert.isDefined(qualifiedTarget);
+    assert.strictEqual(qualifiedTarget?.kind, "native");
+    assert.strictEqual(qualifiedTarget?.name, "audit");
+  });
+
+  it("does not bleed pluginName prefixes onto unrelated native or other-plugin skills sharing a bare name", () => {
+    const acmeStored: SkillStore.StoredSkill = {
+      slug: "acme-review",
+      name: "review",
+      directory: "/plugins/acme/review",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: "hash-acme-review",
+    };
+    const acmePlugin = {
+      id: "acme",
+      name: "Acme",
+      root: "/plugins/acme",
+      viewsRoot: "/plugins/views",
+      skills: [{ name: "review" }],
+    };
+    const disableAcmeOnly: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Acme:review"],
+    };
+
+    // Case 1: stored Acme plugin skill + unrelated user-native skill with the same bare name.
+    const withPlainNative = resolveSkillCatalog({
+      stored: [acmeStored],
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [providerSkill("review", "/claude/review/SKILL.md")]),
+      ],
+      settings: disableAcmeOnly,
+      projectId: null,
+      overrides: undefined,
+    });
+    const acmeRow = withPlainNative.rows.find((row) => row.origin === "onicode");
+    const nativeRow = withPlainNative.rows.find((row) => row.origin === "native");
+    assert.strictEqual(acmeRow?.settingsEnabled, false);
+    assert.strictEqual(acmeRow?.enabled, false);
+    assert.strictEqual(nativeRow?.settingsEnabled, true);
+    assert.strictEqual(nativeRow?.enabled, true);
+
+    // Case 2: unrelated native plugin Beta:review must not inherit Acme:review from pluginMap.
+    const withBetaNative = resolveSkillCatalog({
+      stored: [],
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [
+          providerSkill("review", "/plugins/beta/review/SKILL.md", { displayName: "Beta:review" }),
+        ]),
+        makeProvider("codex", true, [
+          providerSkill("review", "/claude/review/SKILL.md", { scope: "onicode" }),
+        ]),
+      ],
+      settings: disableAcmeOnly,
+      projectId: null,
+      overrides: undefined,
+    });
+    const betaRow = withBetaNative.rows.find((row) => row.name === "review");
+    assert.strictEqual(betaRow?.settingsEnabled, true);
+    assert.strictEqual(betaRow?.enabled, true);
+    assert.isUndefined(resolveSkillReadTarget(withBetaNative, "Acme:review"));
+    assert.strictEqual(resolveSkillReadTarget(withBetaNative, "Beta:review")?.name, "review");
+
+    // Disabling Beta:review still disables Beta's native row.
+    const betaDisabled = resolveSkillCatalog({
+      stored: [],
+      plugins: [acmePlugin],
+      providers: [
+        makeProvider("claudeAgent", true, [
+          providerSkill("review", "/plugins/beta/review/SKILL.md", { displayName: "Beta:review" }),
+        ]),
+      ],
+      settings: { ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Beta:review"] },
+      projectId: null,
+      overrides: undefined,
+    });
+    assert.strictEqual(betaDisabled.rows.find((row) => row.name === "review")?.enabled, false);
+  });
+
+  it("normalizes trailing slashes in Antigravity switchUnsupported folder matching", () => {
+    const antigravity = makeProvider("antigravity", true, [
+      providerSkill("trailing-posix", "/home/user/.agy/skills/trailing-posix/SKILL.md/"),
+      providerSkill("trailing-win", "C:\\skills\\trailing-win\\SKILL.md\\"),
+      providerSkill("mismatched", "/home/user/.agy/skills/other-dir/SKILL.md/"),
+      providerSkill("plugin-skill", "/home/user/.agy/skills/plugin-skill/SKILL.md", {
+        displayName: "Acme:plugin-skill",
+      }),
+    ]);
+
+    const catalog = resolveSkillCatalog({
+      providers: [antigravity],
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId: null,
+      overrides: undefined,
+    });
+
+    const viewFor = (name: string) => catalog.rows.find((row) => row.name === name)?.providers[0];
+    assert.isUndefined(viewFor("trailing-posix")?.switchUnsupported);
+    assert.isUndefined(viewFor("trailing-win")?.switchUnsupported);
+    assert.strictEqual(viewFor("mismatched")?.switchUnsupported, true);
+    assert.strictEqual(viewFor("plugin-skill")?.switchUnsupported, true);
+  });
 });

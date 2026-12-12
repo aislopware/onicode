@@ -253,12 +253,7 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["ns", "outcome"],
     "categorical_bar",
   ),
-  widget(
-    "Profile sync coverage",
-    FeatureMetrics.profileSyncCoverage,
-    ["ns", "state"],
-    "categorical_bar",
-  ),
+  widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
   widget(
     "Vault provider locked reads",
     FeatureMetrics.vaultProviderLockedReads,

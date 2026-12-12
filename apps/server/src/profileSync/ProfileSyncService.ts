@@ -36,7 +36,6 @@ import {
   managedSyncMaxPluginBundleBytes,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
 } from "@onicode/contracts";
-import { withoutRemoteUrlCredentials } from "@onicode/shared/cloneUrl";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { extractPromotableRepoOverrides } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -86,6 +85,7 @@ import {
   backfillMemoryScope,
   backfillRepoInstructions,
   backfillRepoSettings,
+  screenBackfillInstruction,
   screenBackfillNote,
   upgradeGrandfatherCursorKey,
 } from "./ProfileBackfill.ts";
@@ -167,7 +167,6 @@ import {
 import {
   type ActiveRepoBindingVia,
   canonicalRepoKeyFromIdentity,
-  canonicalRepoKeyFromUrl,
   type CollectRepoBindingEvidenceInput,
   collectRepoBindingEvidence,
   decideRepoBinding,
@@ -175,6 +174,8 @@ import {
   type RepoBindingDecision,
   type RepoBindingProofEvidence,
   type RepoBindingTriggerSource,
+  resolveBindRepoScopeKey,
+  resolveCloneRepoBindingIdentity,
   shouldGrandfatherOnUpgrade,
 } from "./RepoBindingPolicy.ts";
 import {
@@ -253,6 +254,7 @@ const INBOUND_PROJECTION_COALESCE_MS = 150;
 const RECONCILE_INTERVAL_MS = 2 * 60 * 1000;
 const STALE_DIRECT_TRANSPORT_MS = 2 * RECONCILE_INTERVAL_MS;
 const MAX_SKILL_DIFF_SAMPLE_PATHS = 4;
+const PENDING_JOIN_BACKFILL_DECISION_KIND = "pending_join_backfill";
 
 const isProfileSyncError = Schema.is(ProfileSyncError);
 const isProfileNotInitializedError = Schema.is(ProfileNotInitializedError);
@@ -533,6 +535,10 @@ export interface ProfileSyncServiceShape {
   >;
 
   // Sync, Transport & Relay
+  readonly profileIdentity: () => Effect.Effect<{
+    readonly profileId: string | null;
+    readonly memberId: string | null;
+  }>;
   readonly status: () => Effect.Effect<ProfileSyncStatus, ProfileSyncError>;
   readonly members: () => Effect.Effect<ReadonlyArray<ProfileSyncMemberSummary>, ProfileSyncError>;
   readonly pendingApprovals: () => Effect.Effect<
@@ -747,6 +753,7 @@ export interface ProfileSyncServiceShape {
   readonly unlinkRepoProject: (input: {
     readonly projectId: ProjectId;
   }) => Effect.Effect<RepoBindings.StoredRepoBinding, ProfileSyncError>;
+  readonly removeProjectBinding: (projectId: ProjectId) => Effect.Effect<void, ProfileSyncError>;
   readonly evaluateProjectBinding: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
@@ -771,6 +778,80 @@ export class ProfileSyncService extends Context.Service<
   ProfileSyncService,
   ProfileSyncServiceShape
 >()("onicode/profileSync/ProfileSyncService") {}
+
+export type ProjectMutationBindingEvent =
+  | {
+      readonly type: "created";
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly source: "user_add_folder" | "agent_created";
+    }
+  | {
+      readonly type: "updated";
+      readonly projectId: ProjectId;
+      readonly previousWorkspaceRoot: string | undefined;
+      readonly workspaceRoot: string;
+    }
+  | {
+      readonly type: "deleted";
+      readonly projectId: ProjectId;
+    };
+
+/**
+ * Shared repo-binding lifecycle hook invoked after project create/update/delete from both WS and MCP.
+ * Accepts optional pre-captured service options (for layer-built WS handlers) or resolves them from
+ * the current Effect context via `Effect.serviceOption` (for MCP toolkit handlers).
+ */
+export const applyProjectMutationBindingHook = Effect.fn(
+  "ProfileSync.applyProjectMutationBindingHook",
+)(function* (
+  event: ProjectMutationBindingEvent,
+  deps?: {
+    readonly profileSync?: Option.Option<ProfileSyncServiceShape>;
+    readonly repoBindings?: Option.Option<RepoBindings.RepoBindingRepository["Service"]>;
+  },
+) {
+  const profileSyncOpt = deps?.profileSync ?? (yield* Effect.serviceOption(ProfileSyncService));
+  const repoBindingsOpt =
+    deps?.repoBindings ?? (yield* Effect.serviceOption(RepoBindings.RepoBindingRepository));
+
+  if (event.type === "created") {
+    if (Option.isSome(profileSyncOpt)) {
+      yield* profileSyncOpt.value
+        .evaluateProjectBinding({
+          projectId: event.projectId,
+          workspaceRoot: event.workspaceRoot,
+          source: event.source,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    return;
+  }
+
+  if (event.type === "updated") {
+    if (event.previousWorkspaceRoot === event.workspaceRoot) return;
+    if (Option.isSome(profileSyncOpt)) {
+      yield* profileSyncOpt.value
+        .evaluateProjectBinding({
+          projectId: event.projectId,
+          workspaceRoot: event.workspaceRoot,
+          source: "workspace_root_changed",
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    } else if (Option.isSome(repoBindingsOpt)) {
+      yield* repoBindingsOpt.value.remove(event.projectId).pipe(Effect.ignoreCause({ log: true }));
+    }
+    return;
+  }
+
+  if (Option.isSome(profileSyncOpt)) {
+    yield* profileSyncOpt.value
+      .removeProjectBinding(event.projectId)
+      .pipe(Effect.ignoreCause({ log: true }));
+  } else if (Option.isSome(repoBindingsOpt)) {
+    yield* repoBindingsOpt.value.remove(event.projectId).pipe(Effect.ignoreCause({ log: true }));
+  }
+});
 
 function parseS3RelayEntryPayload(
   entry: SignedLedgerEntry | null,
@@ -2576,8 +2657,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   });
 
   const computePendingApprovalsList = Effect.fn("ProfileSync.computePendingApprovalsList")(
-    function* (ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>) {
-      const state = yield* buildProjectionInputs(ctx);
+    function* (
+      ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+      precomputedState?: Effect.Success<ReturnType<typeof buildProjectionInputs>>,
+    ) {
+      const state = precomputedState ?? (yield* buildProjectionInputs(ctx));
       const allowSkillAutoAccept =
         managedCapabilityDenial(policySummary, "profileSyncSkillAutoAccept") === undefined;
       const pending: Array<ProfileSyncPendingApproval> = [];
@@ -2613,8 +2697,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const computeAttentionList = Effect.fn("ProfileSync.computeAttentionList")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    precomputedState?: Effect.Success<ReturnType<typeof buildProjectionInputs>>,
   ) {
-    const state = yield* buildProjectionInputs(ctx);
+    const state = precomputedState ?? (yield* buildProjectionInputs(ctx));
     const persisted = yield* ledger
       .listAttention()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("listAttention")));
@@ -3155,10 +3240,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       ns: "repos" | "notes" | "instructions" | "settings",
       state: "bound" | "unbound" | "remote_changed" | "local" | "synced" | "held",
       value: number,
-    ) =>
-      value > 0
-        ? FeatureMetrics.count(FeatureMetrics.profileSyncCoverage, { ns, state }, value)
-        : Effect.void;
+    ) => FeatureMetrics.sample(FeatureMetrics.profileSyncCoverage, value, { ns, state });
 
     yield* emit("repos", "bound", coverage.repos.bound);
     yield* emit("repos", "unbound", coverage.repos.unbound);
@@ -3180,6 +3262,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly repoScopeKey: string;
       readonly boundProjects: ReadonlyArray<ProfileSyncProjectSummary>;
       readonly explicitJoinOrBind: boolean;
+      readonly promoteLocalRepoSettings?: boolean;
       readonly force?: boolean;
       readonly chunkSize?: number;
       readonly projectFirst?: boolean;
@@ -3195,6 +3278,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         profileId: ctx.profile.profileId,
         repoScopeKey: input.repoScopeKey,
         boundProjectIds,
+        ...(input.promoteLocalRepoSettings !== undefined
+          ? { promoteLocalOverrides: input.promoteLocalRepoSettings }
+          : {}),
         ...(input.force !== undefined ? { force: input.force } : {}),
         ledger,
         signPrivDer: ctx.keys.signPrivDer,
@@ -3296,6 +3382,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     opts?: {
       readonly force?: boolean;
       readonly explicitJoinOrBind?: boolean;
+      readonly promoteLocalRepoSettings?: boolean;
       readonly chunkSize?: number;
     },
   ) {
@@ -3330,19 +3417,47 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // 2. Backfill pre-existing shared environment instructions if absent in ledger.
     if (Option.isSome(agentInstructionsOpt)) {
-      const sharedCursor = backfillCursorKey(ctx.profile.profileId, "instructions:shared");
+      const sharedCursor = backfillCursorKey("instructions", ctx.profile.profileId, "shared");
       const sharedDone = yield* ledger.getCursor(sharedCursor).pipe(Effect.orElseSucceed(() => 0));
       if (opts?.force === true || sharedDone === 0) {
         const storedShared = yield* agentInstructionsOpt.value
           .get("shared")
           .pipe(Effect.orElseSucceed(() => Option.none()));
+        let skipCursorForTombstone = false;
         if (Option.isSome(storedShared) && storedShared.value.text.trim().length > 0) {
-          yield* publishSemaphore.withPermits(1)(
-            Effect.gen(function* () {
-              const existing = yield* ledger
-                .getEntry("instructions", "shared")
-                .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSharedInstruction")));
-              if (existing === null) {
+          const screenedShared = screenBackfillInstruction(storedShared.value.text);
+          if (!screenedShared.ok) {
+            if (screenedShared.reason === "secret_detected") {
+              const nowMs = yield* Clock.currentTimeMillis;
+              yield* ledger
+                .upsertAttention({
+                  id: "instructions_secret_held:shared",
+                  ns: "instructions",
+                  key: "shared",
+                  kind: "instructions_updated",
+                  detailJson: encodeUnknownJsonSync({
+                    title: "Shared instructions held",
+                    detail: `Skipped syncing shared instructions because they appear to contain ${screenedShared.secretKind ?? "a secret"}. Remove the secret to sync.`,
+                    reason: "secret_detected",
+                  }),
+                  createdAt: isoFromMs(nowMs),
+                })
+                .pipe(Effect.ignore);
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
+                ns: "instructions",
+                outcome: "held",
+              });
+            }
+          } else {
+            yield* ledger.deleteAttention("instructions_secret_held:shared").pipe(Effect.ignore);
+            const sharedOutcome = yield* publishSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                const existing = yield* ledger
+                  .getEntry("instructions", "shared")
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillSharedInstruction")));
+                if (existing !== null) {
+                  return existing.deleted > 0 ? ("tombstoned" as const) : ("present" as const);
+                }
                 const wallNowMs = yield* Clock.currentTimeMillis;
                 yield* ledger
                   .authorBatch({
@@ -3350,19 +3465,25 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                       {
                         ns: "instructions",
                         key: "shared",
-                        value: encodeEntryJsonPayload({ text: storedShared.value.text }),
+                        value: encodeEntryJsonPayload({ text: screenedShared.text }),
                       },
                     ],
                     wallNowMs,
                     signPrivDer: ctx.keys.signPrivDer,
                   })
                   .pipe(Effect.mapError(mapCauseToProfileSyncError("authorSharedInstruction")));
-              }
-            }),
-          );
+                return "authored" as const;
+              }),
+            );
+            if (sharedOutcome === "tombstoned") {
+              skipCursorForTombstone = true;
+            }
+          }
         }
-        const doneAtMs = yield* Clock.currentTimeMillis;
-        yield* ledger.setCursor(sharedCursor, Math.max(1, doneAtMs)).pipe(Effect.ignore);
+        if (!skipCursorForTombstone) {
+          const doneAtMs = yield* Clock.currentTimeMillis;
+          yield* ledger.setCursor(sharedCursor, Math.max(1, doneAtMs)).pipe(Effect.ignore);
+        }
       }
     }
 
@@ -3388,6 +3509,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           repoScopeKey,
           boundProjects,
           explicitJoinOrBind: opts?.explicitJoinOrBind ?? false,
+          ...(opts?.promoteLocalRepoSettings !== undefined
+            ? { promoteLocalRepoSettings: opts.promoteLocalRepoSettings }
+            : {}),
           ...(opts?.force !== undefined ? { force: opts.force } : {}),
           ...(opts?.chunkSize !== undefined ? { chunkSize: opts.chunkSize } : {}),
           projectFirst: false,
@@ -3541,21 +3665,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const identity = workspaceRoot !== undefined ? yield* readRepoIdentity(workspaceRoot) : null;
     const boundVia: ActiveRepoBindingVia = input.boundVia ?? "manual";
 
-    // B5: always derive canonical key (`repositoryGroupingKeyOf`) and `remoteUrlAtBind` server-side.
-    const serverKey = canonicalRepoKeyFromIdentity(identity);
-    const fallbackKey = input.repoScopeKey?.trim() ?? "";
-    const resolvedKey =
-      boundVia === "manual"
-        ? fallbackKey.length > 0
-          ? fallbackKey
-          : (serverKey ?? "")
-        : (serverKey ?? fallbackKey);
-    if (resolvedKey.length === 0) {
+    // B5: always derive canonical key (`canonicalRepoKeyFromIdentity`) and `remoteUrlAtBind`
+    // server-side, rejecting `::subpath` and `local:` keys even on manual bind.
+    const keyResolution = resolveBindRepoScopeKey({
+      boundVia,
+      ...(input.repoScopeKey !== undefined ? { requestedRepoScopeKey: input.repoScopeKey } : {}),
+      identity,
+    });
+    if (!keyResolution.ok) {
       return yield* new ProfileSyncError({
         reason: "invalid_input",
-        detail: "Could not derive a canonical repository scope key for this project.",
+        detail: keyResolution.reason,
       });
     }
+    const resolvedKey = keyResolution.repoScopeKey;
     const remoteUrlAtBind = identity?.locator.remoteUrl ?? null;
 
     const bound = yield* repoBindingsOpt.value
@@ -3634,21 +3757,35 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return unlinked;
   });
 
+  const removeProjectBinding = Effect.fn("ProfileSync.removeProjectBinding")(function* (
+    projectId: ProjectId,
+  ) {
+    if (Option.isSome(repoBindingsOpt)) {
+      yield* repoBindingsOpt.value
+        .remove(projectId)
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("removeProjectBinding")));
+    }
+    yield* clearRepoAttentionForProject(projectId);
+  });
+
   const evaluateProjectBinding = Effect.fn("ProfileSync.evaluateProjectBinding")(function* (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
     readonly source: RepoBindingTriggerSource;
     readonly requestedCloneUrl?: string;
   }) {
+    if (input.source === "workspace_root_changed") {
+      // Always remove stale binding & repo attention before re-evaluating so the new folder
+      // never inherits old repo scope even when sync is currently detached.
+      if (Option.isSome(repoBindingsOpt)) {
+        yield* repoBindingsOpt.value.remove(input.projectId).pipe(Effect.ignore);
+      }
+      yield* clearRepoAttentionForProject(input.projectId);
+    }
+
     const ctx = yield* loadActiveContext();
     if (ctx === null || Option.isNone(repoBindingsOpt)) {
       return { action: "stay_local", reason: "no_remote" } satisfies RepoBindingDecision;
-    }
-
-    if (input.source === "workspace_root_changed") {
-      // Remove stale binding before re-evaluating so the new folder never inherits old repo scope.
-      yield* repoBindingsOpt.value.remove(input.projectId).pipe(Effect.ignore);
-      yield* clearRepoAttentionForProject(input.projectId);
     }
 
     const existingOpt = yield* repoBindingsOpt.value
@@ -3659,8 +3796,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     let canonicalRepoKey: string | null = null;
     let remoteUrl: string | null = null;
     if (input.source === "clone" && input.requestedCloneUrl !== undefined) {
-      canonicalRepoKey = canonicalRepoKeyFromUrl(input.requestedCloneUrl);
-      remoteUrl = withoutRemoteUrlCredentials(input.requestedCloneUrl.trim()) || null;
+      const identity = yield* readRepoIdentity(input.workspaceRoot);
+      const resolved = resolveCloneRepoBindingIdentity({
+        requestedCloneUrl: input.requestedCloneUrl,
+        resolvedIdentity: identity,
+      });
+      canonicalRepoKey = resolved.canonicalRepoKey;
+      remoteUrl = resolved.remoteUrl;
     } else {
       const identity = yield* readRepoIdentity(input.workspaceRoot);
       canonicalRepoKey = canonicalRepoKeyFromIdentity(identity);
@@ -3791,12 +3933,39 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly chunkSize?: number;
   }) {
     const ctx = yield* requireActiveContext();
-    const result = yield* runBackfillForProfile(ctx, backfillOpts);
+    const pendingJoinDecisions = yield* ledger
+      .listLocalDecisions(PENDING_JOIN_BACKFILL_DECISION_KIND)
+      .pipe(Effect.orElseSucceed(() => []));
+    const pendingJoinRecord = pendingJoinDecisions.find(
+      (record) => record.targetId === ctx.profile.profileId,
+    );
+    const parsedPendingJoin =
+      pendingJoinRecord !== undefined
+        ? Option.getOrUndefined(decodeUnknownJsonOption(pendingJoinRecord.decision))
+        : undefined;
+    const promoteLocalRepoSettings = !(
+      isRecord(parsedPendingJoin) && parsedPendingJoin.promoteLocalRepoSettings === false
+    );
+    const result = yield* runBackfillForProfile(ctx, {
+      ...backfillOpts,
+      promoteLocalRepoSettings,
+    });
     const state = yield* buildProjectionInputs(ctx);
-    const attention = yield* computeAttentionList(ctx);
+    const attention = yield* computeAttentionList(ctx, state);
     const coverage = yield* computeCoverage(ctx, state, attention);
     yield* emitCoverageMetrics(coverage);
     return result;
+  });
+
+  const profileIdentity = Effect.fn("ProfileSync.profileIdentity")(function* () {
+    const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+    if (ctx === null) {
+      return { profileId: null, memberId: null };
+    }
+    return {
+      profileId: ctx.profile.profileId,
+      memberId: ctx.profile.memberId,
+    };
   });
 
   const status = Effect.fn("ProfileSync.status")(function* () {
@@ -3823,8 +3992,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const projectionState = yield* buildProjectionInputs(ctx);
-    const pending = yield* computePendingApprovalsList(ctx);
-    const attention = yield* computeAttentionList(ctx);
+    const pending = yield* computePendingApprovalsList(ctx, projectionState);
+    const attention = yield* computeAttentionList(ctx, projectionState);
     const tombstoneCount = yield* ledger
       .countTombstones()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("countTombstones")));
@@ -4286,6 +4455,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(profileNameRef, bundle.profileName);
     yield* Ref.set(pendingMemberIdRef, null);
+    yield* Ref.set(firstReconcileRef, false);
     yield* removeSecret(SECRET_PENDING_MEMBER_ID);
 
     const ctx = yield* requireActiveContext();
@@ -4293,6 +4463,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     // Wire-compat: explicit keepLocalOverrides === false drops standalone local overrides cleanly
     // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
     // for older lagging mobile store builds.
+    const promoteLocalRepoSettings = opts?.keepLocalOverrides !== false;
     if (opts?.keepLocalOverrides === false) {
       yield* ledger
         .clearAllMachineOverrideKeys()
@@ -4315,11 +4486,19 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
       yield* runProjection(ctx).pipe(Effect.ignore);
     }
-    yield* runBackfillForProfile(ctx, { explicitJoinOrBind: true }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Failed to backfill local data after completeJoin", { error }),
-      ),
-    );
+    // Defer initial join backfill until after first peer/relay reconcile completes so entries and
+    // tombstones omitted from the 2 MiB join bundle are merged first and never clobbered.
+    yield* ledger
+      .setLocalDecision({
+        kind: PENDING_JOIN_BACKFILL_DECISION_KIND,
+        targetId: ctx.profile.profileId,
+        decision: encodeUnknownJsonSync({
+          explicitJoinOrBind: true,
+          promoteLocalRepoSettings,
+        }),
+        decidedAt: nowIso,
+      })
+      .pipe(Effect.ignore);
     return yield* status();
   });
 
@@ -5134,21 +5313,57 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
     yield* syncRemoteChangedAttention().pipe(Effect.ignore);
-    yield* runBackfillForProfile(refreshedCtx, { explicitJoinOrBind: false }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Failed to run idempotent profile backfill during reconcile", { error }),
-      ),
+
+    const totalAttempts = outcomes.length + (relayAttempted ? 1 : 0);
+    const totalFailures = failedPeers + (relayFailed ? 1 : 0);
+    const pendingJoinDecisions = yield* ledger
+      .listLocalDecisions(PENDING_JOIN_BACKFILL_DECISION_KIND)
+      .pipe(Effect.orElseSucceed(() => []));
+    const pendingJoinRecord = pendingJoinDecisions.find(
+      (record) => record.targetId === refreshedCtx.profile.profileId,
     );
+    const parsedPendingJoin =
+      pendingJoinRecord !== undefined
+        ? Option.getOrUndefined(decodeUnknownJsonOption(pendingJoinRecord.decision))
+        : undefined;
+    const pendingJoinConfig = isRecord(parsedPendingJoin)
+      ? {
+          explicitJoinOrBind: parsedPendingJoin.explicitJoinOrBind === true,
+          promoteLocalRepoSettings: parsedPendingJoin.promoteLocalRepoSettings !== false,
+        }
+      : null;
+    const deferJoinBackfillForUnreachablePeers =
+      pendingJoinConfig !== null && totalAttempts > 0 && totalFailures === totalAttempts;
+
+    if (!deferJoinBackfillForUnreachablePeers) {
+      const backfillSucceeded = yield* runBackfillForProfile(refreshedCtx, {
+        explicitJoinOrBind: pendingJoinConfig?.explicitJoinOrBind ?? false,
+        ...(pendingJoinConfig !== null
+          ? { promoteLocalRepoSettings: pendingJoinConfig.promoteLocalRepoSettings }
+          : {}),
+      }).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to run idempotent profile backfill during reconcile", {
+            error,
+          }).pipe(Effect.as(false)),
+        ),
+      );
+      if (backfillSucceeded && pendingJoinRecord !== undefined) {
+        yield* ledger
+          .deleteLocalDecision(PENDING_JOIN_BACKFILL_DECISION_KIND, refreshedCtx.profile.profileId)
+          .pipe(Effect.ignore);
+      }
+    }
+
     yield* Effect.gen(function* () {
       const covState = yield* buildProjectionInputs(refreshedCtx);
-      const covAttention = yield* computeAttentionList(refreshedCtx);
+      const covAttention = yield* computeAttentionList(refreshedCtx, covState);
       const cov = yield* computeCoverage(refreshedCtx, covState, covAttention);
       yield* emitCoverageMetrics(cov);
     }).pipe(Effect.ignore);
 
     const finishedAtMs = yield* Clock.currentTimeMillis;
-    const totalAttempts = outcomes.length + (relayAttempted ? 1 : 0);
-    const totalFailures = failedPeers + (relayFailed ? 1 : 0);
     const reconcileOutcome =
       totalFailures === 0 ? "ok" : totalFailures < totalAttempts ? "partial" : "failed";
     yield* FeatureMetrics.sample(
@@ -6632,6 +6847,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     leaveProfile,
     resolveDispute,
     startCleanEpoch,
+    profileIdentity,
     status,
     members,
     pendingApprovals,
@@ -6671,6 +6887,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     clearRepoAppliedProjectionHashes,
     bindRepoProject,
     unlinkRepoProject,
+    removeProjectBinding,
     evaluateProjectBinding,
     backfillNow,
   });

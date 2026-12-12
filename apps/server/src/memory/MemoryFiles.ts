@@ -297,7 +297,7 @@ export type DailyNoteUsage = Readonly<Record<string, Readonly<Record<string, num
 export const utcDayKey = (timestampMs: number): string =>
   DateTime.formatIso(DateTime.makeUnsafe(timestampMs)).slice(0, 10);
 
-const dayCutoffKey = (today: string, windowDays: number): string => {
+export const dayCutoffKey = (today: string, windowDays = USAGE_WINDOW_DAYS): string => {
   const parsed = DateTime.make(`${today}T00:00:00.000Z`);
   if (Option.isNone(parsed)) return "";
   return utcDayKey(DateTime.toEpochMillis(parsed.value) - windowDays * DAY_MS);
@@ -499,9 +499,9 @@ export const buildTurnMemoryIndex = <
     return true;
   };
 
-  // Reserve a floor for global preferences so a busy repository can never starve them.
+  // Reserve a floor for global preferences so a busy repository or tight budget can never starve them.
   let globalPrefIndex = 0;
-  if (hasRepo && globalPrefs.length > 0) {
+  if (globalPrefs.length > 0) {
     const floorBytes = Math.floor(maxBytes * GLOBAL_PREFERENCES_FLOOR);
     const floorLines = Math.min(
       maxLines,
@@ -558,7 +558,14 @@ export const buildTurnMemoryIndex = <
       const note = facts[index]!;
       const line = indexLine(note, changed(note));
       const entryBytes = utf8Bytes(line) + 1;
-      if (factBytesUsed + entryBytes > maxFactBytes || factLinesUsed + 1 > maxFactLines) {
+      const heading = openingCost(section);
+      const deltaBytes = heading.bytes + entryBytes;
+      const deltaLines = heading.lines + 1;
+      if (
+        factBytesUsed + entryBytes > maxFactBytes ||
+        factLinesUsed + 1 > maxFactLines ||
+        !fitsHardCap(deltaBytes, deltaLines)
+      ) {
         break;
       }
       if (!commitNewLine(section, section.facts, line)) break;
@@ -694,8 +701,8 @@ export const memoryIndexStats = <
   },
 ): { readonly bytes: number; readonly omitted: number; readonly compacted: boolean } => {
   const built = buildTurnMemoryIndex(repoHeading, repoNotes, globalNotes, options);
-  // Report only how many notes from this scope's own section were wholly absent or compacted.
+  // `omitted` reports wholly absent notes from this scope's section; `compacted` covers both repo and global tails.
   return repoHeading === null
-    ? { bytes: built.bytes, omitted: built.globalOmitted, compacted: built.globalCompacted }
-    : { bytes: built.bytes, omitted: built.repoOmitted, compacted: built.repoCompacted };
+    ? { bytes: built.bytes, omitted: built.globalOmitted, compacted: built.compacted }
+    : { bytes: built.bytes, omitted: built.repoOmitted, compacted: built.compacted };
 };

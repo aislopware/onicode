@@ -267,4 +267,92 @@ describe("DesktopClientSettings", () => {
         }),
       ),
   );
+
+  it.effect("preserves unknown top-level keys across decode, update, and save", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.clientSettingsPath,
+          `${JSON.stringify({
+            timestampFormat: "12-hour",
+            futureClientFeature: { enabled: true, mode: "compact" },
+          })}\n`,
+        );
+
+        const loaded = yield* settings.get;
+        assert.isTrue(Option.isSome(loaded));
+        if (Option.isSome(loaded)) {
+          assert.equal(loaded.value.timestampFormat, "12-hour");
+          assert.deepEqual(
+            (loaded.value as unknown as Record<string, unknown>).futureClientFeature,
+            { enabled: true, mode: "compact" },
+          );
+
+          yield* settings.set({ ...loaded.value, wordWrap: false });
+          const rawSaved = yield* fileSystem.readFileString(environment.clientSettingsPath);
+          const parsedSaved = JSON.parse(rawSaved) as Record<string, unknown>;
+          assert.equal(parsedSaved.wordWrap, false);
+          assert.deepEqual(parsedSaved.futureClientFeature, { enabled: true, mode: "compact" });
+
+          const reloaded = yield* settings.get;
+          assert.isTrue(Option.isSome(reloaded));
+          if (Option.isSome(reloaded)) {
+            assert.equal(reloaded.value.wordWrap, false);
+            assert.deepEqual(
+              (reloaded.value as unknown as Record<string, unknown>).futureClientFeature,
+              { enabled: true, mode: "compact" },
+            );
+          }
+        }
+      }),
+    ),
+  );
+
+  it.effect("merges sibling top-level legacy keys when a wrapped settings document is loaded", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        const provider = ProviderInstanceId.make("codex_work");
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.clientSettingsPath,
+          `${JSON.stringify({
+            settings: {
+              timestampFormat: "12-hour",
+              favorites: [{ provider, model: "inner-wins" }],
+            },
+            favorites: [{ provider, model: "outer-ignored" }],
+            providerModelPreferences: { [provider]: { hiddenModels: ["old"], modelOrder: [] } },
+            githubStarPromptDismissed: true,
+          })}\n`,
+        );
+
+        const loaded = yield* settings.get;
+        assert.isTrue(Option.isSome(loaded));
+        if (Option.isSome(loaded)) {
+          assert.equal(loaded.value.timestampFormat, "12-hour");
+          assert.deepEqual(loaded.value.favorites, [{ provider, model: "inner-wins" }]);
+          assert.deepEqual(loaded.value.providerModelPreferences, {
+            [provider]: { hiddenModels: ["old"], modelOrder: [] },
+          });
+          assert.equal(loaded.value.githubStarPromptDismissed, true);
+        }
+
+        // Invalid non-object wrapped settings must still fail decode instead of becoming defaults.
+        yield* fileSystem.writeFileString(
+          environment.clientSettingsPath,
+          `${JSON.stringify({ settings: null, githubStarPromptDismissed: true })}\n`,
+        );
+        const error = yield* settings.get.pipe(Effect.flip);
+        assert.instanceOf(error, DesktopClientSettings.DesktopClientSettingsReadError);
+        assert.equal(error.operation, "decode-document");
+      }),
+    ),
+  );
 });

@@ -9,7 +9,6 @@ import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
 } from "@onicode/contracts";
-import { normalizeGitRemoteUrl } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +21,7 @@ import * as ServerConfig from "../config.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as ProfileLedger from "../profileSync/ProfileLedger.ts";
 import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
+import { detectRemoteIdentityChange } from "../profileSync/RepoBindingPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -97,8 +97,10 @@ export const layer = Layer.effect(
     const isInSyncProfile = Effect.fnUntraced(function* () {
       const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
       if (Option.isSome(profileSyncOpt)) {
-        const status = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
-        return status !== null && status.profileId !== null;
+        const identity = yield* profileSyncOpt.value
+          .profileIdentity()
+          .pipe(Effect.orElseSucceed(() => null));
+        return identity !== null && identity.profileId !== null;
       }
       const profileLedgerOpt = yield* Effect.serviceOption(ProfileLedger.ProfileLedger);
       if (Option.isSome(profileLedgerOpt)) {
@@ -150,17 +152,11 @@ export const layer = Layer.effect(
           }
           if (binding.value.repoScopeKey !== null) {
             const boundKey = binding.value.repoScopeKey;
-            const baseBoundKey = (boundKey.split("::")[0] ?? boundKey).trim().toLowerCase();
-            const currentGroupingKey =
-              identity === null ? null : repositoryGroupingKeyOf(identity).trim().toLowerCase();
-            const boundRemoteKey =
-              binding.value.remoteUrlAtBind !== null
-                ? normalizeGitRemoteUrl(binding.value.remoteUrlAtBind).trim().toLowerCase()
-                : null;
-            const remoteChanged =
-              currentGroupingKey !== null &&
-              currentGroupingKey !== baseBoundKey &&
-              (boundRemoteKey === null || currentGroupingKey !== boundRemoteKey);
+            const remoteChanged = detectRemoteIdentityChange({
+              boundRepoScopeKey: boundKey,
+              remoteUrlAtBind: binding.value.remoteUrlAtBind,
+              currentIdentity: identity,
+            }).changed;
             return {
               projectId: project.id,
               scope: repoScope(boundKey),

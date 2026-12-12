@@ -70,8 +70,11 @@ const clientSettingsHydrationListeners = new Set<() => void>();
 const localClientSettingsPatchListeners = new Set<(patch: ClientSettingsPatch) => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
 const EMPTY_LEGACY_CLIENT_SETTINGS: LegacyClientSettings = {};
+const EMPTY_UNKNOWN_CLIENT_SETTINGS: Readonly<Record<string, unknown>> = {};
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 let legacyClientSettingsSnapshot: LegacyClientSettings = EMPTY_LEGACY_CLIENT_SETTINGS;
+let unknownClientSettingsSnapshot: Readonly<Record<string, unknown>> =
+  EMPTY_UNKNOWN_CLIENT_SETTINGS;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
@@ -99,14 +102,11 @@ function getLegacyClientSettingsSnapshot(): LegacyClientSettings {
   return legacyClientSettingsSnapshot;
 }
 
-/** Drops inert defaults from legacy client files so only values needing migration survive saves. */
+/** Preserves present legacy keys (including explicitly cleared collections) until migration confirms. */
 function unmigratedLegacyClientSettings(legacy: LegacyClientSettings): LegacyClientSettings {
-  const favorites = (legacy.favorites?.length ?? 0) > 0 ? legacy.favorites : undefined;
-  const providerModelPreferences =
-    Object.keys(legacy.providerModelPreferences ?? {}).length > 0
-      ? legacy.providerModelPreferences
-      : undefined;
-  const githubStarPromptDismissed = legacy.githubStarPromptDismissed === true ? true : undefined;
+  const favorites = legacy.favorites;
+  const providerModelPreferences = legacy.providerModelPreferences;
+  const githubStarPromptDismissed = legacy.githubStarPromptDismissed;
   if (
     favorites === undefined &&
     providerModelPreferences === undefined &&
@@ -122,15 +122,24 @@ function unmigratedLegacyClientSettings(legacy: LegacyClientSettings): LegacyCli
 }
 
 function applyStoredClientSettings(stored: StoredClientSettings): void {
-  const { settings, legacy } = splitStoredClientSettings(stored);
+  const { settings, legacy, unknown } = splitStoredClientSettings(stored);
   legacyClientSettingsSnapshot = unmigratedLegacyClientSettings(legacy);
+  unknownClientSettingsSnapshot =
+    Object.keys(unknown).length === 0 ? EMPTY_UNKNOWN_CLIENT_SETTINGS : unknown;
   replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...settings });
 }
 
 function withLegacyClientSettings(settings: ClientSettings): StoredClientSettings {
-  return Object.keys(legacyClientSettingsSnapshot).length === 0
-    ? settings
-    : { ...settings, ...legacyClientSettingsSnapshot };
+  const hasLegacy = Object.keys(legacyClientSettingsSnapshot).length > 0;
+  const hasUnknown = Object.keys(unknownClientSettingsSnapshot).length > 0;
+  if (!hasLegacy && !hasUnknown) {
+    return settings;
+  }
+  return {
+    ...unknownClientSettingsSnapshot,
+    ...settings,
+    ...legacyClientSettingsSnapshot,
+  };
 }
 
 function replaceClientSettingsSnapshot(settings: ClientSettings): void {
@@ -300,7 +309,9 @@ function persistClientSettingsPatchInternal(
     // Also reapplies an optimistic patch that a refresh from another tab replaced.
     const current = getClientSettingsSnapshot();
     if (
-      !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
+      !Object.entries(patch).every(([key, value]) =>
+        Equal.equals(current[key as keyof ClientSettings], value),
+      )
     ) {
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
@@ -351,20 +362,43 @@ export function clearLegacyClientSettingsKeys(
   keys: ReadonlyArray<keyof LegacyClientSettings>,
   persist: (settings: StoredClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
-  if (!keys.some((key) => legacyClientSettingsSnapshot[key] !== undefined)) {
+  if (keys.length === 0) {
     return Promise.resolve();
   }
-  const next: Record<string, unknown> = { ...legacyClientSettingsSnapshot };
-  for (const key of keys) {
-    delete next[key];
+  const applyClear = (): boolean => {
+    if (!keys.some((key) => legacyClientSettingsSnapshot[key] !== undefined)) {
+      return false;
+    }
+    const next: Record<string, unknown> = { ...legacyClientSettingsSnapshot };
+    for (const key of keys) {
+      delete next[key];
+    }
+    legacyClientSettingsSnapshot =
+      Object.keys(next).length === 0
+        ? EMPTY_LEGACY_CLIENT_SETTINGS
+        : (next as LegacyClientSettings);
+    emitClientSettingsChange();
+    return true;
+  };
+
+  let cleared = false;
+  if (clientSettingsHydrationStatus === "ready") {
+    cleared = applyClear();
+    if (!cleared) {
+      return Promise.resolve();
+    }
   }
-  legacyClientSettingsSnapshot =
-    Object.keys(next).length === 0 ? EMPTY_LEGACY_CLIENT_SETTINGS : (next as LegacyClientSettings);
-  emitClientSettingsChange();
-  if (clientSettingsHydrationStatus !== "ready") {
-    return Promise.resolve();
-  }
+
   return enqueueClientSettingsPersistence(async () => {
+    if (clientSettingsHydrationStatus !== "ready") {
+      await hydrateClientSettings();
+    }
+    if (applyClear()) {
+      cleared = true;
+    }
+    if (!cleared) {
+      return;
+    }
     await persist(withLegacyClientSettings(getClientSettingsSnapshot()));
   }).catch(() => undefined);
 }
@@ -430,7 +464,7 @@ const getDefaultClientSettings = () => DEFAULT_CLIENT_SETTINGS;
 const getEmptyLegacyClientSettings = () => EMPTY_LEGACY_CLIENT_SETTINGS;
 const selectWholeClientSettings = (settings: ClientSettings) => settings;
 
-function useLegacyClientSettings(): LegacyClientSettings {
+export function useLegacyClientSettings(): LegacyClientSettings {
   return useSyncExternalStore(
     subscribeClientSettings,
     getLegacyClientSettingsSnapshot,
@@ -471,19 +505,66 @@ export function mergeEnvironmentSettings(
 
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
+// Records RPC-confirmed non-null keys per connection generation so concurrent migrations clear
+// legacy keys cleanly even before pushed settings atoms catch up.
+const confirmedMigrationGenerations = new Map<
+  EnvironmentId,
+  { favorites?: number; providerModelPreferences?: number }
+>();
 
-function allCatalogEnvironmentsConfirmed(
-  migratedEnvironmentId: EnvironmentId,
-  key: "favorites" | "providerModelPreferences",
-): boolean {
-  for (const environmentId of appAtomRegistry
-    .get(environmentCatalog.catalogValueAtom)
-    .entries.keys()) {
-    if (environmentId === migratedEnvironmentId) continue;
+function recordConfirmedMigration(
+  environmentId: EnvironmentId,
+  generation: number,
+  confirmed: Pick<ServerSettings, "favorites" | "providerModelPreferences">,
+): void {
+  const entry = confirmedMigrationGenerations.get(environmentId) ?? {};
+  if (confirmed.favorites !== null) entry.favorites = generation;
+  if (confirmed.providerModelPreferences !== null) entry.providerModelPreferences = generation;
+  confirmedMigrationGenerations.set(environmentId, entry);
+}
+
+function allCatalogEnvironmentsConfirmed(key: "favorites" | "providerModelPreferences"): boolean {
+  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  if (entries.size === 0) return false;
+  for (const environmentId of entries.keys()) {
     const settings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    if (settings === null || settings[key] === null) return false;
+    if (settings !== null && settings[key] !== null) continue;
+    const generation = Option.match(
+      AsyncResult.value(appAtomRegistry.get(environmentCatalog.stateAtom(environmentId))),
+      {
+        onNone: () => null,
+        onSome: (connection) => (connection.phase === "connected" ? connection.generation : null),
+      },
+    );
+    if (
+      generation !== null &&
+      confirmedMigrationGenerations.get(environmentId)?.[key] === generation
+    ) {
+      continue;
+    }
+    return false;
   }
   return true;
+}
+
+function clearConfirmedLegacyModelPreferences(): void {
+  if (clientSettingsHydrationStatus !== "ready") return;
+  const toClear: Array<keyof LegacyClientSettings> = [];
+  if (
+    legacyClientSettingsSnapshot.favorites !== undefined &&
+    allCatalogEnvironmentsConfirmed("favorites")
+  ) {
+    toClear.push("favorites");
+  }
+  if (
+    legacyClientSettingsSnapshot.providerModelPreferences !== undefined &&
+    allCatalogEnvironmentsConfirmed("providerModelPreferences")
+  ) {
+    toClear.push("providerModelPreferences");
+  }
+  if (toClear.length > 0) {
+    void clearLegacyClientSettingsKeys(toClear);
+  }
 }
 
 const modelPreferencesMigrationTargetsAtom = Atom.make((get) =>
@@ -518,27 +599,11 @@ function migrateModelPreferences(): void {
       { reportFailure: false },
     ).then((result) => {
       if (result._tag !== "Success") return;
-      const confirmed = result.value;
-      const toClear: Array<keyof LegacyClientSettings> = [];
-      if (
-        legacyClientSettingsSnapshot.favorites !== undefined &&
-        confirmed.favorites !== null &&
-        allCatalogEnvironmentsConfirmed(environmentId, "favorites")
-      ) {
-        toClear.push("favorites");
-      }
-      if (
-        legacyClientSettingsSnapshot.providerModelPreferences !== undefined &&
-        confirmed.providerModelPreferences !== null &&
-        allCatalogEnvironmentsConfirmed(environmentId, "providerModelPreferences")
-      ) {
-        toClear.push("providerModelPreferences");
-      }
-      if (toClear.length > 0) {
-        void clearLegacyClientSettingsKeys(toClear);
-      }
+      recordConfirmedMigration(environmentId, generation, result.value);
+      clearConfirmedLegacyModelPreferences();
     });
   }
+  clearConfirmedLegacyModelPreferences();
 }
 
 /** Moves this client's legacy model preferences onto each server, once per connection. */
@@ -949,11 +1014,13 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
   legacyClientSettingsSnapshot = EMPTY_LEGACY_CLIENT_SETTINGS;
+  unknownClientSettingsSnapshot = EMPTY_UNKNOWN_CLIENT_SETTINGS;
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
   deferredClientSettingsPatchCount = 0;
   attemptedMigrationGenerations.clear();
+  confirmedMigrationGenerations.clear();
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
   clientSettingsListeners.clear();
@@ -965,6 +1032,7 @@ export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = settings;
   legacyClientSettingsSnapshot = EMPTY_LEGACY_CLIENT_SETTINGS;
+  unknownClientSettingsSnapshot = EMPTY_UNKNOWN_CLIENT_SETTINGS;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
   emitClientSettingsChange();

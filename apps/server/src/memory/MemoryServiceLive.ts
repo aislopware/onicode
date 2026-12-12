@@ -77,13 +77,19 @@ import {
 } from "./memoryPrompts.ts";
 import {
   GLOBAL_SCOPE,
+  latestNoteTimestamp,
+  maxIso,
   type MemoryConfig,
   MemoryStore,
   type MemoryStoreError,
   type MemoryTidyState,
+  parseTimestampMs,
   repoKeyOf,
   repoScope,
+  shouldRunNightlyConsolidation,
 } from "./MemoryStore.ts";
+
+export { shouldRunNightlyConsolidation } from "./MemoryStore.ts";
 
 import {
   type AgentNote,
@@ -100,44 +106,7 @@ import * as InstructionsService from "../instructions/InstructionsService.ts";
 export const WRITES_PER_TURN = 20;
 const CONSOLIDATION_WRITES_PER_TURN = 200;
 const NOTE_READS_MAX = 20;
-const TIDY_SUGGESTION_MIN_NOTES = 25;
 const TIDY_SUGGESTION_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
-
-const parseTimestampMs = (value: string | undefined): number | undefined => {
-  if (value === undefined) return undefined;
-  const parsed = DateTime.make(value);
-  return Option.isSome(parsed) ? DateTime.toEpochMillis(parsed.value) : undefined;
-};
-
-const maxIso = (left: string | undefined, right: string | undefined): string | undefined =>
-  left === undefined ? right : right === undefined ? left : left >= right ? left : right;
-
-const latestNoteTimestamp = (
-  notes: ReadonlyArray<Pick<MemoryNote, "updatedAt" | "createdAt">>,
-  fallback?: string,
-): string | undefined => {
-  let latest = fallback;
-  for (const note of notes) {
-    latest = maxIso(latest, note.updatedAt ?? note.createdAt);
-  }
-  return latest;
-};
-
-/** True when a repo scope meets the size/compaction threshold and notes changed since last run. */
-export const shouldRunNightlyConsolidation = (input: {
-  readonly noteCount: number;
-  readonly indexCompacted: boolean;
-  readonly latestNoteAt: string | undefined;
-  readonly lastConsolidationAt: string | undefined;
-}): boolean => {
-  if (input.noteCount < TIDY_SUGGESTION_MIN_NOTES && !input.indexCompacted) return false;
-  if (input.latestNoteAt === undefined) return false;
-  if (input.lastConsolidationAt === undefined) return true;
-  const latestMs = parseTimestampMs(input.latestNoteAt);
-  const lastRunMs = parseTimestampMs(input.lastConsolidationAt);
-  if (latestMs !== undefined && lastRunMs !== undefined) return latestMs > lastRunMs;
-  return input.latestNoteAt > input.lastConsolidationAt;
-};
 
 /** Evaluates whether a repository scope should surface a non-intrusive tidy nudge. */
 export const evaluateTidySuggestion = (input: {
@@ -172,10 +141,14 @@ export const evaluateTidySuggestion = (input: {
   };
 };
 
-const consolidationGateScript = (gateFile: string, isWindows: boolean): string =>
-  isWindows
-    ? `if exist "${gateFile.replaceAll('"', '""')}" (exit /b 0) else (exit /b 1)`
-    : `test -f '${gateFile.replaceAll("'", "'\\''")}'`;
+const consolidationGateScript = (gateFile: string, isWindows: boolean): string => {
+  if (isWindows) {
+    const escaped = gateFile.replaceAll('"', '""');
+    return `if exist "${escaped}" (del /f /q "${escaped}" >nul 2>nul & exit /b 0) else (exit /b 1)`;
+  }
+  const escaped = gateFile.replaceAll("'", "'\\''");
+  return `test -f '${escaped}' && rm -f '${escaped}'`;
+};
 
 const refused = (message: string) => new MemoryError({ code: "refused", message });
 const invalid = (message: string) => new MemoryError({ code: "invalid", message });
@@ -553,8 +526,27 @@ export const make = Effect.gen(function* () {
   const currentProfileMemberId = Effect.gen(function* () {
     const sync = yield* profileSyncService;
     if (Option.isNone(sync)) return undefined;
-    const status = yield* sync.value.status().pipe(Effect.orElseSucceed(() => null));
-    return status?.memberId ?? undefined;
+    const identity = yield* sync.value.profileIdentity().pipe(Effect.orElseSucceed(() => null));
+    return identity?.memberId ?? undefined;
+  });
+
+  const scheduledTaskOverview = Effect.gen(function* () {
+    const tasksOpt = yield* scheduledTaskService;
+    if (Option.isNone(tasksOpt)) return undefined;
+    const tasks = tasksOpt.value;
+    const listed = yield* tasks.list().pipe(Effect.option);
+    if (Option.isNone(listed)) {
+      return { tasks, enabled: undefined, lastRunById: new Map<string, string>() };
+    }
+    const enabled = new Set<string>();
+    const lastRunById = new Map<string, string>();
+    for (const task of listed.value.tasks) {
+      if (task.enabled) enabled.add(task.id);
+      if (typeof task.lastRunAt === "string" && task.lastRunAt.length > 0) {
+        lastRunById.set(task.id, task.lastRunAt);
+      }
+    }
+    return { tasks, enabled, lastRunById };
   });
 
   const updateTidyState = (
@@ -568,57 +560,31 @@ export const make = Effect.gen(function* () {
       }))
       .pipe(Effect.mapError(storeFailure));
 
-  const syncConsolidationGate = Effect.fnUntraced(function* (
+  const markConsolidationRunObserved = Effect.fnUntraced(function* (
     scope: MemoryScopeId,
     options?: {
       readonly label?: string;
       readonly notes?: ReadonlyArray<MemoryNote>;
       readonly globalNotes?: ReadonlyArray<MemoryNote>;
-      readonly config?: MemoryConfig;
-      readonly taskLastRunAt?: string | null;
+      readonly runAt?: string;
     },
   ) {
     const key = repoKeyOf(scope);
     if (key === undefined) return;
-    const config =
-      options?.config ?? (yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({}))));
-    if (config.consolidation?.[key] === undefined) return;
-    const gateFile = store.consolidationGateFile(scope);
-    const notes =
-      options?.notes ?? (yield* store.notes(scope).pipe(Effect.orElseSucceed(() => [])));
-    const globalNotes =
-      options?.globalNotes ??
-      (yield* store.notes(GLOBAL_SCOPE).pipe(Effect.orElseSucceed(() => [])));
-    const today = utcDayKey(yield* Clock.currentTimeMillis);
-    const [repoUsageRaw, globalUsageRaw] = yield* Effect.all([
-      store.usage(scope).pipe(Effect.orElseSucceed(() => ({}))),
-      store.usage(GLOBAL_SCOPE).pipe(Effect.orElseSucceed(() => ({}))),
-    ]);
-    const index = memoryIndexStats(
-      `This repository (${singleLine(options?.label ?? key)})`,
-      notes,
-      globalNotes,
-      {
-        repoUsage: priorDayUsageCounts(repoUsageRaw, today),
-        globalUsage: priorDayUsageCounts(globalUsageRaw, today),
-      },
-    );
-    const tidyState = config.tidy?.[key];
-    const lastConsolidationAt = maxIso(tidyState?.lastRunAt, options?.taskLastRunAt ?? undefined);
-    const latestNoteAt = latestNoteTimestamp(notes, tidyState?.lastNoteChangeAt);
-    const shouldRun = shouldRunNightlyConsolidation({
-      noteCount: notes.length,
-      indexCompacted: index.compacted,
-      latestNoteAt,
-      lastConsolidationAt,
+    const at = options?.runAt ?? (yield* now);
+    shownSuggestions.delete(scope);
+    const nextConfig = yield* updateTidyState(key, (current) => {
+      const { lastShownAt: _shown, ...rest } = current ?? {};
+      const lastRunAt = maxIso(rest.lastRunAt, at);
+      return { ...rest, ...(lastRunAt === undefined ? {} : { lastRunAt }) };
+    }).pipe(Effect.orElseSucceed((): MemoryConfig | undefined => undefined));
+    yield* store.syncConsolidationGate(scope, {
+      ...(options?.label === undefined ? {} : { label: options.label }),
+      ...(options?.notes === undefined ? {} : { notes: options.notes }),
+      ...(options?.globalNotes === undefined ? {} : { globalNotes: options.globalNotes }),
+      ...(nextConfig === undefined ? {} : { config: nextConfig }),
+      taskLastRunAt: at,
     });
-    if (shouldRun) {
-      yield* fs
-        .makeDirectory(path.dirname(gateFile), { recursive: true })
-        .pipe(Effect.andThen(fs.writeFileString(gateFile, "1\n")), Effect.ignore);
-    } else {
-      yield* fs.remove(gateFile, { force: true }).pipe(Effect.ignore);
-    }
   });
 
   const recordScopeMutationForTidy = Effect.fnUntraced(function* (
@@ -626,8 +592,13 @@ export const make = Effect.gen(function* () {
     options: { readonly isConsolidationRun?: boolean; readonly noteDeleted?: boolean } = {},
   ) {
     const key = repoKeyOf(scope);
-    if (key === undefined) return;
     const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
+    if (key === undefined) {
+      for (const repoKey of Object.keys(config.consolidation ?? {})) {
+        yield* store.syncConsolidationGate(repoScope(repoKey), { config });
+      }
+      return;
+    }
     const hasConsolidation = config.consolidation?.[key] !== undefined;
     const hasTidyRecord = config.tidy?.[key] !== undefined;
     let nextConfig = config;
@@ -646,7 +617,7 @@ export const make = Effect.gen(function* () {
       })).pipe(Effect.orElseSucceed(() => config));
     }
     if (hasConsolidation) {
-      yield* syncConsolidationGate(scope, { config: nextConfig });
+      yield* store.syncConsolidationGate(scope, { config: nextConfig });
     }
   });
 
@@ -864,6 +835,16 @@ export const make = Effect.gen(function* () {
     { readonly projectIds: ReadonlyArray<ProjectId>; readonly expiresAt: number }
   >();
 
+  if (store.registerRekeyListener !== undefined) {
+    yield* store.registerRekeyListener(({ from, to }) =>
+      Effect.sync(() => {
+        shownSuggestions.delete(from);
+        shownSuggestions.delete(to);
+        recallProjectsCache.clear();
+      }),
+    );
+  }
+
   const stickyScope = Effect.fn("MemoryService.stickyScope")(function* (found: ProjectMemoryScope) {
     const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
     const root = repoKeyOf(found.localScope);
@@ -1039,6 +1020,60 @@ export const make = Effect.gen(function* () {
         ? []
         : yield* store.notes(resolved.scope).pipe(Effect.catch(loggedStoreFailure([])));
     const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.catch(loggedStoreFailure([])));
+    if (resolved !== undefined) {
+      const key = repoKeyOf(resolved.scope);
+      const config =
+        key === undefined
+          ? undefined
+          : yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
+      const configured = key === undefined ? undefined : config?.consolidation?.[key];
+      if (configured !== undefined) {
+        let isConsolidationTurn =
+          conversation !== undefined &&
+          tidyRuns.get(conversation.threadId)?.scope === resolved.scope;
+        if (!isConsolidationTurn && conversation !== undefined) {
+          const projections = yield* projectionStore;
+          if (Option.isSome(projections)) {
+            const shell = yield* projections.value
+              .getThreadShell(conversation.threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            const runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+            if (runId !== null) {
+              const prompt = yield* projections.value
+                .getRunMessage(conversation.threadId, runId)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              isConsolidationTurn = prompt?.scheduledTaskId === configured;
+            }
+          }
+        }
+        if (isConsolidationTurn) {
+          yield* markConsolidationRunObserved(resolved.scope, {
+            label: resolved.label,
+            notes: repoNotes,
+            globalNotes,
+          });
+        } else if (
+          yield* fs
+            .exists(store.consolidationGateFile(resolved.scope))
+            .pipe(Effect.orElseSucceed(() => false))
+        ) {
+          const taskOverview = yield* scheduledTaskOverview;
+          const taskLastRunAt = taskOverview?.lastRunById.get(configured);
+          const recordedLastRunAt = key === undefined ? undefined : config?.tidy?.[key]?.lastRunAt;
+          if (
+            taskLastRunAt !== undefined &&
+            (recordedLastRunAt === undefined || taskLastRunAt > recordedLastRunAt)
+          ) {
+            yield* markConsolidationRunObserved(resolved.scope, {
+              label: resolved.label,
+              notes: repoNotes,
+              globalNotes,
+              runAt: taskLastRunAt,
+            });
+          }
+        }
+      }
+    }
     const today = utcDayKey(yield* Clock.currentTimeMillis);
     const repoUsage =
       resolved === undefined
@@ -1416,6 +1451,23 @@ export const make = Effect.gen(function* () {
     return resolved === undefined ? [] : yield* recallProjectIdsForScope(resolved.scope);
   });
 
+  const observeConsolidationAgentRead = Effect.fnUntraced(function* (
+    agent: MemoryAgent,
+    resolved: ProjectMemoryScope | undefined,
+  ) {
+    if (resolved === undefined) return;
+    const isActiveTidy =
+      agent.threadId !== undefined && tidyRuns.get(agent.threadId)?.scope === resolved.scope;
+    if (agent.scheduledTaskId === undefined && !isActiveTidy) return;
+    const key = repoKeyOf(resolved.scope);
+    if (key === undefined) return;
+    const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
+    const configured = config.consolidation?.[key];
+    if (isActiveTidy || (configured !== undefined && agent.scheduledTaskId === configured)) {
+      yield* markConsolidationRunObserved(resolved.scope, { label: resolved.label });
+    }
+  });
+
   const agentRead = Effect.fn("MemoryService.agentRead")(
     function* (
       agent: MemoryAgent,
@@ -1428,6 +1480,7 @@ export const make = Effect.gen(function* () {
         return yield* invalid(`Read at most ${NOTE_READS_MAX} notes at once.`);
       }
       const resolved = yield* agentProjectScope(agent.projectId);
+      yield* observeConsolidationAgentRead(agent, resolved);
       const scopes: ReadonlyArray<MemoryScopeId> =
         input.scope === "global"
           ? [GLOBAL_SCOPE]
@@ -1505,6 +1558,7 @@ export const make = Effect.gen(function* () {
     ) {
       const tokens = noteSearchTokens(input.query);
       const resolved = yield* agentProjectScope(agent.projectId);
+      yield* observeConsolidationAgentRead(agent, resolved);
       const candidates: Array<AgentNote> = [];
       for (const scope of resolved === undefined
         ? [GLOBAL_SCOPE]
@@ -1546,25 +1600,6 @@ export const make = Effect.gen(function* () {
       return writes as ReadonlyArray<MemoryWriteRef>;
     });
 
-  const scheduledTaskOverview = Effect.gen(function* () {
-    const tasksOpt = yield* scheduledTaskService;
-    if (Option.isNone(tasksOpt)) return undefined;
-    const tasks = tasksOpt.value;
-    const listed = yield* tasks.list().pipe(Effect.option);
-    if (Option.isNone(listed)) {
-      return { tasks, enabled: undefined, lastRunById: new Map<string, string>() };
-    }
-    const enabled = new Set<string>();
-    const lastRunById = new Map<string, string>();
-    for (const task of listed.value.tasks) {
-      if (task.enabled) enabled.add(task.id);
-      if (typeof task.lastRunAt === "string" && task.lastRunAt.length > 0) {
-        lastRunById.set(task.id, task.lastRunAt);
-      }
-    }
-    return { tasks, enabled, lastRunById };
-  });
-
   const hasRemoteConsolidationOwner = Effect.fnUntraced(function* (
     tasks: ScheduledTasks.ScheduledTaskService["Service"] | undefined,
     key: string,
@@ -1575,7 +1610,9 @@ export const make = Effect.gen(function* () {
       const warnings = yield* tasks
         .checkMemoryConsolidationDuplicates(key, localMemberId)
         .pipe(Effect.orElseSucceed(() => []));
-      return warnings.length > 0;
+      return warnings.some(
+        (warning) => localMemberId === undefined || warning.ownerMemberId !== localMemberId,
+      );
     }
     if (tasks.listRemoteSchedules !== undefined) {
       const remotes = yield* tasks.listRemoteSchedules().pipe(Effect.orElseSucceed(() => []));
@@ -1667,11 +1704,22 @@ export const make = Effect.gen(function* () {
             const lastConsolidationAt = maxIso(tidyState?.lastRunAt, taskLastRunAt);
             const latestNoteAt = latestNoteTimestamp(notes, tidyState?.lastNoteChangeAt);
             if (consolidationTaskId !== undefined) {
-              yield* syncConsolidationGate(scope, {
+              let gateConfig = config;
+              if (
+                taskLastRunAt !== undefined &&
+                (tidyState?.lastRunAt === undefined || taskLastRunAt > tidyState.lastRunAt)
+              ) {
+                gateConfig = yield* updateTidyState(key, (current) => {
+                  const { lastShownAt: _shown, ...rest } = current ?? {};
+                  const lastRunAt = maxIso(rest.lastRunAt, taskLastRunAt);
+                  return { ...rest, ...(lastRunAt === undefined ? {} : { lastRunAt }) };
+                }).pipe(Effect.orElseSucceed(() => config));
+              }
+              yield* store.syncConsolidationGate(scope, {
                 label: entry.label,
                 notes,
                 globalNotes,
-                config,
+                config: gateConfig,
                 taskLastRunAt: taskLastRunAt ?? null,
               });
             }
@@ -1748,6 +1796,10 @@ export const make = Effect.gen(function* () {
                 .readRevision(input.scope, input.name, revisions[0].id)
                 .pipe(Effect.mapError(storeFailure))));
     if (note === undefined) return yield* notFound(input.name);
+    if (current !== undefined && input.revisionId === undefined) {
+      const today = utcDayKey(yield* Clock.currentTimeMillis);
+      yield* store.recordUsage(input.scope, [current.name], today).pipe(Effect.ignore);
+    }
     return { note, live: current !== undefined, revisions } satisfies MemoryReadResult;
   });
 
@@ -2064,9 +2116,11 @@ export const make = Effect.gen(function* () {
         const duplicateWarnings: ReadonlyArray<MemoryConsolidationWarning> =
           tasks.checkMemoryConsolidationDuplicates === undefined
             ? []
-            : yield* tasks
+            : (yield* tasks
                 .checkMemoryConsolidationDuplicates(key, localMemberId)
-                .pipe(Effect.orElseSucceed(() => []));
+                .pipe(Effect.orElseSucceed(() => []))).filter(
+                (warning) => localMemberId === undefined || warning.ownerMemberId !== localMemberId,
+              );
         if (duplicateWarnings.length > 0) {
           yield* Effect.logWarning(
             "Memory consolidation is already enabled on another synced machine",
@@ -2117,7 +2171,7 @@ export const make = Effect.gen(function* () {
             };
           })
           .pipe(Effect.mapError(storeFailure));
-        yield* syncConsolidationGate(resolved.scope, {
+        yield* store.syncConsolidationGate(resolved.scope, {
           label: resolved.label,
           config: updatedConfig,
         });
@@ -2205,7 +2259,7 @@ export const make = Effect.gen(function* () {
                 action: "accepted",
               });
             }
-            yield* syncConsolidationGate(resolved.scope, {
+            yield* store.syncConsolidationGate(resolved.scope, {
               label: resolved.label,
               config: nextConfig,
             });

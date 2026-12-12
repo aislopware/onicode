@@ -33,8 +33,14 @@ const DEFAULT_BACKFILL_CHUNK_SIZE = 50;
 
 const UTF8_ENCODER = new TextEncoder();
 
-export function backfillCursorKey(profileId: ProfileId, scope: string): ProfileMemberId {
-  return `backfill:v1:${profileId}:${scope}` as ProfileMemberId;
+export type BackfillCursorKind = "memory" | "instructions" | "repo-settings";
+
+export function backfillCursorKey(
+  kind: BackfillCursorKind,
+  profileId: ProfileId,
+  scope: string,
+): ProfileMemberId {
+  return `backfill:v1:${kind}:${profileId}:${scope}` as ProfileMemberId;
 }
 
 export function upgradeGrandfatherCursorKey(profileId: ProfileId): ProfileMemberId {
@@ -75,13 +81,37 @@ export function screenBackfillNote(
   return { ok: true, title, description, body };
 }
 
+export type ScreenedBackfillInstruction =
+  | { readonly ok: true; readonly text: string }
+  | {
+      readonly ok: false;
+      readonly reason: "empty" | "secret_detected";
+      readonly secretKind?: string;
+    };
+
+const normalizeInstructionText = (raw: string): string =>
+  raw.trim() === "" ? "" : raw.replace(/\s+$/u, "");
+
+/**
+ * Strips invisible/bidi characters and screens instruction text for embedded secrets before
+ * authoring to the shared sync ledger.
+ */
+export function screenBackfillInstruction(rawText: string): ScreenedBackfillInstruction {
+  const cleaned = normalizeInstructionText(stripInvisible(rawText));
+  if (cleaned.length === 0) {
+    return { ok: false, reason: "empty" };
+  }
+  const secretKind = findSecret(cleaned);
+  if (secretKind !== undefined) {
+    return { ok: false, reason: "secret_detected", secretKind };
+  }
+  return { ok: true, text: cleaned };
+}
+
 export type UniformInstructionSelection =
   | { readonly action: "move"; readonly text: string }
   | { readonly action: "empty" }
   | { readonly action: "divergent"; readonly nonEmptyCount: number };
-
-const normalizeInstructionText = (raw: string): string =>
-  raw.trim() === "" ? "" : raw.replace(/\s+$/u, "");
 
 /**
  * Instructions are only moved to repo scope when every bound project shares the exact same
@@ -91,7 +121,7 @@ function selectUniformProjectInstructions(
   texts: ReadonlyArray<string>,
 ): UniformInstructionSelection {
   if (texts.length === 0) return { action: "empty" };
-  const normalized = texts.map(normalizeInstructionText);
+  const normalized = texts.map((text) => normalizeInstructionText(stripInvisible(text)));
   const nonEmpty = normalized.filter((text) => text.length > 0);
   if (nonEmpty.length === 0) return { action: "empty" };
   const first = normalized[0]!;
@@ -99,6 +129,41 @@ function selectUniformProjectInstructions(
     return { action: "move", text: first };
   }
   return { action: "divergent", nonEmptyCount: nonEmpty.length };
+}
+
+function extractLedgerMemoryNote(payload: unknown): {
+  readonly scopeLabel?: string;
+  readonly note: MemoryStore.SyncedMemoryNote;
+} | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  const rawNote = record.note;
+  if (rawNote === null || typeof rawNote !== "object" || Array.isArray(rawNote)) return null;
+  const noteRec = rawNote as Record<string, unknown>;
+  if (
+    typeof noteRec.name !== "string" ||
+    typeof noteRec.title !== "string" ||
+    typeof noteRec.description !== "string" ||
+    typeof noteRec.body !== "string"
+  ) {
+    return null;
+  }
+  return {
+    ...(typeof record.scopeLabel === "string" ? { scopeLabel: record.scopeLabel } : {}),
+    note: rawNote as unknown as MemoryStore.SyncedMemoryNote,
+  };
+}
+
+function memoryNoteContentEqual(
+  left: Pick<MemoryStore.SyncedMemoryNote, "type" | "title" | "description" | "body">,
+  right: Pick<MemoryStore.SyncedMemoryNote, "type" | "title" | "description" | "body">,
+): boolean {
+  return (
+    left.type === right.type &&
+    left.title === right.title &&
+    left.description === right.description &&
+    left.body === right.body
+  );
 }
 
 const isProfileSyncError = Schema.is(ProfileSyncError);
@@ -172,7 +237,7 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
     } satisfies BackfillMemoryScopeResult;
   }
 
-  const cursorKey = backfillCursorKey(input.profileId, input.scope);
+  const cursorKey = backfillCursorKey("memory", input.profileId, input.scope);
   const completedAt = yield* input.ledger
     .getCursor(cursorKey)
     .pipe(Effect.mapError(toStorageError("getMemoryBackfillCursor")));
@@ -250,6 +315,13 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
   }
 
   // 4. Take publishSemaphore per chunk, re-read ledger, and authorBatch ONLY absent keys.
+  const clashEntries: Array<{
+    readonly scope: MemoryScopeId;
+    readonly scopeLabel?: string;
+    readonly name: string;
+    readonly winnerNote: MemoryStore.SyncedMemoryNote;
+    readonly localLoserNote: MemoryStore.SyncedMemoryNote;
+  }> = [];
   const chunkSize = Math.max(1, input.chunkSize ?? DEFAULT_BACKFILL_CHUNK_SIZE);
   for (let offset = 0; offset < screenedNotes.length; offset += chunkSize) {
     const chunk = screenedNotes.slice(offset, offset + chunkSize);
@@ -267,14 +339,35 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
             } else {
               present += 1;
               const existingPayload = decodeEntryJsonPayload(existing.value);
-              const candidatePayload = {
-                scope: item.scope,
-                ...(item.scopeLabel !== undefined ? { scopeLabel: item.scopeLabel } : {}),
-                name: item.note.name,
-                note: item.note,
-              };
-              if (canonicalizeJson(existingPayload) !== canonicalizeJson(candidatePayload)) {
-                clashes += 1;
+              const extracted = extractLedgerMemoryNote(existingPayload);
+              if (extracted !== null) {
+                if (!memoryNoteContentEqual(extracted.note, item.note)) {
+                  clashes += 1;
+                  clashEntries.push({
+                    scope: item.scope,
+                    ...(extracted.scopeLabel !== undefined
+                      ? { scopeLabel: extracted.scopeLabel }
+                      : item.scopeLabel !== undefined
+                        ? { scopeLabel: item.scopeLabel }
+                        : {}),
+                    name: item.note.name,
+                    winnerNote: {
+                      ...extracted.note,
+                      originMemberId: existing.originMemberId,
+                    },
+                    localLoserNote: item.note,
+                  });
+                }
+              } else {
+                const candidatePayload = {
+                  scope: item.scope,
+                  ...(item.scopeLabel !== undefined ? { scopeLabel: item.scopeLabel } : {}),
+                  name: item.note.name,
+                  note: item.note,
+                };
+                if (canonicalizeJson(existingPayload) !== canonicalizeJson(candidatePayload)) {
+                  clashes += 1;
+                }
               }
             }
             continue;
@@ -308,11 +401,40 @@ export const backfillMemoryScope = Effect.fn("ProfileBackfill.backfillMemoryScop
     );
   }
 
-  // 5. Persist completion cursor only after the final chunk commits.
-  const finishedAtMs = yield* Clock.currentTimeMillis;
-  yield* input.ledger
-    .setCursor(cursorKey, Math.max(1, finishedAtMs))
-    .pipe(Effect.mapError(toStorageError("setMemoryBackfillCursor")));
+  // Archive local clash losers as LWW revision snapshots outside publishSemaphore so lock order
+  // (`MemoryStore -> publishSemaphore`) is preserved and peer winners replace stale local bodies.
+  if (clashEntries.length > 0) {
+    const batchEntries: Array<MemoryStore.SyncedMemoryBatchEntry> = [];
+    for (const clash of clashEntries) {
+      const currentOnDisk = yield* input.memoryStore
+        .read(clash.scope, clash.name)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const diskAlreadyMatchesWinner =
+        currentOnDisk !== undefined && memoryNoteContentEqual(currentOnDisk, clash.winnerNote);
+      batchEntries.push({
+        scope: clash.scope,
+        ...(clash.scopeLabel !== undefined ? { scopeLabel: clash.scopeLabel } : {}),
+        name: clash.name,
+        deleted: 0,
+        note: clash.winnerNote,
+        ...(diskAlreadyMatchesWinner || currentOnDisk === undefined
+          ? { loserNote: clash.localLoserNote }
+          : {}),
+      });
+    }
+    yield* input.memoryStore
+      .applySyncedBatch(batchEntries)
+      .pipe(Effect.mapError(toStorageError("archiveMemoryBackfillClashes")));
+  }
+
+  // 5. Persist completion cursor only after the final chunk commits and when no entry was tombstoned
+  // (so a subsequent un-tombstone can still run backfill).
+  if (tombstoned === 0) {
+    const finishedAtMs = yield* Clock.currentTimeMillis;
+    yield* input.ledger
+      .setCursor(cursorKey, Math.max(1, finishedAtMs))
+      .pipe(Effect.mapError(toStorageError("setMemoryBackfillCursor")));
+  }
 
   yield* emitBackfillCount("memory", "authored", authored);
   yield* emitBackfillCount("memory", "present", present);
@@ -367,7 +489,11 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
       } satisfies BackfillRepoInstructionsResult;
     }
 
-    const cursorKey = backfillCursorKey(input.profileId, `instructions:repo:${input.repoScopeKey}`);
+    const cursorKey = backfillCursorKey(
+      "instructions",
+      input.profileId,
+      `repo:${input.repoScopeKey}`,
+    );
     const completedAt = yield* input.ledger
       .getCursor(cursorKey)
       .pipe(Effect.mapError(toStorageError("getInstructionsBackfillCursor")));
@@ -408,15 +534,70 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
       } satisfies BackfillRepoInstructionsResult;
     }
 
-    const existingLocalRepo = normalizeInstructionText(
-      yield* input.readRepoInstruction(input.repoScopeKey),
-    );
-    if (existingLocalRepo.length > 0) {
-      yield* emitBackfillCount("instructions", "present", 1);
+    const secretAttentionId = `instructions_secret_held:repo/${input.repoScopeKey}`;
+    const screened = screenBackfillInstruction(selection.text);
+    if (!screened.ok) {
       const doneAtMs = yield* Clock.currentTimeMillis;
+      if (screened.reason === "empty") {
+        yield* input.ledger
+          .setCursor(cursorKey, Math.max(1, doneAtMs))
+          .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
+        return {
+          outcome: "empty",
+          movedProjects: 0,
+          leftLocalProjects: 0,
+        } satisfies BackfillRepoInstructionsResult;
+      }
+      const nowIso = DateTime.formatIso(DateTime.makeUnsafe(doneAtMs));
+      yield* input.ledger
+        .upsertAttention({
+          id: secretAttentionId,
+          ns: "instructions",
+          key: `repo/${input.repoScopeKey}`,
+          kind: "instructions_updated",
+          detailJson: canonicalizeJson({
+            title: `Repository instructions held (${input.repoScopeKey})`,
+            detail: `Skipped syncing instructions for ${input.repoScopeKey} because they appear to contain ${screened.secretKind ?? "a secret"}. Remove the secret to sync.`,
+            repoScopeKey: input.repoScopeKey,
+            reason: "secret_detected",
+          }),
+          createdAt: nowIso,
+        })
+        .pipe(Effect.ignore);
+      yield* emitBackfillCount("instructions", "held", 1);
       yield* input.ledger
         .setCursor(cursorKey, Math.max(1, doneAtMs))
         .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
+      return {
+        outcome: "held",
+        movedProjects: 0,
+        leftLocalProjects: input.boundProjectIds.length,
+      } satisfies BackfillRepoInstructionsResult;
+    }
+
+    yield* input.ledger.deleteAttention(secretAttentionId).pipe(Effect.ignore);
+
+    const existingLocalRepo = normalizeInstructionText(
+      stripInvisible(yield* input.readRepoInstruction(input.repoScopeKey)),
+    );
+    if (existingLocalRepo.length > 0) {
+      yield* emitBackfillCount("instructions", "present", 1);
+      if (existingLocalRepo === screened.text) {
+        for (const projectId of input.boundProjectIds) {
+          yield* input.clearProjectInstruction(projectId);
+        }
+        const doneAtMs = yield* Clock.currentTimeMillis;
+        yield* input.ledger
+          .setCursor(cursorKey, Math.max(1, doneAtMs))
+          .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
+        return {
+          outcome: "present",
+          movedProjects: input.boundProjectIds.length,
+          leftLocalProjects: 0,
+        } satisfies BackfillRepoInstructionsResult;
+      }
+      // Existing repo instructions differ from local project text: preserve project rows and
+      // do NOT mark the cursor complete so backfill can still run if repo instructions change.
       return {
         outcome: "present",
         movedProjects: 0,
@@ -431,7 +612,23 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
           .getEntry("instructions", ledgerKey)
           .pipe(Effect.mapError(toStorageError("getExistingRepoInstruction")));
         if (existing !== null) {
-          return existing.deleted > 0 ? ("tombstoned" as const) : ("present" as const);
+          if (existing.deleted > 0) {
+            return { outcome: "tombstoned" as const };
+          }
+          const existingPayload = decodeEntryJsonPayload(existing.value);
+          const existingText =
+            existingPayload !== null &&
+            typeof existingPayload === "object" &&
+            !Array.isArray(existingPayload) &&
+            typeof (existingPayload as Record<string, unknown>).text === "string"
+              ? normalizeInstructionText(
+                  stripInvisible((existingPayload as Record<string, unknown>).text as string),
+                )
+              : "";
+          return {
+            outcome: "present" as const,
+            matchesExisting: existingText === screened.text,
+          };
         }
         const wallNowMs = yield* Clock.currentTimeMillis;
         yield* input.ledger
@@ -440,20 +637,20 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
               {
                 ns: "instructions",
                 key: ledgerKey,
-                value: encodeEntryJsonPayload({ text: selection.text }),
+                value: encodeEntryJsonPayload({ text: screened.text }),
               },
             ],
             wallNowMs,
             signPrivDer: input.signPrivDer,
           })
           .pipe(Effect.mapError(toStorageError("authorRepoInstructionBackfill")));
-        return "authored" as const;
+        return { outcome: "authored" as const };
       }),
     );
 
-    if (authoredOutcome === "authored") {
+    if (authoredOutcome.outcome === "authored") {
       // Materialize to repo scope and MOVE (clear) the project-local rows so prompts never double.
-      yield* input.applyRepoInstruction(input.repoScopeKey, selection.text);
+      yield* input.applyRepoInstruction(input.repoScopeKey, screened.text);
       for (const projectId of input.boundProjectIds) {
         yield* input.clearProjectInstruction(projectId);
       }
@@ -469,13 +666,34 @@ export const backfillRepoInstructions = Effect.fn("ProfileBackfill.backfillRepoI
       } satisfies BackfillRepoInstructionsResult;
     }
 
-    yield* emitBackfillCount("instructions", authoredOutcome, 1);
-    const doneAtMs = yield* Clock.currentTimeMillis;
-    yield* input.ledger
-      .setCursor(cursorKey, Math.max(1, doneAtMs))
-      .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
+    if (authoredOutcome.outcome === "present") {
+      yield* emitBackfillCount("instructions", "present", 1);
+      if (authoredOutcome.matchesExisting) {
+        yield* input.applyRepoInstruction(input.repoScopeKey, screened.text);
+        for (const projectId of input.boundProjectIds) {
+          yield* input.clearProjectInstruction(projectId);
+        }
+        const doneAtMs = yield* Clock.currentTimeMillis;
+        yield* input.ledger
+          .setCursor(cursorKey, Math.max(1, doneAtMs))
+          .pipe(Effect.mapError(toStorageError("setInstructionsBackfillCursor")));
+        return {
+          outcome: "present",
+          movedProjects: input.boundProjectIds.length,
+          leftLocalProjects: 0,
+        } satisfies BackfillRepoInstructionsResult;
+      }
+      return {
+        outcome: "present",
+        movedProjects: 0,
+        leftLocalProjects: input.boundProjectIds.length,
+      } satisfies BackfillRepoInstructionsResult;
+    }
+
+    // Tombstoned: do NOT persist a permanent completion cursor so a subsequent un-tombstone can run backfill.
+    yield* emitBackfillCount("instructions", "tombstoned", 1);
     return {
-      outcome: authoredOutcome,
+      outcome: "tombstoned",
       movedProjects: 0,
       leftLocalProjects: input.boundProjectIds.length,
     } satisfies BackfillRepoInstructionsResult;
@@ -487,6 +705,8 @@ export interface BackfillRepoSettingsInput {
   readonly repoScopeKey: string;
   readonly boundProjectIds: ReadonlyArray<ProjectId>;
   readonly force?: boolean;
+  /** When false (`keepLocalOverrides: false` clean join), skip promoting local `projectSettingsOverrides`. */
+  readonly promoteLocalOverrides?: boolean;
   readonly ledger: ProfileLedger["Service"];
   readonly signPrivDer: Uint8Array;
   readonly publishSemaphore: Semaphore.Semaphore;
@@ -514,11 +734,19 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
     return { authored: 0, present: 0, tombstoned: 0 } satisfies BackfillRepoSettingsResult;
   }
 
-  const cursorKey = backfillCursorKey(input.profileId, `repo-settings:${input.repoScopeKey}`);
+  const cursorKey = backfillCursorKey("repo-settings", input.profileId, input.repoScopeKey);
   const completedAt = yield* input.ledger
     .getCursor(cursorKey)
     .pipe(Effect.mapError(toStorageError("getRepoSettingsBackfillCursor")));
   if (!input.force && completedAt > 0) {
+    return { authored: 0, present: 0, tombstoned: 0 } satisfies BackfillRepoSettingsResult;
+  }
+
+  if (input.promoteLocalOverrides === false) {
+    const doneAtMs = yield* Clock.currentTimeMillis;
+    yield* input.ledger
+      .setCursor(cursorKey, Math.max(1, doneAtMs))
+      .pipe(Effect.mapError(toStorageError("setRepoSettingsBackfillCursor")));
     return { authored: 0, present: 0, tombstoned: 0 } satisfies BackfillRepoSettingsResult;
   }
 
@@ -610,10 +838,12 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
     }),
   );
 
-  const doneAtMs = yield* Clock.currentTimeMillis;
-  yield* input.ledger
-    .setCursor(cursorKey, Math.max(1, doneAtMs))
-    .pipe(Effect.mapError(toStorageError("setRepoSettingsBackfillCursor")));
+  if (tombstoned === 0) {
+    const doneAtMs = yield* Clock.currentTimeMillis;
+    yield* input.ledger
+      .setCursor(cursorKey, Math.max(1, doneAtMs))
+      .pipe(Effect.mapError(toStorageError("setRepoSettingsBackfillCursor")));
+  }
 
   yield* emitBackfillCount("settings", "authored", authored);
   yield* emitBackfillCount("settings", "present", present);

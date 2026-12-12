@@ -38,7 +38,72 @@ export interface McpSkill {
 interface PluginSkillDescriptor {
   readonly id: string;
   readonly name: string;
+  readonly root?: string;
+  readonly viewsRoot?: string;
   readonly skills: ReadonlyArray<{ readonly name: string }>;
+}
+
+const agentSkillQualifiedNames = new WeakMap<AgentToolsSkill, ReadonlyArray<string>>();
+
+/** Qualified `plugin:skill` aliases attached to an `AgentToolsSkill` from `resolveSkillCatalog`. */
+export function qualifiedNamesOfAgentSkill(
+  skill: AgentToolsSkill & { readonly qualifiedNames?: ReadonlyArray<string> | undefined },
+): ReadonlyArray<string> {
+  return skill.qualifiedNames ?? agentSkillQualifiedNames.get(skill) ?? [];
+}
+
+const normalizeSkillPath = (value: string) => value.replaceAll("\\", "/");
+const isSkillPathInside = (filePath: string, directory: string): boolean => {
+  const normalizedDir = normalizeSkillPath(directory).replace(/\/+$/, "");
+  if (normalizedDir.length === 0) return false;
+  const normalizedFile = normalizeSkillPath(filePath);
+  return normalizedFile === normalizedDir || normalizedFile.startsWith(`${normalizedDir}/`);
+};
+
+function nativePluginNameOf(
+  skill: Pick<ServerProviderSkill, "name" | "displayName">,
+): string | undefined {
+  const displayName = skill.displayName;
+  if (displayName === undefined) return undefined;
+  const suffix = `:${skill.name}`;
+  if (
+    displayName.length > suffix.length &&
+    displayName.toLowerCase().endsWith(suffix.toLowerCase())
+  ) {
+    const pluginName = displayName.slice(0, -suffix.length).trim();
+    return pluginName.length > 0 ? pluginName : undefined;
+  }
+  const colon = displayName.indexOf(":");
+  if (colon > 0) {
+    const pluginName = displayName.slice(0, colon).trim();
+    return pluginName.length > 0 ? pluginName : undefined;
+  }
+  return undefined;
+}
+
+function pluginNameForSkillPath(
+  skillPath: string,
+  plugins: ReadonlyArray<PluginSkillDescriptor> | undefined,
+  skillName: string,
+): string | undefined {
+  if (plugins === undefined || plugins.length === 0) return undefined;
+  const lowered = skillName.toLowerCase();
+  for (const plugin of plugins) {
+    if (!plugin.skills.some((entry) => entry.name.toLowerCase() === lowered)) continue;
+    if (plugin.root !== undefined && isSkillPathInside(skillPath, plugin.root)) {
+      return plugin.name;
+    }
+    if (
+      plugin.viewsRoot !== undefined &&
+      isSkillPathInside(
+        skillPath,
+        `${normalizeSkillPath(plugin.viewsRoot).replace(/\/+$/, "")}/${plugin.id}`,
+      )
+    ) {
+      return plugin.name;
+    }
+  }
+  return undefined;
 }
 
 /** Minimal identity needed to evaluate skill switches (bare name and optional `plugin:skill`). */
@@ -71,10 +136,15 @@ export function isSkillOff(
   return false;
 }
 
-/** Maps lowercase skill names to owning plugin display names from stored skills and plugin snapshots. */
+/**
+ * Maps lowercase skill names to owning plugin display names from stored skills, plugin snapshots,
+ * and enabled providers' native plugin skills (`displayName` = `"Plugin:skill"`).
+ */
 export function pluginNamesBySkill(
   stored?: ReadonlyArray<StoredSkill>,
   plugins?: ReadonlyArray<PluginSkillDescriptor>,
+  providers?: ReadonlyArray<ServerProvider>,
+  cwd?: string,
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const bySkill = new Map<string, Set<string>>();
   const record = (skillName: string, pluginName: string) => {
@@ -94,6 +164,17 @@ export function pluginNamesBySkill(
   for (const plugin of plugins ?? []) {
     for (const skill of plugin.skills) {
       record(skill.name, plugin.name);
+    }
+  }
+  for (const provider of providers ?? []) {
+    if (!provider.enabled) continue;
+    const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+    for (const skill of workspace?.skills ?? provider.skills) {
+      if (skill.scope === ONICODE_SKILL_SCOPE || !skill.enabled) continue;
+      const pluginName = nativePluginNameOf(skill);
+      if (pluginName !== undefined) {
+        record(skill.name, pluginName);
+      }
     }
   }
   return bySkill;
@@ -143,7 +224,7 @@ function switchUnsupported(
   if (driver === undefined || !SWITCHABLE_DRIVERS.has(driver)) return true;
   if (driver !== "antigravity") return false;
   // agy turns a plugin on or off whole, and its skills.json `exclude` matches folder names only.
-  const folder = skill.path.replaceAll("\\", "/").split("/").at(-2);
+  const folder = skill.path.replaceAll("\\", "/").split("/").filter(Boolean).at(-2);
   return skill.displayName?.includes(":") === true || folder !== skill.name;
 }
 
@@ -205,6 +286,7 @@ type ResolvedSkillReadTarget =
       readonly name: string;
       readonly path: string;
       readonly driver?: ProviderDriverKind;
+      readonly qualifiedNames?: ReadonlyArray<string>;
       readonly originLabel?: string;
       readonly originDetail?: string;
     }
@@ -253,7 +335,7 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
   const stored = input.stored ?? [];
   const providers = input.providers ?? [];
   const mcpSkills = input.mcpSkills ?? [];
-  const pluginMap = pluginNamesBySkill(stored, input.plugins);
+  const pluginMap = pluginNamesBySkill(stored, input.plugins, providers, input.cwd);
   const projectDisabledSkills = resolveProjectSettings(input.settings, input.projectId).settings
     .disabledSkills;
   const effectiveDisabledSkills = applySkillOverrides(
@@ -379,8 +461,9 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
           addView(own, { instanceId: provider.instanceId });
         } else {
           const row = linkedRow(provider, skill, true);
-          for (const pluginName of pluginMap.get(key) ?? []) {
-            row.qualifiedNames.add(`${pluginName}:${row.base.name}`);
+          const owningPlugin = pluginNameForSkillPath(skill.path, input.plugins, skill.name);
+          if (owningPlugin !== undefined) {
+            row.qualifiedNames.add(`${owningPlugin}:${row.base.name}`);
           }
           addView(row, { instanceId: provider.instanceId, delivered: true });
         }
@@ -392,9 +475,11 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
       const row = linkedRow(provider, skill);
       if (skill.displayName?.includes(":")) {
         row.qualifiedNames.add(skill.displayName);
-      }
-      for (const pluginName of pluginMap.get(key) ?? []) {
-        row.qualifiedNames.add(`${pluginName}:${row.base.name}`);
+      } else {
+        const owningPlugin = pluginNameForSkillPath(skill.path, input.plugins, skill.name);
+        if (owningPlugin !== undefined) {
+          row.qualifiedNames.add(`${owningPlugin}:${row.base.name}`);
+        }
       }
       if (row.readableNativePath === undefined && SKILL_MD_PATH.test(skill.path)) {
         row.readableNativePath = skill.path;
@@ -492,16 +577,26 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
   }
 
   const agentToolsSkills: Array<AgentToolsSkill> = [...agentMap.values()]
-    .map((entry): AgentToolsSkill => ({
-      name: entry.name,
-      ...(entry.description === undefined ? {} : { description: entry.description }),
-      providers: entry.providers,
-      ...switchesFor({
+    .map((entry): AgentToolsSkill => {
+      const qualified = new Set<string>(entry.qualifiedNames);
+      if (entry.pluginName !== undefined) {
+        qualified.add(`${entry.pluginName}:${entry.name}`);
+      }
+      const item: AgentToolsSkill = {
         name: entry.name,
-        ...(entry.pluginName === undefined ? {} : { pluginName: entry.pluginName }),
-        ...(entry.qualifiedNames.size === 0 ? {} : { qualifiedNames: [...entry.qualifiedNames] }),
-      }),
-    }))
+        ...(entry.description === undefined ? {} : { description: entry.description }),
+        providers: entry.providers,
+        ...switchesFor({
+          name: entry.name,
+          ...(entry.pluginName === undefined ? {} : { pluginName: entry.pluginName }),
+          ...(entry.qualifiedNames.size === 0 ? {} : { qualifiedNames: [...entry.qualifiedNames] }),
+        }),
+      };
+      if (qualified.size > 0) {
+        agentSkillQualifiedNames.set(item, [...qualified]);
+      }
+      return item;
+    })
     .toSorted((left, right) => left.name.localeCompare(right.name));
 
   const nativeReadTargets: Array<Extract<ResolvedSkillReadTarget, { readonly kind: "native" }>> =
@@ -515,6 +610,7 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
       name: row.base.name,
       path: row.readableNativePath,
       ...(driver === undefined ? {} : { driver }),
+      ...(row.qualifiedNames.size === 0 ? {} : { qualifiedNames: [...row.qualifiedNames] }),
       ...meta,
     });
   }
@@ -553,7 +649,11 @@ export function resolveSkillReadTarget(
     }
   }
   for (const target of catalog.readTargets) {
-    if (target.kind === "native" && target.name.toLowerCase() === key) return target;
+    if (target.kind !== "native") continue;
+    if (target.name.toLowerCase() === key) return target;
+    if (target.qualifiedNames?.some((qualified) => qualified.toLowerCase() === key)) {
+      return target;
+    }
   }
   for (const target of catalog.readTargets) {
     if (target.kind === "mcp" && target.name.toLowerCase() === key) return target;

@@ -170,7 +170,6 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
-  repositoryGroupingKeyOf,
 } from "@onicode/contracts";
 import {
   HttpRouter,
@@ -201,11 +200,13 @@ import * as CodeModeLiveProgress from "./codeMode/CodeModeLiveProgress.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
+import * as MemoryStore from "./memory/MemoryStore.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as WorkflowTriggerControl from "./workflows/workflowTriggerControl.ts";
 import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
+import { resolveBindRepoScopeKey } from "./profileSync/RepoBindingPolicy.ts";
 import * as BrokerClient from "./secrets/BrokerClient.ts";
 import * as DeferredSecretRequests from "./secrets/DeferredSecretRequests.ts";
 import * as Metrics from "./observability/Metrics.ts";
@@ -2414,6 +2415,7 @@ export const layerWsRpc = (
       const instructions = yield* InstructionsService;
       const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
       const repoBindingsOpt = yield* Effect.serviceOption(RepoBindings.RepoBindingRepository);
+      const memoryStoreOpt = yield* Effect.serviceOption(MemoryStore.MemoryStore);
       const workflowTriggerControlOpt = yield* Effect.serviceOption(
         WorkflowTriggerControl.WorkflowTriggerControl,
       );
@@ -2516,17 +2518,34 @@ export const layerWsRpc = (
         ) {
           return;
         }
-        const syncStatus = yield* profileSyncOpt.value
-          .status()
-          .pipe(Effect.orElseSucceed(() => null));
-        if (syncStatus === null || syncStatus.profileId === null || syncStatus.memberId === null) {
+        const identity = yield* profileSyncOpt.value.profileIdentity();
+        if (identity.profileId === null || identity.memberId === null) {
           return;
         }
         const descriptor = yield* serverEnvironment.getDescriptor;
+        const memoryConfig = Option.isSome(memoryStoreOpt)
+          ? yield* memoryStoreOpt.value.config.pipe(
+              Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+            )
+          : ({} as MemoryStore.MemoryConfig);
+        const memoryConsolidationTaskIds = new Set<string>(
+          Object.values(memoryConfig.consolidation ?? {}),
+        );
+        const repoBindings = Option.isSome(repoBindingsOpt)
+          ? yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []))
+          : [];
+        const repoScopeKeyByProjectId = new Map<ProjectId, string>();
+        for (const binding of repoBindings) {
+          if (binding.boundVia !== "unlinked" && binding.repoScopeKey !== null) {
+            repoScopeKeyByProjectId.set(binding.projectId, binding.repoScopeKey);
+          }
+        }
         const replicas = yield* scheduledTasks
           .exportOwnedScheduleReplicas({
-            ownerMemberId: syncStatus.memberId,
+            ownerMemberId: identity.memberId,
             ownerLabel: descriptor.label,
+            repoScopeKeyForProject: (projectId) => repoScopeKeyByProjectId.get(projectId),
+            memoryConsolidationTaskIds,
           })
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ScheduledTasks.ScheduleReplica>));
         yield* profileSyncOpt.value
@@ -3791,7 +3810,30 @@ export const layerWsRpc = (
                 publishSyncedMemory(promoted.scope, promoted.name, { deleted: true }),
               ),
             ),
-        [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
+        [WS_METHODS.memorySetConsolidation]: Effect.fnUntraced(function* (input) {
+          const beforeTaskIds = Option.isSome(memoryStoreOpt)
+            ? Object.values(
+                (yield* memoryStoreOpt.value.config.pipe(
+                  Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+                )).consolidation ?? {},
+              )
+            : [];
+          const result = yield* memory.setConsolidation(input);
+          if (!input.enabled && beforeTaskIds.length > 0 && Option.isSome(memoryStoreOpt)) {
+            const afterTaskIds = new Set(
+              Object.values(
+                (yield* memoryStoreOpt.value.config.pipe(
+                  Effect.orElseSucceed((): MemoryStore.MemoryConfig => ({})),
+                )).consolidation ?? {},
+              ),
+            );
+            const removedTaskIds = beforeTaskIds.filter((taskId) => !afterTaskIds.has(taskId));
+            yield* publishSyncedSchedules(removedTaskIds);
+          } else {
+            yield* publishSyncedSchedules();
+          }
+          return result;
+        }),
         [WS_METHODS.memoryTidy]: (input) => memory.tidy(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4892,15 +4934,18 @@ export const layerWsRpc = (
                           .pipe(Effect.orElseSucceed(() => null))
                       : null;
                     const boundVia = input.boundVia ?? "manual";
-                    const serverKey = identity !== null ? repositoryGroupingKeyOf(identity) : null;
-                    const resolvedKey =
-                      boundVia === "manual"
-                        ? input.repoScopeKey.trim() || (serverKey ?? "")
-                        : (serverKey ?? input.repoScopeKey.trim());
+                    const keyResolution = resolveBindRepoScopeKey({
+                      boundVia,
+                      requestedRepoScopeKey: input.repoScopeKey,
+                      identity,
+                    });
+                    if (!keyResolution.ok) {
+                      return yield* new RepoBindingError({ message: keyResolution.reason });
+                    }
                     return yield* repoBindings
                       .bind({
                         projectId: input.projectId,
-                        repoScopeKey: resolvedKey,
+                        repoScopeKey: keyResolution.repoScopeKey,
                         boundVia,
                         remoteUrlAtBind: identity?.locator.remoteUrl ?? null,
                       })
@@ -5368,28 +5413,43 @@ export const layerWsRpc = (
                 }),
             ),
           );
-          if (Option.isSome(profileSyncOpt) && result !== undefined) {
-            if (mutation.type === "project.create") {
-              yield* profileSyncOpt.value
-                .evaluateProjectBinding({
-                  projectId: result.id,
-                  workspaceRoot: result.workspaceRoot,
-                  source: "user_add_folder",
-                })
-                .pipe(Effect.ignoreCause({ log: true }));
-            } else if (
-              mutation.type === "project.update" &&
-              mutation.workspaceRoot !== undefined &&
-              previousWorkspaceRoot !== result.workspaceRoot
-            ) {
-              yield* profileSyncOpt.value
-                .evaluateProjectBinding({
-                  projectId: result.id,
-                  workspaceRoot: result.workspaceRoot,
-                  source: "workspace_root_changed",
-                })
-                .pipe(Effect.ignoreCause({ log: true }));
-            }
+          const bindingHookDeps = {
+            profileSync: profileSyncOpt,
+            repoBindings: repoBindingsOpt,
+          };
+          if (mutation.type === "project.create" && result !== undefined) {
+            yield* ProfileSyncService.applyProjectMutationBindingHook(
+              {
+                type: "created",
+                projectId: result.id,
+                workspaceRoot: result.workspaceRoot,
+                source: "user_add_folder",
+              },
+              bindingHookDeps,
+            );
+          } else if (
+            mutation.type === "project.update" &&
+            result !== undefined &&
+            mutation.workspaceRoot !== undefined &&
+            previousWorkspaceRoot !== result.workspaceRoot
+          ) {
+            yield* ProfileSyncService.applyProjectMutationBindingHook(
+              {
+                type: "updated",
+                projectId: result.id,
+                previousWorkspaceRoot,
+                workspaceRoot: result.workspaceRoot,
+              },
+              bindingHookDeps,
+            );
+          } else if (mutation.type === "project.delete") {
+            yield* ProfileSyncService.applyProjectMutationBindingHook(
+              {
+                type: "deleted",
+                projectId: mutation.projectId,
+              },
+              bindingHookDeps,
+            );
           }
           return result;
         }),

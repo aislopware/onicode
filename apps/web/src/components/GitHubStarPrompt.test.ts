@@ -394,7 +394,7 @@ describe("recordPromptSent", () => {
     vi.unstubAllGlobals();
   });
 
-  it("uses localStorage as offline fallback and syncs to server on connect", async () => {
+  it("treats stale localStorage dismissal as a local UI suppressor without mutating server state on connect", async () => {
     const store = setup({ sent: 5, localDismissed: true, serverSettings: null });
     setEnvironment(environmentId, { phase: "disconnected", settings: null });
     const session = await startSession();
@@ -405,24 +405,80 @@ describe("recordPromptSent", () => {
 
     setEnvironment(environmentId, { phase: "connected", settings: DEFAULT_SERVER_SETTINGS });
     await vi.advanceTimersByTimeAsync(0);
-    expect(serverDismissed(environmentId)).toBe(true);
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+
+    await session.send();
+    expect(add).not.toHaveBeenCalled();
+    expect(serverUpdateCalls).toEqual([]);
     stop();
     vi.unstubAllGlobals();
   });
 
-  it("migrates legacy client dismissal to server and localStorage, then clears the legacy key", async () => {
+  it("treats legacy client dismissal as a local suppressor and clears it only after server state confirms", async () => {
     const store = setup({ sent: 5, legacyDismissed: true });
     const session = await startSession();
     const stop = session.startSync();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(store.get(DISMISSED_KEY)).toBe("true");
-    expect(serverDismissed(environmentId)).toBe(true);
-    expect(clientSettingsState.clearedLegacyKeys).toEqual(["githubStarPromptDismissed"]);
-    expect(clientSettingsState.legacy).toEqual({});
+    // Connecting to a server with githubStarPromptDismissed=false must not write unprompted.
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
+    expect(clientSettingsState.clearedLegacyKeys).toEqual([]);
+    expect(clientSettingsState.legacy).toEqual({ githubStarPromptDismissed: true });
 
     await session.send();
     expect(add).not.toHaveBeenCalled();
+
+    // Once a connected server confirms githubStarPromptDismissed=true, cache locally and clear legacy key.
+    setEnvironment(environmentId, {
+      settings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+    expect(clientSettingsState.clearedLegacyKeys).toEqual(["githubStarPromptDismissed"]);
+    expect(clientSettingsState.legacy).toEqual({});
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("propagates already-confirmed server dismissal to localStorage and other connected servers", async () => {
+    const secondEnvironmentId = EnvironmentId.make("environment-2");
+    const store = setup({
+      sent: 5,
+      serverSettings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+    });
+    setEnvironment(secondEnvironmentId, { settings: DEFAULT_SERVER_SETTINGS });
+
+    const session = await startSession();
+    const stop = session.startSync();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(store.get(DISMISSED_KEY)).toBe("true");
+    expect(serverUpdateCalls).toEqual([
+      { environmentId: secondEnvironmentId, patch: { githubStarPromptDismissed: true } },
+    ]);
+    expect(serverDismissed(secondEnvironmentId)).toBe(true);
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("closes an open toast silently when another tab sets localStorage without mutating server settings", async () => {
+    const store = setup({ sent: 5 });
+    const session = await startSession();
+    const stop = session.startSync();
+
+    await session.send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+
+    store.set(DISMISSED_KEY, "true");
+    page.events.dispatchEvent(Object.assign(new Event("storage"), { key: DISMISSED_KEY }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(closeToast).toHaveBeenCalledOnce();
+    expect(serverUpdateCalls).toEqual([]);
+    expect(serverDismissed(environmentId)).toBe(false);
     stop();
     vi.unstubAllGlobals();
   });

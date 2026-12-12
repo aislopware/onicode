@@ -446,5 +446,34 @@ describe("zero-overlap unified settings and legacy client keys", () => {
     const split = splitStoredClientSettings(stored);
     expect(split.settings).toEqual(pureClient);
     expect(split.legacy).toEqual(legacy);
+    expect(split.unknown).toEqual({});
+  });
+
+  it("preserves unknown top-level keys across StoredClientSettings decode, update, and encode", () => {
+    const provider = ProviderInstanceId.make("codex_work");
+    const raw = {
+      wordWrap: false,
+      favorites: [{ provider, model: "gpt-5.6" }],
+      futureClientFeature: { enabled: true, threshold: 3 },
+      retiredExperimentalFlag: "kept",
+    };
+
+    const decoded = decodeStoredClientSettings(raw);
+    const updated = { ...decoded, wordWrap: true };
+    const encoded = encodeStoredClientSettings(updated) as Record<string, unknown>;
+
+    expect(encoded.wordWrap).toBe(true);
+    expect(encoded.favorites).toEqual([{ provider, model: "gpt-5.6" }]);
+    expect(encoded.futureClientFeature).toEqual({ enabled: true, threshold: 3 });
+    expect(encoded.retiredExperimentalFlag).toBe("kept");
+
+    const split = splitStoredClientSettings(decoded);
+    expect(Object.hasOwn(split.settings, "futureClientFeature")).toBe(false);
+    expect(Object.hasOwn(split.settings, "retiredExperimentalFlag")).toBe(false);
+    expect(split.legacy).toEqual({ favorites: [{ provider, model: "gpt-5.6" }] });
+    expect(split.unknown).toEqual({
+      futureClientFeature: { enabled: true, threshold: 3 },
+      retiredExperimentalFlag: "kept",
+    });
   });
 });

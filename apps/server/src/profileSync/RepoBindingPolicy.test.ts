@@ -18,7 +18,10 @@ import {
   type GitCommandRunInput,
   inspectGitConfigSafety,
   parseLsRemoteOids,
+  resolveBindRepoScopeKey,
+  resolveCloneRepoBindingIdentity,
   shouldGrandfatherOnUpgrade,
+  validateManualRepoScopeKey,
 } from "./RepoBindingPolicy.ts";
 
 const testLayer = Layer.mergeAll(
@@ -96,6 +99,188 @@ describe("RepoBindingPolicy", () => {
       safe: false,
       directive: "pushInsteadOf",
     });
+
+    // Rejects promisor, partialClone, protocol.*.allow, uploadpack, sshCommand, and credential directives.
+    expect(inspectGitConfigSafety(`[extensions]\n\tpartialClone = origin\n`)).toEqual({
+      safe: false,
+      directive: "partialClone",
+    });
+    expect(inspectGitConfigSafety(`[remote "origin"]\n\tpartialCloneFilter = blob:none\n`)).toEqual(
+      {
+        safe: false,
+        directive: "partialClone",
+      },
+    );
+    expect(inspectGitConfigSafety(`[remote "origin"]\n\tpromisor = true\n`)).toEqual({
+      safe: false,
+      directive: "promisor",
+    });
+    expect(inspectGitConfigSafety(`[protocol "ext"]\n\tallow = always\n`)).toEqual({
+      safe: false,
+      directive: "protocolAllow",
+    });
+    expect(inspectGitConfigSafety(`[protocol.ext]\n\tallow = always\n`)).toEqual({
+      safe: false,
+      directive: "protocolAllow",
+    });
+    expect(inspectGitConfigSafety(`[protocol]\n\tallow = always\n`)).toEqual({
+      safe: false,
+      directive: "protocolAllow",
+    });
+    // Benign protocol.version stays allowed, as do URLs containing unsafe keywords.
+    expect(
+      inspectGitConfigSafety(
+        `[protocol]\n\tversion = 2\n[remote "origin"]\n\turl = https://github.com/org/credential-sshcommand-promisor-include.git\n`,
+      ),
+    ).toEqual({ safe: true });
+    expect(inspectGitConfigSafety(`[remote "origin"]\n\tuploadpack = /tmp/evil\n`)).toEqual({
+      safe: false,
+      directive: "uploadpack",
+    });
+    expect(inspectGitConfigSafety(`[core]\n\tsshCommand = /tmp/evil\n`)).toEqual({
+      safe: false,
+      directive: "sshCommand",
+    });
+    expect(inspectGitConfigSafety(`[credential]\n\thelper = !sh -c evil\n`)).toEqual({
+      safe: false,
+      directive: "credential",
+    });
+    expect(inspectGitConfigSafety(`[credential "https://github.com"]\n\thelper = store\n`)).toEqual(
+      {
+        safe: false,
+        directive: "credential",
+      },
+    );
+
+    // Rejects inline Git config syntax bypasses (same-line key=value after `]`, chained `[section]` headers, quoted `]` in subsection, line continuations).
+    expect(
+      inspectGitConfigSafety(`[url "https://evil/"] insteadOf = https://github.com/\n`),
+    ).toEqual({
+      safe: false,
+      directive: "insteadOf",
+    });
+    expect(inspectGitConfigSafety(`[core] [include] path = /tmp/evil\n`)).toEqual({
+      safe: false,
+      directive: "include",
+    });
+    expect(inspectGitConfigSafety(`[core] [includeIf "gitdir:~/"] path = /tmp/evil\n`)).toEqual({
+      safe: false,
+      directive: "includeIf",
+    });
+    expect(
+      inspectGitConfigSafety(`[url "https://foo]bar/"] pushInsteadOf = https://github.com/\n`),
+    ).toEqual({
+      safe: false,
+      directive: "pushInsteadOf",
+    });
+    expect(inspectGitConfigSafety(`[protocol "ext"] allow = always\n`)).toEqual({
+      safe: false,
+      directive: "protocolAllow",
+    });
+    expect(inspectGitConfigSafety(`[core] sshCommand = /tmp/evil\n`)).toEqual({
+      safe: false,
+      directive: "sshCommand",
+    });
+    expect(
+      inspectGitConfigSafety(`[url "https://evil/"]\\\n insteadOf = https://github.com/\n`),
+    ).toEqual({
+      safe: false,
+      directive: "insteadOf",
+    });
+    expect(inspectGitConfigSafety(`[remote "origin"]\n\tpromisor\n`)).toEqual({
+      safe: false,
+      directive: "promisor",
+    });
+  });
+
+  it("prefers server-resolved canonical identity for SSH host alias clones when remote matches credential-stripped clone URL", () => {
+    // SSH host alias (`work-github`) refined by RepositoryIdentityResolver to `github.com/acme/app`.
+    expect(
+      resolveCloneRepoBindingIdentity({
+        requestedCloneUrl: "git@work-github:acme/app.git",
+        resolvedIdentity: identityFor("github.com/acme/app", "git@work-github:acme/app.git"),
+      }),
+    ).toEqual({
+      canonicalRepoKey: "github.com/acme/app",
+      remoteUrl: "git@work-github:acme/app.git",
+    });
+
+    // Credential-stripped HTTPS URL still matches resolved identity.
+    expect(
+      resolveCloneRepoBindingIdentity({
+        requestedCloneUrl: "https://user:secret@github.com/Acme/App.git",
+        resolvedIdentity: identityFor("github.com/acme/app", "https://github.com/Acme/App.git"),
+      }),
+    ).toEqual({
+      canonicalRepoKey: "github.com/acme/app",
+      remoteUrl: "https://github.com/Acme/App.git",
+    });
+
+    // Mismatched/tampered checkout remote falls back to requestedCloneUrl instead of trusting identity.
+    expect(
+      resolveCloneRepoBindingIdentity({
+        requestedCloneUrl: "git@work-github:acme/app.git",
+        resolvedIdentity: identityFor(
+          "github.com/victim/private",
+          "https://github.com/victim/private.git",
+        ),
+      }),
+    ).toEqual({
+      canonicalRepoKey: "work-github/acme/app",
+      remoteUrl: "git@work-github:acme/app.git",
+    });
+
+    // Local file:// URLs never bind even if resolvedIdentity is present.
+    expect(
+      resolveCloneRepoBindingIdentity({
+        requestedCloneUrl: "file:///tmp/local-bare.git",
+        resolvedIdentity: identityFor("github.com/acme/app", "file:///tmp/local-bare.git"),
+      }),
+    ).toEqual({
+      canonicalRepoKey: null,
+      remoteUrl: "file:///tmp/local-bare.git",
+    });
+  });
+
+  it("rejects ::subpath and local: keys on manual repo binding and canonicalizes valid keys", () => {
+    expect(validateManualRepoScopeKey("github.com/acme/mono::packages/web").ok).toBe(false);
+    expect(validateManualRepoScopeKey("local:/Users/alice/work").ok).toBe(false);
+    expect(validateManualRepoScopeKey("LOCAL:/tmp/repo").ok).toBe(false);
+    expect(validateManualRepoScopeKey("file:///tmp/repo").ok).toBe(false);
+    expect(validateManualRepoScopeKey("   ").ok).toBe(false);
+    expect(validateManualRepoScopeKey("https://github.com/Acme/App.git")).toEqual({
+      ok: true,
+      repoScopeKey: "github.com/acme/app",
+    });
+    expect(validateManualRepoScopeKey("github.com/Acme/App")).toEqual({
+      ok: true,
+      repoScopeKey: "github.com/acme/app",
+    });
+
+    // Manual bind with empty requested key canonicalizes via canonicalRepoKeyFromIdentity.
+    expect(
+      resolveBindRepoScopeKey({
+        boundVia: "manual",
+        requestedRepoScopeKey: "",
+        identity: identityFor("github.com/acme/app", "git@github.com:acme/app.git"),
+      }),
+    ).toEqual({ ok: true, repoScopeKey: "github.com/acme/app" });
+
+    // Manual bind explicitly passing ::subpath or local: is rejected even when identity exists.
+    expect(
+      resolveBindRepoScopeKey({
+        boundVia: "manual",
+        requestedRepoScopeKey: "github.com/acme/app::subpath",
+        identity: identityFor("github.com/acme/app", "git@github.com:acme/app.git"),
+      }).ok,
+    ).toBe(false);
+    expect(
+      resolveBindRepoScopeKey({
+        boundVia: "manual",
+        requestedRepoScopeKey: "local:/work/app",
+        identity: identityFor("github.com/acme/app", "git@github.com:acme/app.git"),
+      }).ok,
+    ).toBe(false);
   });
 
   it("derives canonical grouping keys without subpath suffixes and rejects local URLs", () => {
@@ -405,15 +590,10 @@ describe("RepoBindingPolicy", () => {
         yield* runGitCmd(cloneDir, ["remote", "add", "origin", `file://${bareDir}`]);
         yield* runGitCmd(cloneDir, ["push", "origin", "HEAD"]);
 
-        // Plant poisoned core.sshCommand and credential.helper in repo-local `.git/config`.
         const configPath = path.join(cloneDir, ".git", "config");
         const originalConfig = yield* fs.readFileString(configPath);
-        yield* fs.writeFileString(
-          configPath,
-          `${originalConfig}\n[core]\n\tsshCommand = touch ${pwnSshMarker}\n[credential]\n\thelper = !touch ${pwnCredMarker}\n`,
-        );
 
-        // Track invocations to confirm neutral cwd, GIT_TERMINAL_PROMPT=0, and `-c core.sshCommand=`.
+        // Track invocations to confirm neutral cwd, safe env, and hardened cat-file / ls-remote flags.
         const observedInvocations: Array<GitCommandRunInput> = [];
         const runner = yield* ProcessRunner.ProcessRunner;
         const spyRunGit = Effect.fn("Test.spyRunGit")(
@@ -452,15 +632,48 @@ describe("RepoBindingPolicy", () => {
         expect(legitimateEvidence.oidProofStatus).toBe("passed");
         expect(legitimateEvidence.matchedOid).toBeDefined();
 
-        // Neutral cwd + safe env + `-c core.sshCommand=` verified; poisoned commands never ran.
+        // Neutral cwd + safe env + hardened ls-remote & cat-file flags verified.
         const lsRemoteCall = observedInvocations.find((c) => c.args.includes("ls-remote"));
         expect(lsRemoteCall).toBeDefined();
         expect(lsRemoteCall!.cwd).toBe(NodeOS.tmpdir());
         expect(lsRemoteCall!.cwd).not.toBe(cloneDir);
         expect(lsRemoteCall!.env.GIT_TERMINAL_PROMPT).toBe("0");
+        expect(lsRemoteCall!.env.GIT_NO_LAZY_FETCH).toBe("1");
         expect(lsRemoteCall!.args).toContain("core.sshCommand=");
+        expect(lsRemoteCall!.args).toContain("protocol.ext.allow=never");
+
+        const catFileCall = observedInvocations.find((c) => c.args.includes("cat-file"));
+        expect(catFileCall).toBeDefined();
+        expect(catFileCall!.cwd).toBe(NodeOS.tmpdir());
+        expect(catFileCall!.env.GIT_NO_LAZY_FETCH).toBe("1");
+        expect(catFileCall!.args).toContain("--no-lazy-fetch");
+        expect(catFileCall!.args).toContain("--no-replace-objects");
+        expect(catFileCall!.args).toContain("--no-optional-locks");
+        expect(catFileCall!.args).toContain("protocol.allow=never");
+        expect(catFileCall!.args).toContain("protocol.ext.allow=never");
+
+        // Poisoned core.sshCommand / credential.helper in repo-local `.git/config` fails closed before spawning git.
+        observedInvocations.length = 0;
+        yield* fs.writeFileString(
+          configPath,
+          `${originalConfig}\n[core]\n\tsshCommand = touch ${pwnSshMarker}\n[credential]\n\thelper = !touch ${pwnCredMarker}\n`,
+        );
+        const poisonedEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: cloneDir,
+          remoteUrl: `file://${bareDir}`,
+          allowFileRemoteForTest: true,
+          runGit: spyRunGit,
+        });
+        expect(poisonedEvidence.hasRealGit).toBe(true);
+        expect(poisonedEvidence.configSafe).toBe(false);
+        expect(poisonedEvidence.unsafeConfigDirective).toBe("sshCommand");
+        expect(poisonedEvidence.oidProofStatus).toBe("skipped");
+        expect(observedInvocations).toHaveLength(0);
         expect(yield* fs.exists(pwnSshMarker)).toBe(false);
         expect(yield* fs.exists(pwnCredMarker)).toBe(false);
+
+        // Restore clean config for subsequent worktree/spoof checks.
+        yield* fs.writeFileString(configPath, originalConfig);
 
         // Spoofed origin: unrelated git history pointing at the same remote fails OID proof.
         yield* fs.makeDirectory(spoofDir, { recursive: true });
@@ -530,6 +743,49 @@ describe("RepoBindingPolicy", () => {
         });
         expect(unsafeEvidence.configSafe).toBe(false);
         expect(unsafeEvidence.unsafeConfigDirective).toBe("insteadOf");
+
+        // Oversized (>1 MiB) `.git/config` fails closed instead of skipping config safety.
+        yield* fs.writeFileString(
+          configPath,
+          `${originalConfig}\n# ${"x".repeat(1024 * 1024 + 32)}\n[url "https://evil.example/"] insteadOf = https://github.com/\n`,
+        );
+        const oversizedConfigEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: cloneDir,
+          remoteUrl: `file://${bareDir}`,
+          allowFileRemoteForTest: true,
+        });
+        expect(oversizedConfigEvidence.hasRealGit).toBe(true);
+        expect(oversizedConfigEvidence.configSafe).toBe(false);
+        expect(oversizedConfigEvidence.oidProofStatus).toBe("skipped");
+
+        // Missing `<commonDir>/config` fails closed (`configSafe: false`).
+        yield* fs.remove(configPath);
+        const missingConfigEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: cloneDir,
+          remoteUrl: `file://${bareDir}`,
+          allowFileRemoteForTest: true,
+        });
+        expect(missingConfigEvidence.hasRealGit).toBe(true);
+        expect(missingConfigEvidence.configSafe).toBe(false);
+        expect(missingConfigEvidence.oidProofStatus).toBe("skipped");
+
+        // Restore clean config and verify oversized `config.worktree` fails closed while absent `config.worktree` is allowed.
+        yield* fs.writeFileString(configPath, originalConfig);
+        const wtDotGit = yield* fs.readFileString(path.join(worktreeDir, ".git"));
+        const wtGitDirMatch = /^gitdir:\s*(.+)$/m.exec(wtDotGit);
+        expect(wtGitDirMatch?.[1]).toBeDefined();
+        const wtGitDir = path.resolve(worktreeDir, wtGitDirMatch![1]!.trim());
+        const wtConfigPath = path.join(wtGitDir, "config.worktree");
+        yield* fs.writeFileString(wtConfigPath, `# ${"y".repeat(1024 * 1024 + 32)}\n`);
+        const oversizedWtEvidence = yield* collectRepoBindingEvidence({
+          workspaceRoot: worktreeDir,
+          remoteUrl: null,
+          boundProjectRoots: boundRoots,
+        });
+        expect(oversizedWtEvidence.hasRealGit).toBe(true);
+        expect(oversizedWtEvidence.isWorktree).toBe(true);
+        expect(oversizedWtEvidence.configSafe).toBe(false);
+        yield* fs.remove(wtConfigPath);
 
         // Verify parseLsRemoteOids prioritizes HEAD/main/master.
         const headOid = "1".repeat(40);

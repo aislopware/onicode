@@ -250,4 +250,69 @@ describe("MemoryFiles", () => {
     });
     expect(onDay2).toContain("## This repository (acme/app)\n- [hot-fact](hot-fact.md)");
   });
+
+  it("preserves the global-preferences floor when repoHeading is null (P1-8)", () => {
+    const globalPrefs = Array.from({ length: 12 }, (_, i) =>
+      makeNote(`global-pref-${i}`, "user", i, "Global preference rule"),
+    );
+    const globalFacts = Array.from({ length: 10 }, (_, i) =>
+      makeNote(`global-fact-${i}`, "reference", i, "Global fact"),
+    );
+    const built = buildTurnMemoryIndex(null, [], [...globalPrefs, ...globalFacts], {
+      limits: { maxBytes: 1200, maxLines: 10 },
+    });
+
+    expect(built.body).toContain("## Every repository");
+    expect(built.body).toContain("(global-pref-11.md)");
+    expect(built.body).toContain("(global-pref-10.md)");
+    expect(built.repoOmitted).toBe(0);
+    expect(built.bytes).toBeLessThanOrEqual(1200);
+    expect(built.body.split("\n").length).toBeLessThanOrEqual(10);
+  });
+
+  it("does not starve global facts or compact tails when a large fact exceeds the hard cap (P1-9)", () => {
+    const hugeFact = makeNote("huge-fact", "project", 3, "x".repeat(260));
+    const smallRepoTailA = makeNote("small-a", "project", 2, "short");
+    const smallRepoTailB = makeNote("small-b", "project", 1, "short");
+    const tinyGlobal = makeNote("tiny-global", "reference", 1, "ok");
+
+    const built = buildTurnMemoryIndex(
+      "Repo",
+      [hugeFact, smallRepoTailA, smallRepoTailB],
+      [tinyGlobal],
+      {
+        limits: { maxBytes: 420, maxLines: 200, maxFactBytes: 400, maxFactLines: 16 },
+      },
+    );
+
+    // The oversized first repo fact fits maxFactBytes (400) but exceeds the hard cap; it must NOT
+    // consume the fact sub-budget or starve smaller global facts and compact repo tail lines.
+    expect(built.body).toContain("(tiny-global.md)");
+    expect(built.body).not.toContain("(huge-fact.md)");
+    expect(built.body).toContain("huge-fact");
+    expect(built.body).toContain("small-a");
+    expect(built.body).toContain("small-b");
+    expect(built.omitted).toBe(0);
+    expect(built.repoCompacted).toBe(true);
+    expect(built.globalCompacted).toBe(false);
+    expect(built.bytes).toBeLessThanOrEqual(420);
+  });
+
+  it("surfaces combined repo+global compaction from memoryIndexStats (P1-10)", () => {
+    const repoFacts = Array.from({ length: 10 }, (_, i) =>
+      makeNote(`rf-${i}`, "project", i, "short"),
+    );
+    const globalFacts = Array.from({ length: 8 }, (_, i) =>
+      makeNote(`gf-${i}`, "reference", i, "short"),
+    );
+
+    const built = buildTurnMemoryIndex("This repository (acme/app)", repoFacts, globalFacts);
+    expect(built.repoCompacted).toBe(false);
+    expect(built.globalCompacted).toBe(true);
+    expect(built.compacted).toBe(true);
+
+    const stats = memoryIndexStats("This repository (acme/app)", repoFacts, globalFacts);
+    expect(stats.omitted).toBe(0);
+    expect(stats.compacted).toBe(true);
+  });
 });
