@@ -8472,3 +8472,4 @@ c12b72a74f	skip	removed apps/mobile-nitro surface
 379fa81b0e	take	kept Onicode IMPLIED_END alongside heading start-tag check
 46244f6686	take	clean port
 af5c9b09c4	skip	removed apps/mobile-nitro surface; classic RN mobile uses its own sheet layout
+25c460d633	take	adapted AdvancedSettings/VoiceSettingsPanel to Onicode Capy tokens & ~/icons, adapted docs/user/voice-input.md and scenario
