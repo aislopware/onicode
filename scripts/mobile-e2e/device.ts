@@ -180,6 +180,7 @@ export class Device {
     await this.agent(
       [
         "open",
+        "--no-snapshot",
         BUNDLE_ID,
         `onicode-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
         // A real keyboard, so the layout under it is what people see.
@@ -207,7 +208,7 @@ export class Device {
   }
 
   async openUrl(url: string) {
-    await this.agent(["open", BUNDLE_ID, url]);
+    await this.agent(["open", "--no-snapshot", BUNDLE_ID, url]);
     await this.acceptOpenPrompt();
   }
 
