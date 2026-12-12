@@ -8798,3 +8798,4 @@ d16324bb0b	take	prune low-signal tests (omitted mobile-nitro and shardWeights.js
 50a824438d	take	fix(web): the selected project search result shows in high contrast mode (#53910)
 0c79c8413f	take	fix(shared): clicking a stacked html_render image opens the visible image (#53916)
 405e43c9b0	take	pasted text filename avoids queued-edit collisions (omitted mobile-nitro)
+5586e14280	take	outline-none in sidebar.tsx preserving Onicode focus-visible:outline-ring-inset
