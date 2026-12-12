@@ -8631,3 +8631,4 @@ efa3785f19	take	fix(web): an issue's description comes before its labels and ass
 7d2a45de74	take	fix(web): palette settings results name only their section (#53311)
 ecc3ba7277	take	added settingsScopeNavigation.test.ts for redirectSettingsEntry
 5256a1ceb7	take	kept DisplayedPlan type import alongside foldSearchText
+d5a08b2247	take	preserved Onicode line-clamp-3 wrap-break-word; added dir={textDirection(title)}
