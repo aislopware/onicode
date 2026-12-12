@@ -8648,3 +8648,4 @@ d1d555af3a	take	Ported Legal search term on open-source-licenses; dropped remove
 221c0da518	take	Ported notifyOnCompletion wake caller for oni_thread_launch; updated Onicode agentContextBudget.json measured byte counts
 7997e19e0a	take	Ported detached handoff when branch checked out on destination
 dca7dca53b	take	Ported embedded EPUB clip mediaFragment preservation on OfficeArchive
+563a6821b7	take	Ported atomic worktree removal with moveTree rollback, preserving Onicode removeFolder timeout/forceKillAfter/collectStderrTail and removeEmptyDirectory.ts
