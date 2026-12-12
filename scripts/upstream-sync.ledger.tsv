@@ -8603,3 +8603,4 @@ ad17ea38b9	take	fix(shared): command output keeps form feed and vertical tab lin
 af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; verified onicode.extension_status_reset and brand-clean pi_transcript.ndjson; passed Pi adapter + PiReplayFixtures tests
 5f52c7b176	take	clean port preserving Onicode Capy combobox.tsx tokens
 3c25e61049	take	fix(desktop): drop Chromium-detached PreviewManager debugger sessions without reattaching (#53402)
+18961c2b0b	take	fix(web): a right-to-left pull request title in the condensed crumbs keeps its opening words (#53441)
