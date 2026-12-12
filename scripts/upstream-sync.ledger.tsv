@@ -8990,3 +8990,4 @@ e322372189	take	added 'children past native slots' to oni.tasks.delegate guidanc
 8d9ce4e746	take	fix(web): a right-to-left action name reads in order while editing it (#54438)
 171f2c2e0e	take	fix(web): respect RTL in workflow run detail titles (#54440)
 d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
+9ba3fb30a1	take	adapted subagent link-card post-run wait onto Onicode childThreadRequestDetail + threadShell
