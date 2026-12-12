@@ -8550,3 +8550,4 @@ f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer
 77f3fe8131	take	fix(web): Copy as Markdown keeps a table column's left alignment (#53316)
 c38e044a32	skip	removed apps/mobile-nitro surface; classic RN NewTaskDraftScreen + pending-thread-feed already hold optimistic messages
 37054575b2	take	fix(web): a collapsed right-to-left comment preview reads right to left (#53326)
+38576e11ca	take	fix(server): AI commit messages and PR text skip binary file contents (#53288)
