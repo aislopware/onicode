@@ -1184,14 +1184,60 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+function stripInlineMarkdownLinks(text: string): string {
+  if (!text.includes("](")) return text;
+  const lastCloseParen = text.lastIndexOf(")");
+  if (lastCloseParen === -1) return text;
+  const unclosedParens = new Set<number>();
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const bang = text[i] === "!" && text[i + 1] === "[";
+    if (bang || text[i] === "[") {
+      const labelStart = bang ? i + 2 : i + 1;
+      const closeBracket = text.indexOf("]", labelStart);
+      const parenPos = closeBracket + 1;
+      if (
+        closeBracket !== -1 &&
+        parenPos < lastCloseParen &&
+        text[parenPos] === "(" &&
+        !unclosedParens.has(parenPos)
+      ) {
+        let j = parenPos + 1;
+        let depth = 1;
+        while (j <= lastCloseParen && depth > 0) {
+          const ch = text[j];
+          if (ch === "\\" && j + 1 < text.length) {
+            j += 2;
+            continue;
+          }
+          if (ch === "(") depth += 1;
+          else if (ch === ")") depth -= 1;
+          j += 1;
+        }
+        if (depth === 0) {
+          out += text.slice(labelStart, closeBracket);
+          i = j;
+          continue;
+        }
+        unclosedParens.add(parenPos);
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
 function normalizeThoughtFragment(
   referenceLabels: ReadonlySet<string> | null,
   fragment: string,
 ): string {
   return stripBoldMarkers(
-    withoutReferencesWithLabels(referenceLabels, fragment)
-      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
+    stripInlineMarkdownLinks(withoutReferencesWithLabels(referenceLabels, fragment)).replace(
+      /^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm,
+      "",
+    ),
   )
     .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
