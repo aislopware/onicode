@@ -9014,3 +9014,4 @@ cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx co
 2f9b3d97e9	take	fix(web): respect right-to-left text in worktree branch naming instructions (#54518)
 ac1e1d3d58	take	fix(web): register bundled math speech rules before the engine starts (#54512)
 e5cf241fec	take	preserve leading file filters in case-insensitive regex search
+f6eb980099	skip	Onicode uses a single-channel desktop release model (no Beta/Nightly channel switching)
