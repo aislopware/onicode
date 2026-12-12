@@ -8924,3 +8924,4 @@ eca46b27d3	take	adapted: preserved Wave 90 #2714 workflow.pullCurrentBranchWhenI
 692a4e0357	take	adapted: preserved PR #1112 memoByKey and concurrency: 8 in ClaudeSkills.ts
 c2c097e372	take	clean port
 208bde02d8	take	clean port
+909192d8be	take	adapted: remapped cloud/serviceLauncherClient.{ts,test.ts} to service/serviceLauncherClient.{ts,test.ts}; used resolveExistingRealPath and onicode.exe/onicode.cmd
