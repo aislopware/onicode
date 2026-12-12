@@ -8512,3 +8512,4 @@ a716b513a4	take	fix(shared): preview CoffeeScript attachments as text (#53195)
 f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriverCore.test.ts
 06450276c3	take	kept matchShortcutBinding and omitted web-only isDesktop:false test
 622eb3d2e6	skip	removed apps/mobile-nitro surface; classic RN already renders GlassSurface and ComposerSurface
+26169b7d13	take	fix(web): search highlight reads Unicode patterns like ripgrep (#53242)
