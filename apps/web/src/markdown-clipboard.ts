@@ -437,12 +437,11 @@ function paragraphAround(text: Node): ProseParagraph {
         else before += child.textContent ?? "";
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const element = child as Element;
-        if (isSkippedElement(element)) continue;
         const markdownCopy = element.getAttribute("data-markdown-copy");
         if (markdownCopy !== null) {
           if (found) after += markdownCopy;
           else before += markdownCopy;
-        } else {
+        } else if (!isSkippedElement(element)) {
           visit(child);
         }
       }

@@ -1548,13 +1548,14 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
       yield* steerUpdated("completed");
       assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);
-      // Out-of-order pending update after a confirmed read must not regress status or steerRead.
+      // Adapter prompt rollback can transition a completed steer back to pending so it requeues.
       yield* steerUpdated("pending");
-      const afterStalePending = yield* projected;
-      assert.equal(afterStalePending?.status, "completed");
+      const rolledBack = yield* projected;
+      assert.equal(rolledBack?.status, "pending");
+      assert.equal(rolledBack?.completedAt, null);
       assert.equal(
-        afterStalePending?.type === "user_message" ? afterStalePending.steerRead : undefined,
-        true,
+        rolledBack?.type === "user_message" ? rolledBack.steerRead : undefined,
+        undefined,
       );
     }),
   );

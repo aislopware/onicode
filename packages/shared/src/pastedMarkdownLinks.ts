@@ -1,6 +1,5 @@
 import { decodeString } from "micromark-util-decode-string";
 import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
-import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
 
@@ -20,6 +19,8 @@ const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
+// Matches the start of a drive path inside a whitespace-free word (`\S+`) in linear time.
+const DRIVE_PATH_START = /(?:^|\W)[A-Za-z]:(?:[\\/]|$)/;
 export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
@@ -78,7 +79,7 @@ function escapeMarkdownWords(
   const markers = escapeDollars ? PROSE_MARKERS : INLINE_MARKDOWN;
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     // Check each word once; testing every escape's growing prefix would be quadratic.
-    const drive = UNFINISHED_DRIVE_PATH.exec(word);
+    const drive = DRIVE_PATH_START.exec(word);
     const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : word.length;
     let bypassDrive = false;
     let prefix = "";

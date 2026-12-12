@@ -208,7 +208,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     }
   });
 
-  it("escapes literal dollar signs adjacent to rendered inline math spans", () => {
+  it("escapes literal dollar signs adjacent to rendered inline math spans and button copy chips", () => {
     const formula = new FakeElement("SPAN", [], {
       "data-markdown-math": "inline",
       "data-markdown-copy": "$x$",
@@ -216,8 +216,17 @@ describe("serializeRenderedMarkdownFragment", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("P").append(new FakeText("$5 and "), formula),
     );
-    const markdown = serializeRenderedMarkdownFragment(asNode(container));
-    expect(markdown).toBe(String.raw`\$5 and $x$`);
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(String.raw`\$5 and $x$`);
+
+    const chip = new FakeElement("BUTTON", [], {
+      "data-markdown-copy": "[Fix $100 bug](https://example.com)",
+    }).append(new FakeText("Fix $100 bug"));
+    const withChip = new FakeElement("DIV").append(
+      new FakeElement("P").append(new FakeText("$5 see "), chip),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(withChip))).toBe(
+      String.raw`\$5 see [Fix $100 bug](https://example.com)`,
+    );
   });
 
   it.each([

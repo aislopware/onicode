@@ -1096,10 +1096,17 @@ const make = Effect.gen(function* () {
             ? "restarted"
             : "steered";
     // Dispatch writes a steer as completed at once; only a provider's confirmation is a read.
+    // Fall back to completedAt > startedAt only for pre-upgrade rows lacking steerRead.
     const read =
       delivery !== "steered" || turnItem === null
         ? undefined
-        : turnItem.status === "completed" && turnItem.steerRead === true;
+        : turnItem.status === "completed" &&
+          (turnItem.steerRead === true ||
+            (turnItem.steerRead === undefined &&
+              turnItem.startedAt !== null &&
+              turnItem.completedAt !== null &&
+              DateTime.toEpochMillis(turnItem.completedAt) >
+                DateTime.toEpochMillis(turnItem.startedAt)));
     return {
       dispatch: dispatched,
       message,
