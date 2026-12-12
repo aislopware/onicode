@@ -3460,6 +3460,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        // Foreground completion releases the turn while its prompt RPC can remain open.
+        const pendingWirePrompts = new Set<object>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -4406,6 +4408,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
         // Ends the work an exited agent left behind, reporting it lost when no turn would.
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (reportLost = false) {
+          pendingWirePrompts.clear();
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
           const { carryover, detached, runningIds, awaitedToolIds } =
@@ -13690,6 +13693,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const pendingBackgroundWork = Effect.gen(function* () {
+          if (pendingWirePrompts.size > 0) return true;
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -14318,7 +14322,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.recordPromptDelivery = recordPromptDelivery;
           return Ref.get(sessionDeliveryGeneration).pipe(
             Effect.flatMap((deliveryGeneration) =>
-              prompt(superseded).pipe(
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  const pending = {};
+                  pendingWirePrompts.add(pending);
+                  return pending;
+                }),
+                () => prompt(superseded),
+                (pending) =>
+                  Effect.sync(() => {
+                    pendingWirePrompts.delete(pending);
+                  }),
+              ).pipe(
                 Effect.onExit((exit) =>
                   Effect.suspend(() => {
                     context.livePromptWireSequences.delete(sequence);
@@ -16015,10 +16030,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }),
         );
 
-        // A replacement agent can negotiate capabilities the initial agent did not have.
-        const canReportBackgroundWork =
-          continuationRequests !== undefined &&
-          (flavor.followAgentWorkState === true || Boolean(flavor.enablePostSettleContinuation));
         const sessionRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: options.instanceId,
           driver,
@@ -16059,6 +16070,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : flavor.getModelContextWindow?.(selection, session);
                 },
               }),
+          hasPendingBackgroundWork: pendingBackgroundWork,
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
@@ -16068,14 +16080,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(flavor.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: flavor.normalizeThreadLoadModelSelection }),
-          ...(canReportBackgroundWork ? { hasPendingBackgroundWork: pendingBackgroundWork } : {}),
           // Root-subscription probe: only Onicode's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true
-              ? canReportBackgroundWork
-                ? pendingBackgroundWork
-                : Effect.succeed(false)
+              ? pendingBackgroundWork
               : Effect.sync(() =>
                   [...trailingTranscriptDrains].some(
                     (subagent) =>
