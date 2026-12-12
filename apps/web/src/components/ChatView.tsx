@@ -3081,7 +3081,12 @@ export default function ChatView(props: ChatViewProps) {
   const limitRecoveryPoolSuggestion =
     limitRecoveryRun !== null && activeThreadShell !== null
       ? resolveLimitRecoveryPoolSuggestion({
-          currentSelection: activeThreadShell.modelSelection,
+          currentSelection: serverRuntime?.providerInstanceId
+            ? {
+                ...activeThreadShell.modelSelection,
+                instanceId: serverRuntime.providerInstanceId,
+              }
+            : activeThreadShell.modelSelection,
           accountRouting: activeThreadShell.accountRouting,
           providers: providerStatuses,
           settings,
@@ -3132,7 +3137,7 @@ export default function ChatView(props: ChatViewProps) {
                           attachments: [],
                         },
                         runtimeMode,
-                        interactionMode: DEFAULT_INTERACTION_MODE,
+                        interactionMode: activeThreadShell.interactionMode,
                         dispatchMode: "start",
                       },
                     });

@@ -59,6 +59,7 @@ import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -328,6 +329,7 @@ const make = Effect.gen(function* () {
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1695,6 +1697,30 @@ const make = Effect.gen(function* () {
                 : { outputSchema: input.initialMessage.outputSchema }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
+      // Resolve Auto-routed new threads at launch time so drafts created earlier pick fresh headroom.
+      const routedLaunch =
+        input.reuseExistingThread !== true &&
+        Option.isNone(launchReceipt) &&
+        input.accountRouting?.mode === "auto" &&
+        Option.isSome(poolRouterOption)
+          ? yield* projections.countActiveRunsByProviderInstance().pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.flatMap((activeRunsByInstance) =>
+                poolRouterOption.value.selectForNewThread({
+                  modelSelection: input.modelSelection,
+                  accountRouting: input.accountRouting,
+                  projectId: input.projectId,
+                  activeRunsByInstance,
+                }),
+              ),
+              Effect.orElseSucceed(() => null),
+            )
+          : null;
+      const launchModelSelection = routedLaunch?.modelSelection ?? input.modelSelection;
+      const launchAccountRouting =
+        routedLaunch?.accountRouting !== undefined
+          ? routedLaunch.accountRouting
+          : input.accountRouting;
       // A reused draft takes the launch's workspace, as a new thread does.
       const claimDispatch =
         input.reuseExistingThread === true
@@ -1713,8 +1739,8 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               title: input.title,
               ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
-              modelSelection: input.modelSelection,
-              ...(input.accountRouting == null ? {} : { accountRouting: input.accountRouting }),
+              modelSelection: launchModelSelection,
+              ...(launchAccountRouting == null ? {} : { accountRouting: launchAccountRouting }),
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
               branch: initialBranch,
@@ -1784,10 +1810,10 @@ const make = Effect.gen(function* () {
                 type: "message.dispatch",
                 commandId: messageCommandId,
                 threadId,
-                modelSelection: input.modelSelection,
-                ...(input.accountRouting === undefined
+                modelSelection: launchModelSelection,
+                ...(launchAccountRouting === undefined
                   ? {}
-                  : { accountRouting: input.accountRouting }),
+                  : { accountRouting: launchAccountRouting }),
                 dispatchMode: { type: "defer_start", workspaceStrategy },
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,

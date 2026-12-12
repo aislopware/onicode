@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { T, useGT, Var } from "gt-react-native";
+import { T, part, plural, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -166,20 +166,20 @@ function EnvironmentProviders({
       {canAddGoogleAccount ? (
         <AddGoogleAccountRow environment={environment} providers={providers} />
       ) : null}
-      {canAddClaude && !hasManagedClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
   );
 }
 
 const MOBILE_ANTIGRAVITY_SWATCHES = [
-  "#d97757",
   "#2563eb",
-  "#059669",
   "#7c3aed",
+  "#059669",
   "#d97706",
   "#e11d48",
   "#0d9488",
-  "#475569",
+  "#d97757",
+  "#64748b",
 ] as const;
 
 function SyncManagedClaudePoolsRow({ environment }: { readonly environment: SettingsTarget }) {
@@ -202,8 +202,20 @@ function SyncManagedClaudePoolsRow({ environment }: { readonly environment: Sett
       const updatedCount = syncedPools.filter((pool) => pool.updated).length;
       setNote(
         createdCount > 0 || updatedCount > 0
-          ? gt`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`
-          : gt`All ${{ count: syncedPools.length }} pools are up to date.`,
+          ? gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`Synced ${{ count: syncedPools.length }} pool (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+                other: part`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+              },
+            )}`
+          : gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`${{ count: syncedPools.length }} pool is up to date.`,
+                other: part`All ${{ count: syncedPools.length }} pools are up to date.`,
+              },
+            )}`,
       );
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -267,16 +279,34 @@ function AddGoogleAccountRow({
       MOBILE_ANTIGRAVITY_SWATCHES[
         antigravityProviders.length % MOBILE_ANTIGRAVITY_SWATCHES.length
       ]!;
+    const existingAgPoolEntry = Object.entries(
+      environment.serverConfig.settings.providerPools ?? {},
+    ).find(([, config]) => config.driver === "antigravity");
+    const poolPatch =
+      existingAgPoolEntry &&
+      !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
+        ? {
+            providerPools: {
+              [existingAgPoolEntry[0]]: {
+                ...existingAgPoolEntry[1],
+                members: [
+                  ...existingAgPoolEntry[1].members,
+                  { instanceId, role: "primary" as const },
+                ],
+              },
+            },
+          }
+        : {};
     const createResult = await mutate({
       environmentId: environment.environmentId,
       input: {
-        patch: {},
+        patch: poolPatch,
         providerInstanceMutation: {
           operation: "upsert",
           instanceId,
           instance: {
             driver: ProviderDriverKind.make("antigravity"),
-            displayName: gt`Antigravity ${{ number: antigravityProviders.length + 1 }}`,
+            displayName: gt`Antigravity ${{ number: index }}`,
             accentColor,
             enabled: true,
           },
@@ -295,10 +325,32 @@ function AddGoogleAccountRow({
       }
       return;
     }
-    await startAuth({
-      environmentId: environment.environmentId,
-      input: { instanceId },
-    });
+    let lastAuthFailure: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const authResult = await startAuth({
+        environmentId: environment.environmentId,
+        input: { instanceId },
+      });
+      if (authResult._tag === "Success") {
+        lastAuthFailure = null;
+        break;
+      }
+      if (isAtomCommandInterrupted(authResult)) {
+        lastAuthFailure = null;
+        break;
+      }
+      lastAuthFailure = squashAtomCommandFailure(authResult);
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    if (lastAuthFailure !== null) {
+      setError(
+        lastAuthFailure instanceof Error
+          ? (errorDisplayMessage(lastAuthFailure, m) ?? lastAuthFailure.message)
+          : gt`Added account, but could not start Google sign-in. Open it above to sign in.`,
+      );
+    }
     setAdding(false);
   };
   return (

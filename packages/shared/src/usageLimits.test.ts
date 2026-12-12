@@ -1904,3 +1904,156 @@ describe("external usage settings", () => {
     expect(collectLimitNotices(hub())).toEqual(["Kimi hub: No accounts reported."]);
   });
 });
+
+describe("multi-account pool limit grouping & weighting", () => {
+  const checkedAt = "2026-12-12T09:59:00.000Z";
+  const now = Date.parse("2026-12-12T10:00:00.000Z");
+
+  function managedClaudeProvider(
+    instanceId: string,
+    pool: string,
+    activeAccounts: number | undefined,
+    usedPercent: number,
+    serverUrl = "https://scc.example.com",
+  ) {
+    return {
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: pool,
+      enabled: true,
+      installed: true,
+      version: "2.1.346",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const, type: "customEndpoint" as const, label: "Pro" },
+      checkedAt,
+      managedPool: {
+        serverUrl,
+        pool,
+        egressZone: pool === "au" ? "au" : "default",
+        ...(activeAccounts !== undefined ? { activeAccounts } : {}),
+      },
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent }],
+      },
+    };
+  }
+
+  it("deduplicates Managed Claude pools across two environments pointing at the same server", () => {
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "mac-mini" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 1, 80),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("macbook"),
+        {
+          entry: { target: { label: "macbook" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 1, 80),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(2);
+    const sections = collectLimitSections(accounts, now);
+    expect(sections).toHaveLength(1);
+    expect(sections[0]!.pooled).toBe(true);
+    expect(sections[0]!.pool.accounts).toHaveLength(2);
+    // Weighted by activeAccounts: (5 * 20 + 1 * 80) / 6 = 30% used -> 70% remaining
+    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(30);
+  });
+
+  it("keeps managed activeAccounts disjoint from plan multipliers when a pool has 0 or missing accounts", () => {
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "mac-mini" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 0, 100),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
+    // Zero-account pool has weight 0, not planCapacity ("Pro" = 1): (5 * 20 + 0 * 100) / 5 = 20%
+    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(20);
+  });
+
+  it("scopes non-managed Antigravity implicit pools per environment when accounts differ", () => {
+    const agy = (instanceId: string, email: string, usedPercent: number) => ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: email,
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const, type: "oauth-personal" as const, email },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent }],
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Env A" } },
+          serverConfig: {
+            providers: [
+              agy("antigravity", "a1@gmail.com", 10),
+              agy("antigravity-2", "a2@gmail.com", 30),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Env B" } },
+          serverConfig: {
+            providers: [
+              agy("antigravity", "b1@gmail.com", 50),
+              agy("antigravity-2", "b2@gmail.com", 70),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
+    expect(sections).toHaveLength(2);
+    expect(sections.every((section) => section.pooled && section.pool.accounts.length === 2)).toBe(
+      true,
+    );
+  });
+});

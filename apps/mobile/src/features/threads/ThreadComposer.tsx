@@ -368,6 +368,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    accountRouting: draftAccountRouting,
   } = useComposerDraft(composerDraftKey);
   const recallingPrompt = useComposerPromptRecallActive(composerDraftKey, draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
@@ -822,6 +823,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const settings: ComposerDraftSendSettings = {
       runtimeMode: props.selectedThread.runtimeMode,
       modelSelection: currentModelSelection,
+      ...(draftAccountRouting !== undefined ? { accountRouting: draftAccountRouting } : {}),
     };
     if (nativeImageSubmit.deferSend(followUp, settings)) {
       // Android reads the banner's live region; VoiceOver needs the hold announced.

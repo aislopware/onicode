@@ -1933,6 +1933,10 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      requestPending={
+                        props.activePendingApprovals.length > 0 ||
+                        props.activePendingUserInput !== null
+                      }
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
@@ -2259,9 +2263,11 @@ function ThreadDetailBody(
 function ThreadLimitRecoveryCard({
   thread,
   environmentId,
+  requestPending,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly requestPending: boolean;
 }) {
   const serverConfig = useEnvironmentServerConfig(environmentId);
   const nowMs = useNowMinuteMs();
@@ -2270,7 +2276,12 @@ function ThreadLimitRecoveryCard({
   const suggestion =
     runId !== undefined && serverConfig !== null
       ? resolveLimitRecoveryPoolSuggestion({
-          currentSelection: thread.modelSelection,
+          currentSelection: thread.runtime?.providerInstanceId
+            ? {
+                ...thread.modelSelection,
+                instanceId: thread.runtime.providerInstanceId,
+              }
+            : thread.modelSelection,
           accountRouting: thread.accountRouting,
           providers: serverConfig.providers,
           settings: serverConfig.settings,
@@ -2282,6 +2293,7 @@ function ThreadLimitRecoveryCard({
     <UsageLimitRecoveryCard
       thread={thread}
       environmentId={environmentId}
+      requestPending={requestPending}
       switchSuggestion={
         suggestion !== null && runId !== undefined
           ? {

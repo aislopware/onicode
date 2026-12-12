@@ -13,9 +13,11 @@ import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   EnvironmentId,
   ModelSelection,
+  ProviderInstanceId,
   ProviderOptionSelection,
   RuntimeMode,
   ServerProvider,
+  ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
   CommandId,
@@ -196,6 +198,7 @@ type NewTaskFlowContextValue = {
   readonly isScratchDraft: boolean;
   readonly modelOptions: ReadonlyArray<ModelOption>;
   readonly selectedModel: ModelSelection | null;
+  readonly accountRouting: ThreadAccountRouting | null;
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -217,6 +220,11 @@ type NewTaskFlowContextValue = {
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
+    accountRouting?: ThreadAccountRouting | null,
+  ) => void;
+  readonly setSelectedPoolAccount: (
+    instanceId: ProviderInstanceId,
+    accountRouting: ThreadAccountRouting | null,
   ) => void;
   readonly setWorkspaceMode: (mode: WorkspaceMode) => void;
   readonly selectBranch: (branch: VcsRef) => void;
@@ -533,6 +541,7 @@ export function NewTaskFlowProvider(
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
+    accountRouting?: ThreadAccountRouting | null,
   ) => {
     if (!key || !selectedProjectDraftKey) {
       return;
@@ -545,8 +554,28 @@ export function NewTaskFlowProvider(
       ? { ...option.selection, options }
       : withRememberedModelOptions(option.selection);
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: selection,
+      ...(accountRouting !== undefined ? { accountRouting } : {}),
+    });
     setStickyComposerModelSelection(selection);
+  };
+  const setSelectedPoolAccount = (
+    instanceId: ProviderInstanceId,
+    accountRouting: ThreadAccountRouting | null,
+  ) => {
+    if (!selectedModel || !selectedProjectDraftKey) {
+      return;
+    }
+    const nextSelection: ModelSelection = {
+      ...selectedModel,
+      instanceId,
+    };
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: nextSelection,
+      accountRouting,
+    });
+    setStickyComposerModelSelection(nextSelection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
     if (!selectedModel || !selectedProjectDraftKey) {
@@ -875,6 +904,7 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
+      ...(settings.accountRouting !== undefined ? { accountRouting: settings.accountRouting } : {}),
       runtimeMode: resolveNewThreadRuntimeMode(
         settings.runtimeMode,
         defaultRuntimeMode,
@@ -1034,6 +1064,7 @@ export function NewTaskFlowProvider(
     isScratchDraft,
     modelOptions,
     selectedModel,
+    accountRouting: selectedProjectDraft.accountRouting ?? null,
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
@@ -1048,6 +1079,7 @@ export function NewTaskFlowProvider(
     switchEnvironment,
     switchingToEnvironmentId,
     setSelectedModelKey,
+    setSelectedPoolAccount,
     setWorkspaceMode,
     selectBranch,
     setStartFromOrigin,

@@ -239,7 +239,10 @@ export function providerHeadroom(
   };
 }
 
-function providerSupportsModel(provider: ServerProvider, model: string | undefined): boolean {
+export function providerSupportsModel(
+  provider: ServerProvider,
+  model: string | undefined,
+): boolean {
   if (model === undefined || model.trim().length === 0) return true;
   if (provider.models.length === 0) return true;
   return provider.models.some(

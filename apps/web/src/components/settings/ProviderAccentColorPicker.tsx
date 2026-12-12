@@ -12,15 +12,15 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
 /** Curated Capy-calibrated swatches for distinguishing multi-account provider instances. */
-const PROVIDER_ACCENT_PRESET_COLORS = [
-  "#d97757",
-  "#2563eb",
-  "#059669",
-  "#7c3aed",
-  "#d97706",
-  "#e11d48",
-  "#0d9488",
-  "#475569",
+const PROVIDER_ACCENT_PRESETS = [
+  { hex: "#2563eb", name: "Cobalt" },
+  { hex: "#7c3aed", name: "Violet" },
+  { hex: "#059669", name: "Emerald" },
+  { hex: "#d97706", name: "Amber" },
+  { hex: "#e11d48", name: "Rose" },
+  { hex: "#0d9488", name: "Teal" },
+  { hex: "#d97757", name: "Coral" },
+  { hex: "#64748b", name: "Slate" },
 ] as const;
 
 export function nextUnusedProviderAccentColor(usedColors: Iterable<string | undefined>): string {
@@ -30,8 +30,8 @@ export function nextUnusedProviderAccentColor(usedColors: Iterable<string | unde
       .filter((color): color is string => color !== undefined),
   );
   return (
-    PROVIDER_ACCENT_PRESET_COLORS.find((swatch) => !used.has(swatch.toLowerCase())) ??
-    PROVIDER_ACCENT_PRESET_COLORS[used.size % PROVIDER_ACCENT_PRESET_COLORS.length]!
+    PROVIDER_ACCENT_PRESETS.find((swatch) => !used.has(swatch.hex.toLowerCase()))?.hex ??
+    PROVIDER_ACCENT_PRESETS[used.size % PROVIDER_ACCENT_PRESETS.length]!.hex
   );
 }
 
@@ -96,25 +96,25 @@ function ProviderCustomColorPanel(props: {
           role="group"
           aria-label={gt`Preset accent colors`}
         >
-          {PROVIDER_ACCENT_PRESET_COLORS.map((swatch) => {
-            const active = currentColor.toLowerCase() === swatch.toLowerCase();
+          {PROVIDER_ACCENT_PRESETS.map((swatch) => {
+            const active = currentColor.toLowerCase() === swatch.hex.toLowerCase();
             return (
               <button
-                key={swatch}
+                key={swatch.hex}
                 type="button"
-                aria-label={gt`Preset color ${{ color: swatch }}`}
+                aria-label={gt`Preset color ${{ color: swatch.name }}`}
                 aria-pressed={active}
                 onClick={() => {
-                  setHsv(hexToHsv(swatch));
+                  setHsv(hexToHsv(swatch.hex));
                   setHexDraft(null);
-                  onCommit(swatch);
+                  onCommit(swatch.hex);
                 }}
                 className={
                   active
-                    ? "size-5 cursor-pointer rounded-full ring-2 ring-inset ring-background outline-none"
+                    ? "size-5 cursor-pointer rounded-full ring-2 ring-inset ring-background outline-none focus-visible:outline-ring-inset"
                     : "size-5 cursor-pointer rounded-full opacity-90 outline-none transition-opacity hover:opacity-100 focus-visible:outline-ring-inset"
                 }
-                style={{ backgroundColor: swatch }}
+                style={{ backgroundColor: swatch.hex }}
               />
             );
           })}

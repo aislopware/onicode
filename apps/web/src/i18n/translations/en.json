@@ -13040,6 +13040,7 @@
   "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
   "44de1e00d6788061": "No pull requests found in this repository.",
   "3dfea5720723bed0": "Could not resume thread.",
+  "5f166ac96da4ae14": "Could not update account routing",
   "6d933a30db34b594": "Annotation attached to draft",
   "e6df81b10404ce9e": "Sending is unavailable right now. Finish the current action, then send.",
   "02da35530eecabd3": "Still sending your previous message.",
@@ -19791,6 +19792,7 @@
   "2ff57f87e8109ebd": "Provider sign-in failed. Try again.",
   "445d87468187ff0e": "This sign-in link is not a web address, so it was not opened.",
   "fc4d22d805be5987": "Account",
+  "5b03662e2af791c9": "Using shared system Keychain. Sign in again to isolate this account from other Google accounts.",
   "50528e41401a698f": "Sign-in method",
   "1327f20ad8a52cb1": "Provider default",
   "21ed11c81a6d836a": "Copy sign-in link",
@@ -19967,17 +19969,45 @@
   "48629c07b2c934be": "Could not sync Managed Claude pools",
   "02eaf78a69dc81b4": "Managed Claude status could not be read.",
   "71b8dc174972ab54": "Managed Claude pools synced",
-  "837f127b47fe292d": [
-    "Synced ",
-    ["count"],
-    " pools (",
-    ["created"],
-    " added, ",
-    ["updated"],
-    " updated)."
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
   ],
-  "3fd13478f3e75809": ["All ", ["count"], " pools are up to date."],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
   "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "58ad6a53aeae3245": "Could not start Google sign-in",
+  "fd76e21bfe66a7d7": "Open the new account below to finish signing in.",
   "66b5a20ff87bbfd0": "Account pools",
   "7ce8456b20e8d485": "Combine multiple subscription accounts for parallel subagents, one-click limit switching, and optional automatic failover.",
   "8f761dd2e82d6d3d": "Syncing…",
@@ -19989,7 +20019,8 @@
     ["environment"],
     " to configure pool routing."
   ],
-  "516d04d3e732c370": "Choose how new threads and delegated subagents pick an account in this pool.",
+  "400497698ae6fe7b": "Choose how Auto threads and delegated subagents pick an account in this pool.",
+  "049eee39f6c7a242": ["Routing mode for ", ["pool"]],
   "64327ac090326f74": "Auto-failover on quota limit",
   "2eb76bf319434f25": "Automatically continue Auto threads on the next account when quota runs out. Cross-account failover starts a fresh session with a summary.",
   "df1c964d1cca7033": ["Auto-failover for ", ["pool"]],

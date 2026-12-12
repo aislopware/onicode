@@ -1,9 +1,16 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderPoolId,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   accountStripHeadroom,
   buildModelPickerPoolIndex,
+  hasEligibleAutoMember,
+  resolveAutoPoolTargetInstanceId,
   resolvePoolTargetInstanceId,
 } from "./modelPickerPools";
 
@@ -146,5 +153,105 @@ describe("modelPickerPools", () => {
     expect(
       accountStripHeadroom({ entry: entries[0]!, model: "claude-opus-5-5", nowMs: NOW }).percent,
     ).toBe(90);
+  });
+
+  it("never falls back to paid API-key accounts in Auto mode and preserves healthy Auto threads on open", () => {
+    const apiKeyAgy = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      displayName: "API Key",
+      auth: { status: "authenticated", type: "gemini-api-key" },
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+    });
+    const subAgy = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      displayName: "Personal",
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 100 }],
+      },
+    });
+    const poolId = ProviderPoolId.make("ag-explicit");
+    const entries = deriveProviderInstanceEntries([apiKeyAgy, subAgy]);
+    const index = buildModelPickerPoolIndex({
+      instanceEntries: entries,
+      settings: {
+        providerPools: {
+          [poolId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            label: "Antigravity",
+            mode: "priority_drain",
+            autoFailover: false,
+            softReservePercent: 10,
+            preferSameEgressZone: true,
+            members: [
+              { instanceId: apiKeyAgy.instanceId, role: "primary" },
+              { instanceId: subAgy.instanceId, role: "primary" },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+    });
+    const poolItem = index.poolItemByPoolId.get(poolId)!;
+    expect(hasEligibleAutoMember(poolItem)).toBe(true);
+    // Even when subAgy is 100% exhausted so ranking is empty, Auto must never fall back to apiKeyAgy.
+    expect(
+      resolveAutoPoolTargetInstanceId({
+        poolItem,
+        activeInstanceId: apiKeyAgy.instanceId,
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBe(subAgy.instanceId);
+
+    // Opening the picker on an existing healthy Auto thread preserves its active account.
+    const healthyAgy1 = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      displayName: "Personal",
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 60 }],
+      },
+    });
+    const healthyAgy2 = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      displayName: "Work",
+      auth: { status: "authenticated", type: "oauth-personal", email: "work@gmail.com" },
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10 }],
+      },
+    });
+    const healthyIndex = buildModelPickerPoolIndex({
+      instanceEntries: deriveProviderInstanceEntries([healthyAgy1, healthyAgy2]),
+    });
+    const healthyPool = healthyIndex.poolItemByInstanceId.get(healthyAgy1.instanceId)!;
+    expect(
+      resolvePoolTargetInstanceId({
+        poolItem: healthyPool,
+        stripChoice: undefined,
+        activeInstanceId: healthyAgy1.instanceId,
+        accountRouting: { mode: "auto", poolId: healthyPool.poolId },
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBe(healthyAgy1.instanceId);
   });
 });

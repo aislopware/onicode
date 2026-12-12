@@ -111,7 +111,7 @@ function usageLimitRecoveryBannerItem(
   const recoveryActions =
     canSwitch || canSchedule ? (
       <RecoveryActions
-        key={`${runId}:${resetAt ?? ""}:${props.switchSuggestion?.targetName ?? ""}`}
+        key={`${runId}:${resetAt ?? ""}`}
         {...props}
         canSchedule={canSchedule}
         canSwitch={canSwitch}

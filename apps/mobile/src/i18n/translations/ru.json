@@ -13470,21 +13470,48 @@
     ["environment"],
     ", но не менять их настройки."
   ],
-  "837f127b47fe292d": [
-    "Synced ",
-    ["count"],
-    " pools (",
-    ["created"],
-    " added, ",
-    ["updated"],
-    " updated)."
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
   ],
-  "3fd13478f3e75809": ["All ", ["count"], " pools are up to date."],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
   "5165af673d265f5e": "Could not sync Managed Claude pools.",
   "0b4f73315e25e288": "Syncing Managed Claude pools…",
   "13506585e5be0436": "Sync Managed Claude pools",
   "c838d2e931620e35": ["Antigravity ", ["number"]],
   "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
   "188f6f8807fc3c57": "Adding Google account…",
   "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "Не удалось обновить вход провайдера.",

@@ -183,18 +183,25 @@ export function ProviderAuthenticationSection({
       title={gt`Account`}
       description={
         signedIn && !active && provider.auth.email?.trim() ? (
-          <span>
-            <T>
-              Signed in as{" "}
-              <RedactedSensitiveText
-                key={provider.auth.email}
-                value={provider.auth.email}
-                ariaLabel={gt`Toggle account email visibility`}
-                revealTooltip={gt`Click to reveal email`}
-                hideTooltip={gt`Click to hide email`}
-                className="max-w-full truncate"
-              />
-            </T>
+          <span className="flex flex-col gap-0.5">
+            <span>
+              <T>
+                Signed in as{" "}
+                <RedactedSensitiveText
+                  key={provider.auth.email}
+                  value={provider.auth.email}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                  className="max-w-full truncate"
+                />
+              </T>
+            </span>
+            {needsKeyringIsolation ? (
+              <span role="status" className="text-warning-foreground">
+                {gt`Using shared system Keychain. Sign in again to isolate this account from other Google accounts.`}
+              </span>
+            ) : null}
           </span>
         ) : (
           <span role="status">{accountDescription}</span>

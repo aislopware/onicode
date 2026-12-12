@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderPoolConfig,
@@ -19,6 +20,7 @@ import {
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
 } from "@onicode/shared/providerPools";
+import { useAtomValue } from "@effect/atom-react";
 import { T, part, plural, useGT } from "gt-react";
 import { useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RefreshCwIcon } from "~/icons";
@@ -39,9 +41,10 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 function toPoolConfig(
   pool: ResolvedProviderPool,
+  existingConfig: ProviderPoolConfig | undefined,
   overrides?: Partial<ProviderPoolConfig>,
 ): ProviderPoolConfig {
-  return {
+  const base: ProviderPoolConfig = existingConfig ?? {
     driver: pool.driver,
     label: pool.label,
     mode: pool.mode,
@@ -55,16 +58,22 @@ function toPoolConfig(
         ? { maxConcurrentRuns: member.maxConcurrentRuns }
         : {}),
     })),
+  };
+  return {
+    ...base,
     ...overrides,
   };
 }
 
-function nextAntigravityInstanceId(existingIds: ReadonlySet<string>): ProviderInstanceId {
+function nextAntigravityInstanceSlot(existingIds: ReadonlySet<string>): {
+  readonly index: number;
+  readonly instanceId: ProviderInstanceId;
+} {
   let index = 2;
   while (existingIds.has(`antigravity-${index}`)) {
     index += 1;
   }
-  return ProviderInstanceId.make(`antigravity-${index}`);
+  return { index, instanceId: ProviderInstanceId.make(`antigravity-${index}`) };
 }
 
 export function ProviderPoolsSettings(props: {
@@ -87,6 +96,10 @@ export function ProviderPoolsSettings(props: {
   const [syncingManaged, setSyncingManaged] = useState(false);
   const [addingGoogle, setAddingGoogle] = useState(false);
 
+  // Subscribe to live provider snapshots (including checkedAt updates) so headroom never goes stale.
+  const liveProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? props.providers;
+
   const syncManagedCommand = useAtomCommand(serverEnvironment.syncManagedClaudePools, {
     reportFailure: false,
   });
@@ -96,13 +109,13 @@ export function ProviderPoolsSettings(props: {
 
   const pools = resolveEffectiveProviderPools({
     settings: props.settings,
-    providers: props.providers,
+    providers: liveProviders,
   }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
 
-  const hasManagedClaude = props.providers.some(
+  const hasManagedClaude = liveProviders.some(
     (provider) => provider.driver === "claudeAgent" && provider.managedPool !== undefined,
   );
-  const hasAntigravityInstalled = props.providers.some(
+  const hasAntigravityInstalled = liveProviders.some(
     (provider) => provider.driver === "antigravity" && provider.installed,
   );
 
@@ -111,10 +124,10 @@ export function ProviderPoolsSettings(props: {
   }
 
   const updatePool = (pool: ResolvedProviderPool, overrides: Partial<ProviderPoolConfig>) => {
-    const nextConfig = toPoolConfig(pool, overrides);
+    const existingConfig = props.settings.providerPools?.[pool.poolId];
+    const nextConfig = toPoolConfig(pool, existingConfig, overrides);
     props.onUpdateSettings({
       providerPools: {
-        ...props.settings.providerPools,
         [pool.poolId]: nextConfig,
       },
     });
@@ -123,16 +136,26 @@ export function ProviderPoolsSettings(props: {
   const moveMember = (pool: ResolvedProviderPool, index: number, delta: -1 | 1) => {
     const targetIndex = index + delta;
     if (targetIndex < 0 || targetIndex >= pool.members.length) return;
-    const nextMembers = pool.members.map((member) => ({
-      instanceId: member.instanceId,
-      role: member.role,
-      ...(member.maxConcurrentRuns !== undefined
-        ? { maxConcurrentRuns: member.maxConcurrentRuns }
-        : {}),
-    }));
-    const [moved] = nextMembers.splice(index, 1);
+    const fromId = pool.members[index]?.instanceId;
+    const toId = pool.members[targetIndex]?.instanceId;
+    if (!fromId || !toId) return;
+    const existingConfig = props.settings.providerPools?.[pool.poolId];
+    const baseMembers = existingConfig
+      ? [...existingConfig.members]
+      : pool.members.map((member) => ({
+          instanceId: member.instanceId,
+          role: member.role,
+          ...(member.maxConcurrentRuns !== undefined
+            ? { maxConcurrentRuns: member.maxConcurrentRuns }
+            : {}),
+        }));
+    const fullFromIndex = baseMembers.findIndex((member) => member.instanceId === fromId);
+    const fullToIndex = baseMembers.findIndex((member) => member.instanceId === toId);
+    if (fullFromIndex < 0 || fullToIndex < 0) return;
+    const nextMembers = [...baseMembers];
+    const [moved] = nextMembers.splice(fullFromIndex, 1);
     if (!moved) return;
-    nextMembers.splice(targetIndex, 0, moved);
+    nextMembers.splice(fullToIndex, 0, moved);
     updatePool(pool, { members: nextMembers });
   };
 
@@ -169,8 +192,20 @@ export function ProviderPoolsSettings(props: {
         title: gt`Managed Claude pools synced`,
         description:
           createdCount > 0 || updatedCount > 0
-            ? gt`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`
-            : gt`All ${{ count: syncedPools.length }} pools are up to date.`,
+            ? gt`${plural(
+                { count: syncedPools.length },
+                {
+                  one: part`Synced ${{ count: syncedPools.length }} pool (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+                  other: part`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+                },
+              )}`
+            : gt`${plural(
+                { count: syncedPools.length },
+                {
+                  one: part`${{ count: syncedPools.length }} pool is up to date.`,
+                  other: part`All ${{ count: syncedPools.length }} pools are up to date.`,
+                },
+              )}`,
       }),
     );
   };
@@ -180,20 +215,17 @@ export function ProviderPoolsSettings(props: {
     setAddingGoogle(true);
     const existingIds = new Set<string>([
       ...Object.keys(props.settings.providerInstances ?? {}),
-      ...props.providers.map((provider) => provider.instanceId),
+      ...liveProviders.map((provider) => provider.instanceId),
     ]);
-    const instanceId = nextAntigravityInstanceId(existingIds);
-    const antigravityCount = props.providers.filter(
-      (provider) => provider.driver === "antigravity",
-    ).length;
+    const { index: slotIndex, instanceId } = nextAntigravityInstanceSlot(existingIds);
     const accentColor = nextUnusedProviderAccentColor(
-      props.providers
+      liveProviders
         .filter((provider) => provider.driver === "antigravity")
         .map((provider) => provider.accentColor),
     );
     const created = await props.onCreateInstance(instanceId, {
       driver: ProviderDriverKind.make("antigravity"),
-      displayName: gt`Antigravity ${{ number: antigravityCount + 1 }}`,
+      displayName: gt`Antigravity ${{ number: slotIndex }}`,
       accentColor,
       enabled: true,
     });
@@ -201,14 +233,59 @@ export function ProviderPoolsSettings(props: {
       setAddingGoogle(false);
       return;
     }
+    // If the user already saved an explicit Antigravity pool, enroll the new account in it too.
+    const existingAgPoolEntry = Object.entries(props.settings.providerPools ?? {}).find(
+      ([, config]) => config.driver === "antigravity",
+    );
+    if (
+      existingAgPoolEntry &&
+      !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
+    ) {
+      const [poolId, poolConfig] = existingAgPoolEntry;
+      props.onUpdateSettings({
+        providerPools: {
+          [ProviderPoolId.make(poolId)]: {
+            ...poolConfig,
+            members: [...poolConfig.members, { instanceId, role: "primary" as const }],
+          },
+        },
+      });
+    }
     props.onSelectInstance(instanceId);
-    await startAuthCommand({
-      environmentId: props.environmentId,
-      input: {
-        instanceId,
-        callbackMode: readProviderAuthCallbackMode(props.environmentId),
-      },
-    });
+    let lastFailure: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const authResult = await startAuthCommand({
+        environmentId: props.environmentId,
+        input: {
+          instanceId,
+          callbackMode: readProviderAuthCallbackMode(props.environmentId),
+        },
+      });
+      if (authResult._tag === "Success") {
+        lastFailure = null;
+        break;
+      }
+      if (isAtomCommandInterrupted(authResult)) {
+        lastFailure = null;
+        break;
+      }
+      lastFailure = squashAtomCommandFailure(authResult);
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    if (lastFailure !== null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not start Google sign-in`,
+          description:
+            lastFailure instanceof Error
+              ? (errorDisplayMessage(lastFailure, resolveNow) ?? lastFailure.message)
+              : gt`Open the new account below to finish signing in.`,
+        }),
+      );
+    }
     setAddingGoogle(false);
   };
 
@@ -281,9 +358,10 @@ export function ProviderPoolsSettings(props: {
                   </span>
                 </span>
               }
-              description={gt`Choose how new threads and delegated subagents pick an account in this pool.`}
+              description={gt`Choose how Auto threads and delegated subagents pick an account in this pool.`}
               control={
                 <ToggleGroup
+                  aria-label={gt`Routing mode for ${{ pool: pool.label }}`}
                   value={[pool.mode]}
                   onValueChange={(next) => {
                     const mode = next[0] as ProviderPoolRoutingMode | undefined;

@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { UnifiedSettings } from "@onicode/contracts";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -88,6 +89,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
   } = input;
+  const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
   const setStickyComposerModelSelection = useComposerDraftStore(
@@ -205,6 +207,20 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     ) {
       if (resolvedModel && options?.accountRouting !== undefined) {
         setComposerDraftAccountRouting(composerDraftTarget, options.accountRouting);
+        if (!isLocalDraftThread && instanceId === activeThread.modelSelection.instanceId) {
+          void setThreadModelSelection({
+            environmentId,
+            input: {
+              threadId: activeThread.id,
+              modelSelection: shownSelection,
+              accountRouting: options.accountRouting,
+            },
+          }).then((result) => {
+            if (result._tag === "Success") {
+              setComposerDraftAccountRouting(composerDraftTarget, undefined);
+            }
+          });
+        }
       }
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
@@ -282,7 +298,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       });
       return;
     }
-    if (!isLocalDraftThread) {
+    // Only push directly to the live thread when targeting its real current instance;
+    // switching to another instance waits for the next sent message so open questions stay intact.
+    if (!isLocalDraftThread && instanceId === activeThread.modelSelection.instanceId) {
       void setThreadModelSelection({
         environmentId,
         input: {
@@ -290,6 +308,17 @@ export function useComposerSelection(input: ComposerSelectionInput) {
           modelSelection: shownSelection,
           accountRouting: routing,
         },
+      }).then((result) => {
+        if (result._tag === "Success") {
+          setComposerDraftAccountRouting(composerDraftTarget, undefined);
+          return;
+        }
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not update account routing`,
+          });
+        }
       });
     }
   };

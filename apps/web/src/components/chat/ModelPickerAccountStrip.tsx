@@ -15,6 +15,7 @@ export function ModelPickerAccountStrip({
   poolItem,
   value,
   showAuto,
+  autoDisabled = false,
   highlightedModelSlug,
   nowMs,
   isLockedOut,
@@ -25,6 +26,7 @@ export function ModelPickerAccountStrip({
   readonly poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>;
   readonly value: AccountStripValue;
   readonly showAuto: boolean;
+  readonly autoDisabled?: boolean | undefined;
   readonly highlightedModelSlug?: string | undefined;
   readonly nowMs: number;
   readonly isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined;
@@ -48,7 +50,7 @@ export function ModelPickerAccountStrip({
             label: gt({ context: "automatic account routing inside a provider pool" })`Auto`,
             percent: null,
             exhausted: false,
-            disabled: false,
+            disabled: autoDisabled,
           },
         ]
       : []),
@@ -68,6 +70,10 @@ export function ModelPickerAccountStrip({
       };
     }),
   ];
+
+  const focusableValue = options.some((option) => option.value === value && !option.disabled)
+    ? value
+    : options.find((option) => !option.disabled)?.value;
 
   return (
     <div
@@ -110,7 +116,7 @@ export function ModelPickerAccountStrip({
             role="radio"
             aria-checked={checked}
             disabled={option.disabled}
-            tabIndex={checked ? 0 : -1}
+            tabIndex={option.value === focusableValue ? 0 : -1}
             data-account-strip-option={option.value}
             onClick={() => {
               if (!option.disabled) onValueChange(option.value);

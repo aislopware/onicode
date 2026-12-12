@@ -40,10 +40,12 @@ export interface MobileLimitRecoverySwitchSuggestion {
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  requestPending = false,
   switchSuggestion,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  requestPending?: boolean;
   switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
   const gt = useGT();
@@ -182,7 +184,8 @@ export function UsageLimitRecoveryCard({
             .finally(() => setActionPending(false));
         },
       };
-  const canSwitch = thread.settledOverride !== "settled" && switchSuggestion != null;
+  const canSwitch =
+    thread.settledOverride !== "settled" && !requestPending && switchSuggestion != null;
   const continueLabel = switchSuggestion
     ? switchSuggestion.headroomPercent !== null
       ? gt`Continue on ${{ account: switchSuggestion.targetName }} (${{ percent: Math.round(switchSuggestion.headroomPercent) }}% left)`
@@ -237,7 +240,7 @@ export function UsageLimitRecoveryCard({
                       ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
                       : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                   : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
-          {canSwitch && switchSuggestion?.startsFreshSession
+          {!workspaceLimit && canSwitch && switchSuggestion?.startsFreshSession
             ? ` ${gt`Switching starts a fresh session with a summary.`}`
             : ""}
         </Text>

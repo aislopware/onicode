@@ -26,6 +26,7 @@ import type {
 } from "@onicode/contracts";
 import {
   findPoolForInstance,
+  isProviderEligibleForAutoPool,
   providerHeadroom,
   rankPoolMembers,
   resolveEffectiveProviderPools,
@@ -1128,8 +1129,15 @@ function ThreadSettingsOptionsItem(props: {
     activePool.members.length >= 2 &&
     session.onSelectPoolAccount !== undefined &&
     session.lockedProviderInstanceId === undefined;
+  const eligibleAutoMembers = activePool
+    ? activePool.members.filter(
+        (member) => member.role !== "manual_only" && isProviderEligibleForAutoPool(member.provider),
+      )
+    : [];
+  const hasEligibleAutoMember = eligibleAutoMembers.length > 0;
   const isAutoRouting =
     showPoolStrip &&
+    hasEligibleAutoMember &&
     session.accountRouting?.mode === "auto" &&
     session.accountRouting.poolId === activePool.poolId;
 
@@ -1143,13 +1151,16 @@ function ThreadSettingsOptionsItem(props: {
           </Text>
           <ScrollView
             horizontal
+            accessibilityRole="radiogroup"
             showsHorizontalScrollIndicator={false}
             contentContainerClassName="gap-1.5 px-4"
           >
             <Pressable
               accessibilityRole="radio"
-              accessibilityState={{ checked: isAutoRouting }}
+              accessibilityState={{ checked: isAutoRouting, disabled: !hasEligibleAutoMember }}
+              disabled={!hasEligibleAutoMember}
               onPress={() => {
+                if (!hasEligibleAutoMember) return;
                 void Haptics.selectionAsync();
                 const best = rankPoolMembers({
                   pool: activePool,
@@ -1158,17 +1169,19 @@ function ThreadSettingsOptionsItem(props: {
                   currentInstanceId: session.providerInstanceId,
                   purpose: "new_thread",
                 })[0];
-                const targetId =
-                  best?.member.instanceId ??
-                  session.providerInstanceId ??
-                  activePool.members[0]!.instanceId;
+                const fallbackMember =
+                  eligibleAutoMembers.find((m) => m.instanceId === session.providerInstanceId) ??
+                  eligibleAutoMembers[0];
+                const targetId = best?.member.instanceId ?? fallbackMember?.instanceId;
+                if (!targetId) return;
                 session.onSelectPoolAccount?.(targetId, {
                   mode: "auto",
                   poolId: activePool.poolId,
                 });
               }}
               className={cn(
-                "min-h-9 flex-row items-center rounded-full border px-3.5 py-1.5",
+                "min-h-11 flex-row items-center rounded-full border px-3.5 py-2",
+                !hasEligibleAutoMember && "opacity-45",
                 isAutoRouting
                   ? "border-primary bg-primary/10"
                   : "border-border-subtle bg-grouped-card",
@@ -1204,7 +1217,7 @@ function ThreadSettingsOptionsItem(props: {
                     });
                   }}
                   className={cn(
-                    "min-h-9 flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5",
+                    "min-h-11 flex-row items-center gap-1.5 rounded-full border px-3.5 py-2",
                     selected
                       ? "border-primary bg-primary/10"
                       : "border-border-subtle bg-grouped-card",
@@ -1813,7 +1826,11 @@ export function ExistingThreadSettingsRouteScreen({
       cwd={selectedThreadCwd}
       providerInstanceId={modelSelection.instanceId}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
-      accountRouting={selectedThread.accountRouting ?? null}
+      accountRouting={
+        draftSettings.accountRouting !== undefined
+          ? draftSettings.accountRouting
+          : (selectedThread.accountRouting ?? null)
+      }
       onSelectPoolAccount={(instanceId, accountRouting) => {
         const nextSelection: ModelSelection = {
           ...modelSelection,
@@ -1832,7 +1849,27 @@ export function ExistingThreadSettingsRouteScreen({
           selectedThread.modelSelection,
         );
         rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-        updateModelSelection(selection);
+        const nextPool = serverConfig
+          ? findPoolForInstance(
+              resolveEffectiveProviderPools({
+                settings: serverConfig.settings,
+                providers: serverConfig.providers,
+                projectId: selectedThread.projectId,
+              }),
+              selection.instanceId,
+            )
+          : undefined;
+        const currentRouting =
+          draftSettings.accountRouting !== undefined
+            ? draftSettings.accountRouting
+            : (selectedThread.accountRouting ?? null);
+        const nextRouting =
+          nextPool && nextPool.members.length >= 2
+            ? currentRouting?.poolId === nextPool.poolId
+              ? currentRouting
+              : { mode: "pinned" as const, poolId: nextPool.poolId }
+            : null;
+        updateModelSelection(selection, nextRouting);
       }}
       restoreSelection={withRememberedModelOptions}
       optionDescriptors={resolveProviderOptionDescriptors({
@@ -1865,11 +1902,21 @@ export function NewTaskThreadSettingsRouteScreen() {
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}
       {...(flow.selectedModel ? { providerInstanceId: flow.selectedModel.instanceId } : {})}
+      accountRouting={flow.accountRouting}
+      onSelectPoolAccount={flow.setSelectedPoolAccount}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
-      onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
+      onSelectModel={(option) =>
+        flow.setSelectedModelKey(
+          option.key,
+          option.selection.options,
+          flow.accountRouting && flow.selectedModel?.instanceId !== option.selection.instanceId
+            ? null
+            : undefined,
+        )
+      }
       restoreSelection={withRememberedModelOptions}
       optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={flow.setSelectedModelOptions}

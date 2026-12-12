@@ -6,7 +6,9 @@ import type {
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
+  isProviderEligibleForAutoPool,
   providerHeadroom,
+  providerSupportsModel,
   rankPoolMembers,
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
@@ -134,6 +136,88 @@ export function buildModelPickerPoolIndex(input: {
   };
 }
 
+export function hasEligibleAutoMember(
+  poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>,
+  isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined,
+): boolean {
+  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
+  return poolItem.members.some(
+    (entry) =>
+      roleById.get(entry.instanceId) !== "manual_only" &&
+      isProviderEligibleForAutoPool(entry.snapshot) &&
+      isLockedOut?.(entry) !== true,
+  );
+}
+
+/**
+ * Resolves the best eligible Auto target inside a pool without ever falling back to paid API-key,
+ * manual-only, or locked-out accounts. Preserves the thread's current healthy member when requested
+ * so opening the picker on a started Auto thread never moves accounts unnecessarily.
+ */
+export function resolveAutoPoolTargetInstanceId(input: {
+  readonly poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>;
+  readonly activeInstanceId: ProviderInstanceId;
+  readonly model?: string | undefined;
+  readonly nowMs: number;
+  readonly isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined;
+  readonly preserveCurrentWhenHealthy?: boolean | undefined;
+}): ProviderInstanceId | undefined {
+  const {
+    poolItem,
+    activeInstanceId,
+    model,
+    nowMs,
+    isLockedOut,
+    preserveCurrentWhenHealthy = true,
+  } = input;
+  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
+  const eligibleMembers = poolItem.members.filter(
+    (entry) =>
+      roleById.get(entry.instanceId) !== "manual_only" &&
+      isProviderEligibleForAutoPool(entry.snapshot) &&
+      isLockedOut?.(entry) !== true,
+  );
+  if (eligibleMembers.length === 0) {
+    return undefined;
+  }
+  const eligibleIds = new Set(eligibleMembers.map((entry) => entry.instanceId));
+  if (preserveCurrentWhenHealthy && eligibleIds.has(activeInstanceId)) {
+    const activeEntry = eligibleMembers.find((entry) => entry.instanceId === activeInstanceId);
+    if (
+      activeEntry &&
+      (!model || providerSupportsModel(activeEntry.snapshot, model)) &&
+      !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted
+    ) {
+      return activeInstanceId;
+    }
+  }
+  const ranked = rankPoolMembers({
+    pool: poolItem.pool,
+    model,
+    nowMs,
+    currentInstanceId: eligibleIds.has(activeInstanceId) ? activeInstanceId : undefined,
+    purpose: "new_thread",
+  }).filter((candidate) => eligibleIds.has(candidate.member.instanceId));
+  if (ranked[0]) {
+    return ranked[0].member.instanceId;
+  }
+  if (model) {
+    const modelSupporting = eligibleMembers.filter((entry) =>
+      providerSupportsModel(entry.snapshot, model),
+    );
+    if (modelSupporting.length > 0) {
+      return (
+        modelSupporting.find((entry) => entry.instanceId === activeInstanceId)?.instanceId ??
+        modelSupporting[0]!.instanceId
+      );
+    }
+  }
+  return (
+    eligibleMembers.find((entry) => entry.instanceId === activeInstanceId)?.instanceId ??
+    eligibleMembers[0]!.instanceId
+  );
+}
+
 /**
  * Resolves which concrete account inside a pool should be targeted when picking a model:
  * respects explicit strip pin first, then the thread's active instance when pinned, then pool rank.
@@ -145,8 +229,19 @@ export function resolvePoolTargetInstanceId(input: {
   readonly accountRouting?: ThreadAccountRouting | null | undefined;
   readonly model?: string | undefined;
   readonly nowMs: number;
+  readonly isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined;
+  readonly preserveCurrentWhenHealthy?: boolean | undefined;
 }): ProviderInstanceId {
-  const { poolItem, stripChoice, activeInstanceId, accountRouting, model, nowMs } = input;
+  const {
+    poolItem,
+    stripChoice,
+    activeInstanceId,
+    accountRouting,
+    model,
+    nowMs,
+    isLockedOut,
+    preserveCurrentWhenHealthy = stripChoice !== "auto",
+  } = input;
   const memberIds = new Set(poolItem.members.map((member) => member.instanceId));
   if (stripChoice !== undefined && stripChoice !== "auto" && memberIds.has(stripChoice)) {
     return stripChoice;
@@ -159,17 +254,18 @@ export function resolvePoolTargetInstanceId(input: {
   if (!isAuto && memberIds.has(activeInstanceId)) {
     return activeInstanceId;
   }
-  const ranked = rankPoolMembers({
-    pool: poolItem.pool,
+  const autoTarget = resolveAutoPoolTargetInstanceId({
+    poolItem,
+    activeInstanceId,
     model,
     nowMs,
-    currentInstanceId: memberIds.has(activeInstanceId) ? activeInstanceId : undefined,
-    purpose: "new_thread",
+    isLockedOut,
+    preserveCurrentWhenHealthy,
   });
-  return (
-    ranked[0]?.member.instanceId ??
-    (memberIds.has(activeInstanceId) ? activeInstanceId : poolItem.representative.instanceId)
-  );
+  if (autoTarget !== undefined) {
+    return autoTarget;
+  }
+  return memberIds.has(activeInstanceId) ? activeInstanceId : poolItem.representative.instanceId;
 }
 
 export interface AccountStripHeadroom {
