@@ -9031,3 +9031,4 @@ d6f35a9a85	take	Adapted makeClaudeQueryOptions env preserving CLAUDE_NATIVE_MEMO
 dbe4c98ee7	take	Ported cleanly
 9d4c41de9e	take	Included SecureRandom Layer.provideMerge fix in d6f35a9a85 port commit
 d7cb06ecba	take	Preserved deferGroupsEnabled (outlineWorkStart, inlineWorkLimit, deferred_groups empty CTE stub on !canFold, candidateRuns subagent/checkpoint filter) alongside upstream bounded history reads
+5009efa3d7	take	Preserved providerSessionIds fast path and json_valid payloadField guard in activeOrShownTransfer
