@@ -67,7 +67,6 @@ const PREFIX_HOST_MAP: ReadonlyArray<readonly [string, ReadonlyArray<string>]> =
   ["CF_", ["api.cloudflare.com"]],
   ["CLOUDFLARE_", ["api.cloudflare.com"]],
   ["NEW_RELIC_", ["api.newrelic.com", "api.eu.newrelic.com"]],
-  ["ATLASSIAN_", ["*.atlassian.net"]],
   ["GITHUB_", ["api.github.com"]],
   ["SENTRY_", ["sentry.io"]],
 ];

@@ -165,8 +165,8 @@ export function ZeroExposureBrokerSection({
   };
 
   const handleShredOvernightPass = async () => {
-    if (!activePassId) return;
-    const res = await shredOvernightPass({ environmentId, input: { passId: activePassId } });
+    const targetPassId = activePassId ?? status?.overnightPassIds?.[0] ?? "*";
+    const res = await shredOvernightPass({ environmentId, input: { passId: targetPassId } });
     if (res._tag === "Success") {
       setActivePassId(null);
       toastManager.add({

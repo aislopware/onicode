@@ -13580,6 +13580,7 @@
   "fd064e617a35937f": "Approve with Touch ID",
   "41ed46a540126c0e": "Approve with Biometrics",
   "b39b1a21b42a9b92": "Missing broker-signed descriptor. Ask the agent to retry.",
+  "52334ffc9f02fbf6": "Hardware signature verified, but this mobile build does not yet bundle the Bitwarden vault sealer (liboni_vault_core).",
   "3e4c7c5d469cec3a": "Biometric approval cancelled.",
   "eb4ae9046095e562": "Zero-Exposure Lease · Queued in Morning Digest",
   "47ba6c9454a31b9f": "Zero-Exposure Lease",

@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+const SEALED_FETCH_TIMEOUT_MS = 60_000;
 
 export interface BrokerGrantRequestInput {
   readonly threadId: string;
@@ -29,6 +30,7 @@ export interface BrokerGrantRequestInput {
   readonly scheduledTaskId?: string | undefined;
   readonly itemLabel: string;
   readonly reason: string;
+  readonly fields?: ReadonlyArray<string> | undefined;
   readonly targetHosts?: ReadonlyArray<string> | undefined;
   readonly exposure?: number | undefined;
   readonly lifetimeMode?: number | undefined;
@@ -150,6 +152,17 @@ function sendUdsRpc(
       );
     });
 
+    socket.on("close", () => {
+      finish(() =>
+        reject(
+          new SecretBrokerRpcError({
+            code: "broker_unavailable",
+            detail: `Secret broker closed connection before responding to ${method}.`,
+          }),
+        ),
+      );
+    });
+
     socket.on("connect", () => {
       const payload = Buffer.from(JSON.stringify({ v: 1, id: 1, method, params }), "utf8");
       const frame = Buffer.allocUnsafe(4 + payload.byteLength);
@@ -231,6 +244,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
   const call = Effect.fnUntraced(function* <T>(
     method: string,
     params: Record<string, unknown>,
+    timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
   ): Effect.fn.Return<T, SecretBrokerRpcError> {
     const sock = yield* findSocket();
     if (sock === undefined) {
@@ -251,7 +265,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
             }),
     }).pipe(
       Effect.timeoutOrElse({
-        duration: Duration.millis(DEFAULT_RPC_TIMEOUT_MS),
+        duration: Duration.millis(timeoutMs),
         orElse: () =>
           Effect.fail(
             new SecretBrokerRpcError({
@@ -273,6 +287,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
     readonly proxyPort?: number;
     readonly activeLeaseCount?: number;
     readonly overnightPassCount?: number;
+    readonly overnightPassIds?: ReadonlyArray<string>;
     readonly unattendedSuspended?: boolean;
     readonly approverCount?: number;
     readonly auditCount?: number;
@@ -288,6 +303,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       ...(res.proxyPort === undefined ? {} : { proxyPort: res.proxyPort }),
       activeLeaseCount: res.activeLeaseCount ?? 0,
       overnightPassCount: res.overnightPassCount ?? 0,
+      ...(res.overnightPassIds === undefined ? {} : { overnightPassIds: res.overnightPassIds }),
       unattendedSuspended: res.unattendedSuspended ?? false,
       approverCount: res.approverCount ?? 0,
       auditCount: res.auditCount ?? 0,
@@ -333,6 +349,12 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       itemLabel: input.itemLabel,
       reason: input.reason,
+      items: [
+        {
+          item_id: input.itemLabel,
+          fields: [...(input.fields ?? [])],
+        },
+      ],
       ...(input.exposure === undefined ? {} : { exposure: input.exposure }),
       ...(input.lifetimeMode === undefined ? {} : { lifetimeMode: input.lifetimeMode }),
       ...(input.ttlSecs === undefined ? {} : { ttlSecs: input.ttlSecs }),
@@ -365,13 +387,17 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
     call<SecretBrokerShredOvernightPassResult>("overnight.shred_pass", { passId });
 
   const fetchSealed = (input: BrokerSealedFetchInput) =>
-    call<BrokerSealedFetchOutput>("fetch", {
-      grant_id: input.grant_id,
-      method: input.method,
-      url: input.url,
-      ...(input.headers === undefined ? {} : { headers: input.headers }),
-      ...(input.body_b64 === undefined ? {} : { body_b64: input.body_b64 }),
-    });
+    call<BrokerSealedFetchOutput>(
+      "fetch",
+      {
+        grant_id: input.grant_id,
+        method: input.method,
+        url: input.url,
+        ...(input.headers === undefined ? {} : { headers: input.headers }),
+        ...(input.body_b64 === undefined ? {} : { body_b64: input.body_b64 }),
+      },
+      SEALED_FETCH_TIMEOUT_MS,
+    );
 
   return BrokerClient.of({
     status,

@@ -26,6 +26,7 @@ export const SecretBrokerStatusResult = Schema.Struct({
   proxyPort: Schema.optionalKey(Schema.Number),
   activeLeaseCount: Schema.Number,
   overnightPassCount: Schema.Number,
+  overnightPassIds: Schema.optionalKey(Schema.Array(Schema.String)),
   unattendedSuspended: Schema.Boolean,
   approverCount: Schema.Number,
   auditCount: Schema.Number,

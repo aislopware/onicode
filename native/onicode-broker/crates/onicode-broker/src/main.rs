@@ -9,6 +9,7 @@ mod policy;
 #[allow(dead_code)]
 mod push_client;
 mod scrubber;
+#[allow(dead_code)]
 mod sealed_actions;
 #[allow(dead_code)]
 mod ssh_agent;
@@ -98,10 +99,22 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Generate a TTY pairing QR payload for registering a hardware approving device (requires sudo in prod).
+    /// Generate a TTY pairing QR payload or register a paired hardware approver (requires sudo in prod).
     Pair {
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// Base64URL approver key ID (16 bytes) to register
+        #[arg(long)]
+        approver_key_id: Option<String>,
+        /// Base64URL uncompressed SEC1 P-256 signing public key (65 bytes)
+        #[arg(long)]
+        sig_pk_sec1: Option<String>,
+        /// Base64URL uncompressed SEC1 P-256 revocation public key (65 bytes)
+        #[arg(long)]
+        revoke_pk_sec1: Option<String>,
+        /// Friendly device label (e.g. "iPhone 16 Pro")
+        #[arg(long)]
+        device_label: Option<String>,
     },
     /// Print broker identity and audit chain head.
     Status {
@@ -162,8 +175,21 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
 
             let store = BrokerStore::open(&state_dir)?;
             let ca = Arc::new(EphemeralCa::generate()?);
-            // Write public-only combined CA bundle (system roots + ephemeral CA public cert).
-            let ca_bundle_path = state_dir.join("ca-bundle.pem");
+            // Write public-only combined CA bundle atomically into the client-readable socket dir (`0755`),
+            // avoiding `EACCES` on restarts (0444 overwrite) and `0700` state_dir traversal errors.
+            let run_dir = socket_path
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| state_dir.clone());
+            std::fs::create_dir_all(&run_dir)
+                .map_err(|e| BrokerError::Sys(format!("mkdir {}: {e}", run_dir.display())))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o755));
+            }
+            let ca_bundle_path = run_dir.join("ca-bundle.pem");
+            let ca_tmp_path = run_dir.join(format!(".ca-bundle.pem.tmp.{}", std::process::id()));
             let mut combined_pem = String::new();
             for existing_roots in [
                 "/etc/ssl/cert.pem",
@@ -177,13 +203,15 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 }
             }
             combined_pem.push_str(&ca.ca_cert_pem);
-            std::fs::write(&ca_bundle_path, &combined_pem)
-                .map_err(|e| BrokerError::Sys(format!("write ca bundle: {e}")))?;
+            std::fs::write(&ca_tmp_path, &combined_pem)
+                .map_err(|e| BrokerError::Sys(format!("write ca bundle tmp: {e}")))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&ca_bundle_path, std::fs::Permissions::from_mode(0o444));
+                let _ = std::fs::set_permissions(&ca_tmp_path, std::fs::Permissions::from_mode(0o444));
             }
+            std::fs::rename(&ca_tmp_path, &ca_bundle_path)
+                .map_err(|e| BrokerError::Sys(format!("rename ca bundle: {e}")))?;
 
             let leases = Arc::new(Mutex::new(LeaseManager::default()));
             let tls_config = build_upstream_tls_config();
@@ -253,9 +281,44 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             Ok(())
         }
 
-        Commands::Pair { state_dir } => {
+        Commands::Pair {
+            state_dir,
+            approver_key_id,
+            sig_pk_sec1,
+            revoke_pk_sec1,
+            device_label,
+        } => {
             let dir = state_dir.unwrap_or_else(sys::default_production_state_dir);
             let store = BrokerStore::open(&dir)?;
+            if let (Some(kid_b64), Some(sig_b64)) = (approver_key_id, sig_pk_sec1) {
+                let appr_key_id = B64URL
+                    .decode(kid_b64)
+                    .map_err(|e| BrokerError::InvalidRequest(format!("bad approver_key_id: {e}")))?;
+                let sig_pk = B64URL
+                    .decode(sig_b64)
+                    .map_err(|e| BrokerError::InvalidRequest(format!("bad sig_pk_sec1: {e}")))?;
+                let rev_pk = match revoke_pk_sec1 {
+                    Some(b) => B64URL
+                        .decode(b)
+                        .map_err(|e| BrokerError::InvalidRequest(format!("bad revoke_pk_sec1: {e}")))?,
+                    None => sig_pk.clone(),
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                store.register_approver(&crate::store::PairedApprover {
+                    appr_key_id,
+                    device_label: device_label.unwrap_or_else(|| "Paired Approver".into()),
+                    sig_pk_sec1: sig_pk,
+                    revoke_pk_sec1: rev_pk,
+                    last_counter: 0,
+                    revoked: false,
+                    paired_at: now,
+                })?;
+                println!("Registered paired hardware approver.");
+                return Ok(());
+            }
             let uri = format!(
                 "onicode://broker-pair?id={}&sig={}&kem={}",
                 hex::encode(store.broker_id),

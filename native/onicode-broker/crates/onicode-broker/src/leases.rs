@@ -79,6 +79,7 @@ pub struct ActiveLease {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LeaseSummary {
     pub grant_id: String,
     pub item_label: String,
@@ -337,11 +338,45 @@ impl LeaseManager {
             ));
         }
 
+        let single_use = lease.lifetime.mode == 0;
         lease.requests_used = next_reqs;
         lease.bytes_used = next_bytes;
         lease.distinct_paths.insert(path.to_string());
         lease.last_used_at = now;
+        if single_use {
+            // Single-use (LifetimeMode::Once) grants are consumed immediately after 1 request.
+            self.revoke_lease(grant_id);
+        }
         Ok(())
+    }
+
+    pub fn charge_response_bytes(
+        &mut self,
+        grant_id: &str,
+        bytes: u64,
+    ) -> Result<(), BrokerError> {
+        let Some(lease) = self.leases.get_mut(grant_id) else {
+            // Single-use lease already consumed on request; allow returning its single scrubbed response.
+            return Ok(());
+        };
+        let is_unattended = lease.unattended;
+        let next_bytes = lease.bytes_used.saturating_add(bytes);
+        if next_bytes > lease.budget.max_bytes {
+            if is_unattended {
+                self.kill_all_unattended();
+            } else {
+                self.revoke_lease(grant_id);
+            }
+            return Err(BrokerError::PolicyDenied(
+                "response byte budget exceeded; circuit breaker triggered".into(),
+            ));
+        }
+        lease.bytes_used = next_bytes;
+        Ok(())
+    }
+
+    pub fn active_pass_ids(&self) -> Vec<String> {
+        self.overnight_passes.keys().cloned().collect()
     }
 
     pub fn summaries(&self) -> Vec<LeaseSummary> {
@@ -421,5 +456,53 @@ mod tests {
         assert!(LeaseManager::is_honey_secret("AWS_PROD_ROOT"));
         assert!(LeaseManager::is_honey_secret("bitwarden_master_recovery"));
         assert!(!LeaseManager::is_honey_secret("CF_USER_API_KEY"));
+    }
+
+    #[test]
+    fn single_use_mode_0_revokes_after_one_request_and_serializes_camel_case() {
+        let mut mgr = LeaseManager::default();
+        let now = now_unix_secs();
+        mgr.insert_lease(ActiveLease {
+            grant_id: "g_once".into(),
+            item_label: "env: Prod".into(),
+            thread_id: "t1".into(),
+            scheduled_task_id: None,
+            unattended: false,
+            pass_id: None,
+            routes: vec![RouteRule {
+                host: "api.example.com".into(),
+                port: 443,
+                methods: vec!["GET".into()],
+                path_globs: vec!["/**".into()],
+                template: "default".into(),
+                tier: 1,
+            }],
+            lifetime: LifetimeSpec {
+                mode: 0,
+                idle_secs: 60,
+                max_secs: 300,
+                windows: vec![],
+            },
+            budget: BudgetSpec {
+                max_requests: 1,
+                max_bytes: 1024,
+                max_distinct_paths: 1,
+            },
+            created_at: now,
+            last_used_at: now,
+            expires_at: now + 300,
+            requests_used: 0,
+            bytes_used: 0,
+            distinct_paths: HashSet::new(),
+            fields: vec![],
+        });
+        let summaries = mgr.summaries();
+        let json_val = serde_json::to_value(&summaries[0]).unwrap();
+        assert_eq!(json_val["grantId"], "g_once");
+        assert!(json_val.get("fieldNames").is_some());
+        assert!(json_val.get("grant_id").is_none());
+
+        mgr.charge_lease_usage("g_once", "/v1", 10, now).unwrap();
+        assert!(mgr.leases.get("g_once").is_none(), "mode 0 lease must be revoked after 1 use");
     }
 }

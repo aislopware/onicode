@@ -13,6 +13,25 @@ use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
 
+const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+
+fn current_uid_string() -> String {
+    if let Ok(uid) = env::var("UID")
+        && !uid.trim().is_empty()
+    {
+        return uid.trim().to_string();
+    }
+    if let Ok(out) = Command::new("/usr/bin/id").arg("-u").output()
+        && out.status.success()
+    {
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    "0".to_string()
+}
+
 fn default_socket_path() -> PathBuf {
     if let Ok(sock) = env::var("ONICODE_BROKER_SOCKET")
         && !sock.trim().is_empty()
@@ -26,7 +45,7 @@ fn default_socket_path() -> PathBuf {
     if prod.exists() {
         return prod;
     }
-    let uid = env::var("UID").unwrap_or_else(|_| "0".into());
+    let uid = current_uid_string();
     env::temp_dir()
         .join(format!("onicode-broker-dev-{uid}"))
         .join("control.sock")
@@ -46,6 +65,9 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
     let len = u32::from_be_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(format!("broker frame length {len} exceeds maximum {MAX_FRAME_BYTES}"));
+    }
     let mut resp_buf = vec![0u8; len];
     stream.read_exact(&mut resp_buf).map_err(|e| e.to_string())?;
     let resp: Value = serde_json::from_slice(&resp_buf).map_err(|e| e.to_string())?;

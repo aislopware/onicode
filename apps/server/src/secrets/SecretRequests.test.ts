@@ -129,6 +129,7 @@ const withService = <A, E>(
                   reason: "Used as GH_TOKEN.",
                   url: "https://github.com/settings/tokens",
                   delivery: options.delivery ?? "file",
+                  ...(options.delivery === "lease" ? { brokerRequestId: "broker-req-1" } : {}),
                   ...(options.fields === undefined ? {} : { fields: options.fields }),
                   secretStatus,
                 },
@@ -798,6 +799,7 @@ it.effect(
             env: { CF_USER_API_KEY: "oni_sec_v1_opaque" },
           });
         },
+        revokeGrant: () => Effect.succeed({ revoked: true }),
       } as unknown as BrokerClient.BrokerClient["Service"]);
       const deferredLayer = Layer.succeed(DeferredSecretRequests.DeferredSecretRequests, {
         findPendingByCard: () =>
@@ -833,6 +835,22 @@ it.effect(
               .pipe(Effect.flip);
             assert.strictEqual(legacyErr.reason, "fields_mismatch");
             assert.deepEqual(valuesOf(stored), []);
+
+            // Request-ID binding guard: a decision targeting a different brokerRequestId must be rejected.
+            const mismatchErr = yield* service
+              .answer({
+                threadId,
+                turnItemId,
+                answer: {
+                  type: "sealed_lease",
+                  brokerRequestId: "broker-req-wrong",
+                  signedDecisionB64: "c2lnbmVkLWRlY2lzaW9u",
+                  itemLabel: "env: Cloudflare",
+                },
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(mismatchErr.reason, "fields_mismatch");
+            assert.strictEqual(pushedDecisions.length, 0);
 
             // Even after run is terminal ("completed"), a deferred lease card accepts sealed_lease and wakes the thread.
             yield* service.answer({

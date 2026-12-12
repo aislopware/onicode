@@ -1,47 +1,31 @@
 #ifndef ONI_VAULT_CORE_H
 #define ONI_VAULT_CORE_H
 
-#include <stddef.h>
-#include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Verify a broker-signed CBOR descriptor and return a JSON summary string (caller frees via oni_vault_free_string).
-char *oni_vault_verify_and_summarize(
-    const uint8_t *signed_desc_ptr,
-    size_t signed_desc_len,
-    const uint8_t *broker_pk_ptr,
-    size_t broker_pk_len,
-    int prod_mode
-);
+// Verify a broker-signed CBOR descriptor (JSON input) and return a JSON summary string.
+// Caller must free returned pointer with `oni_vault_free_string`.
+char *oni_vault_verify_and_summarize(const char *req_json);
 
-// Derive master key + unwrap Bitwarden UserKey inside Rust; returns JSON or NULL on error.
-char *oni_vault_unwrap_user_key(
-    const char *email_cstr,
-    const char *password_cstr,
-    uint32_t kdf_type,
-    uint32_t iterations,
-    uint32_t memory_mib,
-    uint32_t parallelism,
-    const char *enc_user_key_cstr
-);
+// Derive Bitwarden master key + unwrap UserKey strictly inside Rust (JSON input).
+// Caller must free returned pointer with `oni_vault_free_string`.
+char *oni_vault_unwrap_user_key(const char *req_json);
 
-// Decrypt a Bitwarden cipher field and HPKE-seal it directly to the broker's X25519 public key.
-char *oni_vault_decrypt_and_seal_field(
-    const uint8_t *user_key_ptr,
-    size_t user_key_len,
-    const char *enc_field_cstr,
-    const uint8_t *broker_kem_pk_ptr,
-    size_t broker_kem_pk_len,
-    const uint8_t *desc_hash_ptr,
-    size_t desc_hash_len,
-    uint32_t field_idx,
-    const uint8_t *approver_kid_ptr,
-    size_t approver_kid_len
-);
+// Decrypt a Bitwarden cipher field and HPKE-seal it directly to the broker's X25519 public key (JSON input).
+// Caller must free returned pointer with `oni_vault_free_string`.
+char *oni_vault_decrypt_and_seal_field(const char *req_json);
 
+// Build canonical CBOR Decision and domain-separated signing message (JSON input).
+// Caller must free returned pointer with `oni_vault_free_string`.
+char *oni_vault_prepare_decision(const char *req_json);
+
+// Assemble canonical CBOR SignedDecision from decision CBOR, 64B low-S ECDSA signature, and sealed envelopes.
+// Caller must free returned pointer with `oni_vault_free_string`.
+char *oni_vault_assemble_signed_decision(const char *req_json);
+
+// Free any string returned by `oni_vault_*` functions.
 void oni_vault_free_string(char *ptr);
 
 #ifdef __cplusplus

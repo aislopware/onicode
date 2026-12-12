@@ -3145,6 +3145,7 @@ const make = Effect.gen(function* () {
       );
       let brokerRequestId: string | undefined;
       let signedDescriptorB64: string | undefined;
+      let resolvedTargetHosts: ReadonlyArray<string> | undefined = input.targetHosts;
       if (delivery === "lease") {
         if (Option.isNone(brokerClient)) {
           return yield* failure(
@@ -3169,6 +3170,7 @@ const make = Effect.gen(function* () {
                 uris: input.url ? [input.url] : undefined,
                 fields: safeFields.map((f) => ({ name: f.name, secret: f.secret !== false })),
               });
+        resolvedTargetHosts = derivedHosts;
         const descriptor = yield* brokerClient.value
           .requestDescriptor({
             threadId,
@@ -3176,8 +3178,10 @@ const make = Effect.gen(function* () {
             ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
             itemLabel: input.label,
             reason: input.reason,
+            fields: safeFields.map((f) => f.name),
             targetHosts: derivedHosts,
             lifetimeMode,
+            ttlSecs: 16 * 3600,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3212,7 +3216,7 @@ const make = Effect.gen(function* () {
             ...(input.fields === undefined ? {} : { fields: input.fields }),
             ...(brokerRequestId === undefined ? {} : { brokerRequestId }),
             ...(signedDescriptorB64 === undefined ? {} : { signedDescriptorB64 }),
-            ...(input.targetHosts === undefined ? {} : { targetHosts: input.targetHosts }),
+            ...(resolvedTargetHosts === undefined ? {} : { targetHosts: resolvedTargetHosts }),
             ...(extra?.deferredUntil === undefined ? {} : { deferredUntil: extra.deferredUntil }),
             secretStatus,
           })
@@ -3245,7 +3249,7 @@ const make = Effect.gen(function* () {
             projectId: parent.thread.projectId,
             label: input.label,
             tier,
-            targetHosts: input.targetHosts ?? [],
+            targetHosts: resolvedTargetHosts ?? [],
             brokerRequestId,
             signedDescriptorB64,
           })
@@ -3355,9 +3359,24 @@ const make = Effect.gen(function* () {
             : closeCard,
       );
       if (deferredOnTimeout) {
-        const deferredResult = yield* deferRequest;
-        if (deferredResult !== undefined) return deferredResult;
-        yield* closeCard;
+        // Re-check card state so a late approval arriving right at timeout is never stranded.
+        const latestStatus = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["secret_request"],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.map((records) => {
+              const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+              return item?.type === "secret_request" ? item.secretStatus : "pending";
+            }),
+            Effect.orElseSucceed(() => "pending" as const),
+          );
+        if (latestStatus === "pending") {
+          const deferredResult = yield* deferRequest;
+          if (deferredResult !== undefined) return deferredResult;
+          yield* closeCard;
+        }
       }
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters

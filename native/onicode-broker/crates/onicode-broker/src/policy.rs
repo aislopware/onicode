@@ -9,13 +9,16 @@ use url::Url;
 /// Endpoints that mint derivative credentials, escalate privileges, or access secret vaults.
 /// ALWAYS denied regardless of lease allowlist (defeats Red-Team B2 derivative-secret exfil).
 const CREDENTIAL_MINTING_DENY_PATTERNS: &[(&str, &str)] = &[
-    // GitLab token / deploy key minting
+    // GitLab token / rotation / deploy key minting
     ("POST", "/api/v4/user/personal_access_tokens"),
     ("POST", "/api/v4/users/*/personal_access_tokens"),
+    ("POST", "/api/v4/personal_access_tokens/*/rotate"),
     ("POST", "/api/v4/projects/*/access_tokens"),
+    ("POST", "/api/v4/projects/*/access_tokens/*/rotate"),
     ("POST", "/api/v4/projects/*/deploy_tokens"),
     ("POST", "/api/v4/projects/*/deploy_keys"),
     ("POST", "/api/v4/groups/*/access_tokens"),
+    ("POST", "/api/v4/groups/*/access_tokens/*/rotate"),
     ("POST", "/api/v4/user/keys"),
     // GitHub token / SSH key / Actions secrets
     ("POST", "/authorizations"),
@@ -23,20 +26,82 @@ const CREDENTIAL_MINTING_DENY_PATTERNS: &[(&str, &str)] = &[
     ("POST", "/repos/*/*/keys"),
     ("PUT", "/repos/*/*/actions/secrets/*"),
     ("POST", "/app/installations/*/access_tokens"),
-    // Cloudflare token / account members
+    // Cloudflare token minting & secret rotation / roll
     ("POST", "/client/v4/user/tokens"),
+    ("PUT", "/client/v4/user/tokens/*/value"),
     ("POST", "/client/v4/accounts/*/tokens"),
+    ("PUT", "/client/v4/accounts/*/tokens/*/value"),
     ("POST", "/client/v4/accounts/*/members"),
     // AWS IAM / STS
-    ("POST", "/"), // guarded additionally by query/action check for IAM/STS
+    ("POST", "/"), // guarded additionally by query/body action check for IAM/STS
     // npm / Sentry / Atlassian / Bitwarden
     ("POST", "/-/npm/v1/tokens"),
-    ("POST", "/api/0/api-tokens/"),
+    ("POST", "/api/0/api-tokens"),
     ("POST", "/identity/connect/token"),
     ("GET", "/api/sync"),
 ];
 
 const DESTRUCTIVE_UNATTENDED_METHODS: &[&str] = &["DELETE"];
+
+/// Validate an environment variable name before returning it in `lease.env` or setting it in `oni-secret`.
+/// Blocks RCE / proxy / CA / loader hijack variables (`NODE_OPTIONS`, `DYLD_*`, `GIT_SSH_COMMAND`, etc.).
+pub fn validate_env_var_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| {
+                (i == 0 && (b.is_ascii_alphabetic() || b == b'_'))
+                    || (i > 0 && (b.is_ascii_alphanumeric() || b == b'_'))
+            })
+    {
+        return Err(format!("invalid env var syntax: {name}"));
+    }
+    let up = name.to_ascii_uppercase();
+    const BLOCKED_EXACT: &[&str] = &[
+        "PATH",
+        "HOME",
+        "SHELL",
+        "USER",
+        "TMPDIR",
+        "IFS",
+        "ENV",
+        "BASH_ENV",
+        "ZDOTDIR",
+        "NODE_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
+        "GIT_SSH_COMMAND",
+        "GIT_ASKPASS",
+        "GIT_EXEC_PATH",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "SSH_AUTH_SOCK",
+        "KUBECONFIG",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "AWS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "PYTHONSTARTUP",
+        "PYTHONPATH",
+        "RUBYOPT",
+        "PERL5OPT",
+        "JAVA_TOOL_OPTIONS",
+    ];
+    if BLOCKED_EXACT.contains(&up.as_str())
+        || up.starts_with("DYLD_")
+        || up.starts_with("LD_")
+        || up.starts_with("BASH_FUNC_")
+        || up.starts_with("ONICODE_")
+    {
+        return Err(format!("forbidden dangerous env var name: {name}"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyVerdict {
@@ -66,10 +131,68 @@ pub fn normalize_host(raw: &str, allow_ip: bool) -> Result<String, String> {
     }
 }
 
+/// Canonicalize a request path before denylist & allowlist matching:
+/// - Rejects percent-encoded slashes (`%2f`), backslashes (`%5c`), NULs (`%00`), and `..` segments.
+/// - Percent-decodes unreserved ASCII bytes so `personal%5faccess%5ftokens` cannot evade denylists.
+/// - Collapses repeated `//` and trims trailing `/` (except root `/`).
+pub fn canonicalize_path(raw: &str) -> Result<String, String> {
+    let path_only = raw.split('?').next().unwrap_or(raw);
+    let bytes = path_only.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("malformed percent-encoding in path".into());
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .map_err(|_| "non-utf8 percent escape".to_string())?;
+            let val = u8::from_str_radix(hex, 16)
+                .map_err(|_| "invalid hex in percent escape".to_string())?;
+            if val == 0 || val == b'/' || val == b'\\' {
+                return Err("forbidden percent-encoded delimiter in path".into());
+            }
+            decoded.push(val);
+            i += 3;
+        } else if bytes[i] == 0 || bytes[i] == b'\\' {
+            return Err("forbidden byte in path".into());
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let decoded_str = String::from_utf8(decoded).map_err(|_| "non-utf8 path".to_string())?;
+    let mut segments: Vec<&str> = Vec::new();
+    for seg in decoded_str.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err("path traversal segment '..' forbidden".into());
+        }
+        segments.push(seg);
+    }
+    if segments.is_empty() {
+        Ok("/".into())
+    } else {
+        Ok(format!("/{}", segments.join("/")))
+    }
+}
+
 /// Simple deterministic glob matching (`*` matches any segment chars except `/`, `**` matches anything).
 pub fn path_glob_matches(pattern: &str, path: &str) -> bool {
     let clean_path = path.split('?').next().unwrap_or(path);
-    glob_rec(pattern.as_bytes(), clean_path.as_bytes())
+    let trimmed_pat = if pattern.len() > 1 {
+        pattern.trim_end_matches('/')
+    } else {
+        pattern
+    };
+    let trimmed_path = if clean_path.len() > 1 {
+        clean_path.trim_end_matches('/')
+    } else {
+        clean_path
+    };
+    glob_rec(trimmed_pat.as_bytes(), trimmed_path.as_bytes())
 }
 
 fn glob_rec(pat: &[u8], txt: &[u8]) -> bool {
@@ -90,6 +213,17 @@ fn glob_rec(pat: &[u8], txt: &[u8]) -> bool {
     }
 }
 
+fn has_credential_minting_aws_action(haystack: &str) -> bool {
+    let hl = haystack.to_ascii_lowercase();
+    hl.contains("createaccesskey")
+        || hl.contains("updateaccesskey")
+        || hl.contains("assumerole")
+        || hl.contains("getsessiontoken")
+        || hl.contains("getfederationtoken")
+        || hl.contains("createloginprofile")
+        || hl.contains("createservice")
+}
+
 /// Evaluate whether `(host, port, method, path)` is permitted under `routes`.
 /// When `unattended` is true, destructive methods (`DELETE`) are always denied.
 pub fn evaluate_http_request(
@@ -101,8 +235,24 @@ pub fn evaluate_http_request(
     query: Option<&str>,
     unattended: bool,
 ) -> PolicyVerdict {
+    evaluate_http_request_with_body(routes, host, port, method, path, query, None, unattended)
+}
+
+pub fn evaluate_http_request_with_body(
+    routes: &[RouteRule],
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    query: Option<&str>,
+    body: Option<&[u8]>,
+    unattended: bool,
+) -> PolicyVerdict {
     let method_up = method.to_ascii_uppercase();
-    let clean_path = path.split('?').next().unwrap_or(path);
+    let clean_path = match canonicalize_path(path) {
+        Ok(p) => p,
+        Err(reason) => return PolicyVerdict::Deny(reason),
+    };
 
     if unattended && DESTRUCTIVE_UNATTENDED_METHODS.contains(&method_up.as_str()) {
         return PolicyVerdict::Deny(format!(
@@ -113,22 +263,24 @@ pub fn evaluate_http_request(
     // Hard block credential-minting endpoints regardless of route allowlist.
     for &(deny_m, deny_p) in CREDENTIAL_MINTING_DENY_PATTERNS {
         if deny_p == "/" {
-            // AWS IAM/STS query-action check
-            if let Some(q) = query {
-                let ql = q.to_ascii_lowercase();
-                if ql.contains("createaccesskey")
-                    || ql.contains("assumerole")
-                    || ql.contains("getfederationtoken")
-                    || ql.contains("createservice")
-                {
-                    return PolicyVerdict::Deny(
-                        "credential-minting AWS IAM/STS action denied".into(),
-                    );
-                }
+            if let Some(q) = query
+                && has_credential_minting_aws_action(q)
+            {
+                return PolicyVerdict::Deny(
+                    "credential-minting AWS IAM/STS query action denied".into(),
+                );
+            }
+            if let Some(b) = body
+                && let Ok(bs) = std::str::from_utf8(b)
+                && has_credential_minting_aws_action(bs)
+            {
+                return PolicyVerdict::Deny(
+                    "credential-minting AWS IAM/STS form body action denied".into(),
+                );
             }
             continue;
         }
-        if deny_m == method_up && path_glob_matches(deny_p, clean_path) {
+        if deny_m == method_up && path_glob_matches(deny_p, &clean_path) {
             return PolicyVerdict::Deny(format!(
                 "credential-minting endpoint denied: {method_up} {clean_path}"
             ));
@@ -150,7 +302,7 @@ pub fn evaluate_http_request(
         if route
             .path_globs
             .iter()
-            .any(|g| path_glob_matches(g, clean_path))
+            .any(|g| path_glob_matches(g, &clean_path))
         {
             return PolicyVerdict::Allow;
         }
@@ -292,5 +444,37 @@ mod tests {
             validate_git_receive_pack(del_body.as_bytes(), &[], false),
             PolicyVerdict::Deny(_)
         ));
+    }
+
+    #[test]
+    fn blocks_percent_encoded_rotate_and_aws_form_body_minting() {
+        let routes = vec![RouteRule {
+            host: "gitlab.example.com".into(),
+            port: 443,
+            methods: vec!["GET".into(), "POST".into(), "PUT".into()],
+            path_globs: vec!["/**".into()],
+            template: "default".into(),
+            tier: 1,
+        }];
+        for (m, p) in [
+            ("POST", "/api/v4/user/personal%5faccess%5ftokens"),
+            ("POST", "/api/v4//user/personal_access_tokens/"),
+            ("POST", "/api/v4/personal_access_tokens/self/rotate"),
+            ("PUT", "/client/v4/user/tokens/abc/value"),
+        ] {
+            let d = evaluate_http_request(&routes, "gitlab.example.com", 443, m, p, None, false);
+            assert!(matches!(d, PolicyVerdict::Deny(_)), "expected deny for {m} {p}");
+        }
+        let aws_deny = evaluate_http_request_with_body(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "POST",
+            "/",
+            None,
+            Some(b"Action=CreateAccessKey&Version=2010-05-08"),
+            false,
+        );
+        assert!(matches!(aws_deny, PolicyVerdict::Deny(_)));
     }
 }

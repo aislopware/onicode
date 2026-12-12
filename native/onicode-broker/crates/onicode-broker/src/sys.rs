@@ -89,7 +89,14 @@ pub fn check_peer_uid(stream: &tokio::net::UnixStream, allowed_uid: u32) -> Resu
 }
 
 pub fn default_production_state_dir() -> PathBuf {
-    PathBuf::from("/var/db/onicode-broker")
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("/var/db/onicode-broker")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        PathBuf::from("/var/lib/onicode-broker")
+    }
 }
 
 pub fn default_production_socket_path() -> PathBuf {

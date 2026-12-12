@@ -1,107 +1,75 @@
 #![forbid(unsafe_code)]
 
-//! Sealed Action Runner (Red-Team D2 hardened):
-//! - Runs fixed-argv local binaries (`adb pair`, `security unlock-keychain`, etc.)
-//! - Strictly requires an ABSOLUTE binary path on an approved prefix (never PATH lookup!)
-//! - Spawns with EMPTY environment (`env_clear()`), clean temp `HOME`,
-//!   `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, fixed `/tmp` cwd
-//! - Delivers secret ONLY via stdin (never argv so `ps` never leaks it!)
-//! - Scrubs stdout & stderr with `SecretScrubber` before returning to agent.
+//! Sealed Actions: closed-registry non-shell action templates only.
+//! Arbitrary binaries/args from untrusted P_user are strictly forbidden to prevent separate-UID escape
+//! and zero-exposure exfiltration via `/bin/sh`, `/usr/bin/rev`, `curl`, etc.
 
-use std::path::Path;
 use std::process::Stdio;
-
-use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::{BrokerError, scrubber::SecretScrubber};
 
-const ALLOWED_BINARY_PREFIXES: &[&str] = &[
-    "/usr/bin/",
-    "/bin/",
-    "/usr/sbin/",
-    "/sbin/",
-    "/opt/homebrew/bin/",
-    "/usr/local/bin/",
-];
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SealedActionRequest {
-    pub binary_abs_path: String,
-    pub args: Vec<String>,
-    pub append_newline_stdin: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedActionTemplate {
+    /// Pair an Android device over ADB using a pairing code on stdin (`adb pair <host:port>`).
+    AdbPair,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl SealedActionTemplate {
+    pub fn binary_path(self) -> &'static str {
+        match self {
+            Self::AdbPair => "/opt/homebrew/bin/adb",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SealedActionSpec {
+    pub template: SealedActionTemplate,
+    pub target_host_port: String,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone)]
 pub struct SealedActionOutput {
     pub exit_code: i32,
     pub stdout: String,
     pub stderr: String,
+    pub scrubbed: bool,
 }
 
-pub fn validate_sealed_binary_path(path: &str) -> Result<(), BrokerError> {
-    let p = Path::new(path);
-    if !p.is_absolute() {
-        return Err(BrokerError::PolicyDenied(format!(
-            "sealed action binary must be an absolute path: {path}"
-        )));
-    }
-    if path.contains("..") {
-        return Err(BrokerError::PolicyDenied(
-            "sealed action path must not contain '..'".into(),
-        ));
-    }
-    if !ALLOWED_BINARY_PREFIXES.iter().any(|pref| path.starts_with(pref)) {
-        return Err(BrokerError::PolicyDenied(format!(
-            "sealed action binary '{path}' is outside allowed system directories"
-        )));
-    }
-    // Reject symlinks pointing outside system dirs by checking canonicalized target.
-    let canon = std::fs::canonicalize(p)
-        .map_err(|e| BrokerError::PolicyDenied(format!("cannot resolve binary {path}: {e}")))?;
-    let canon_str = canon.to_string_lossy();
-    if !ALLOWED_BINARY_PREFIXES
-        .iter()
-        .any(|pref| canon_str.starts_with(pref))
-        && !canon_str.starts_with("/opt/homebrew/Cellar/")
-        && !canon_str.starts_with("/System/")
+pub fn validate_action_spec(spec: &SealedActionSpec) -> Result<(), BrokerError> {
+    let trimmed = spec.target_host_port.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '[' | ']' | '-'))
     {
-        return Err(BrokerError::PolicyDenied(format!(
-            "sealed action binary resolves outside trusted prefix: {canon_str}"
-        )));
+        return Err(BrokerError::PolicyDenied(
+            "invalid sealed action target endpoint".into(),
+        ));
     }
     Ok(())
 }
 
 pub async fn run_sealed_action(
-    req: &SealedActionRequest,
-    secret_stdin: &[u8],
+    spec: &SealedActionSpec,
+    stdin_secret: &[u8],
+    scrubber: &SecretScrubber,
 ) -> Result<SealedActionOutput, BrokerError> {
-    validate_sealed_binary_path(&req.binary_abs_path)?;
-    // Reject any arg that accidentally contains the secret value.
-    if !secret_stdin.is_empty()
-        && let Ok(s) = std::str::from_utf8(secret_stdin)
-        && req.args.iter().any(|a| a.contains(s))
-    {
-        return Err(BrokerError::PolicyDenied(
-            "secret must never be passed in argv (stdin only)".into(),
-        ));
-    }
+    validate_action_spec(spec)?;
+    let args = match spec.template {
+        SealedActionTemplate::AdbPair => vec!["pair".to_string(), spec.target_host_port.clone()],
+    };
+    let tmp_home = std::env::temp_dir().join(format!("oni-sealed-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_home);
 
-    let tmp_home = std::env::temp_dir().join(format!(
-        "oni-sealed-{}",
-        crate::leases::generate_id("home")
-    ));
-    crate::sys::ensure_private_dir(&tmp_home)?;
-
-    let mut cmd = Command::new(&req.binary_abs_path);
-    cmd.args(&req.args)
-        .current_dir(&tmp_home)
+    let mut cmd = Command::new(spec.template.binary_path());
+    cmd.args(&args)
         .env_clear()
         .env("HOME", &tmp_home)
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("LC_ALL", "C")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .stdin(Stdio::piped())
@@ -113,27 +81,28 @@ pub async fn run_sealed_action(
         .map_err(|e| BrokerError::Sys(format!("spawn sealed action failed: {e}")))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(secret_stdin).await;
-        if req.append_newline_stdin {
-            let _ = stdin.write_all(b"\n").await;
-        }
+        let _ = stdin.write_all(stdin_secret).await;
+        let _ = stdin.write_all(b"\n").await;
         let _ = stdin.shutdown().await;
     }
 
-    let out = child
-        .wait_with_output()
+    let timeout = std::time::Duration::from_secs(spec.timeout_secs.clamp(1, 300));
+    let output = tokio::time::timeout(timeout, child.wait_with_output())
         .await
-        .map_err(|e| BrokerError::Sys(format!("wait sealed action failed: {e}")))?;
+        .map_err(|_| BrokerError::Sys("sealed action timed out".into()))?
+        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+
+    let out_scrubbed = scrubber.contains_secret(&output.stdout);
+    let err_scrubbed = scrubber.contains_secret(&output.stderr);
+    let out_bytes = scrubber.scrub(&output.stdout);
+    let err_bytes = scrubber.scrub(&output.stderr);
     let _ = std::fs::remove_dir_all(&tmp_home);
 
-    let scrubber = SecretScrubber::new(&[secret_stdin]);
-    let clean_stdout = String::from_utf8_lossy(&scrubber.scrub(&out.stdout)).into_owned();
-    let clean_stderr = String::from_utf8_lossy(&scrubber.scrub(&out.stderr)).into_owned();
-
     Ok(SealedActionOutput {
-        exit_code: out.status.code().unwrap_or(-1),
-        stdout: clean_stdout,
-        stderr: clean_stderr,
+        exit_code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&err_bytes).into_owned(),
+        scrubbed: out_scrubbed || err_scrubbed,
     })
 }
 
@@ -141,28 +110,27 @@ pub async fn run_sealed_action(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn sealed_action_scrubs_echoed_secret_and_blocks_relative_binary() {
-        assert!(validate_sealed_binary_path("adb").is_err());
-        assert!(validate_sealed_binary_path("/tmp/evil-shim").is_err());
-
-        let cat_path = if Path::new("/bin/cat").exists() {
-            "/bin/cat"
-        } else {
-            "/usr/bin/cat"
+    #[test]
+    fn validates_closed_template_arguments_and_rejects_flags() {
+        let good = SealedActionSpec {
+            template: SealedActionTemplate::AdbPair,
+            target_host_port: "192.168.1.50:37123".into(),
+            timeout_secs: 10,
         };
-        let out = run_sealed_action(
-            &SealedActionRequest {
-                binary_abs_path: cat_path.into(),
-                args: vec![],
-                append_newline_stdin: false,
-            },
-            b"super-secret-pin-987654",
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.exit_code, 0);
-        assert!(!out.stdout.contains("super-secret-pin-987654"));
-        assert!(out.stdout.contains("[REDACTED_SECRET]"));
+        assert!(validate_action_spec(&good).is_ok());
+
+        let flag_injection = SealedActionSpec {
+            template: SealedActionTemplate::AdbPair,
+            target_host_port: "--help".into(),
+            timeout_secs: 10,
+        };
+        assert!(validate_action_spec(&flag_injection).is_err());
+
+        let shell_metachars = SealedActionSpec {
+            template: SealedActionTemplate::AdbPair,
+            target_host_port: "127.0.0.1:5555;sh".into(),
+            timeout_secs: 10,
+        };
+        assert!(validate_action_spec(&shell_metachars).is_err());
     }
 }

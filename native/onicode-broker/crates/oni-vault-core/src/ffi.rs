@@ -228,3 +228,122 @@ pub unsafe extern "C" fn oni_vault_decrypt_and_seal_field(req_json: *const c_cha
     })();
     to_c_json(result)
 }
+
+#[derive(Deserialize)]
+struct PrepareDecisionReq {
+    desc_hash_hex: String,
+    appr_key_id_b64: String,
+    counter: u64,
+    signed_at: u64,
+    verdict: u8,
+    narrowed: oni_proto::types::NarrowedPolicy,
+    sealed_values_cbor_b64: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PrepareDecisionRes {
+    decision_cbor_b64: String,
+    signing_message_b64: String,
+}
+
+/// Build the canonical CBOR `Decision` and return the exact domain-separated bytes
+/// (`TAG_DECISION || 0x00 || decision_cbor`) for Secure Enclave / StrongBox P-256 signing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oni_vault_prepare_decision(req_json: *const c_char) -> *mut c_char {
+    let result = (|| -> Result<PrepareDecisionRes, String> {
+        let raw = unsafe { read_c_str(req_json)? };
+        let req: PrepareDecisionReq = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        if req.verdict > 1 {
+            return Err(format!("invalid verdict {}", req.verdict));
+        }
+        let desc_hash = hex::decode(&req.desc_hash_hex).map_err(|e| e.to_string())?;
+        if desc_hash.len() != 32 {
+            return Err("desc_hash must be 32 bytes".into());
+        }
+        let appr_key_id = B64URL.decode(&req.appr_key_id_b64).map_err(|e| e.to_string())?;
+        if appr_key_id.len() != 16 {
+            return Err("appr_key_id must be 16 bytes".into());
+        }
+        let mut sealed_refs = Vec::with_capacity(req.sealed_values_cbor_b64.len());
+        for sv_b64 in &req.sealed_values_cbor_b64 {
+            let sv_cbor = B64URL.decode(sv_b64).map_err(|e| e.to_string())?;
+            let sv: oni_proto::types::SealedValue =
+                decode_canonical(&sv_cbor).map_err(|e| e.to_string())?;
+            let env_hash = oni_proto::crypto::sha256(&sv_cbor);
+            sealed_refs.push(oni_proto::types::SealedRef {
+                field_idx: sv.field_idx,
+                env_hash: env_hash.to_vec(),
+            });
+        }
+        let decision = oni_proto::types::Decision {
+            tag: oni_proto::types::TAG_GRANT.to_string(),
+            desc_hash,
+            appr_key_id,
+            counter: req.counter,
+            signed_at: req.signed_at,
+            verdict: req.verdict,
+            narrowed: req.narrowed,
+            sealed: sealed_refs,
+        };
+        let decision_cbor =
+            oni_proto::cbor::encode_canonical(&decision).map_err(|e| e.to_string())?;
+        let signing_message =
+            oni_proto::crypto::domain_separated(oni_proto::types::TAG_GRANT, &decision_cbor);
+        Ok(PrepareDecisionRes {
+            decision_cbor_b64: B64URL.encode(&decision_cbor),
+            signing_message_b64: B64URL.encode(&signing_message),
+        })
+    })();
+    to_c_json(result)
+}
+
+#[derive(Deserialize)]
+struct AssembleSignedDecisionReq {
+    decision_cbor_b64: String,
+    ecdsa_sig_raw_low_s_b64: String,
+    sealed_values_cbor_b64: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct AssembleSignedDecisionRes {
+    signed_decision_b64: String,
+}
+
+/// Assemble a canonical CBOR `SignedDecision` from `decision_cbor`, a 64-byte raw low-S P-256
+/// signature, and the HPKE-sealed `SealedValue` envelopes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oni_vault_assemble_signed_decision(
+    req_json: *const c_char,
+) -> *mut c_char {
+    let result = (|| -> Result<AssembleSignedDecisionRes, String> {
+        let raw = unsafe { read_c_str(req_json)? };
+        let req: AssembleSignedDecisionReq =
+            serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let decision_cbor = B64URL
+            .decode(&req.decision_cbor_b64)
+            .map_err(|e| e.to_string())?;
+        let ecdsa_sig = B64URL
+            .decode(&req.ecdsa_sig_raw_low_s_b64)
+            .map_err(|e| e.to_string())?;
+        if ecdsa_sig.len() != 64 {
+            return Err("ecdsa_sig must be 64-byte raw low-S r||s".into());
+        }
+        let mut envelopes = Vec::with_capacity(req.sealed_values_cbor_b64.len());
+        for sv_b64 in &req.sealed_values_cbor_b64 {
+            let sv_cbor = B64URL.decode(sv_b64).map_err(|e| e.to_string())?;
+            let sv: oni_proto::types::SealedValue =
+                decode_canonical(&sv_cbor).map_err(|e| e.to_string())?;
+            envelopes.push(sv);
+        }
+        let signed = oni_proto::types::SignedDecision {
+            decision_cbor,
+            ecdsa_sig,
+            envelopes,
+        };
+        let signed_cbor = oni_proto::cbor::encode_canonical(&signed).map_err(|e| e.to_string())?;
+        Ok(AssembleSignedDecisionRes {
+            signed_decision_b64: B64URL.encode(&signed_cbor),
+        })
+    })();
+    to_c_json(result)
+}

@@ -8,17 +8,29 @@ export interface BiometryProbeResult {
 
 export interface SignedBiometricApproval {
   readonly requestId: string;
-  readonly signatureDerB64: string;
-  readonly publicKeyX963B64: string;
+  /** 64-byte raw low-S `r || s` P-256 ECDSA signature encoded as URL_SAFE_NO_PAD Base64URL. */
+  readonly signatureRawLowSB64Url: string;
+  /** 65-byte uncompressed SEC1 public key (`0x04 || X || Y`) encoded as URL_SAFE_NO_PAD Base64URL. */
+  readonly publicKeySec1B64Url: string;
+  /** 16-byte approver key ID (`SHA-256(pk_sec1)[..16]`) encoded as URL_SAFE_NO_PAD Base64URL. */
+  readonly approverKeyIdB64Url: string;
+  /** Canonical CBOR `SignedDecision` with HPKE-sealed Bitwarden fields (populated when `liboni_vault_core` is linked). */
+  readonly signedDecisionB64?: string;
   readonly biometryType: string;
 }
 
 interface OniBiometricVaultNativeModule {
   probeBiometry(): Promise<BiometryProbeResult>;
+  verifyBrokerEd25519?(
+    brokerPkB64Url: string,
+    domainTag: string,
+    payloadB64Url: string,
+    sigB64Url: string,
+  ): Promise<boolean>;
   signApprovalDecision(
     requestId: string,
     verifiedSummary: string,
-    digestB64: string,
+    messageB64Url: string,
   ): Promise<SignedBiometricApproval>;
 }
 
@@ -35,10 +47,14 @@ export async function probeBiometricVault(): Promise<BiometryProbeResult> {
 export async function signBiometricApproval(input: {
   readonly requestId: string;
   readonly verifiedSummary: string;
-  readonly digestB64: string;
+  readonly messageB64Url: string;
 }): Promise<SignedBiometricApproval> {
   if (!nativeModule) {
     throw new Error("OniBiometricVault native module is not available in this build.");
   }
-  return nativeModule.signApprovalDecision(input.requestId, input.verifiedSummary, input.digestB64);
+  return nativeModule.signApprovalDecision(
+    input.requestId,
+    input.verifiedSummary,
+    input.messageB64Url,
+  );
 }

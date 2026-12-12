@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use ed25519_dalek::{Signer, SigningKey as EdSigningKey, VerifyingKey as EdVerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey as EdSigningKey, Verifier, VerifyingKey as EdVerifyingKey};
 use oni_proto::crypto::{compute_broker_id, generate_hpke_keypair, sha256};
 use rand::rngs::OsRng;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -395,6 +395,14 @@ impl BrokerStore {
                     r.seq
                 )));
             }
+            // Verify broker Ed25519 signature over every audit entry hash.
+            let sig = Signature::from_slice(&r.broker_sig)
+                .map_err(|e| BrokerError::Store(format!("bad audit sig len at seq {}: {e}", r.seq)))?;
+            self.ed_verifying_key()
+                .verify(&r.entry_hash, &sig)
+                .map_err(|e| {
+                    BrokerError::Store(format!("audit signature invalid at seq {}: {e}", r.seq))
+                })?;
             expected_prev = r.entry_hash;
             count += 1;
         }
@@ -402,6 +410,28 @@ impl BrokerStore {
             .try_into()
             .map_err(|_| BrokerError::Store("bad head len".into()))?;
         Ok((count, head))
+    }
+
+    /// O(1) lookup of audit log count and latest entry hash (for status polls without full-chain scan).
+    pub fn audit_head_fast(&self) -> Result<(u64, [u8; 32]), BrokerError> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        let head: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        let head_arr: [u8; 32] = match head {
+            Some(bytes) if bytes.len() == 32 => bytes.try_into().unwrap_or([0u8; 32]),
+            _ => [0u8; 32],
+        };
+        Ok((count as u64, head_arr))
     }
 
     pub fn save_standing_grant(&self, grant: &StoredStandingGrant) -> Result<(), BrokerError> {
@@ -422,6 +452,17 @@ impl BrokerStore {
             )
             .map_err(|e| BrokerError::Store(e.to_string()))?;
         Ok(())
+    }
+
+    pub fn revoke_standing_grant(&self, grant_id: &str) -> Result<bool, BrokerError> {
+        let n = self
+            .conn
+            .execute(
+                "UPDATE standing_grants SET revoked = 1 WHERE grant_id = ?1 AND revoked = 0",
+                params![grant_id],
+            )
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        Ok(n > 0)
     }
 
     pub fn revoke_all_standing_grants(&self) -> Result<usize, BrokerError> {

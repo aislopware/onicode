@@ -167,13 +167,19 @@ function ZeroExposureMobileLeaseCard(props: {
     void signBiometricApproval({
       requestId: brokerRequestId,
       verifiedSummary,
-      digestB64: signedDescriptorB64,
+      messageB64Url: signedDescriptorB64,
     })
       .then(async (signed) => {
+        if (!signed.signedDecisionB64) {
+          setError(
+            gt`Hardware signature verified, but this mobile build does not yet bundle the Bitwarden vault sealer (liboni_vault_core).`,
+          );
+          return;
+        }
         const input = secretRequestAnswerInput(item, {
           type: "sealed_lease",
           brokerRequestId,
-          signedDecisionB64: signed.signatureDerB64,
+          signedDecisionB64: signed.signedDecisionB64,
           itemLabel: item.label,
         });
         if (input === null) return;

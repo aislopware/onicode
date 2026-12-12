@@ -7,7 +7,6 @@ import {
   SecretBrokerRpcError,
   type SecretBrokerStatusResult,
   type SecretProviderId,
-  SecretRequestError,
 } from "@onicode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -3798,17 +3797,6 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(
-              input.answer.type === "save"
-                ? resolveUnlockTransport.pipe(
-                    Effect.flatMap((transport) =>
-                      BitwardenDriver.isSecureBitwardenUnlockTransport(transport)
-                        ? Effect.void
-                        : Effect.fail(new SecretRequestError({ reason: "store_failed" })),
-                    ),
-                  )
-                : Effect.void,
-            ),
             Effect.andThen(secretRequests.answer(input)),
           ),
         [WS_METHODS.secretBrokerStatus]: (_input) => {

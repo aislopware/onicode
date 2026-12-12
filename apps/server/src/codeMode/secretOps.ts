@@ -89,13 +89,32 @@ export const makeRuns = Effect.gen(function* () {
         .listCatalog(input.query)
         .pipe(Effect.mapError(mapBrokerError("oni.secrets.list")));
     }),
-    "oni.secrets.grants": Effect.fn("oni.secrets.grants")(function* (_ctx, _args) {
+    "oni.secrets.grants": Effect.fn("oni.secrets.grants")(function* (ctx, _args) {
       const broker = yield* requireBroker();
-      return yield* broker.listGrants.pipe(Effect.mapError(mapBrokerError("oni.secrets.grants")));
+      const all = yield* broker.listGrants.pipe(
+        Effect.mapError(mapBrokerError("oni.secrets.grants")),
+      );
+      return {
+        grants: all.grants.filter((g) => g.threadId === ctx.threadId || g.unattended),
+      };
     }),
-    "oni.secrets.fetch": Effect.fn("oni.secrets.fetch")(function* (_ctx, args) {
+    "oni.secrets.fetch": Effect.fn("oni.secrets.fetch")(function* (ctx, args) {
       const broker = yield* requireBroker();
       const input = args as OniSecretsFetchInput;
+      // Enforce thread isolation: only allow grants owned by this thread or unattended standing grants.
+      const all = yield* broker.listGrants.pipe(
+        Effect.mapError(mapBrokerError("oni.secrets.fetch")),
+      );
+      const allowed = all.grants.some(
+        (g) => g.grantId === input.grantId && (g.threadId === ctx.threadId || g.unattended),
+      );
+      if (!allowed) {
+        return yield* oniError(
+          "permission_denied",
+          `Grant ${input.grantId} is not authorized for this thread.`,
+          { reason: "grant_thread_mismatch", tool: "oni.secrets.fetch" },
+        );
+      }
       const bodyB64 =
         input.body === undefined ? undefined : Buffer.from(input.body, "utf8").toString("base64");
       const res = yield* broker

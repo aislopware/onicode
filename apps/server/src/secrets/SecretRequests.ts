@@ -217,7 +217,11 @@ const make = Effect.gen(function* () {
         return yield* new SecretRequestError({ reason: "fields_mismatch" });
       }
       if (input.answer.type === "sealed_lease") {
-        if (item.delivery !== "lease") {
+        if (
+          item.delivery !== "lease" ||
+          item.brokerRequestId === undefined ||
+          input.answer.brokerRequestId !== item.brokerRequestId
+        ) {
           return yield* new SecretRequestError({ reason: "fields_mismatch" });
         }
         if (Option.isNone(brokerClient)) {
@@ -234,8 +238,20 @@ const make = Effect.gen(function* () {
           );
         const secretStatus =
           decision.status === "granted" && decision.grantId !== undefined ? "saved" : "declined";
+        const leaseKey = `${input.threadId}\u0000${item.id}`;
+        const rollbackGrantId = decision.grantId;
+        const rollbackLease =
+          rollbackGrantId === undefined
+            ? Effect.void
+            : Effect.sync(() => {
+                leasesByCard.delete(leaseKey);
+              }).pipe(
+                Effect.andThen(() =>
+                  brokerClient.value.revokeGrant(rollbackGrantId).pipe(Effect.ignore),
+                ),
+              );
         if (secretStatus === "saved" && decision.grantId !== undefined) {
-          leasesByCard.set(`${input.threadId}\u0000${item.id}`, {
+          leasesByCard.set(leaseKey, {
             grantId: decision.grantId,
             env: decision.env ?? {},
             ...(decision.expiresAt === undefined ? {} : { expiresAt: decision.expiresAt }),
@@ -272,7 +288,24 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
+            Effect.tapError(() => rollbackLease),
           );
+        // If a concurrent close/cancel beat us to recording, revoke the newly minted broker lease!
+        if (secretStatus === "saved") {
+          const postRecords = yield* threadManagement
+            .getThreadRecords(input.threadId, ["turnItems"], {
+              turnItemTypes: ["secret_request"],
+              messageRoles: [],
+            })
+            .pipe(Effect.option);
+          if (Option.isSome(postRecords)) {
+            const card = postRecords.value.turnItems.find((candidate) => candidate.id === item.id);
+            if (card?.type === "secret_request" && card.secretStatus !== "saved") {
+              yield* rollbackLease;
+              return yield* new SecretRequestError({ reason: "agent_stopped" });
+            }
+          }
+        }
         if (Option.isSome(pendingDeferred) && Option.isSome(deferredRequests)) {
           yield* deferredRequests.value
             .resolveAndWake({

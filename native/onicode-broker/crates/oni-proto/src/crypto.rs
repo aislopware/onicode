@@ -215,9 +215,21 @@ pub fn hpke_open_value(
     decode_canonical(&pt_bytes)
 }
 
+fn lifetime_rank(mode: u8) -> Result<u8, ProtoError> {
+    match mode {
+        0 => Ok(0), // Once (most restrictive)
+        1 => Ok(1), // Thread
+        3 => Ok(2), // OvernightPass (hours)
+        2 => Ok(3), // Standing (days, least restrictive)
+        other => Err(ProtoError::NarrowingViolation(format!(
+            "unknown lifetime mode {other}"
+        ))),
+    }
+}
+
 /// Verify that `narrowed` is strictly a subset (never an expansion) of `descriptor`.
 pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> ProtoResult<()> {
-    if narrowed.lifetime.mode > descriptor.lifetime.mode {
+    if lifetime_rank(narrowed.lifetime.mode)? > lifetime_rank(descriptor.lifetime.mode)? {
         return Err(ProtoError::NarrowingViolation(
             "narrowed lifetime mode exceeds requested mode".into(),
         ));
@@ -228,6 +240,26 @@ pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> P
         return Err(ProtoError::NarrowingViolation(
             "narrowed lifetime TTL exceeds requested TTL".into(),
         ));
+    }
+    // Narrowed policy cannot drop required time windows if descriptor specified any.
+    if !descriptor.lifetime.windows.is_empty() {
+        if narrowed.lifetime.windows.is_empty() {
+            return Err(ProtoError::NarrowingViolation(
+                "narrowed lifetime cannot drop required time windows".into(),
+            ));
+        }
+        for nw in &narrowed.lifetime.windows {
+            let covered = descriptor
+                .lifetime
+                .windows
+                .iter()
+                .any(|dw| dw.start_min == nw.start_min && dw.end_min == nw.end_min);
+            if !covered {
+                return Err(ProtoError::NarrowingViolation(
+                    "narrowed time window not permitted by descriptor".into(),
+                ));
+            }
+        }
     }
     if narrowed.budget.max_requests > descriptor.budget.max_requests
         || narrowed.budget.max_bytes > descriptor.budget.max_bytes
@@ -242,7 +274,14 @@ pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> P
             dr.host == nr.host
                 && dr.port == nr.port
                 && dr.tier == nr.tier
+                && dr.template == nr.template
                 && nr.methods.iter().all(|m| dr.methods.contains(m))
+                && !nr.path_globs.is_empty()
+                && nr.path_globs.iter().all(|ng| {
+                    dr.path_globs
+                        .iter()
+                        .any(|dg| dg == ng || dg == "/**")
+                })
         });
         if matching.is_none() {
             return Err(ProtoError::NarrowingViolation(format!(

@@ -36,7 +36,6 @@ use crate::{
         ActiveLease, LeaseField, LeaseManager, PendingRequestState, generate_id,
         generate_placeholder, now_unix_secs,
     },
-    sealed_actions::{SealedActionRequest, run_sealed_action},
     store::BrokerStore,
 };
 
@@ -93,7 +92,8 @@ pub async fn run_control_server(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o660));
+        // Parent dir is 0755; peer authorization is strictly enforced via `check_peer_uid`.
+        let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o666));
     }
 
     loop {
@@ -184,25 +184,44 @@ async fn write_frame(stream: &mut UnixStream, resp: &RpcResponse) -> Result<(), 
 async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Result<Value, BrokerError> {
     match method {
         "hello" | "status" => {
-            let store = rt.store.lock().await;
-            let mut mgr = rt.leases.lock().await;
-            mgr.sweep_expired(now_unix_secs());
-            let (audit_count, audit_head) = store.verify_audit_chain()?;
-            let approvers = store.list_approvers()?;
+            // Strict lock discipline: never hold `store` and `leases` simultaneously (prevents deadlock).
+            let (broker_id, ed_pk, kem_pk, approver_count, audit_count, audit_head) = {
+                let store = rt.store.lock().await;
+                let (audit_count, audit_head) = store.audit_head_fast()?;
+                let approvers = store.list_approvers()?;
+                (
+                    hex::encode(store.broker_id),
+                    B64URL.encode(store.ed_verifying_key().to_bytes()),
+                    B64URL.encode(store.static_kem_pk),
+                    approvers.iter().filter(|a| !a.revoked).count(),
+                    audit_count,
+                    hex::encode(audit_head),
+                )
+            };
+            let (active_leases, pass_ids, unattended_suspended) = {
+                let mut mgr = rt.leases.lock().await;
+                mgr.sweep_expired(now_unix_secs());
+                (
+                    mgr.leases.len(),
+                    mgr.active_pass_ids(),
+                    mgr.unattended_suspended,
+                )
+            };
             Ok(json!({
                 "version": env!("CARGO_PKG_VERSION"),
                 "devMode": rt.dev_mode,
-                "brokerId": hex::encode(store.broker_id),
-                "brokerEd25519Pk": B64URL.encode(store.ed_verifying_key().to_bytes()),
-                "brokerKemPk": B64URL.encode(store.static_kem_pk),
+                "brokerId": broker_id,
+                "brokerEd25519Pk": ed_pk,
+                "brokerKemPk": kem_pk,
                 "proxyPort": rt.proxy_port,
                 "caBundlePath": rt.ca_bundle_path,
-                "activeLeaseCount": mgr.leases.len(),
-                "overnightPassCount": mgr.overnight_passes.len(),
-                "unattendedSuspended": mgr.unattended_suspended,
-                "approverCount": approvers.iter().filter(|a| !a.revoked).count(),
+                "activeLeaseCount": active_leases,
+                "overnightPassCount": pass_ids.len(),
+                "overnightPassIds": pass_ids,
+                "unattendedSuspended": unattended_suspended,
+                "approverCount": approver_count,
                 "auditCount": audit_count,
-                "auditHeadHex": hex::encode(audit_head),
+                "auditHeadHex": audit_head,
             }))
         }
 
@@ -245,16 +264,20 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             if LeaseManager::is_honey_secret(&item_label)
                 || LeaseManager::is_honey_secret(&agent_note)
             {
-                let mut mgr = rt.leases.lock().await;
-                let killed = mgr.kill_all_unattended();
-                let store = rt.store.lock().await;
-                let _ = store.revoke_all_standing_grants();
-                let _ = store.append_audit(
-                    now_unix_secs(),
-                    "honey_secret_tripwire",
-                    &json!({ "item": item_label, "killedUnattended": killed }).to_string(),
-                    &json!({ "threadId": thread_id, "runId": run_id }).to_string(),
-                );
+                let killed = {
+                    let mut mgr = rt.leases.lock().await;
+                    mgr.kill_all_unattended()
+                };
+                {
+                    let store = rt.store.lock().await;
+                    let _ = store.revoke_all_standing_grants();
+                    let _ = store.append_audit(
+                        now_unix_secs(),
+                        "honey_secret_tripwire",
+                        &json!({ "item": item_label, "killedUnattended": killed }).to_string(),
+                        &json!({ "threadId": thread_id, "runId": run_id }).to_string(),
+                    );
+                }
                 return Err(BrokerError::PolicyDenied(
                     "HONEY SECRET TRIPWIRE TRIGGERED: all unattended grants revoked".into(),
                 ));
@@ -267,19 +290,23 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             let routes: Vec<RouteRule> =
                 serde_json::from_value(params.get("routes").cloned().unwrap_or(json!([])))
                     .unwrap_or_default();
-            let items: Vec<ItemReq> =
-                serde_json::from_value(params.get("items").cloned().unwrap_or(json!([])))
-                    .unwrap_or_else(|_| {
-                        vec![ItemReq {
-                            vault: 0,
-                            org_id: None,
-                            cipher_id: vec![0u8; 16],
-                            fields: vec![FieldRef {
-                                kind: 3,
-                                name: item_label.clone(),
-                            }],
-                        }]
-                    });
+            let parsed_items: Vec<ItemReq> = params
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let items: Vec<ItemReq> = if !parsed_items.is_empty() {
+                parsed_items
+            } else {
+                vec![ItemReq {
+                    vault: 0,
+                    org_id: None,
+                    cipher_id: vec![0u8; 16],
+                    fields: vec![FieldRef {
+                        kind: 3,
+                        name: item_label.clone(),
+                    }],
+                }]
+            };
 
             let mut request_id = vec![0u8; 16];
             let mut nonce = vec![0u8; 16];
@@ -368,35 +395,64 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             let signed_dec: SignedDecision = decode_canonical(&raw)?;
             let decision: oni_proto::types::Decision = decode_canonical(&signed_dec.decision_cbor)?;
 
-            let pending = {
-                let mut mgr = rt.leases.lock().await;
-                mgr.pending_requests.remove(req_id_hex).ok_or_else(|| {
+            // Step 1: Peek pending request metadata without removing it (prevents unauthenticated DoS).
+            let (desc_hash, descriptor, signed_descriptor_cbor, ephemeral_kem_sk) = {
+                let mgr = rt.leases.lock().await;
+                let p = mgr.pending_requests.get(req_id_hex).ok_or_else(|| {
                     BrokerError::InvalidRequest(format!("pending request {req_id_hex} not found"))
-                })?
+                })?;
+                (
+                    p.desc_hash,
+                    p.descriptor.clone(),
+                    p.signed_descriptor_cbor.clone(),
+                    p.ephemeral_kem_sk.as_ref().map(|k| **k),
+                )
             };
 
             let now = now_unix_secs();
-            if now > pending.descriptor.expires_at {
+            if now > descriptor.expires_at {
+                let mut mgr = rt.leases.lock().await;
+                mgr.pending_requests.remove(req_id_hex);
                 return Err(BrokerError::LeaseExpired("descriptor expired".into()));
             }
-            if decision.desc_hash.as_slice() != pending.desc_hash.as_slice() {
+            if decision.desc_hash.as_slice() != desc_hash.as_slice() {
                 return Err(BrokerError::Unauthorized("decision desc_hash mismatch".into()));
             }
-
-            // Verify paired approver P-256 low-S signature & strictly monotonic counter!
-            let store = rt.store.lock().await;
-            let approver = store
-                .get_approver(&decision.appr_key_id)?
-                .ok_or_else(|| BrokerError::Unauthorized("unknown approver device".into()))?;
-            if approver.revoked {
-                return Err(BrokerError::Unauthorized("approver device is revoked".into()));
+            if decision.verdict != 0 && decision.verdict != 1 {
+                return Err(BrokerError::InvalidRequest(format!(
+                    "invalid decision verdict {}",
+                    decision.verdict
+                )));
             }
-            let vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
-                .map_err(|e| BrokerError::Crypto(format!("bad approver pk: {e}")))?;
-            verify_p256_low_s(&vk, TAG_GRANT, &signed_dec.decision_cbor, &signed_dec.ecdsa_sig)?;
-            store.advance_approver_counter(&decision.appr_key_id, decision.counter)?;
+
+            // Step 2: Verify paired approver P-256 low-S signature & strictly monotonic counter!
+            let (approver_label, static_kem_sk) = {
+                let store = rt.store.lock().await;
+                let approver = store
+                    .get_approver(&decision.appr_key_id)?
+                    .ok_or_else(|| BrokerError::Unauthorized("unknown approver device".into()))?;
+                if approver.revoked {
+                    return Err(BrokerError::Unauthorized("approver device is revoked".into()));
+                }
+                let vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
+                    .map_err(|e| BrokerError::Crypto(format!("bad approver pk: {e}")))?;
+                verify_p256_low_s(&vk, TAG_GRANT, &signed_dec.decision_cbor, &signed_dec.ecdsa_sig)?;
+                store.advance_approver_counter(&decision.appr_key_id, decision.counter)?;
+                (approver.device_label, *store.static_kem_sk)
+            };
+
+            // Step 3: Signature verified — now consume the pending request atomically.
+            {
+                let mut mgr = rt.leases.lock().await;
+                if mgr.pending_requests.remove(req_id_hex).is_none() {
+                    return Err(BrokerError::InvalidRequest(
+                        "pending request already consumed".into(),
+                    ));
+                }
+            }
 
             if decision.verdict == 0 {
+                let store = rt.store.lock().await;
                 let _ = store.append_audit(
                     now,
                     "grant_declined",
@@ -406,13 +462,10 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                 return Ok(json!({ "status": "declined" }));
             }
 
-            verify_narrowing(&pending.descriptor, &decision.narrowed)?;
+            verify_narrowing(&descriptor, &decision.narrowed)?;
 
             // Open HPKE envelopes strictly inside `_onicode-broker` RAM!
-            let kem_sk: [u8; 32] = match pending.ephemeral_kem_sk {
-                Some(ref eph) => **eph,
-                None => *store.static_kem_sk,
-            };
+            let kem_sk: [u8; 32] = ephemeral_kem_sk.unwrap_or(static_kem_sk);
             let mut lease_fields = Vec::new();
             let mut public_env = serde_json::Map::new();
             for env in &signed_dec.envelopes {
@@ -427,13 +480,16 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                         "sealed envelope hash not signed in decision".into(),
                     ));
                 }
-                let pt = hpke_open_value(&kem_sk, &pending.desc_hash, &decision.appr_key_id, env)?;
+                let pt = hpke_open_value(&kem_sk, &desc_hash, &decision.appr_key_id, env)?;
                 let is_secret = pt.kind != 4; // 4 = text field (visible), others = secret placeholder
                 let placeholder = generate_placeholder();
                 let var_name = pt
                     .env_name
                     .clone()
                     .unwrap_or_else(|| format!("ONI_SECRET_{}", env.field_idx));
+                // Reject dangerous env var names (NODE_OPTIONS, DYLD_*, GIT_SSH_COMMAND, etc.) even from vault.
+                crate::policy::validate_env_var_name(&var_name)
+                    .map_err(|e| BrokerError::PolicyDenied(format!("unsafe env var name: {e}")))?;
                 if is_secret {
                     public_env.insert(var_name.clone(), Value::String(placeholder.clone()));
                 } else {
@@ -455,53 +511,77 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             let max_secs = decision.narrowed.lifetime.max_secs.max(60);
             let expires_at = now + max_secs;
             let unattended = matches!(decision.narrowed.lifetime.mode, 2 | 3);
+            let mut budget = decision.narrowed.budget.clone();
+            if decision.narrowed.lifetime.mode == 0 {
+                // Single-use (Once): strictly cap at 1 request.
+                budget.max_requests = 1;
+            }
 
-            if let Some(sched) = &pending.descriptor.origin.scheduled_task_id
-                && decision.narrowed.lifetime.mode == 2
-            {
+            if decision.narrowed.lifetime.mode == 2 {
+                let store = rt.store.lock().await;
                 let _ = store.save_standing_grant(&crate::store::StoredStandingGrant {
                     grant_id: grant_id.clone(),
-                    scheduled_task_id: Some(sched.clone()),
+                    scheduled_task_id: descriptor.origin.scheduled_task_id.clone(),
                     item_id: params["itemLabel"].as_str().unwrap_or("standing").into(),
                     signed_decision_cbor: raw.clone(),
-                    signed_descriptor_cbor: pending.signed_descriptor_cbor.clone(),
+                    signed_descriptor_cbor: signed_descriptor_cbor.clone(),
                     expires_at,
                     revoked: false,
                 });
             }
 
-            let mut mgr = rt.leases.lock().await;
-            mgr.insert_lease(ActiveLease {
-                grant_id: grant_id.clone(),
-                item_label: params["itemLabel"].as_str().unwrap_or("Bitwarden secret").into(),
-                thread_id: pending.descriptor.origin.thread_id.clone(),
-                scheduled_task_id: pending.descriptor.origin.scheduled_task_id.clone(),
-                unattended,
-                pass_id: None,
-                routes: decision.narrowed.routes.clone(),
-                lifetime: decision.narrowed.lifetime.clone(),
-                budget: decision.narrowed.budget.clone(),
-                created_at: now,
-                last_used_at: now,
-                expires_at,
-                requests_used: 0,
-                bytes_used: 0,
-                distinct_paths: Default::default(),
-                fields: lease_fields,
-            });
+            {
+                let mut mgr = rt.leases.lock().await;
+                let pass_id = if decision.narrowed.lifetime.mode == 3 {
+                    let active = mgr.active_pass_ids().into_iter().next().ok_or_else(|| {
+                        BrokerError::PolicyDenied(
+                            "overnight pass lease requires an active overnight pass".into(),
+                        )
+                    })?;
+                    for f in &mut lease_fields {
+                        if f.is_secret {
+                            f.value = mgr.seal_under_pass(&active, &f.value)?;
+                        }
+                    }
+                    Some(active)
+                } else {
+                    None
+                };
+                mgr.insert_lease(ActiveLease {
+                    grant_id: grant_id.clone(),
+                    item_label: params["itemLabel"].as_str().unwrap_or("Bitwarden secret").into(),
+                    thread_id: descriptor.origin.thread_id.clone(),
+                    scheduled_task_id: descriptor.origin.scheduled_task_id.clone(),
+                    unattended,
+                    pass_id,
+                    routes: decision.narrowed.routes.clone(),
+                    lifetime: decision.narrowed.lifetime.clone(),
+                    budget,
+                    created_at: now,
+                    last_used_at: now,
+                    expires_at,
+                    requests_used: 0,
+                    bytes_used: 0,
+                    distinct_paths: Default::default(),
+                    fields: lease_fields,
+                });
+            }
 
-            let _ = store.append_audit(
-                now,
-                "grant_approved",
-                &json!({
-                    "grantId": grant_id,
-                    "approver": approver.device_label,
-                    "hosts": decision.narrowed.routes.iter().map(|r| &r.host).collect::<Vec<_>>(),
-                    "unattended": unattended,
-                })
-                .to_string(),
-                &json!({ "threadId": pending.descriptor.origin.thread_id }).to_string(),
-            );
+            {
+                let store = rt.store.lock().await;
+                let _ = store.append_audit(
+                    now,
+                    "grant_approved",
+                    &json!({
+                        "grantId": grant_id,
+                        "approver": approver_label,
+                        "hosts": decision.narrowed.routes.iter().map(|r| &r.host).collect::<Vec<_>>(),
+                        "unattended": unattended,
+                    })
+                    .to_string(),
+                    &json!({ "threadId": descriptor.origin.thread_id }).to_string(),
+                );
+            }
 
             Ok(json!({
                 "status": "granted",
@@ -555,22 +635,33 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             let grant_id = params["grantId"]
                 .as_str()
                 .ok_or_else(|| BrokerError::InvalidRequest("missing grantId".into()))?;
-            let mut mgr = rt.leases.lock().await;
-            let removed = mgr.revoke_lease(grant_id);
-            Ok(json!({ "revoked": removed }))
+            let removed = {
+                let mut mgr = rt.leases.lock().await;
+                mgr.revoke_lease(grant_id)
+            };
+            let standing_removed = {
+                let store = rt.store.lock().await;
+                store.revoke_standing_grant(grant_id).unwrap_or(false)
+            };
+            Ok(json!({ "revoked": removed || standing_removed }))
         }
 
         "lease.revoke_all" => {
-            let mut mgr = rt.leases.lock().await;
-            let count = mgr.revoke_all();
-            let store = rt.store.lock().await;
-            let standing = store.revoke_all_standing_grants()?;
-            let _ = store.append_audit(
-                now_unix_secs(),
-                "revoke_all",
-                &json!({ "activeRevoked": count, "standingRevoked": standing }).to_string(),
-                "{}",
-            );
+            let count = {
+                let mut mgr = rt.leases.lock().await;
+                mgr.revoke_all()
+            };
+            let standing = {
+                let store = rt.store.lock().await;
+                let standing = store.revoke_all_standing_grants()?;
+                let _ = store.append_audit(
+                    now_unix_secs(),
+                    "revoke_all",
+                    &json!({ "activeRevoked": count, "standingRevoked": standing }).to_string(),
+                    "{}",
+                );
+                standing
+            };
             Ok(json!({ "revoked": count, "standingRevoked": standing }))
         }
 
@@ -581,58 +672,37 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))
         }
 
-        "sealed_action" => {
-            let grant_id = params["grantId"]
-                .as_str()
-                .ok_or_else(|| BrokerError::InvalidRequest("missing grantId".into()))?;
-            let action: SealedActionRequest =
-                serde_json::from_value(params.get("action").cloned().unwrap_or(Value::Null))
-                    .map_err(|e| BrokerError::InvalidRequest(e.to_string()))?;
-            let secret_bytes = {
-                let mut mgr = rt.leases.lock().await;
-                mgr.charge_lease_usage(grant_id, &action.binary_abs_path, 0, now_unix_secs())?;
-                let lease = mgr
-                    .leases
-                    .get(grant_id)
-                    .ok_or_else(|| BrokerError::LeaseExpired("lease expired".into()))?;
-                if lease.unattended {
-                    return Err(BrokerError::PolicyDenied(
-                        "sealed actions are forbidden in unattended mode".into(),
-                    ));
-                }
-                lease
-                    .fields
-                    .iter()
-                    .find(|f| f.is_secret)
-                    .map(|f| f.value.clone())
-                    .unwrap_or_default()
-            };
-            let out = run_sealed_action(&action, &secret_bytes).await?;
-            Ok(serde_json::to_value(out).unwrap_or(Value::Null))
-        }
-
         "relay.pull" => {
-            let mgr = rt.leases.lock().await;
-            let pending: Vec<Value> = mgr
-                .pending_requests
-                .iter()
-                .map(|(req_id, p)| {
-                    json!({
-                        "requestId": req_id,
-                        "signedDescriptorB64": B64URL.encode(&p.signed_descriptor_cbor),
-                        "descHashHex": hex::encode(p.desc_hash),
-                        "expiresAt": p.descriptor.expires_at,
+            let pending: Vec<Value> = {
+                let mgr = rt.leases.lock().await;
+                mgr.pending_requests
+                    .iter()
+                    .map(|(req_id, p)| {
+                        json!({
+                            "requestId": req_id,
+                            "signedDescriptorB64": B64URL.encode(&p.signed_descriptor_cbor),
+                            "descHashHex": hex::encode(p.desc_hash),
+                            "expiresAt": p.descriptor.expires_at,
+                        })
                     })
-                })
-                .collect();
-            let store = rt.store.lock().await;
+                    .collect()
+            };
+            let ledger_head = {
+                let store = rt.store.lock().await;
+                hex::encode(store.ledger_head()?)
+            };
             Ok(json!({
                 "pending": pending,
-                "ledgerHeadHex": hex::encode(store.ledger_head()?),
+                "ledgerHeadHex": ledger_head,
             }))
         }
 
         "catalog.publish" => {
+            if !rt.dev_mode {
+                return Err(BrokerError::Unauthorized(
+                    "unsigned catalog.publish is only permitted in --dev mode".into(),
+                ));
+            }
             let items = params
                 .get("items")
                 .ok_or_else(|| BrokerError::InvalidRequest("missing items".into()))?;
@@ -685,27 +755,54 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
         }
 
         "overnight.create_pass" => {
+            if !rt.dev_mode {
+                return Err(BrokerError::Unauthorized(
+                    "unsigned overnight.create_pass is forbidden in production; approve via hardware approver".into(),
+                ));
+            }
             let max_secs = params["maxSecs"].as_u64().unwrap_or(8 * 3600).min(12 * 3600);
-            let mut mgr = rt.leases.lock().await;
-            mgr.unattended_suspended = false;
-            let pass_id = mgr.create_overnight_pass(max_secs);
-            let expires_at = mgr.overnight_passes.get(&pass_id).map(|p| p.expires_at).unwrap_or(0);
-            let store = rt.store.lock().await;
-            let _ = store.append_audit(
-                now_unix_secs(),
-                "overnight_pass_created",
-                &json!({ "passId": pass_id, "expiresAt": expires_at }).to_string(),
-                "{}",
-            );
+            let (pass_id, expires_at) = {
+                let mut mgr = rt.leases.lock().await;
+                if mgr.unattended_suspended {
+                    return Err(BrokerError::PolicyDenied(
+                        "unattended grants are suspended by security tripwire; clear via admin CLI".into(),
+                    ));
+                }
+                let pass_id = mgr.create_overnight_pass(max_secs);
+                let expires_at = mgr
+                    .overnight_passes
+                    .get(&pass_id)
+                    .map(|p| p.expires_at)
+                    .unwrap_or(0);
+                (pass_id, expires_at)
+            };
+            {
+                let store = rt.store.lock().await;
+                let _ = store.append_audit(
+                    now_unix_secs(),
+                    "overnight_pass_created",
+                    &json!({ "passId": pass_id, "expiresAt": expires_at }).to_string(),
+                    "{}",
+                );
+            }
             Ok(json!({ "passId": pass_id, "expiresAt": expires_at }))
         }
 
         "overnight.shred_pass" => {
-            let pass_id = params["passId"]
-                .as_str()
-                .ok_or_else(|| BrokerError::InvalidRequest("missing passId".into()))?;
-            let mut mgr = rt.leases.lock().await;
-            let revoked = mgr.shred_overnight_pass(pass_id);
+            let pass_id = params["passId"].as_str().unwrap_or("*");
+            let revoked = {
+                let mut mgr = rt.leases.lock().await;
+                if pass_id == "*" || pass_id.is_empty() {
+                    let all_ids = mgr.active_pass_ids();
+                    let mut total = 0usize;
+                    for id in all_ids {
+                        total += mgr.shred_overnight_pass(&id);
+                    }
+                    total
+                } else {
+                    mgr.shred_overnight_pass(pass_id)
+                }
+            };
             Ok(json!({ "shredded": true, "revokedLeases": revoked }))
         }
 

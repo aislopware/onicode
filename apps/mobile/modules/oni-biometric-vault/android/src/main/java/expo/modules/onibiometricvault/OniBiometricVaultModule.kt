@@ -2,6 +2,7 @@ package expo.modules.onibiometricvault
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.biometric.BiometricManager
@@ -11,15 +12,75 @@ import androidx.fragment.app.FragmentActivity
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.Signature
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
 class OniBiometricVaultModule : Module() {
   companion object {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "dev.aislopware.onicode.approver.scope.p256"
+    private const val B64URL_FLAGS = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+    private val P256_N = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val P256_HALF_N = P256_N.shiftRight(1)
+
+    private fun toFixed32(v: BigInteger): ByteArray {
+      val raw = v.toByteArray()
+      val out = ByteArray(32)
+      return when {
+        raw.size == 32 -> raw
+        raw.size > 32 -> {
+          System.arraycopy(raw, raw.size - 32, out, 0, 32)
+          out
+        }
+        else -> {
+          System.arraycopy(raw, 0, out, 32 - raw.size, raw.size)
+          out
+        }
+      }
+    }
+
+    /** Converts ASN.1 DER ECDSA signature into 64-byte raw low-S `r || s` matching `oni-proto`. */
+    private fun derToRawLowS(der: ByteArray): ByteArray {
+      if (der.size < 8 || der[0] != 0x30.toByte()) {
+        throw IllegalArgumentException("Invalid DER ECDSA signature")
+      }
+      var idx = 2
+      if ((der[1].toInt() and 0x80) != 0) {
+        val lenBytes = der[1].toInt() and 0x7F
+        idx = 2 + lenBytes
+      }
+      if (der[idx] != 0x02.toByte()) throw IllegalArgumentException("Missing DER integer r")
+      val rLen = der[idx + 1].toInt() and 0xFF
+      val rBytes = der.copyOfRange(idx + 2, idx + 2 + rLen)
+      idx += 2 + rLen
+      if (der[idx] != 0x02.toByte()) throw IllegalArgumentException("Missing DER integer s")
+      val sLen = der[idx + 1].toInt() and 0xFF
+      val sBytes = der.copyOfRange(idx + 2, idx + 2 + sLen)
+
+      val r = BigInteger(1, rBytes)
+      var s = BigInteger(1, sBytes)
+      if (s > P256_HALF_N) {
+        s = P256_N.subtract(s)
+      }
+      val out = ByteArray(64)
+      System.arraycopy(toFixed32(r), 0, out, 0, 32)
+      System.arraycopy(toFixed32(s), 0, out, 32, 32)
+      return out
+    }
+
+    /** Encodes ECPublicKey as 65-byte uncompressed SEC1 (`0x04 || X(32) || Y(32)`). */
+    private fun ecPublicKeyToSec1(pub: ECPublicKey): ByteArray {
+      val out = ByteArray(65)
+      out[0] = 0x04
+      System.arraycopy(toFixed32(pub.w.affineX), 0, out, 1, 32)
+      System.arraycopy(toFixed32(pub.w.affineY), 0, out, 33, 32)
+      return out
+    }
   }
 
   override fun definition() = ModuleDefinition {
@@ -43,16 +104,16 @@ class OniBiometricVaultModule : Module() {
       )
     }
 
-    AsyncFunction("signApprovalDecision") { requestId: String, verifiedSummary: String, digestB64: String, promise: Promise ->
+    AsyncFunction("signApprovalDecision") { requestId: String, verifiedSummary: String, messageB64Url: String, promise: Promise ->
       val activity = appContext.currentActivity as? FragmentActivity
       if (activity == null) {
         promise.reject("NO_ACTIVITY", "FragmentActivity unavailable for biometric prompt.", null)
         return@AsyncFunction
       }
-      val digestBytes = try {
-        Base64.decode(digestB64, Base64.DEFAULT)
+      val messageBytes = try {
+        Base64.decode(messageB64Url, Base64.URL_SAFE or Base64.NO_WRAP)
       } catch (_: IllegalArgumentException) {
-        promise.reject("INVALID_PAYLOAD", "Invalid base64 digest.", null)
+        promise.reject("INVALID_PAYLOAD", "Invalid base64url payload.", null)
         return@AsyncFunction
       }
 
@@ -89,9 +150,22 @@ class OniBiometricVaultModule : Module() {
       }
 
       val privateKey = ks.getKey(KEY_ALIAS, null) as java.security.PrivateKey
-      val publicKey = ks.getCertificate(KEY_ALIAS).publicKey.encoded
-      val signature = Signature.getInstance("SHA256withECDSA").apply {
-        initSign(privateKey)
+      val ecPub = ks.getCertificate(KEY_ALIAS).publicKey as ECPublicKey
+      val publicKeySec1 = ecPublicKeyToSec1(ecPub)
+      val keyId = MessageDigest.getInstance("SHA-256").digest(publicKeySec1).copyOfRange(0, 16)
+
+      val signature = try {
+        Signature.getInstance("SHA256withECDSA").apply {
+          initSign(privateKey)
+        }
+      } catch (_: KeyPermanentlyInvalidatedException) {
+        ks.deleteEntry(KEY_ALIAS)
+        promise.reject(
+          "KEY_INVALIDATED",
+          "Biometric key was invalidated after enrollment change. Re-pair this device.",
+          null
+        )
+        return@AsyncFunction
       }
 
       val executor = ContextCompat.getMainExecutor(activity)
@@ -103,13 +177,14 @@ class OniBiometricVaultModule : Module() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
               try {
                 val unlockedSig = result.cryptoObject?.signature ?: signature
-                unlockedSig.update(digestBytes)
-                val derSig = unlockedSig.sign()
+                unlockedSig.update(messageBytes)
+                val rawLowS = derToRawLowS(unlockedSig.sign())
                 promise.resolve(
                   mapOf(
                     "requestId" to requestId,
-                    "signatureDerB64" to Base64.encodeToString(derSig, Base64.NO_WRAP),
-                    "publicKeyX963B64" to Base64.encodeToString(publicKey, Base64.NO_WRAP),
+                    "signatureRawLowSB64Url" to Base64.encodeToString(rawLowS, B64URL_FLAGS),
+                    "publicKeySec1B64Url" to Base64.encodeToString(publicKeySec1, B64URL_FLAGS),
+                    "approverKeyIdB64Url" to Base64.encodeToString(keyId, B64URL_FLAGS),
                     "biometryType" to "biometric_strong"
                   )
                 )

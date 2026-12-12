@@ -78,14 +78,35 @@ describe("BrokerClient", () => {
                       devMode: true,
                       brokerId: "broker-test",
                       activeLeaseCount: 1,
-                      overnightPassCount: 0,
+                      overnightPassCount: 1,
+                      overnightPassIds: ["pass_abc"],
                       unattendedSuspended: false,
                       approverCount: 1,
                       auditCount: 3,
                       auditHeadHex: "deadbeef",
                     },
                   };
+                case "lease.list":
+                  return {
+                    ok: {
+                      grants: [
+                        {
+                          grantId: "g_abc",
+                          itemLabel: "env: Cloudflare",
+                          threadId: "t-1",
+                          unattended: false,
+                          hosts: ["api.cloudflare.com"],
+                          fieldNames: ["CF_USER_API_KEY"],
+                          createdAt: 1700000000,
+                          expiresAt: 1999999999,
+                          requestsUsed: 2,
+                          maxRequests: 20,
+                        },
+                      ],
+                    },
+                  };
                 case "grant.request":
+                  assert.isTrue(Array.isArray(params.items) && params.items.length === 1);
                   return {
                     ok: {
                       requestId: "req-1",
@@ -129,13 +150,21 @@ describe("BrokerClient", () => {
           assert.isTrue(st.available);
           assert.strictEqual(st.brokerId, "broker-test");
           assert.strictEqual(st.activeLeaseCount, 1);
+          assert.deepStrictEqual(st.overnightPassIds, ["pass_abc"]);
+
+          const listed = yield* client.listGrants;
+          assert.strictEqual(listed.grants.length, 1);
+          assert.strictEqual(listed.grants[0]?.grantId, "g_abc");
+          assert.deepStrictEqual(listed.grants[0]?.hosts, ["api.cloudflare.com"]);
 
           const desc = yield* client.requestDescriptor({
             threadId: "t-1",
             runId: "r-1",
             itemLabel: "env: Cloudflare",
             reason: "Purge cache",
+            fields: ["CF_USER_API_KEY"],
             targetHosts: ["api.cloudflare.com"],
+            ttlSecs: 57600,
           });
           assert.strictEqual(desc.requestId, "req-1");
 
@@ -155,11 +184,40 @@ describe("BrokerClient", () => {
           assert.isTrue(fetched.scrubbed);
           assert.deepStrictEqual(seenMethods, [
             "status",
+            "lease.list",
             "grant.request",
             "relay.push_decision",
             "fetch",
           ]);
         }).pipe(Effect.provide(BrokerClient.layerForSocket(sock)));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects immediately when broker closes the UDS connection mid-request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-broker-close-" });
+      const sock = path.join(dir, "control.sock");
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeNet.Server>((resolve, reject) => {
+              const srv = NodeNet.createServer((conn) => {
+                conn.once("data", () => conn.destroy());
+              });
+              srv.on("error", reject);
+              srv.listen(sock, () => resolve(srv));
+            }),
+        ),
+        (srv) => Effect.sync(() => srv.close()),
+      );
+      assert.isDefined(server);
+      const err = yield* Effect.gen(function* () {
+        const client = yield* BrokerClient.BrokerClient;
+        return yield* client.listGrants;
+      }).pipe(Effect.provide(BrokerClient.layerForSocket(sock)), Effect.flip);
+      assert.strictEqual(err.code, "broker_unavailable");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

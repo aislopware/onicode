@@ -28,7 +28,9 @@ use url::Url;
 use crate::{
     BrokerError,
     leases::{LeaseManager, PLACEHOLDER_PREFIX, now_unix_secs},
-    policy::{PolicyVerdict, evaluate_http_request, validate_git_receive_pack},
+    policy::{
+        PolicyVerdict, evaluate_http_request_with_body, validate_git_receive_pack,
+    },
     scrubber::{SecretScrubber, decode_content_encoding},
 };
 
@@ -179,26 +181,36 @@ pub fn inject_headers_strict(
     body: &[u8],
     secret_map: &[(String, Vec<u8>)], // (placeholder, raw_secret)
 ) -> Result<HeaderMap, BrokerError> {
-    // 1. Block Allowed-Host Reflection: placeholder must NEVER appear in URL path/query or body.
+    // 1. Block Allowed-Host Reflection: placeholder must NEVER appear in URL path/query or raw body bytes.
     if url_path_query.contains(PLACEHOLDER_PREFIX) {
         return Err(BrokerError::PolicyDenied(
             "secret placeholder detected in URL path/query (header-only injection enforced)".into(),
         ));
     }
-    if let Ok(body_str) = std::str::from_utf8(body)
-        && body_str.contains(PLACEHOLDER_PREFIX)
-    {
+    let ph_bytes = PLACEHOLDER_PREFIX.as_bytes();
+    if body.windows(ph_bytes.len()).any(|w| w == ph_bytes) {
         return Err(BrokerError::PolicyDenied(
             "secret placeholder detected in request body (allowed-host reflection blocked)".into(),
         ));
     }
 
-    // 2. Substitute placeholders in HTTP headers (direct + Basic base64).
+    // 2. Substitute placeholders in HTTP headers (direct, `${FIELD}` template, and Basic base64).
     let mut out = HeaderMap::new();
     for (k, v) in headers {
         let lower_k = k.to_ascii_lowercase();
-        // Force identity encoding upstream so responses are reliably scrubbable.
-        if lower_k == "accept-encoding" || lower_k == "host" || lower_k == "connection" {
+        // Strip hop-by-hop & framing headers so hyper sets exact Content-Length without CL+TE smuggling.
+        if matches!(
+            lower_k.as_str(),
+            "accept-encoding"
+                | "host"
+                | "connection"
+                | "keep-alive"
+                | "transfer-encoding"
+                | "content-length"
+                | "proxy-connection"
+                | "proxy-authorization"
+                | "upgrade"
+        ) {
             continue;
         }
         let mut resolved = v.clone();
@@ -206,7 +218,7 @@ pub fn inject_headers_strict(
             && let Some(b64_part) = resolved.strip_prefix("Basic ").or_else(|| resolved.strip_prefix("basic "))
             && let Ok(decoded_bytes) = B64_STD.decode(b64_part.trim())
             && let Ok(mut decoded_str) = String::from_utf8(decoded_bytes)
-            && decoded_str.contains(PLACEHOLDER_PREFIX)
+            && (decoded_str.contains(PLACEHOLDER_PREFIX) || decoded_str.contains("${"))
         {
             for (ph, sec) in secret_map {
                 if decoded_str.contains(ph) {
@@ -216,7 +228,7 @@ pub fn inject_headers_strict(
                 }
             }
             resolved = format!("Basic {}", B64_STD.encode(decoded_str.as_bytes()));
-        } else if resolved.contains(PLACEHOLDER_PREFIX) {
+        } else if resolved.contains(PLACEHOLDER_PREFIX) || resolved.contains("${") {
             for (ph, sec) in secret_map {
                 if resolved.contains(ph) {
                     let sec_str = std::str::from_utf8(sec)
@@ -252,7 +264,7 @@ pub async fn execute_sealed_fetch(
     tls_config: &Arc<rustls::ClientConfig>,
     req: SealedFetchRequest,
 ) -> Result<SealedFetchResponse, BrokerError> {
-    let body_bytes = match req.body_b64 {
+    let mut body_bytes = match req.body_b64 {
         Some(ref b64) => B64_STD
             .decode(b64)
             .map_err(|e| BrokerError::InvalidRequest(format!("invalid body_b64: {e}")))?,
@@ -283,23 +295,25 @@ pub async fn execute_sealed_fetch(
             None => current_url.path().to_string(),
         };
 
-        // Check lease, policy, git receive-pack guard, budget, and extract secret bytes in RAM.
+        // Check lease, policy, git receive-pack guard, extract secret bytes in RAM, then charge usage
+        // (charging last ensures single-use `mode == 0` leases deliver their 1 request then vanish immediately).
         let (secret_map, raw_secrets): (Vec<(String, Vec<u8>)>, Vec<Vec<u8>>) = {
             let mut mgr = leases.lock().await;
             let now = now_unix_secs();
-            mgr.charge_lease_usage(&req.grant_id, current_url.path(), body_bytes.len() as u64, now)?;
+            mgr.sweep_expired(now);
             let lease = mgr
                 .leases
                 .get(&req.grant_id)
                 .ok_or_else(|| BrokerError::LeaseExpired("lease expired".into()))?;
 
-            if let PolicyVerdict::Deny(reason) = evaluate_http_request(
+            if let PolicyVerdict::Deny(reason) = evaluate_http_request_with_body(
                 &lease.routes,
                 &host,
                 port,
                 &current_method,
                 current_url.path(),
                 current_url.query(),
+                Some(&body_bytes),
                 lease.unattended,
             ) {
                 return Err(BrokerError::PolicyDenied(reason));
@@ -330,8 +344,10 @@ pub async fn execute_sealed_fetch(
                     f.value.clone()
                 };
                 raws.push(val.clone());
-                pairs.push((f.placeholder.clone(), val));
+                pairs.push((f.placeholder.clone(), val.clone()));
+                pairs.push((format!("${{{}}}", f.name), val));
             }
+            mgr.charge_lease_usage(&req.grant_id, current_url.path(), body_bytes.len() as u64, now)?;
             (pairs, raws)
         };
 
@@ -388,32 +404,68 @@ pub async fn execute_sealed_fetch(
         let status = resp.status().as_u16();
         let resp_headers = resp.headers().clone();
 
-        // Handle 3xx redirect manually: re-check policy on next hop & strip auth headers cross-origin!
+        // Handle 3xx redirect manually: re-check policy on next hop, clear body on GET downgrade,
+        // and strip ALL auth/placeholder headers on cross-origin redirect!
         if matches!(status, 301 | 302 | 303 | 307 | 308)
             && let Some(loc) = resp_headers.get(http::header::LOCATION).and_then(|v| v.to_str().ok())
         {
             let next_url = current_url
                 .join(loc)
                 .map_err(|e| BrokerError::Upstream(format!("bad redirect url: {e}")))?;
-            if next_url.host_str() != current_url.host_str() {
-                current_headers.retain(|k, _| {
+            if next_url.host_str() != current_url.host_str()
+                || next_url.port_or_known_default() != current_url.port_or_known_default()
+            {
+                current_headers.retain(|k, v| {
                     let l = k.to_ascii_lowercase();
-                    l != "authorization" && l != "private-token" && l != "x-auth-key" && l != "api-key"
+                    !matches!(
+                        l.as_str(),
+                        "authorization"
+                            | "proxy-authorization"
+                            | "private-token"
+                            | "x-auth-key"
+                            | "api-key"
+                            | "x-api-key"
+                            | "cookie"
+                    ) && !v.contains(PLACEHOLDER_PREFIX)
+                        && !v.contains("${")
                 });
             }
-            if status == 303 {
+            if status == 303 || ((status == 301 || status == 302) && current_method.eq_ignore_ascii_case("POST")) {
                 current_method = "GET".into();
+                body_bytes.clear();
             }
             current_url = next_url;
             continue;
         }
 
+        // Bounded response collection (max 16 MiB) + charge against lease byte budget.
+        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        if let Some(cl) = resp_headers
+            .get(http::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<usize>().ok())
+            && cl > MAX_RESPONSE_BYTES
+        {
+            return Err(BrokerError::Upstream(format!(
+                "upstream response Content-Length {cl} exceeds {MAX_RESPONSE_BYTES} byte cap"
+            )));
+        }
         let raw_body = resp
             .into_body()
             .collect()
             .await
             .map_err(|e| BrokerError::Upstream(format!("read response body: {e}")))?
             .to_bytes();
+        if raw_body.len() > MAX_RESPONSE_BYTES {
+            return Err(BrokerError::Upstream(format!(
+                "upstream response body {} exceeds {MAX_RESPONSE_BYTES} byte cap",
+                raw_body.len()
+            )));
+        }
+        {
+            let mut mgr = leases.lock().await;
+            mgr.charge_response_bytes(&req.grant_id, raw_body.len() as u64)?;
+        }
 
         let encoding = resp_headers
             .get(http::header::CONTENT_ENCODING)
@@ -482,6 +534,185 @@ pub async fn start_loopback_proxy(
     Ok(port)
 }
 
+const MAX_PROXY_HEADER_BYTES: usize = 64 * 1024;
+const MAX_PROXY_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+fn is_forbidden_passthrough_host(host: &str) -> bool {
+    let h = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT/tailnet
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+    }
+    false
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Result<Option<Vec<u8>>, BrokerError> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let Some(crlf_rel) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+            return Ok(None);
+        };
+        let size_line = std::str::from_utf8(&raw[pos..pos + crlf_rel])
+            .map_err(|_| BrokerError::InvalidRequest("invalid chunk size encoding".into()))?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| BrokerError::InvalidRequest("invalid chunk size hex".into()))?;
+        pos += crlf_rel + 2;
+        if chunk_len == 0 {
+            if raw[pos..].len() < 2 {
+                return Ok(None);
+            }
+            return Ok(Some(out));
+        }
+        if out.len().saturating_add(chunk_len) > MAX_PROXY_BODY_BYTES {
+            return Err(BrokerError::InvalidRequest("chunked request body exceeds cap".into()));
+        }
+        if raw.len() < pos + chunk_len + 2 {
+            return Ok(None);
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
+            return Err(BrokerError::InvalidRequest("malformed chunk terminator".into()));
+        }
+        pos += chunk_len + 2;
+    }
+}
+
+/// Reads a complete HTTP/1.1 request (headers up to 64 KiB + full CL or chunked body up to 8 MiB).
+async fn read_full_http1_request<S: tokio::io::AsyncRead + Unpin>(
+    stream: &mut S,
+    initial: Vec<u8>,
+) -> Result<(Vec<u8>, Vec<u8>), BrokerError> {
+    let mut buf = initial;
+    let mut tmp = [0u8; 8192];
+    let header_end = loop {
+        if let Some(end) = find_header_end(&buf) {
+            break end;
+        }
+        if buf.len() >= MAX_PROXY_HEADER_BYTES {
+            return Err(BrokerError::InvalidRequest("HTTP headers exceed 64 KiB cap".into()));
+        }
+        let n = stream
+            .read(&mut tmp)
+            .await
+            .map_err(|e| BrokerError::Upstream(e.to_string()))?;
+        if n == 0 {
+            return Err(BrokerError::InvalidRequest("unexpected EOF reading HTTP headers".into()));
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    };
+
+    validate_http1_request_anti_smuggling(&buf[..header_end])?;
+
+    let mut hdrs = [httparse::EMPTY_HEADER; 128];
+    let mut parsed = httparse::Request::new(&mut hdrs);
+    match parsed.parse(&buf[..header_end]) {
+        Ok(httparse::Status::Complete(_)) => {}
+        _ => return Err(BrokerError::InvalidRequest("incomplete HTTP request headers".into())),
+    }
+
+    let mut content_length: Option<usize> = None;
+    let mut is_chunked = false;
+    for h in parsed.headers.iter() {
+        let name = h.name.to_ascii_lowercase();
+        let val = std::str::from_utf8(h.value).unwrap_or("").trim();
+        if name == "content-length" {
+            let cl = val
+                .parse::<usize>()
+                .map_err(|_| BrokerError::InvalidRequest("invalid Content-Length".into()))?;
+            if cl > MAX_PROXY_BODY_BYTES {
+                return Err(BrokerError::InvalidRequest("request Content-Length exceeds cap".into()));
+            }
+            content_length = Some(cl);
+        } else if name == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+            is_chunked = true;
+        }
+    }
+
+    let header_bytes = buf[..header_end].to_vec();
+    let mut raw_body = buf[header_end..].to_vec();
+
+    if is_chunked {
+        loop {
+            if let Some(decoded) = decode_chunked_body(&raw_body)? {
+                return Ok((header_bytes, decoded));
+            }
+            if raw_body.len() >= MAX_PROXY_BODY_BYTES {
+                return Err(BrokerError::InvalidRequest("chunked body exceeds cap".into()));
+            }
+            let n = stream
+                .read(&mut tmp)
+                .await
+                .map_err(|e| BrokerError::Upstream(e.to_string()))?;
+            if n == 0 {
+                return Err(BrokerError::InvalidRequest("unexpected EOF in chunked body".into()));
+            }
+            raw_body.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    if let Some(cl) = content_length {
+        while raw_body.len() < cl {
+            let n = stream
+                .read(&mut tmp)
+                .await
+                .map_err(|e| BrokerError::Upstream(e.to_string()))?;
+            if n == 0 {
+                return Err(BrokerError::InvalidRequest("unexpected EOF reading body".into()));
+            }
+            raw_body.extend_from_slice(&tmp[..n]);
+        }
+        raw_body.truncate(cl);
+    }
+
+    Ok((header_bytes, raw_body))
+}
+
+fn find_grant_by_placeholder(mgr: &LeaseManager, headers: &HashMap<String, String>) -> Option<String> {
+    for val in headers.values() {
+        // Direct placeholder in header
+        for (ph, (grant_id, _)) in &mgr.placeholder_index {
+            if val.contains(ph) {
+                return Some(grant_id.clone());
+            }
+        }
+        // Basic auth base64-encoded placeholder
+        if let Some(b64_part) = val.strip_prefix("Basic ").or_else(|| val.strip_prefix("basic "))
+            && let Ok(decoded_bytes) = B64_STD.decode(b64_part.trim())
+            && let Ok(decoded_str) = String::from_utf8(decoded_bytes)
+        {
+            for (ph, (grant_id, _)) in &mgr.placeholder_index {
+                if decoded_str.contains(ph) {
+                    return Some(grant_id.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
 async fn handle_proxy_conn(
     mut stream: TcpStream,
     leases: Arc<Mutex<LeaseManager>>,
@@ -496,14 +727,15 @@ async fn handle_proxy_conn(
     if n == 0 {
         return Ok(());
     }
-    let head = String::from_utf8_lossy(&buf[..n]);
+    buf.truncate(n);
+    let head = String::from_utf8_lossy(&buf);
     let first_line = head.lines().next().unwrap_or("");
     let parts: Vec<&str> = first_line.split_whitespace().collect();
     if parts.len() < 2 {
         return Ok(());
     }
 
-    // Tier 3: CONNECT host:port (SNI-Selective MITM vs raw pass-through!)
+    // Tier 3: CONNECT host:port (SNI-Selective MITM vs public-only raw pass-through!)
     if parts[0].eq_ignore_ascii_case("CONNECT") {
         let authority = parts[1];
         let (host, port) = match authority.rsplit_once(':') {
@@ -512,51 +744,53 @@ async fn handle_proxy_conn(
         };
         let norm_host = host.trim_end_matches('.').to_ascii_lowercase();
 
-        // Check if ANY active lease grants this host; if NOT, raw TCP pass-through (zero MITM!).
-        let matching_grant: Option<String> = {
-            let mgr = leases.lock().await;
+        // Sweep expired leases first and check whether ANY active lease grants this host.
+        let fallback_grant: Option<String> = {
+            let mut mgr = leases.lock().await;
+            mgr.sweep_expired(now_unix_secs());
             mgr.leases
                 .values()
                 .find(|l| l.routes.iter().any(|r| r.host.to_ascii_lowercase() == norm_host && r.port == port))
                 .map(|l| l.grant_id.clone())
         };
 
+        if fallback_grant.is_none() && (port != 443 || is_forbidden_passthrough_host(&norm_host)) {
+            let _ = stream
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                .await;
+            return Ok(());
+        }
+
         stream
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .map_err(|e| BrokerError::Upstream(e.to_string()))?;
 
-        if let Some(grant_id) = matching_grant {
-            // Terminate TLS with freshly minted ECDSA leaf cert, parse & re-serialize single HTTP/1.1 request.
+        if let Some(default_grant_id) = fallback_grant {
+            // Terminate TLS with freshly minted ECDSA leaf cert, read full HTTP/1.1 request + body.
             let leaf_cfg = ca.mint_leaf_server_config(&norm_host)?;
             let acceptor = TlsAcceptor::from(leaf_cfg);
             let mut tls_stream = acceptor
                 .accept(stream)
                 .await
                 .map_err(|e| BrokerError::Upstream(format!("mitm tls accept: {e}")))?;
-            let mut req_buf = vec![0u8; 64 * 1024];
-            let rn = tls_stream
-                .read(&mut req_buf)
-                .await
-                .map_err(|e| BrokerError::Upstream(e.to_string()))?;
-            if rn == 0 {
-                return Ok(());
-            }
-            req_buf.truncate(rn);
-            if let Err(e) = validate_http1_request_anti_smuggling(&req_buf) {
-                let err_resp = format!(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"onicode\":\"policy_denied\",\"detail\":\"{e}\"}}"
-                );
-                let _ = tls_stream.write_all(err_resp.as_bytes()).await;
-                return Ok(());
-            }
+
+            let (header_bytes, body) = match read_full_http1_request(&mut tls_stream, Vec::new()).await {
+                Ok(req) => req,
+                Err(e) => {
+                    let err_resp = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"onicode\":\"policy_denied\",\"detail\":\"{e}\"}}"
+                    );
+                    let _ = tls_stream.write_all(err_resp.as_bytes()).await;
+                    return Ok(());
+                }
+            };
 
             let mut hdrs = [httparse::EMPTY_HEADER; 128];
             let mut parsed = httparse::Request::new(&mut hdrs);
-            let header_len = match parsed.parse(&req_buf) {
-                Ok(httparse::Status::Complete(len)) => len,
-                _ => return Ok(()),
-            };
+            if !matches!(parsed.parse(&header_bytes), Ok(httparse::Status::Complete(_))) {
+                return Ok(());
+            }
             let method = parsed.method.unwrap_or("GET").to_string();
             let path = parsed.path.unwrap_or("/").to_string();
             let mut header_map = HashMap::new();
@@ -565,7 +799,13 @@ async fn handle_proxy_conn(
                     header_map.insert(h.name.to_string(), vs.to_string());
                 }
             }
-            let body = &req_buf[header_len..];
+
+            // Select the exact lease via `placeholder_index` so multiple leases on one host never collide!
+            let grant_id = {
+                let mgr = leases.lock().await;
+                find_grant_by_placeholder(&mgr, &header_map).unwrap_or(default_grant_id)
+            };
+
             let full_url = format!("https://{norm_host}:{port}{path}");
             match execute_sealed_fetch(
                 &leases,
@@ -578,7 +818,7 @@ async fn handle_proxy_conn(
                     body_b64: if body.is_empty() {
                         None
                     } else {
-                        Some(B64_STD.encode(body))
+                        Some(B64_STD.encode(&body))
                     },
                 },
             )
@@ -609,7 +849,7 @@ async fn handle_proxy_conn(
                 }
             }
         } else {
-            // Non-granted host -> pure raw TCP pass-through (zero TLS interception, zero cert breakage!).
+            // Public port-443 non-granted host -> pure raw TCP pass-through (zero TLS interception).
             let mut upstream = TcpStream::connect((norm_host.as_str(), port))
                 .await
                 .map_err(|e| BrokerError::Upstream(format!("passthrough connect: {e}")))?;
@@ -620,45 +860,50 @@ async fn handle_proxy_conn(
 
     // Tier 2: Same-port Loopback Reverse-Proxy (`/__oni_rev/<grantId>/<host>/<path>`)
     if parts[1].starts_with("/__oni_rev/") {
-        if let Err(e) = validate_http1_request_anti_smuggling(&buf[..n]) {
-            let wire = format!(
-                "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{{\"error\":\"{e}\"}}"
-            );
-            let _ = stream.write_all(wire.as_bytes()).await;
+        let (header_bytes, body) = match read_full_http1_request(&mut stream, buf).await {
+            Ok(req) => req,
+            Err(e) => {
+                let wire = format!(
+                    "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n{{\"error\":\"{e}\"}}"
+                );
+                let _ = stream.write_all(wire.as_bytes()).await;
+                return Ok(());
+            }
+        };
+        let mut hdrs = [httparse::EMPTY_HEADER; 128];
+        let mut parsed = httparse::Request::new(&mut hdrs);
+        if !matches!(parsed.parse(&header_bytes), Ok(httparse::Status::Complete(_))) {
             return Ok(());
         }
-        let rest = &parts[1]["/__oni_rev/".len()..];
+        let req_method = parsed.method.unwrap_or("GET").to_string();
+        let req_path = parsed.path.unwrap_or("");
+        let Some(rest) = req_path.strip_prefix("/__oni_rev/") else {
+            return Ok(());
+        };
         let mut segs = rest.splitn(3, '/');
         let (Some(grant_id), Some(target_host)) = (segs.next(), segs.next()) else {
             return Ok(());
         };
         let target_path = format!("/{}", segs.next().unwrap_or(""));
-        let mut hdrs = [httparse::EMPTY_HEADER; 128];
-        let mut parsed = httparse::Request::new(&mut hdrs);
-        let header_len = match parsed.parse(&buf[..n]) {
-            Ok(httparse::Status::Complete(len)) => len,
-            _ => return Ok(()),
-        };
         let mut header_map = HashMap::new();
         for h in parsed.headers.iter() {
             if let Ok(vs) = std::str::from_utf8(h.value) {
                 header_map.insert(h.name.to_string(), vs.to_string());
             }
         }
-        let body = &buf[header_len..n];
         let full_url = format!("https://{target_host}{target_path}");
         match execute_sealed_fetch(
             &leases,
             &tls_config,
             SealedFetchRequest {
                 grant_id: grant_id.to_string(),
-                method: parts[0].to_string(),
+                method: req_method,
                 url: full_url,
                 headers: header_map,
                 body_b64: if body.is_empty() {
                     None
                 } else {
-                    Some(B64_STD.encode(body))
+                    Some(B64_STD.encode(&body))
                 },
             },
         )

@@ -132,12 +132,11 @@ export function ZeroExposureBrokerMobileSection({
                 disabled={busy}
                 onPress={() => {
                   setBusy(true);
-                  const work = activePassId
-                    ? shredOvernightPass({ environmentId, input: { passId: activePassId } }).then(
-                        () => setActivePassId(null),
-                      )
-                    : Promise.resolve();
-                  void work.then(() => fetchSnapshot(environmentId)).finally(() => setBusy(false));
+                  const targetPassId = activePassId ?? status.overnightPassIds?.[0] ?? "*";
+                  void shredOvernightPass({ environmentId, input: { passId: targetPassId } })
+                    .then(() => setActivePassId(null))
+                    .then(() => fetchSnapshot(environmentId))
+                    .finally(() => setBusy(false));
                 }}
               />
             ) : (

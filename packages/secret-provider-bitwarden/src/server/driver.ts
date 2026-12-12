@@ -248,6 +248,21 @@ export function makeBitwardenDriver(options?: BitwardenDriverOptions): SecretPro
           }),
       ),
     );
+    // Sweep stale `.unlock-*.pw` temp files left behind by an earlier crash (serialized per providerId).
+    const pathService = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+    yield* fs.readDirectory(dir).pipe(
+      Effect.andThen((entries) =>
+        Effect.forEach(
+          entries.filter((name) => name.startsWith(".unlock-") && name.endsWith(".pw")),
+          (name) =>
+            fs.remove(pathService !== undefined ? pathService.join(dir, name) : `${dir}/${name}`, {
+              force: true,
+            }),
+          { discard: true },
+        ),
+      ),
+      Effect.ignore,
+    );
     return dir;
   });
 
