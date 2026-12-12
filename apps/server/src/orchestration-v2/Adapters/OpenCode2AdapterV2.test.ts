@@ -8450,6 +8450,56 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     ]),
   );
 
+  it.effect("does not relist models when a listed model reports a zero context limit", () =>
+    Effect.gen(function* () {
+      const zeroLimitCatalog = {
+        location: { directory: WORK },
+        data: [
+          {
+            ...modelCatalog.data[0]!,
+            limit: { ...modelCatalog.data[0]!.limit, context: 0, input: 0 },
+          },
+        ],
+      };
+      const runtime = yield* openCode2ReplayRuntime([
+        out("event.subscribe"),
+        out("model.list", "<any>"),
+        reply("model.list", zeroLimitCatalog),
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo()),
+        ...noOpenRequests,
+        ...withInstructions([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          coldStartStepEnded,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]),
+      ]);
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const turn = yield* runtime.events.pipe(
+        Stream.filter(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.completedAt !== null,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const settled = Option.getOrUndefined(yield* Fiber.join(turn));
+      assert.equal(
+        settled?.type === "provider_turn.updated"
+          ? settled.providerTurn.tokenUsage?.maxTokens
+          : null,
+        undefined,
+      );
+      assert.isUndefined(runtime.getModelContextWindow?.(bigPickle, WORK));
+    }),
+  );
+
   it.effect("keeps a subagent a stopped background reply started off the next turn", () =>
     Effect.gen(function* () {
       const CHILD_B = "ses_f1485c529ffeBBBBBBBBBBBBBB";

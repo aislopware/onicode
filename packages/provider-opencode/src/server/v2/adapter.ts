@@ -945,6 +945,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
+    const isListed = (cwd: string | null | undefined, model: string) =>
+      modelVariants.get(directoryKey(directoryOf(cwd)))?.has(model) === true;
     const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
       modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model));
     const now = yield* DateTime.now;
@@ -1032,7 +1034,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
     const readModelsOnce = (cwd: string | null | undefined) => {
       const directory = directoryOf(cwd);
-      return (contextWindows.get(directoryKey(directory))?.size ?? 0) > 0
+      return (modelVariants.get(directoryKey(directory))?.size ?? 0) > 0
         ? Effect.void
         : readModels(directory);
     };
@@ -2568,7 +2570,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Await any cold-start catalog refresh before clearing state.active so interruption keeps the turn recoverable.
       const waitedForModels =
         lastStep !== undefined &&
-        window === undefined &&
+        !isListed(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model) &&
         threadDisposition === "reusable" &&
         terminal.status === "completed";
       if (waitedForModels) {
@@ -2706,7 +2708,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : { ...base, status: terminal.status, failure: null },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
-      if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
+      if (
+        !isListed(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model) &&
+        !waitedForModels &&
+        threadDisposition === "reusable"
+      ) {
         yield* startModelRefresh(directory);
       }
     });
@@ -3242,7 +3248,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.input.runtimePolicy.cwd,
             turn.input.modelSelection.model,
           );
-          if (stepWindow === undefined) {
+          if (!isListed(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model)) {
             yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
           }
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
