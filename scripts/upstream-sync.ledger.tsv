@@ -8981,3 +8981,4 @@ bb6bb516b6	take	Ported cleared Git remote URL reset; preserved Onicode GIT_WHITE
 bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the navigation bar (#54425)
 374996a84b	take	ported stalled 429 retry quota-check; preserved Onicode watchProviderRetry sleep-before-fork split
 ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
+5637ac704f	take	fix(web): the project name field shows a right-to-left name from its start (#54417)
