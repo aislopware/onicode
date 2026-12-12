@@ -277,13 +277,16 @@ function ReasoningTraceEntry({
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
 
+  const resolvedText =
+    fetchedReasoning !== null ? fetchedReasoning.text : fetches ? null : (entry.detail ?? null);
+
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers resolved reasoning text (including fetched textOmitted items) for parent copy button
   useEffect(() => {
-    onResolvedText(entry.id, text.trim().length > 0 ? text : null);
+    onResolvedText(entry.id, resolvedText && resolvedText.trim().length > 0 ? resolvedText : null);
     return () => {
       onResolvedText(entry.id, null);
     };
-  }, [entry.id, onResolvedText, text]);
+  }, [entry.id, onResolvedText, resolvedText]);
 
   return (
     <>
@@ -406,12 +409,20 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
                 aria-label={isCopied ? gt`Copied thought` : gt`Copy thought`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  const fullText = entries
-                    .map((entry) =>
-                      (resolvedTextsRef.current.get(entry.id) ?? entry.detail ?? "").trim(),
-                    )
-                    .filter((text) => text.length > 0)
-                    .join("\n\n");
+                  const resolvedParts: string[] = [];
+                  for (const entry of entries) {
+                    const needsFetch =
+                      entry.projectedItem !== undefined &&
+                      entry.projectedItem.item.type === "reasoning" &&
+                      turnItemNeedsDetailFetch(entry.projectedItem.item);
+                    const resolved = resolvedTextsRef.current.get(entry.id);
+                    if (needsFetch && resolved === undefined) {
+                      return;
+                    }
+                    const text = (resolved ?? (needsFetch ? "" : (entry.detail ?? ""))).trim();
+                    if (text.length > 0) resolvedParts.push(text);
+                  }
+                  const fullText = resolvedParts.join("\n\n");
                   if (fullText) {
                     copyToClipboard(fullText, undefined);
                   }

@@ -1316,8 +1316,30 @@ function splitThoughtSentences(text: string): string[] {
   return parts;
 }
 
-const STANDALONE_BOLD_HEADING = /^[ \t]*\*\*((?:[^*\r\n]|\*(?!\*))+)\*\*[ \t]*$/;
-const ATX_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+function parseStandaloneBoldHeading(line: string): string | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 5 || !trimmed.startsWith("**") || !trimmed.endsWith("**")) return null;
+  const inner = trimmed.slice(2, -2);
+  return inner.includes("**") ? null : inner;
+}
+
+function parseAtxHeading(line: string): string | null {
+  let i = 0;
+  while (i < line.length && i < 3 && (line[i] === " " || line[i] === "\t")) i += 1;
+  const hashStart = i;
+  while (i < line.length && i - hashStart < 6 && line[i] === "#") i += 1;
+  if (i === hashStart) return null;
+  if (i >= line.length || (line[i] !== " " && line[i] !== "\t")) return null;
+  let rest = line.slice(i).trim();
+  if (!rest) return null;
+  let end = rest.length;
+  while (end > 0 && rest[end - 1] === "#") end -= 1;
+  if (end === 0) return null;
+  if (end < rest.length && (rest[end - 1] === " " || rest[end - 1] === "\t")) {
+    rest = rest.slice(0, end).trimEnd();
+  }
+  return rest || null;
+}
 
 function dedupeConsecutive(items: ReadonlyArray<string>): string[] {
   const out: string[] = [];
@@ -1350,13 +1372,13 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
 
   const headings: string[] = [];
   for (const line of withoutFences.split(/\r?\n/)) {
-    const bold = STANDALONE_BOLD_HEADING.exec(line)?.[1];
+    const bold = parseStandaloneBoldHeading(line);
     if (bold) {
       const cleaned = normalizeThoughtFragment(referenceLabels, bold);
       if (cleaned) headings.push(cleaned);
       continue;
     }
-    const atx = ATX_HEADING.exec(line)?.[1];
+    const atx = parseAtxHeading(line);
     if (atx) {
       const cleaned = normalizeThoughtFragment(referenceLabels, atx);
       if (cleaned) headings.push(cleaned);
@@ -1380,8 +1402,8 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
     const paragraph = rawParagraphs[idx]!;
     const isLastParagraph = idx === rawParagraphs.length - 1;
     const firstLine = paragraph.split(/\r?\n/, 1)[0] ?? "";
-    const leadingBold = STANDALONE_BOLD_HEADING.exec(firstLine)?.[1];
-    const leadingAtx = ATX_HEADING.exec(firstLine)?.[1];
+    const leadingBold = parseStandaloneBoldHeading(firstLine);
+    const leadingAtx = parseAtxHeading(firstLine);
     if (leadingBold || leadingAtx) {
       const headingText = normalizeThoughtFragment(referenceLabels, (leadingBold ?? leadingAtx)!);
       if (headingText) paragraphSteps.push(headingText);

@@ -2813,10 +2813,11 @@ function appendToolGroupRows(
       ? latestActivity
       : undefined;
   const latestReasoningDetail = latestReasoningActivity?.workEntry.detail?.trim() ?? "";
+  const latestReasoningSliced = latestReasoningDetail.length > 128_000;
   const extractedThought =
     latestReasoningActivity !== undefined && latestReasoningDetail !== ""
       ? liveThoughtSteps(
-          latestReasoningDetail.length > 128_000
+          latestReasoningSliced
             ? sliceThoughtTailSource(latestReasoningDetail)
             : latestReasoningDetail,
           3,
@@ -2825,7 +2826,7 @@ function appendToolGroupRows(
   const thoughtSteps: ReadonlyArray<LiveThoughtStep> | undefined =
     extractedThought && extractedThought.steps.length > 0 && latestReasoningActivity !== undefined
       ? extractedThought.steps.map((text, idx) => ({
-          key: `${latestReasoningActivity.id}:thought:${extractedThought.mode}:${extractedThought.startIndex + idx}`,
+          key: `${latestReasoningActivity.id}:thought:${latestReasoningSliced ? "tail:" : ""}${extractedThought.mode}:${extractedThought.startIndex + idx}`,
           text: compactWorkEntryText(text),
           active: active && idx === extractedThought.steps.length - 1,
         }))

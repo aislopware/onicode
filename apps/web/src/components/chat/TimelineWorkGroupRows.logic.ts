@@ -73,7 +73,8 @@ export function deriveLiveRecentSteps(input: {
       const raw = entry.detail ?? "";
       if (!raw.trim()) continue;
       if (isCurrentEntry) {
-        const source = raw.length > MAX_LIVE_THOUGHT_SCAN_CHARS ? sliceThoughtTailSource(raw) : raw;
+        const sliced = raw.length > MAX_LIVE_THOUGHT_SCAN_CHARS;
+        const source = sliced ? sliceThoughtTailSource(raw) : raw;
         const extracted = liveThoughtSteps(source, maxVisible);
         hiddenFromThoughtTail += extracted.hiddenCount;
         for (let stepIdx = 0; stepIdx < extracted.steps.length; stepIdx += 1) {
@@ -81,7 +82,7 @@ export function deriveLiveRecentSteps(input: {
           const isLastBeat = stepIdx === extracted.steps.length - 1;
           const globalIndex = extracted.startIndex + stepIdx;
           items.push({
-            key: `${entry.id}:thought:${extracted.mode}:${globalIndex}`,
+            key: `${entry.id}:thought:${sliced ? "tail:" : ""}${extracted.mode}:${globalIndex}`,
             kind: "thought",
             text,
             active: isLastBeat && input.active,
