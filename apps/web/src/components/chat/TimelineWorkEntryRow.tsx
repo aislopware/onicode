@@ -516,20 +516,21 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
 const NOTICE_COLLAPSED_LINES = "line-clamp-3";
 
 /** Whether a clamped or truncated element hides text, measured while collapsed. */
-function useCutOffText(expanded: boolean, text: string) {
+function useCutOffText(measure: boolean, text: string, stopOnceCutOff = false) {
   const [cutOff, setCutOff] = useState(false);
-  // A new ref per `expanded` and `text` re-observes on collapse and when a truncated label's text
-  // changes without resizing its box.
+  // A new ref per `measure`, `text`, and `stopOnceCutOff` re-observes on collapse and when a
+  // truncated label's text changes without resizing its box.
   const observe = (element: HTMLElement | null) => {
-    if (!element || expanded || !text) return;
-    return observeResize(element, () => {
+    if (!element || !measure || !text || (stopOnceCutOff && cutOff)) return;
+    const check = () =>
       setCutOff(
         element.scrollHeight > element.clientHeight + 1 ||
           element.scrollWidth > element.clientWidth + 1,
       );
-    });
+    check();
+    return observeResize(element, check);
   };
-  return [cutOff, observe] as const;
+  return [cutOff, observe, setCutOff] as const;
 }
 
 type WorkEntryRowProps = {
@@ -683,15 +684,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
-  const toggleExpanded = () => {
-    const next = !expanded;
-    if (groupView) groupView.onToggleEntry();
-    else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
-    if (next) expandedEntries.add(workEntry.id);
-    else expandedEntries.delete(workEntry.id);
-    setExpanded(next);
-    syncLayout();
-  };
+  const labelRef = useRef<HTMLSpanElement | null>(null);
   const isReasoning = workEntry.itemType === "reasoning";
   const reasoningDurationMs = isReasoning ? computeReasoningDurationMs([workEntry]) : null;
   const questionHeading = workEntry.questionAnswer
@@ -712,8 +705,25 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const isNotice = workEntry.itemType === "system_notice";
   // Other rows whose details only repeat the label open in place the same way, when it is cut off.
   const labelOnly = !isNotice && item !== undefined && inspectorRepeatsLabel(item, previewText);
-  const wrapLabel = expanded && labelOnly;
-  const [labelCutOff, observeLabelCutOff] = useCutOffText(expanded, previewText);
+  // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
+  const opensFileName = !isNotice && expanded && item?.type === "file_change";
+  const [labelCutOff, observeLabelCutOff, setLabelCutOff] = useCutOffText(
+    isNotice || labelOnly ? !expanded : opensFileName,
+    previewText,
+    opensFileName,
+  );
+  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const selectableLabel = wrapLabel || opensFileName;
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (groupView) groupView.onToggleEntry();
+    else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+    if (next) expandedEntries.add(workEntry.id);
+    else expandedEntries.delete(workEntry.id);
+    if (!next && item?.type === "file_change") setLabelCutOff(false);
+    setExpanded(next);
+    syncLayout();
+  };
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -950,7 +960,25 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
-      onClick={canToggle ? toggleExpanded : undefined}
+      onClick={
+        canToggle
+          ? (event) => {
+              const selection = selectableLabel
+                ? event.currentTarget.ownerDocument.defaultView?.getSelection()
+                : null;
+              if (
+                selection &&
+                !selection.isCollapsed &&
+                labelRef.current?.contains(selection.anchorNode) &&
+                selection.containsNode(event.target as Node, true)
+              ) {
+                event.stopPropagation();
+                return;
+              }
+              toggleExpanded();
+            }
+          : undefined
+      }
       toggle={rowToggleProps}
       wrapLabel={isNotice || wrapLabel}
       icon={
@@ -979,7 +1007,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             )}
             // Dragging over the open text selects it; only a plain click closes the row.
             onClick={(event) => {
-              if (expanded && window.getSelection()?.isCollapsed === false) event.stopPropagation();
+              if (
+                expanded &&
+                event.currentTarget.ownerDocument.defaultView?.getSelection()?.isCollapsed === false
+              ) {
+                event.stopPropagation();
+              }
             }}
           >
             {previewText}
@@ -988,18 +1021,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <div className="min-w-0 flex-1 overflow-hidden">
             <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
               <span
-                ref={labelOnly ? observeLabelCutOff : undefined}
-                // Dragging over the open text selects it; only a plain click closes the row.
-                onClick={
-                  wrapLabel
-                    ? (event) => {
-                        if (window.getSelection()?.isCollapsed === false) event.stopPropagation();
-                      }
-                    : undefined
-                }
+                ref={(node) => {
+                  labelRef.current = node;
+                  return labelOnly || opensFileName ? observeLabelCutOff(node) : undefined;
+                }}
                 className={cn(
                   answerPreview ? "min-w-0" : "min-w-0 flex-1",
-                  wrapLabel ? "wrap-anywhere whitespace-pre-wrap select-text!" : "truncate",
+                  wrapLabel ? "wrap-anywhere whitespace-pre-wrap" : "truncate",
+                  selectableLabel && "select-text!",
                   headingClass,
                 )}
               >
@@ -1191,6 +1220,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onOpenToolDiff={ctx.onOpenToolDiff}
               onImageExpand={expandImage}
               source={ctx.turnItemSource}
+              rowLabel={previewText}
             />
           ) : showsPlainToolOutput && workEntry.projectedItem ? (
             <FetchedToolOutput
