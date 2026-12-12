@@ -27,6 +27,13 @@ const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }))
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const replyBatches = vi.hoisted((): Array<ReadonlyArray<unknown>> => []);
+const replyObserver = vi.hoisted(
+  (): {
+    current?:
+      | ((reply: { readonly rows?: ReadonlyArray<unknown>; readonly more?: boolean }) => void)
+      | undefined;
+  } => ({}),
+);
 const workerReplied = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Int32Array>());
 // Fails the writer's next `count` ROLLBACK statements, ROLLBACK TO included, as an I/O error would.
 const failingRollbacks = vi.hoisted(() => ({
@@ -96,8 +103,9 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       return super.terminate();
     }
   }
-  const record = (reply: { readonly rows?: unknown }) => {
+  const record = (reply: { readonly rows?: ReadonlyArray<unknown>; readonly more?: boolean }) => {
     if (Array.isArray(reply.rows) && reply.rows.length > 0) replyBatches.push(reply.rows);
+    replyObserver.current?.(reply);
   };
   // Replies reach the client through its port's listener or a synchronous read; record both.
   class RecordedChannel extends actual.MessageChannel {
@@ -121,7 +129,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 
 const withReaderClient = <A, E>(
   use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
-  options?: { readonly writerWorker?: boolean },
+  options?: { readonly writerWorker?: boolean; readonly replyWait?: Duration.Input },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -668,6 +676,56 @@ it.effect.each([false, true])(
       );
       assert.equal(value(), 5);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stops an interrupted scan and skips a canceled read queued behind it", () =>
+  withReaderClient(
+    (sql) =>
+      Effect.gen(function* () {
+        const query = (limit: number) => sql`
+          WITH RECURSIVE sequence(n) AS (
+            SELECT 1 FROM entries WHERE name = 'first'
+            UNION ALL SELECT n + 1 FROM sequence WHERE n < ${limit}
+          ) SELECT n FROM sequence
+        `;
+        const reads = Effect.gen(function* () {
+          const scan = yield* Effect.forkChild(query(65_536), { startImmediately: true });
+          // SQLite raises integer overflow if it takes even the first step of this read.
+          const queued = yield* Effect.forkChild(sql`SELECT abs(-9223372036854775808)`, {
+            startImmediately: true,
+          });
+          const batches: Array<number | "error"> = [];
+          const interrupt = (reply: {
+            readonly rows?: ReadonlyArray<unknown>;
+            readonly more?: boolean;
+          }) => {
+            batches.push(reply.rows?.length ?? "error");
+            if (reply.more) {
+              scan.interruptUnsafe();
+              queued.interruptUnsafe();
+            }
+          };
+          // One transaction keeps all three reads on this worker. Cancel before the first acknowledgment.
+          replyObserver.current = interrupt;
+          const count = yield* countEntries(sql).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (replyObserver.current === interrupt) replyObserver.current = undefined;
+              }),
+            ),
+          );
+          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(scan)));
+          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(queued)));
+          assert.deepEqual(batches.slice(1), [0, 0, 1]);
+          assert.equal(count, 1);
+        });
+        yield* sql.withTransaction(reads).pipe(SqliteClient.readOnly);
+        yield* sql`INSERT INTO entries VALUES ('second')`;
+        assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 2);
+        assert.deepEqual(yield* query(2).pipe(SqliteClient.readOnly), [{ n: 1 }, { n: 2 }]);
+      }),
+    { replyWait: Duration.zero },
+  ),
 );
 
 it.effect("coalesces savepoints with queries and preserves nested rollback", () =>

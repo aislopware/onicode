@@ -9034,3 +9034,4 @@ d7cb06ecba	take	Preserved deferGroupsEnabled (outlineWorkStart, inlineWorkLimit,
 5009efa3d7	take	Preserved providerSessionIds fast path and json_valid payloadField guard in activeOrShownTransfer
 b5e4247f4b	take	Preserved unread-delegated-steers recovery path, subagents_pending_completion_idx test, and projection_updated_at in LegacyV1ThreadImporter
 1cb262300a	take	Kept stoppedSubagents alongside subagentStatuses in ProjectionRecordFilter
+93d45d5337	take	Used worker reply() helper and preserved synchronous reply-port drain + settleRollback while returning reader cancellation finalizer; adapted test to replyObserver on RecordedChannel/receiveMessageOnPort
