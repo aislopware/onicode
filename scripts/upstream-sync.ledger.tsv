@@ -8544,3 +8544,4 @@ b651e3cabf	skip	kept Onicode's GitHubCredentials.ts: already caches GitHubCliTim
 f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer (#53304)
 81aa05401c	take	fix(web): Read Aloud skips footnote back links and the hidden Footnotes heading (#53303)
 52c69fa110	take	fix(web): the timeline minimap tooltip runs inline HTML text together (#53314)
+9077b8374b	take	clean port (preserved onicode.diffFileTreeOpen)
