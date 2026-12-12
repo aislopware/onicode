@@ -9010,3 +9010,4 @@ cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx co
 696d6ee44b	take	fix(web): respect right-to-left text in thread title instructions (#54501)
 1aeee2d73b	take	fix(desktop): agent clicks reach scaled cross-site frames at the right point (#54485)
 461f8e1536	take	fix(web): keep right-to-left commit messages in order while typing (#54500)
+0608e73358	take	ported Homebrew brew wrapper prefix check preserving Onicode AppImage test
