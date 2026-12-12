@@ -2213,6 +2213,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     inputIntent: OrchestrationV2UserMessageInputIntent,
     /** The user asked for this unread steer to be sent at once. */
     sentNow: Schema.optional(Schema.Boolean),
+    /** The provider confirmed the agent read this steered message. */
+    steerRead: Schema.optional(Schema.Boolean),
     text: Schema.String,
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
@@ -3349,6 +3351,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     sentNow: Schema.optional(Schema.Boolean),
+    steerRead: Schema.optional(Schema.Boolean),
     text: Schema.String,
     textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),

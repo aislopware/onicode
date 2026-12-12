@@ -1544,6 +1544,7 @@ layer("ProviderEventIngestorV2", (it) => {
       yield* steerUpdated("completed");
       const readSteer = yield* projected;
       assert.equal(readSteer?.status, "completed");
+      assert.equal(readSteer?.type === "user_message" ? readSteer.steerRead : undefined, true);
       assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
       yield* steerUpdated("completed");
       assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);

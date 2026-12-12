@@ -149,6 +149,7 @@ import type { ComposerEnvironmentCandidate } from "@onicode/client-runtime/compo
 import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
 import {
   ComposerDictationButton,
+  ComposerDictationCancelAction,
   ComposerDictationError,
   ComposerDictationLevelPill,
   VoiceWaveform,
@@ -1384,6 +1385,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
+                <ComposerDictationCancelAction
+                  size={usesLargeControls ? "large" : "regular"}
+                  presentation={voicePresentation}
+                  onCancel={voiceInput.cancel}
+                />
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}

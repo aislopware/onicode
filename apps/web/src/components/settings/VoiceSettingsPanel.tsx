@@ -123,7 +123,7 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
+import { AdvancedSettings } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -784,10 +784,9 @@ function SpeechModelMemoryRow({
       | Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"]
       | null;
   } | null>(null);
-  const advancedOpen = useAdvancedSettingsOpen();
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
-    if (controlsDisabled || !advancedOpen) return;
+    if (controlsDisabled) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -807,7 +806,7 @@ function SpeechModelMemoryRow({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [advancedOpen, controlsDisabled, prepared]);
+  }, [controlsDisabled, prepared]);
 
   const reportedLoadState = status?.supported ? (status.modelLoadState ?? null) : null;
   const loadState =
@@ -1803,7 +1802,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
-        <AdvancedSettings targetIds={advancedTargetIds} keepsState>
+        <AdvancedSettings targetIds={advancedTargetIds}>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
               {...setting("voice-microphone")}

@@ -717,25 +717,43 @@ export const layer: Layer.Layer<
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
               // A steered delegated completion or notification is shown as a notification item.
+              const alreadyRecorded =
+                item?.status === input.event.status &&
+                (item.type !== "user_message" ||
+                  input.event.status !== "completed" ||
+                  item.steerRead === true);
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                alreadyRecorded ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const payload =
+                item.type === "user_message"
+                  ? (() => {
+                      const { steerRead: _previousSteerRead, ...rest } = item;
+                      return {
+                        ...rest,
+                        status: input.event.status,
+                        completedAt: input.event.status === "pending" ? null : occurredAt,
+                        updatedAt: occurredAt,
+                        ...(input.event.status === "completed" ? { steerRead: true } : {}),
+                      };
+                    })()
+                  : {
+                      ...item,
+                      status: input.event.status,
+                      completedAt: input.event.status === "pending" ? null : occurredAt,
+                      updatedAt: occurredAt,
+                    };
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload: {
-                    ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
+                  payload,
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,

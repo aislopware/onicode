@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { restorePastedHtmlLinks } from "./pastedMarkdownLinks.ts";
+import { escapeMarkdownProse, restorePastedHtmlLinks } from "./pastedMarkdownLinks.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 
 describe("restoring pasted Markdown links from clipboard HTML", () => {
   it.each([
@@ -157,5 +158,35 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedHtmlLinks(plain, html)).toBe(expected);
+  });
+});
+
+describe("escapeMarkdownProse dollar math escaping", () => {
+  it("escapes backslash-prefixed dollars that would pair after backslash escaping", () => {
+    const escaped = escapeMarkdownProse(String.raw`\$x$`);
+    expect(escaped).toBe(String.raw`\\\$x\$`);
+    expect(markdownMathRanges(escaped)).toEqual([]);
+  });
+
+  it("escapes dollars that can pair across sibling inline nodes", () => {
+    const first = escapeMarkdownProse("$a ", {
+      paragraph: () => ({ before: "", after: "$b" }),
+    });
+    const second = escapeMarkdownProse("$b", {
+      paragraph: () => ({ before: "$a ", after: "" }),
+    });
+    const combined = `${first}**${second}**`;
+    expect(combined).toBe(String.raw`\$a **\$b**`);
+    expect(markdownMathRanges(combined)).toEqual([]);
+  });
+
+  it("escapes cascading dollar pairs without leaving outer dollars to form a new formula", () => {
+    const escaped = escapeMarkdownProse("$a $b$c$");
+    expect(markdownMathRanges(escaped)).toEqual([]);
+  });
+
+  it("leaves a lone dollar and non-math prices unescaped", () => {
+    expect(escapeMarkdownProse("Costs $5")).toBe("Costs $5");
+    expect(escapeMarkdownProse("Costs $5 and $10")).toBe("Costs $5 and $10");
   });
 });

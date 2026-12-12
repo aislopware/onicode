@@ -1771,7 +1771,9 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
-      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
+      ...(offersGateScripts
+        ? { gateScript: draft.scheduleMode === "webhook" ? null : draft.gateScript.trim() || null }
+        : {}),
       creationSource: "web",
       ...(draft.saved === null ? {} : { expected: scheduledTaskExpected(draft.saved) }),
     };

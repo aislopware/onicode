@@ -706,3 +706,106 @@ it.each([
       .toBeDisabled();
   },
 );
+
+it("unmounts microphone and model tests when collapsing Advanced", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-collapse-unmount"),
+    label: "Local",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared: PreparedConnection = {
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: "tiny",
+    model: "Tiny",
+    size: 100,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    modelLoadState: "unloaded",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: true,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  const stopTrack = vi.fn();
+  const fakeStream = {
+    getTracks: () => [{ stop: stopTrack }],
+    getAudioTracks: () => [{ addEventListener: vi.fn(), stop: stopTrack }],
+  } as unknown as MediaStream;
+  const mediaDevices = navigator.mediaDevices;
+  using _getUserMedia = vi
+    .spyOn(mediaDevices, "getUserMedia")
+    .mockImplementation(() => new Promise(() => {}) as Promise<MediaStream>);
+  // Resolve immediately for MicrophoneTest to capture the stream, then leave it waiting in starting/recording.
+  _getUserMedia.mockResolvedValueOnce(fakeStream);
+  using _mediaRecorder = vi.spyOn(globalThis, "MediaRecorder").mockImplementation(function () {
+    return {
+      state: "inactive",
+      mimeType: "audio/webm",
+      addEventListener: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    } as unknown as MediaRecorder;
+  });
+
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+
+  const advancedButton = screen.getByRole("button", { name: "Advanced", exact: true });
+  await userEvent.click(advancedButton);
+  await expect.element(screen.getByRole("button", { name: "Record", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Test model", exact: true }))
+    .toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Record", exact: true }));
+  await vi.waitFor(() => expect(_getUserMedia).toHaveBeenCalledOnce());
+
+  await userEvent.click(advancedButton);
+  await expect
+    .element(screen.getByRole("button", { name: "Record", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Test model", exact: true }))
+    .not.toBeInTheDocument();
+  expect(stopTrack).toHaveBeenCalled();
+});

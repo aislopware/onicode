@@ -63,21 +63,19 @@ function escapeDrivePath(
   });
 }
 
-/**
- * Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close.
- * In a link label, `label` also escapes what would end or nest the label. `paragraph` is the text
- * around `text`, which a drive path's `\[` or `\]` could pair with as display math.
- */
-export function escapeMarkdownProse(
+function escapeMarkdownWords(
   text: string,
   {
-    label = false,
-    paragraph,
-  }: { readonly label?: boolean; readonly paragraph?: () => ProseParagraph } = {},
+    label,
+    readParagraph,
+    escapeDollars,
+  }: {
+    readonly label: boolean;
+    readonly readParagraph: () => ProseParagraph | undefined;
+    readonly escapeDollars: boolean;
+  },
 ): string {
-  const formulas = text.includes("$") ? markdownMathRanges(text) : [];
-  const inFormula = (index: number) =>
-    formulas.some(({ start, end }) => index >= start && index < end);
+  const markers = escapeDollars ? PROSE_MARKERS : INLINE_MARKDOWN;
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
@@ -85,10 +83,8 @@ export function escapeMarkdownProse(
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+    const escaped = word.replace(markers, (match: string, offset: number) => {
       if (match === "]" && !label) return match;
-      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
-      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -121,11 +117,51 @@ export function escapeMarkdownProse(
     // Prose `[` goes out as `\[`, so any `[` before a drive path's `\]` may open math it closes.
     const pairsAsMath = (mark: "[" | "]", start: number, end: number) =>
       mark === "["
-        ? text.includes("\\]", pathStart + end) || paragraph?.().after.includes("\\]") === true
+        ? text.includes("\\]", pathStart + end) || readParagraph()?.after.includes("\\]") === true
         : text.lastIndexOf("[", pathStart + start - 1) !== -1 ||
-          paragraph?.().before.includes("[") === true;
+          readParagraph()?.before.includes("[") === true;
     return prose + escapeDrivePath(word.slice(driveStart), label, last, pairsAsMath);
   });
+}
+
+/**
+ * Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close.
+ * In a link label, `label` also escapes what would end or nest the label. `paragraph` is the text
+ * around `text`, which a drive path's `\[` or `\]` or a `$` could pair with as math.
+ */
+export function escapeMarkdownProse(
+  text: string,
+  {
+    label = false,
+    paragraph,
+  }: { readonly label?: boolean; readonly paragraph?: () => ProseParagraph } = {},
+): string {
+  let cachedParagraph: ProseParagraph | undefined;
+  let paragraphRead = false;
+  const readParagraph = () => {
+    if (!paragraphRead) {
+      paragraphRead = true;
+      cachedParagraph = paragraph?.();
+    }
+    return cachedParagraph;
+  };
+  if (!text.includes("$")) {
+    return escapeMarkdownWords(text, { label, readParagraph, escapeDollars: false });
+  }
+  const surrounding = readParagraph();
+  if (surrounding?.before.includes("$") || surrounding?.after.includes("$")) {
+    return escapeMarkdownWords(text, { label, readParagraph, escapeDollars: true });
+  }
+  // Check math on the already-escaped output so `\$x$` (which escapes to `\\$x$`) and cascading
+  // pairs (`$a $b$c$`) are escaped, while lone `$` and non-math prices stay bare.
+  const withoutDollarEscapes = escapeMarkdownWords(text, {
+    label,
+    readParagraph,
+    escapeDollars: false,
+  });
+  return markdownMathRanges(withoutDollarEscapes).length > 0
+    ? escapeMarkdownWords(text, { label, readParagraph, escapeDollars: true })
+    : withoutDollarEscapes;
 }
 
 // Checked by shape, not with URL: React Native's URL validates nothing, and both clients must agree.
@@ -176,7 +212,14 @@ export function restoreMarkdownLinkRuns(plain: string, runs: Iterable<PastedText
       prefix,
       label.replace(
         /\S(?:[^\n]*\S)?/g,
-        (line) => `[${escapeMarkdownProse(line, { label: true })}](${destination})`,
+        (line, lineOffset: number) =>
+          `[${escapeMarkdownProse(line, {
+            label: true,
+            paragraph: () => ({
+              before: plain.slice(0, start + lineOffset),
+              after: plain.slice(start + lineOffset + line.length),
+            }),
+          })}](${destination})`,
       ),
     );
     resultEnd = end;

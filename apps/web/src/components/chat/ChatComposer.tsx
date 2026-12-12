@@ -190,6 +190,7 @@ import {
 import {
   ComposerDictationLevel,
   ComposerDictationLevelPill,
+  ComposerDictationStatusRegion,
   ComposerSpeechControls,
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
@@ -4843,6 +4844,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviewFileIdChange={setPreviewFileId}
                   />
                 ) : null}
+                <ComposerDictationStatusRegion state={speechInput.state} />
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"

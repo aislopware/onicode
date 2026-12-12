@@ -293,6 +293,7 @@ const ScheduledTaskExpected = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type ScheduledTaskExpected = typeof ScheduledTaskExpected.Type;
 

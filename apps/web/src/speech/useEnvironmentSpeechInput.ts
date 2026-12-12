@@ -152,6 +152,11 @@ export function useVoiceTranscriptionDestination() {
   const primaryTranscribes =
     useEnvironment(primaryEnvironmentId)?.serverConfig?.environment.capabilities
       .voiceTranscription === true;
+  const primaryConnection = Option.getOrNull(usePreparedConnection(primaryEnvironmentId));
+  const primaryCanDictate = useEnvironmentScope(
+    primaryEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
@@ -163,7 +168,12 @@ export function useVoiceTranscriptionDestination() {
     ] === true;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
-    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
+    ...(hydrated &&
+    choice === null &&
+    primaryIsClientHost &&
+    primaryTranscribes &&
+    primaryCanDictate &&
+    primaryConnection !== null
       ? { localDefaultEnvironmentId: primaryEnvironmentId }
       : {}),
     // The chosen environment runs on this machine.
@@ -221,7 +231,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }
   if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
     setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
-    setSetup(INITIAL_SETUP);
+    // Model setup downloads belong to the transcription destination, so switching drafts keeps them.
+    if (!setup.downloading && !setup.inline) {
+      setSetup(INITIAL_SETUP);
+    }
   }
 
   const session = useRetainedVoiceInputSession({
@@ -242,6 +255,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
+  const setupRequestRef = useRef(0);
   const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
     null,
   );
@@ -266,6 +280,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       mountedRef.current = false;
       startRequestRef.current += 1;
+      setupRequestRef.current += 1;
       session?.ownerChanged(latestRef.current.input.ownerKey);
     };
   }, [session]);
@@ -329,6 +344,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (previous === input.ownerKey && !input.disabled) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
+    if (!latestSetupRef.current.downloading && !latestSetupRef.current.inline) {
+      setupRequestRef.current += 1;
+    }
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
     else if (session?.ownerKey === input.ownerKey) session.cancel();
   }, [input.ownerKey, input.disabled, session]);
@@ -399,19 +417,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {
     const modelId = chosenModelId ?? setupModelId;
     if (!prepared || !modelId || setup.downloading) return;
-    const request = ++startRequestRef.current;
+    const request = ++setupRequestRef.current;
     setSetup((current) => ({ ...current, downloading: true, error: null }));
     try {
       const downloaded = await runEnvironmentSpeech(
         downloadEnvironmentSpeechModel(prepared, modelId),
       );
-      if (request !== startRequestRef.current) return;
+      if (request !== setupRequestRef.current) return;
       const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
       if (outcome === "needs-selection") {
         try {
           await runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, modelId));
         } catch {
-          if (request !== startRequestRef.current) return;
+          if (request !== setupRequestRef.current) return;
           setSetup((current) => ({
             ...current,
             open: true,
@@ -424,9 +442,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           return;
         }
       }
-      if (request !== startRequestRef.current) return;
+      if (request !== setupRequestRef.current) return;
       const next = await probeSpeechStatus(prepared, true);
-      if (request !== startRequestRef.current) return;
+      if (request !== setupRequestRef.current) return;
       setStatus({ prepared, value: next });
       const ready =
         outcome !== "incomplete" &&
@@ -452,7 +470,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
       }));
     } catch {
-      if (request !== startRequestRef.current) return;
+      if (request !== setupRequestRef.current) return;
       setSetup((current) => ({
         ...current,
         open: true,
@@ -467,7 +485,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const cancelSetupDownload = useStableCallback(async () => {
     if (!prepared || !setupModelId) return;
-    startRequestRef.current += 1;
+    setupRequestRef.current += 1;
     setSetup((current) => ({ ...current, open: false, inline: false, downloading: false }));
     try {
       await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, setupModelId));
@@ -484,16 +502,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       connection: PreparedConnection,
       selectedModelId: string,
       benchmarkTier: SpeechBenchmarkTier,
-      request: number,
     ) => {
       // On this machine the recommended model downloads straight away, beside the mic.
       const inline =
         destination.clientHost === true && latestRef.current.input.inlineSetup === true;
+      const request = ++setupRequestRef.current;
       setSetup({ ...INITIAL_SETUP, open: !inline, inline });
       const catalog = await runEnvironmentSpeech(
         getEnvironmentSpeechModels(connection, true),
       ).catch(() => null);
-      if (request !== startRequestRef.current) return;
+      if (request !== setupRequestRef.current) return;
       const choice = chooseSetupSpeechModel(catalog?.models ?? [], {
         selectedModelId,
         intent: latestRef.current.clientSettings.speechLanguage,
@@ -524,7 +542,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled) return;
-    if (setup.downloading) {
+    if (setup.downloading || setup.inline) {
       // An inline download already reports beside the mic.
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
       return;
@@ -580,7 +598,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         });
       } else if (latestStatus.state === "missing-model") {
         session.cancel();
-        await loadSetupCatalog(prepared, latestStatus.modelId, latestStatus.benchmarkTier, request);
+        await loadSetupCatalog(prepared, latestStatus.modelId, latestStatus.benchmarkTier);
       }
     };
 
@@ -639,13 +657,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       setOpen: (open: boolean) => setSetup((current) => ({ ...current, open })),
       retryCatalog:
         setup.open && setup.catalogFailed && prepared && currentStatus?.supported
-          ? () =>
-              loadSetupCatalog(
-                prepared,
-                currentStatus.modelId,
-                currentStatus.benchmarkTier,
-                ++startRequestRef.current,
-              )
+          ? () => loadSetupCatalog(prepared, currentStatus.modelId, currentStatus.benchmarkTier)
           : null,
       download: downloadSetupModel,
       cancelDownload: cancelSetupDownload,
@@ -696,7 +708,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     cancel: useStableCallback(() => {
       dropGrantedPress();
       startRequestRef.current += 1;
-      setSetup(INITIAL_SETUP);
+      if (!latestSetupRef.current.downloading && !latestSetupRef.current.inline) {
+        setupRequestRef.current += 1;
+        setSetup(INITIAL_SETUP);
+      }
       if (owns) session?.cancel();
     }),
     skipPostProcessing: useStableCallback(() => {

@@ -958,7 +958,9 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
-      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
+      ...(offersGateScripts
+        ? { gateScript: draft.schedule.mode === "webhook" ? null : draft.gateScript.trim() || null }
+        : {}),
       creationSource: draft.task?.creationSource ?? "mobile",
       ...(draft.task === null ? {} : { expected: scheduledTaskExpected(draft.task) }),
     };

@@ -526,6 +526,7 @@ const CHECKED_FIELDS = [
   "modelSelection",
   "runtimeMode",
   "interactionMode",
+  "gateScript",
 ] as const;
 
 type ScheduledTaskExpectation = Partial<
@@ -533,7 +534,11 @@ type ScheduledTaskExpectation = Partial<
 >;
 
 function matchesExpectation(task: ScheduledTask, expected: ScheduledTaskExpectation): boolean {
-  const stored: ScheduledTaskExpectation = { ...task, threadMode: scheduledTaskThreadMode(task) };
+  const stored: ScheduledTaskExpectation = {
+    ...task,
+    threadMode: scheduledTaskThreadMode(task),
+    gateScript: task.gateScript ?? null,
+  };
   return CHECKED_FIELDS.every(
     (field) =>
       expected[field] === undefined || NodeUtil.isDeepStrictEqual(stored[field], expected[field]),
@@ -1092,6 +1097,8 @@ export const layer = Layer.effect(
                 OR scheduled_tasks.workspace_strategy_json = ${destination.readRow?.workspace_strategy_json ?? null})
               AND (${destination.expected?.modelSelection === undefined ? 1 : 0} = 1
                 OR scheduled_tasks.model_selection_json = ${destination.readRow?.model_selection_json ?? null})
+              AND (${destination.expected?.gateScript === undefined ? 1 : 0} = 1
+                OR scheduled_tasks.gate_script IS ${destination.expected?.gateScript ?? null})
             )
           )
         RETURNING task_id
@@ -2289,8 +2296,13 @@ export const layer = Layer.effect(
         isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+      // Webhooks trigger on incoming HTTP requests, not timers, so switching to webhook clears any gate script.
       const gateScript =
-        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+        schedule.type === "webhook"
+          ? null
+          : input.gateScript === undefined
+            ? existingTask?.gateScript
+            : input.gateScript;
       const task: ScheduledTask = {
         id,
         title: input.title,

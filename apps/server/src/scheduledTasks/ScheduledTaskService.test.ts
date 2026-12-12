@@ -1448,6 +1448,7 @@ it.effect("an editor's save is refused once the fields it loaded changed elsewhe
           threadMode,
           workspaceStrategy,
           modelSelection,
+          gateScript: null,
         },
       } as const;
       for (const change of [
@@ -1456,13 +1457,50 @@ it.effect("an editor's save is refused once the fields it loaded changed elsewhe
         { projectId: ProjectId.make("project:moved") },
         { workspaceStrategy: { type: "existing_worktree", worktreePath: "/checkout" } },
         { modelSelection: { ...modelSelection, model: "gpt-5.5" } },
+        { gateScript: "test -f ready" },
       ] as const) {
-        yield* service.upsert(bound);
-        const { task: changed } = yield* service.upsert({ ...bound, ...change });
+        yield* service.upsert({ ...bound, gateScript: null });
+        const { task: changed } = yield* service.upsert({ ...bound, gateScript: null, ...change });
         const stale = yield* service.upsert(edit).pipe(Effect.flip);
         assert.include(stale.message, "changed while saving", JSON.stringify(change));
         assert.deepEqual((yield* service.list()).tasks, [changed]);
       }
+      // A gate script changed between read and commit is refused at commit too.
+      const gateWorktree = { type: "worktree", baseRef: "main" } as const;
+      yield* service.upsert({
+        ...bound,
+        workspaceStrategy: gateWorktree,
+        gateScript: "test -f old",
+      });
+      beforeCommit = service
+        .upsert({ ...bound, workspaceStrategy: gateWorktree, gateScript: "test -f new" })
+        .pipe(Effect.orDie);
+      const racedGate = yield* service
+        .upsert({
+          ...edit,
+          workspaceStrategy: gateWorktree,
+          gateScript: null,
+          expected: {
+            ...edit.expected,
+            workspaceStrategy: gateWorktree,
+            gateScript: "test -f old",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.include(racedGate.message, "changed while saving");
+      assert.equal((yield* service.list()).tasks[0]?.gateScript, "test -f new");
+      // Switching to a webhook clears any stored gate script so switching back never resurrects it.
+      const { task: webhooked } = yield* service.upsert({
+        ...bound,
+        schedule: { type: "webhook", signature: null },
+        gateScript: "test -f should-clear",
+      });
+      assert.isUndefined(webhooked.gateScript);
+      const { task: timedAgain } = yield* service.upsert({
+        ...bound,
+        schedule: bound.schedule,
+      });
+      assert.isUndefined(timedAgain.gateScript);
       // Rebound after the save read the task, it is refused at commit.
       const worktree = { type: "worktree", baseRef: "main" } as const;
       yield* service.upsert({ ...bound, workspaceStrategy: worktree });
