@@ -9076,3 +9076,4 @@ feb9328cb2	take	also removed duplicate driverKind/configSchema/defaultConfig fro
 125fda8be4	take	clean port
 5f424b5de5	take	preserved generic holdRunAwaitingCapture(projection, settledRunIds), payloadField in ProjectionStore, and returned boolean from dispatchThreadMutation so PR #1138 archivedThreadIds never cancels crash recovery on unarchived busy side chats
 b4a938febc	take	preserved Onicode interactive div branch alongside Usage Limits link preference
+ff273bb91d	take	preserved Capy text-foreground/80 token in SidebarThreadTooltip
