@@ -60,7 +60,7 @@ const recording = [
 test(
   "A live thought keeps the double asterisks of globs and exponents, and code in angle brackets",
   WEB,
-  async ({ onicode, app, screen }) => {
+  async ({ onicode, app, browser, screen }) => {
     const replayAgent = await NodeFSP.readFile(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
@@ -81,6 +81,29 @@ test(
         }).pipe(Effect.scoped, Effect.ignore),
       );
     try {
+      // Configure toolCallVisibility="zen" through Electron's desktop settings bridge before
+      // opening the thread so the live thought preview renders without leaking an init script.
+      await onicode.open("/");
+      await browser.evaluate(async () => {
+        const bridge = (
+          window as unknown as {
+            desktopBridge?: {
+              readonly setClientSettings: (
+                settings: Readonly<Record<string, unknown>>,
+              ) => Promise<unknown>;
+            };
+          }
+        ).desktopBridge;
+        if (bridge) {
+          await bridge.setClientSettings({ toolCallVisibility: "zen" });
+        } else {
+          localStorage.setItem(
+            "onicode:client-settings:v1",
+            JSON.stringify({ toolCallVisibility: "zen" }),
+          );
+        }
+        return null;
+      });
       await runPromise(
         Effect.gen(function* () {
           const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
@@ -144,13 +167,35 @@ test(
 
       await screen.getByText("Which glob should I use?").waitFor();
       await app.screenshot("live-thought");
+      // The working shimmer draws the line a second time over itself.
       await expect(
-        screen.getByText(
-          "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path, <Button>, Promise<void> and (a+b)**2 = 4.",
-          { exact: true },
-        ),
+        screen
+          .getByText(
+            "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path, <Button>, Promise<void> and (a+b)**2 = 4.",
+            { exact: true },
+          )
+          .first(),
       ).toBeVisible();
     } finally {
+      await browser
+        .evaluate(async () => {
+          const bridge = (
+            window as unknown as {
+              desktopBridge?: {
+                readonly setClientSettings: (
+                  settings: Readonly<Record<string, unknown>>,
+                ) => Promise<unknown>;
+              };
+            }
+          ).desktopBridge;
+          if (bridge) {
+            await bridge.setClientSettings({});
+          } else {
+            localStorage.removeItem("onicode:client-settings:v1");
+          }
+          return null;
+        })
+        .catch(() => undefined);
       await removeProvider();
     }
   },
