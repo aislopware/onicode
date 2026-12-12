@@ -320,6 +320,15 @@ describe("scheduled task worktree base", () => {
     );
     expect(keptTimed.schedule.mode).toBe("interval");
     expect(keptTimed.gateScript).toBe("test -f c");
+    // Editing the timed schedule keeps an untouched gateScript over a concurrent webhook switch.
+    const gatedDraft = editDraft(gated);
+    const retimedOverWebhook = rebaseScheduledTaskDraft(
+      { ...gatedDraft, schedule: { ...gatedDraft.schedule, intervalMinutes: "5" } },
+      webhookTask,
+    );
+    expect(retimedOverWebhook.schedule.mode).toBe("interval");
+    expect(retimedOverWebhook.schedule.intervalMinutes).toBe("5");
+    expect(retimedOverWebhook.gateScript).toBe("test -f a");
     const webhookDraft = editDraft(webhookTask);
     expect(
       hasScheduledTaskDraftChanges(webhookDraft, { ...webhookDraft, gateScript: "test -f stale" }),

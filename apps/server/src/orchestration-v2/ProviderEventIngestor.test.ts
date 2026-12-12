@@ -1548,6 +1548,14 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
       yield* steerUpdated("completed");
       assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);
+      // Out-of-order pending update after a confirmed read must not regress status or steerRead.
+      yield* steerUpdated("pending");
+      const afterStalePending = yield* projected;
+      assert.equal(afterStalePending?.status, "completed");
+      assert.equal(
+        afterStalePending?.type === "user_message" ? afterStalePending.steerRead : undefined,
+        true,
+      );
     }),
   );
 

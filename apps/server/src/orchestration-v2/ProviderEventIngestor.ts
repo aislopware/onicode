@@ -717,11 +717,11 @@ export const layer: Layer.Layer<
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
               // A steered delegated completion or notification is shown as a notification item.
+              // Once a provider confirms a user steer was read, later out-of-order updates cannot undo it.
               const alreadyRecorded =
-                item?.status === input.event.status &&
-                (item.type !== "user_message" ||
-                  input.event.status !== "completed" ||
-                  item.steerRead === true);
+                (item?.type === "user_message" && item.steerRead === true) ||
+                (item?.status === input.event.status &&
+                  (item.type !== "user_message" || input.event.status !== "completed"));
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||

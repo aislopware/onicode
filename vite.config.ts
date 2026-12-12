@@ -1094,6 +1094,8 @@ export default defineConfig({
                 "rounded-[25%]",
                 "text-[length:80cqh]",
                 "bg-[Highlight]",
+                "border-[HighlightText]",
+                "outline-[HighlightText]",
                 "text-[HighlightText]",
                 "fill-[#26251E]",
                 "fill-[#EDECEC]",

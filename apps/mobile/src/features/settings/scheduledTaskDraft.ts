@@ -389,6 +389,10 @@ export function rebaseScheduledTaskDraft(
   const keepFilters =
     editedFilters ||
     (!takeStoredSchedule && draft.schedule.mode === "webhook" && nextSchedule.mode !== "webhook");
+  // A timed schedule the user kept over a stored webhook keeps its gate script too.
+  const keepGateScript =
+    gateScriptEdited ||
+    (!takeStoredSchedule && draft.schedule.mode !== "webhook" && nextSchedule.mode === "webhook");
   return {
     ...draft,
     ...(draft.title === loaded.title ? { title: current.title } : {}),
@@ -411,7 +415,7 @@ export function rebaseScheduledTaskDraft(
       : {}),
     ...(modelUntouched ? { modelSelection: now.modelSelection } : {}),
     ...(draft.runtimeMode === loaded.runtimeMode ? { runtimeMode: current.runtimeMode } : {}),
-    ...(gateScriptEdited ? {} : { gateScript: now.gateScript }),
+    ...(keepGateScript ? {} : { gateScript: now.gateScript }),
     task: current,
   };
 }

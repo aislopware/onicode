@@ -260,6 +260,14 @@ describe("a scheduled task save refused by another client's change", () => {
     const keptTimed = rebaseDraft({ ...taskToDraft(loaded), gateScript: "test -f c" }, asWebhook);
     expect(keptTimed.scheduleMode).toBe("interval");
     expect(keptTimed.gateScript).toBe("test -f c");
+    // Editing the timed schedule keeps an untouched gateScript over a concurrent webhook switch.
+    const retimedOverWebhook = rebaseDraft(
+      { ...taskToDraft(loaded), intervalMinutes: "5" },
+      asWebhook,
+    );
+    expect(retimedOverWebhook.scheduleMode).toBe("interval");
+    expect(retimedOverWebhook.intervalMinutes).toBe("5");
+    expect(retimedOverWebhook.gateScript).toBe("test -f a");
 
     // A gateScript left behind by a trip through a timed mode is masked on a webhook draft.
     const hookDraft = taskToDraft(asWebhook);

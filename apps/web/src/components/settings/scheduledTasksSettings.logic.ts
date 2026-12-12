@@ -436,6 +436,10 @@ export function rebaseDraft(draft: DraftState, current: ScheduledTask): DraftSta
   const keepFilters =
     filtersEdited ||
     (!takeStoredSchedule && draft.scheduleMode === "webhook" && now.scheduleMode !== "webhook");
+  // A timed schedule the user kept over a stored webhook keeps its gate script too.
+  const keepGateScript =
+    gateScriptEdited ||
+    (!takeStoredSchedule && draft.scheduleMode !== "webhook" && now.scheduleMode === "webhook");
   return {
     ...draft,
     ...(untouched("title") ? { title: now.title } : {}),
@@ -477,7 +481,7 @@ export function rebaseDraft(draft: DraftState, current: ScheduledTask): DraftSta
       : {}),
     ...(untouched("runtimeMode") ? { runtimeMode: now.runtimeMode } : {}),
     ...(untouched("interactionMode") ? { interactionMode: now.interactionMode } : {}),
-    ...(gateScriptEdited ? {} : { gateScript: now.gateScript }),
+    ...(keepGateScript ? {} : { gateScript: now.gateScript }),
     // Edited filter rows stay; untouched ones take what is stored now.
     ...(keepFilters ? {} : { filters: now.filters }),
     savedFilters: now.savedFilters,
