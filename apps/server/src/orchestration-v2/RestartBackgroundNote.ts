@@ -20,6 +20,7 @@ import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
 import { graphemeFloor } from "@onicode/shared/String";
+import { type RecoveryKind, classifyRecoveryFailure } from "./RecoveryBudget.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId" | "userMessageId">;
@@ -177,10 +178,19 @@ export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
+  recoveryKind?: RecoveryKind,
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+  const reason =
+    cause !== "provider_exit"
+      ? "the Onicode server restarted"
+      : recoveryKind === "network"
+        ? "the network connection was interrupted"
+        : recoveryKind === "hang"
+          ? "the agent runtime stopped responding"
+          : "the agent runtime process exited";
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the Onicode server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    `Note: ${reason}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
@@ -455,25 +465,15 @@ export function stopChecksRestartContinuation(
   return run.status === "cancelled" || run.status === "failed";
 }
 
-const CRASH_CONTINUATION_FAILURE_CODES: ReadonlySet<string> = new Set([
-  "process_exited_nonzero",
-  "process_killed_by_signal",
-]);
-
-export function isCrashContinuationEligibleFailure(
+function isCrashContinuationEligibleFailure(
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "code"> | null | undefined,
 ): boolean {
-  return (
-    failure != null &&
-    failure.class === "transport_error" &&
-    failure.code != null &&
-    CRASH_CONTINUATION_FAILURE_CODES.has(failure.code)
-  );
+  return classifyRecoveryFailure(failure) !== undefined;
 }
 
 /**
- * A mid-turn unexpected provider process exit qualifies for at most one automatic continuation
- * (`restartContinuationOfRunId === undefined`) when the prompt was already delivered (`!promptDropped`).
+ * A failed run with an allowlisted recovery failure qualifies when its prompt was delivered
+ * or non-delivery was explicitly proven (`promptDropped: true`). Budget limits decide retries.
  */
 export function isProviderExitContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartContinuationOfRunId">,
@@ -482,10 +482,11 @@ export function isProviderExitContinuationSource(
   >,
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "code"> | null | undefined,
 ): boolean {
-  if (source.status !== "failed" || source.restartContinuationOfRunId !== undefined) return false;
+  if (source.status !== "failed") return false;
   if (!isCrashContinuationEligibleFailure(failure)) return false;
   const turn = latestProviderTurnForAttempt(providerTurns, source.activeAttemptId);
-  return turn !== undefined && isDeliveredProviderTurn(turn);
+  if (turn === undefined) return false;
+  return isDeliveredProviderTurn(turn) || turn.promptDropped === true;
 }
 
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
@@ -593,14 +594,11 @@ export function continuationStartRetryDelayMs(
   },
 ): number | undefined {
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
-  // Crash auto-continuations are strictly bounded to 1 attempt; never schedule a 60s start retry.
-  let root: OrchestrationV2Run | undefined = run;
-  while (root?.restartContinuationOfRunId !== undefined) {
-    root = projection.runs.find((candidate) => candidate.id === root?.restartContinuationOfRunId);
-  }
-  if (root?.status === "failed") return;
+  const failure = latestRootProviderFailure(run, projection.turnItems);
+  // Recovery-eligible transport failures are governed by RecoveryBudget rather than 60s start retries.
+  if (classifyRecoveryFailure(failure) !== undefined) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||

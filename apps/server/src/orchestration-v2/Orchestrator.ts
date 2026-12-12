@@ -215,7 +215,13 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import {
+  recoveryAttemptBucket,
+  recoveryEpisodeDurationMs,
+  walkContinuationChain,
+} from "./RecoveryBudget.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -4011,11 +4017,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) {
     if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) return false;
+    // RecoveryBudget already scheduled a crash/network/hang continuation for this run.
+    if (Option.isSome(yield* effectOutbox.get(`effect:crash-continuation:${runId}`))) return false;
     const retry = yield* readContinuationStartRetry(threadId, runId);
     if (retry === undefined) return false;
     const { run, delayMs } = retry;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
-    // A start retry is not a crash: carry the crash budget forward unchanged.
+    // A start retry is not a crash: carry the recovery budget and cause forward unchanged.
     let previous: EffectOutbox.OrchestrationEffectV2["request"] | undefined;
     if (run.restartContinuationOfRunId !== undefined) {
       const restartPrev = yield* effectOutbox.get(
@@ -4028,6 +4036,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const processLossCount =
       previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
+    const cause = previous?.type === "provider-runtime.continue" ? previous.cause : undefined;
+    const recovery = previous?.type === "provider-runtime.continue" ? previous.recovery : undefined;
     yield* writeSystemEvents(
       [],
       [
@@ -4039,6 +4049,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "provider-runtime.continue",
             sourceRunId: run.id,
             ...(processLossCount === undefined ? {} : { processLossCount }),
+            ...(cause === undefined ? {} : { cause }),
+            ...(recovery === undefined ? {} : { recovery }),
           },
           availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delayMs }),
         },
@@ -4114,20 +4126,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const completedRun = projection.runs.find((run) => run.id === completedRunId);
-    const sourceRun =
+    const chain =
       completedRun?.restartContinuationOfRunId === undefined
-        ? undefined
-        : projection.runs.find((run) => run.id === completedRun.restartContinuationOfRunId);
-    // Only a crash auto-continuation (whose root source failed from an unexpected mid-turn
-    // provider exit) releases queued runs held after that crash; server-restart continuations
-    // (including retries of failed starts) keep user holds intact for human review.
+        ? []
+        : walkContinuationChain(completedRun, projection.runs);
+    const rootSourceRun = chain.length >= 2 ? chain[0] : undefined;
+    const hasServerRestartAncestor = chain
+      .slice(0, -1)
+      .some((ancestor) => ancestor.status === "cancelled");
+    // Multi-attempt provider recovery chains release queued runs held after the root failure;
+    // server-restart continuations keep user holds intact for human review.
     const releasesCrashHolds =
-      sourceRun !== undefined &&
-      sourceRun.restartContinuationOfRunId === undefined &&
+      rootSourceRun !== undefined &&
+      !hasServerRestartAncestor &&
       isProviderExitContinuationSource(
-        sourceRun,
+        rootSourceRun,
         projection.providerTurns,
-        latestRootProviderFailure(sourceRun, projection.turnItems),
+        latestRootProviderFailure(rootSourceRun, projection.turnItems),
       );
     const settings = releasesCrashHolds
       ? yield* serverSettings.getSettings.pipe(Effect.orDie)
@@ -4143,8 +4158,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (run) =>
         unattended.has(run.userMessageId) ||
         (releasesCrashHolds &&
-          sourceRun !== undefined &&
-          run.ordinal > sourceRun.ordinal &&
+          rootSourceRun !== undefined &&
+          run.ordinal > rootSourceRun.ordinal &&
           !(
             run.workspacePreparation?.type === "worktree" && projection.thread.worktreePath === null
           ) &&
@@ -10928,7 +10943,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (dispatchMode.type !== "defer_start") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
       }
-      return;
+      if (command.restartContinuationOfRunId === undefined) {
+        return {
+          effectTypes: ["provider-runtime.continue"] as const,
+          reason: `Superseded by message ${command.messageId} (run ${runId}).`,
+        } satisfies {
+          readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+          readonly reason: string;
+        };
+      }
+      return undefined;
     }
     const sourceProjection =
       pendingForkTransfer === undefined
@@ -12111,6 +12135,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       request: { type: "provider-turn.start", runId },
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    if (command.restartContinuationOfRunId === undefined) {
+      return {
+        effectTypes: ["provider-runtime.continue"] as const,
+        reason: `Superseded by message ${command.messageId} (run ${runId}).`,
+      } satisfies {
+        readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+        readonly reason: string;
+      };
+    }
+    return undefined;
   });
 
   // A native background subagent keeps working, delegating and running scripts after the latest
@@ -18262,7 +18296,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
-        return interrupted.value;
+        const stopReason = command.reason ?? RUN_STOPPED_BY_USER_REASON;
+        const interruptEffectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]> =
+          interrupted.value?.effectTypes ?? [];
+        return interrupted.value === undefined
+          ? {
+              effectTypes: ["provider-runtime.continue"] as const,
+              reason: stopReason,
+            }
+          : interruptEffectTypes.includes("provider-runtime.continue")
+            ? interrupted.value
+            : {
+                ...interrupted.value,
+                effectTypes: [...interruptEffectTypes, "provider-runtime.continue"] as const,
+              };
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
         threadId: command.threadId,
@@ -18327,7 +18374,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
-    return undefined;
+    const unsettledContinuations = yield* effectOutbox
+      .listUnsettledContinuations(command.threadId)
+      .pipe(mapDispatchError(command));
+    return unsettledContinuations.length > 0
+      ? {
+          effectTypes: ["provider-runtime.continue"] as const,
+          reason: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+        }
+      : undefined;
   });
 
   const dispatchCheckpointRollback = Effect.fn("Orchestrator.dispatchCheckpointRollback")(
@@ -20525,6 +20580,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
+        const archivedThreadIds: Array<ThreadId> =
+          command.type === "thread.archive" ? [command.threadId] : [];
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
@@ -20552,12 +20609,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             effects,
           );
+          if (command.type === "thread.archive") {
+            archivedThreadIds.push(threadId);
+          }
+        }
+        if (command.type === "thread.archive") {
+          cancelUnsettledEffects = {
+            threadIds: archivedThreadIds,
+            effectTypes: ["provider-runtime.continue"],
+            reason: `Thread ${command.threadId} was archived.`,
+          };
         }
         break;
       }
       case "thread.settle":
-      case "thread.unsettle":
       case "thread.snooze":
+      case "provider.switch":
+        yield* dispatchThreadMutation(command, events, effects);
+        cancelUnsettledEffects = {
+          effectTypes: ["provider-runtime.continue"],
+          reason:
+            command.type === "thread.settle"
+              ? `Thread ${command.threadId} was settled.`
+              : command.type === "thread.snooze"
+                ? `Thread ${command.threadId} was snoozed.`
+                : `Provider switched on thread ${command.threadId}.`,
+        };
+        break;
+      case "thread.model-selection.set":
+        yield* dispatchThreadMutation(command, events, effects);
+        if ((yield* Ref.get(events)).some((event) => event.type === "thread.provider-switched")) {
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: `Provider switched on thread ${command.threadId}.`,
+          };
+        }
+        break;
+      case "thread.unsettle":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
       case "thread.pin":
@@ -20580,8 +20668,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
-      case "thread.model-selection.set":
-      case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
@@ -20651,10 +20737,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             now: yield* DateTime.now,
           });
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+          };
           break;
         }
         cancelUnsettledEffects = yield* dispatchRunInterrupt(command, events, effects);
         if (command.holdQueue === true) {
+          const stopReason = command.reason ?? RUN_STOPPED_BY_USER_REASON;
+          cancelUnsettledEffects =
+            cancelUnsettledEffects === undefined
+              ? { effectTypes: ["provider-runtime.continue"], reason: stopReason }
+              : cancelUnsettledEffects.effectTypes.includes("provider-runtime.continue")
+                ? cancelUnsettledEffects
+                : {
+                    ...cancelUnsettledEffects,
+                    effectTypes: [
+                      ...cancelUnsettledEffects.effectTypes,
+                      "provider-runtime.continue",
+                    ],
+                  };
           // Stop must still commit when a child can't be read, so a failed repair's
           // partial events are dropped.
           const repairEvents = yield* Ref.make(yield* Ref.get(events));
@@ -20843,6 +20946,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: projection.thread,
           });
+        } else if (!projection.runs.some(isActiveRun)) {
+          cancelUnsettledEffects = {
+            effectTypes: ["provider-runtime.continue"],
+            reason: "Superseded by resumed queued run.",
+          };
         }
         break;
       }
@@ -20860,6 +20968,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "checkpoint.rollback":
         yield* dispatchCheckpointRollback(command, events, effects);
+        cancelUnsettledEffects = {
+          effectTypes: ["provider-runtime.continue"],
+          reason: `Superseded by rollback ${command.commandId}.`,
+        };
         break;
       case "checkpoint.rollback.fail":
         yield* dispatchCheckpointRollbackFail(command, events);
@@ -21187,7 +21299,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-    if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
+    if (
+      plan.events.length === 0 &&
+      plan.effects.length === 0 &&
+      plan.cancelUnsettledEffects === undefined &&
+      cancelledTask === undefined
+    ) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
       const { resultSequence, inserted } = yield* Effect.gen(function* () {
@@ -21232,6 +21349,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A replay plans nothing, so an interrupt between the commit and its starts would strand them.
     // The starts run interruptible: one cut short hands over to its background retry.
+    const pendingCrashContinuationsToCancel =
+      plan.cancelUnsettledEffects?.effectTypes.includes("provider-runtime.continue") === true &&
+      (command.type === "thread.stop" ||
+        command.type === "run.interrupt" ||
+        command.type === "message.dispatch" ||
+        command.type === "queue.resume" ||
+        command.type === "queued-run.start" ||
+        command.type === "checkpoint.rollback" ||
+        command.type === "thread.archive" ||
+        command.type === "provider.switch" ||
+        command.type === "thread.model-selection.set" ||
+        command.type === "thread.settle" ||
+        command.type === "thread.snooze")
+        ? yield* Effect.forEach(
+            Array.from(
+              new Set(plan.cancelUnsettledEffects.threadIds ?? [commandThreadId(command)]),
+            ),
+            (targetThreadId) =>
+              Effect.gen(function* () {
+                const unsettled = (yield* effectOutbox.listUnsettledContinuations(
+                  targetThreadId,
+                )).find(
+                  (candidate) =>
+                    (candidate.status === "pending" || candidate.status === "running") &&
+                    candidate.request.type === "provider-runtime.continue" &&
+                    (candidate.id.startsWith("effect:crash-continuation:") ||
+                      candidate.request.cause === "provider_exit"),
+                );
+                if (
+                  unsettled === undefined ||
+                  unsettled.request.type !== "provider-runtime.continue"
+                ) {
+                  return undefined;
+                }
+                const { sourceRunId } = unsettled.request;
+                const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+                  targetThreadId,
+                  ["runs", "providerThreads"],
+                );
+                const run = runs.find((candidate) => candidate.id === sourceRunId);
+                if (run === undefined) return undefined;
+                return {
+                  threadId: targetThreadId,
+                  run,
+                  runs,
+                  providerThreads,
+                  effect: unsettled,
+                } as const;
+              }).pipe(Effect.orElseSucceed(() => undefined)),
+          ).pipe(Effect.map((items) => items.filter((item) => item !== undefined)))
+        : [];
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
@@ -21290,6 +21458,93 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             receiptThreadId: committed.receipt.threadId,
             commandThreadId: commandThreadId(command),
           });
+        }
+        if (
+          committed.committed &&
+          committed.cancelledEffectCount > 0 &&
+          pendingCrashContinuationsToCancel.length > 0
+        ) {
+          const cancelledOutcome =
+            command.type === "thread.stop" || command.type === "run.interrupt"
+              ? ("stopped" as const)
+              : ("superseded" as const);
+          for (const cancelled of pendingCrashContinuationsToCancel) {
+            const refreshed = yield* effectOutbox
+              .get(cancelled.effect.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(refreshed) && refreshed.value.status !== "cancelled") {
+              continue;
+            }
+            const cancelledReq = cancelled.effect.request;
+            const cancelledRecovery =
+              cancelledReq.type === "provider-runtime.continue" ? cancelledReq.recovery : undefined;
+            const cancelledProviderThread = cancelled.providerThreads.find(
+              (candidate) => candidate.id === cancelled.run.providerThreadId,
+            );
+            const cancelledProvider = FeatureMetrics.providerKind(
+              cancelledProviderThread?.driver ?? cancelled.run.providerInstanceId,
+            );
+            const cancelledKind = cancelledRecovery?.kind ?? "crash";
+            yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+              provider: cancelledProvider,
+              outcome: cancelledOutcome,
+              kind: cancelledKind,
+              ...(cancelledRecovery === undefined
+                ? {}
+                : { attempt: recoveryAttemptBucket(cancelledRecovery.attempt) }),
+              ...(cancelledRecovery?.progressBeforeFailure === undefined
+                ? {}
+                : { progress: cancelledRecovery.progressBeforeFailure ? "true" : "false" }),
+            });
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.providerRecoveryDuration,
+              recoveryEpisodeDurationMs(cancelled.run, cancelled.runs, acceptedAt),
+              {
+                provider: cancelledProvider,
+                kind: cancelledKind,
+                outcome: cancelledOutcome,
+              },
+            );
+            if (cancelledOutcome === "stopped") {
+              yield* threadReactions.run(
+                cancelled.threadId,
+                recoverDelegatedTask(cancelled.threadId, { sourceRunId: cancelled.run.id }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to recover delegated task after cancelled recovery", {
+                      threadId: cancelled.threadId,
+                      runId: cancelled.run.id,
+                      cause,
+                    }),
+                  ),
+                ),
+              );
+            } else if (
+              command.type !== "checkpoint.rollback" &&
+              command.type !== "thread.archive" &&
+              command.type !== "thread.settle"
+            ) {
+              yield* threadReactions.run(
+                cancelled.threadId,
+                threadDispatch
+                  .withLock(
+                    cancelled.threadId,
+                    requeueUnreadSteers(cancelled.threadId, [cancelled.run.id]),
+                  )
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning(
+                        "Failed to requeue unread steers after cancelled recovery",
+                        {
+                          threadId: cancelled.threadId,
+                          runId: cancelled.run.id,
+                          cause,
+                        },
+                      ),
+                    ),
+                  ),
+              );
+            }
+          }
         }
         // No run update follows a Stop that reaches a failed restart continuation before its retry.
         if (command.type === "thread.stop" || command.type === "run.interrupt") {
@@ -21678,6 +21933,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? reactToRunUpdate(stored.event.threadId, stored.event.payload)
       : Effect.void;
 
+  const recordedRecoveredRunIds = new Set<RunId>();
+  const recordRecoveryCompleted = Effect.fn("Orchestrator.recordRecoveryCompleted")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "completed" || run.restartContinuationOfRunId === undefined) return;
+      if (recordedRecoveredRunIds.has(run.id)) return;
+      const sourceRunId = run.restartContinuationOfRunId;
+      const crashEffect = yield* effectOutbox.get(`effect:crash-continuation:${sourceRunId}`);
+      const matchedEffect = Option.isSome(crashEffect)
+        ? crashEffect
+        : yield* effectOutbox.get(`effect:restart-continuation:${sourceRunId}`);
+      if (Option.isNone(matchedEffect)) return;
+      const request = matchedEffect.value.request;
+      if (
+        request.type !== "provider-runtime.continue" ||
+        (Option.isNone(crashEffect) &&
+          !(request.cause === "provider_exit" && request.recovery !== undefined))
+      ) {
+        return;
+      }
+      if (recordedRecoveredRunIds.size >= 4096) recordedRecoveredRunIds.clear();
+      recordedRecoveredRunIds.add(run.id);
+      const { runs, providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+        "runs",
+        "providerThreads",
+      ]);
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === run.providerThreadId,
+      );
+      const provider = FeatureMetrics.providerKind(
+        providerThread?.driver ?? run.providerInstanceId,
+      );
+      const kind = request.recovery?.kind ?? "crash";
+      const attempt = request.recovery?.attempt;
+      const progress = request.recovery?.progressBeforeFailure;
+      const completedAt = run.completedAt ?? (yield* DateTime.now);
+      yield* FeatureMetrics.count(FeatureMetrics.providerCrashContinue, {
+        provider,
+        outcome: "recovered",
+        kind,
+        ...(attempt === undefined ? {} : { attempt: recoveryAttemptBucket(attempt) }),
+        ...(progress === undefined ? {} : { progress: progress ? "true" : "false" }),
+      });
+      yield* FeatureMetrics.sample(
+        FeatureMetrics.providerRecoveryDuration,
+        recoveryEpisodeDurationMs(run, runs, completedAt),
+        {
+          provider,
+          kind,
+          outcome: "recovered",
+        },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to record recovery completion metrics", { cause }),
+    ),
+  );
+
   const reactToRunUpdate: (
     threadId: ThreadId,
     run: OrchestrationV2Run,
@@ -21685,6 +21997,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) => Effect.Effect<void> = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (threadId: ThreadId, run: OrchestrationV2Run, afterCaptureFailure = false) {
       const captureAwaited = yield* awaitsCheckpointCapture(run);
+      if (run.status === "completed" && run.restartContinuationOfRunId !== undefined) {
+        yield* recordRecoveryCompleted(threadId, run);
+      }
       if (run.status === "completed" && run.checkpointId === null && !captureAwaited) {
         yield* eventSink.recordRunOutcome(run);
       }

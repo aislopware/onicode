@@ -33,6 +33,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
+export const OrchestrationEffectRecoveryV2 = Schema.Struct({
+  kind: Schema.Literals(["crash", "network", "hang"]),
+  attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  priorInTurnAttempts: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  promptDropped: Schema.optional(Schema.Literal(true)),
+  progressBeforeFailure: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationEffectRecoveryV2 = typeof OrchestrationEffectRecoveryV2.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
@@ -40,6 +49,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     /** Set when the provider process exited under a live server; absent means a server restart. */
     cause: Schema.optional(Schema.Literal("provider_exit")),
+    recovery: Schema.optional(OrchestrationEffectRecoveryV2),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -254,6 +264,9 @@ export interface EffectOutboxV2Shape {
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  readonly listUnsettledContinuations: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -551,6 +564,27 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+            ),
+          ),
+      ),
+      listUnsettledContinuations: Effect.fn("EffectOutbox.listUnsettledContinuations")(
+        (threadId) =>
+          sql<EffectRow>`
+            SELECT *
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            ORDER BY created_at ASC, effect_id ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.flatMap((rows) => decodeRows("list-unsettled-continuations", rows)),
+            Effect.mapError((cause) =>
+              isEffectOutboxError(cause)
+                ? cause
+                : new EffectOutboxError({ operation: "list-unsettled-continuations", cause }),
             ),
           ),
       ),
