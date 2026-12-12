@@ -17889,6 +17889,62 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect(
+    "classifies terminal_reason five_hour_line_reached as usage_limit and preserves resetAt",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const resetsAt = 1_797_050_000;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-five-hour-line"),
+            text: "Keep working.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "rate_limit_event",
+            rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", resetsAt },
+            uuid: "00000000-0000-4000-8000-000000000795",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000796",
+            result: "",
+            terminalReason: "five_hour_line_reached",
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+        const [terminal] = harness.terminalEvents();
+        assert.equal(terminal?.status, "failed");
+        if (terminal?.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.resetAt, "2026-12-12T04:33:20.000Z");
+        assert.equal(
+          terminal.failure.message,
+          "Claude stopped: the 5-hour usage limit was reached.",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   // regression: #37708 a gateway that holds the request open leaves Claude silent after "requesting"
   it.effect.each([
     { case: "after the prompt starts", requesting: false, backgroundProgress: false },

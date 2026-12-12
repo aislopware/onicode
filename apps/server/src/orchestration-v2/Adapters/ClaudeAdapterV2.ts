@@ -6433,6 +6433,7 @@ interface ActiveClaudeTurnContext {
   authenticationFailureMessage: string | undefined;
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
+  fiveHourRateLimitResetAt: string | null;
   latestAssistantRateLimit: {
     readonly type: string | null;
     readonly resetAt: string | null;
@@ -13188,12 +13189,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               rateLimitInfo.overageInUse === true;
             const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
+            const parsedResetAt = claudeUsageLimitResetAt(rateLimitInfo.resetsAt);
+            if (limitType === "five_hour" && parsedResetAt !== null) {
+              context.fiveHourRateLimitResetAt = parsedResetAt;
+            }
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
-              context.rateLimitResetTimes.set(
-                limitType,
-                claudeUsageLimitResetAt(rateLimitInfo.resetsAt),
-              );
+              context.rateLimitResetTimes.set(limitType, parsedResetAt);
             } else if (
               rateLimitInfo.status === "allowed" ||
               rateLimitInfo.status === "allowed_warning" ||
@@ -14838,14 +14840,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const usageLimited =
               context.authenticationFailureMessage === undefined &&
-              (context.rejectedRateLimitTypes.size > 0 ||
-                context.latestAssistantRateLimit !== null) &&
-              (message.subtype !== "success" ||
-                message.api_error_status == null ||
-                message.api_error_status === 429) &&
-              (message.terminal_reason == null ||
-                message.terminal_reason === "api_error" ||
-                message.terminal_reason === "blocking_limit");
+              (message.terminal_reason === "five_hour_line_reached" ||
+                ((context.rejectedRateLimitTypes.size > 0 ||
+                  context.latestAssistantRateLimit !== null) &&
+                  (message.subtype !== "success" ||
+                    message.api_error_status == null ||
+                    message.api_error_status === 429) &&
+                  (message.terminal_reason == null ||
+                    message.terminal_reason === "api_error" ||
+                    message.terminal_reason === "blocking_limit")));
             // The CLI also labels 403 authentication_failed; show its text because login cannot grant access.
             const permissionDenied =
               message.subtype === "success" && message.api_error_status === 403;
@@ -14871,7 +14874,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? message.result
               : (context.authenticationFailureMessage ??
                 (usageLimited
-                  ? "Claude usage limit reached. Send the message again once the limit resets."
+                  ? message.terminal_reason === "five_hour_line_reached"
+                    ? "Claude stopped: the 5-hour usage limit was reached."
+                    : "Claude usage limit reached. Send the message again once the limit resets."
                   : rewrittenVersionError));
             // Usage-limited /compact reports success; fail it so queued messages wait for the limit to clear.
             const limitedCompaction =
@@ -14916,6 +14921,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             if (resultResetAt != null) {
               resetTimes.push(resultResetAt);
+            }
+            if (
+              message.terminal_reason === "five_hour_line_reached" &&
+              !context.rateLimitResetTimes.has("five_hour") &&
+              context.fiveHourRateLimitResetAt !== null
+            ) {
+              resetTimes.push(context.fiveHourRateLimitResetAt);
             }
             const resetAt =
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
@@ -17254,6 +17266,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               authenticationFailureMessage: undefined,
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
+              fiveHourRateLimitResetAt: null,
               latestAssistantRateLimit: null,
               compactionFailure: null,
               nativeSessionTitle: null,
