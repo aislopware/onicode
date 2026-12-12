@@ -173,6 +173,7 @@ import Migration0159 from "./Migrations/159_DeferredSecretRequests.ts";
 import Migration0160 from "./Migrations/160_ShellPendingIndexExcludeIdle.ts";
 import Migration0161 from "./Migrations/161_TurnItemFailedCommandInlineWorkOutput.ts";
 import Migration0162 from "./Migrations/162_ThreadTouchIndexes.ts";
+import Migration0163 from "./Migrations/163_ColdPayloads.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -338,6 +339,7 @@ const migrationEntries = [
   [160, "ShellPendingIndexExcludeIdle", Migration0160],
   [161, "TurnItemFailedCommandInlineWorkOutput", Migration0161],
   [162, "ThreadTouchIndexes", Migration0162],
+  [163, "ColdPayloads", Migration0163],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

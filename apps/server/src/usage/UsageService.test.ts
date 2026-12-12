@@ -60,7 +60,14 @@ import {
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@onicode/provider-muse/server";
-import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import {
+  MISSING_RETIRE_AFTER_MS,
+  RETIRED_BLOB_GRACE_MS,
+  USAGE_CACHE_DB_FILE_NAME,
+  UsageCacheDb,
+} from "./usageCacheDb.ts";
+import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -611,28 +618,60 @@ describe("UsageService", () => {
         assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, rewritten.buckets);
         yield* service.awaitPersisted;
         const { stateDir } = yield* ServerConfig.ServerConfig;
-        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
-        const originalPath = (yield* Effect.promise(() => NodeFSP.realpath(compressedPath))).slice(
-          0,
-          -4,
-        );
+        const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+        const realCompressedPath = yield* Effect.promise(() => NodeFSP.realpath(compressedPath));
+        const originalPath = realCompressedPath.slice(0, -4);
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<
-              string,
-              { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number }
-            >;
-          };
-          const archived = document.files[await NodeFSP.realpath(compressedPath)];
-          assert.ok(archived);
-          document.files[originalPath] = {
-            ...archived,
-            r: [],
-            t: [],
-            mr: 1,
-            cs: { ...archived.cs, malformedRecords: 1 },
-          };
-          await NodeFSP.writeFile(cachePath, encodeUnknownJsonString(document));
+          const db = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            const row = db
+              .prepare(
+                `SELECT f.source_id, f.size, f.mtime_ms, f.seq, b.data
+                 FROM file f JOIN file_blob b ON b.file_id = f.file_id
+                 WHERE f.path = ?`,
+              )
+              .get(realCompressedPath) as
+              | {
+                  readonly source_id: number;
+                  readonly size: number;
+                  readonly mtime_ms: number;
+                  readonly seq: number;
+                  readonly data: Uint8Array;
+                }
+              | undefined;
+            assert.ok(row);
+            const payload = decodeUnknownJsonString(
+              NodeZlib.zstdDecompressSync(row.data).toString("utf8"),
+            ) as {
+              file: { cs: Record<string, unknown>; r: unknown[]; t: unknown[]; mr: number };
+            };
+            const modified = NodeZlib.zstdCompressSync(
+              Buffer.from(
+                encodeUnknownJsonString({
+                  ...payload,
+                  file: {
+                    ...payload.file,
+                    r: [],
+                    t: [],
+                    mr: 1,
+                    cs: { ...payload.file.cs, malformedRecords: 1 },
+                  },
+                }),
+                "utf8",
+              ),
+            );
+            const inserted = db
+              .prepare(
+                "INSERT INTO file (source_id, path, size, mtime_ms, seq) VALUES (?, ?, ?, ?, ?)",
+              )
+              .run(row.source_id, originalPath, row.size, row.mtime_ms, row.seq + 1);
+            db.prepare("INSERT INTO file_blob (file_id, data) VALUES (?, ?)").run(
+              Number(inserted.lastInsertRowid),
+              modified,
+            );
+          } finally {
+            db.close();
+          }
         });
         const restarted = yield* UsageService.make;
         const restored = yield* restarted.readSummary(WINDOW);
@@ -644,10 +683,12 @@ describe("UsageService", () => {
         );
         yield* restarted.awaitPersisted;
         yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<string, unknown>;
-          };
-          assert.strictEqual(document.files[originalPath], undefined);
+          const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+          try {
+            assert.isUndefined(db.prepare("SELECT 1 FROM file WHERE path = ?").get(originalPath));
+          } finally {
+            db.close();
+          }
           await NodeFSP.rm(compressedPath);
         });
         const removed = yield* UsageService.make;
@@ -2240,17 +2281,44 @@ describe("UsageService", () => {
 
           // A saved scan with an entry this server cannot read covers nothing.
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
           yield* Effect.promise(async () => {
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-              files: Record<string, Record<string, unknown>>;
-            };
-            const [entry] = Object.values(document.files);
-            document.files[NodePath.join(NodePath.dirname(transcript), "broken.jsonl")] = {
-              ...entry,
-              r: "broken",
-            };
-            await NodeFSP.writeFile(cachePath, JSON.stringify(document));
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              const row = db
+                .prepare("SELECT source_id, size, mtime_ms, seq FROM file LIMIT 1")
+                .get() as {
+                readonly source_id: number;
+                readonly size: number;
+                readonly mtime_ms: number;
+                readonly seq: number;
+              };
+              const inserted = db
+                .prepare(
+                  "INSERT INTO file (source_id, path, size, mtime_ms, seq) VALUES (?, ?, ?, ?, ?)",
+                )
+                .run(
+                  row.source_id,
+                  NodePath.join(NodePath.dirname(transcript), "broken.jsonl"),
+                  row.size,
+                  row.mtime_ms,
+                  row.seq + 1,
+                );
+              db.prepare("INSERT INTO file_blob (file_id, data) VALUES (?, ?)").run(
+                Number(inserted.lastInsertRowid),
+                NodeZlib.zstdCompressSync(
+                  Buffer.from(
+                    '{"version":19,"models":[],"sessions":[],"file":{"r":"broken"}}',
+                    "utf8",
+                  ),
+                ),
+              );
+              db.prepare(
+                "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'revision'",
+              ).run();
+            } finally {
+              db.close();
+            }
           });
           const reloaded = yield* UsageService.make;
           assert.isUndefined(claude(yield* reloaded.readSummary(provisional))?.refreshing);
@@ -2635,17 +2703,45 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
           const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
           const legacyPath = NodePath.join(
             stateDir,
             version === 4 ? "usage-scan-cache.json" : `usage-scan-cache-v${version}.json`,
           );
-          const first = yield* UsageService.make;
-          yield* first.readSummary(WINDOW);
-          yield* first.awaitPersisted;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const first = yield* UsageService.make;
+              yield* first.readSummary(WINDOW);
+              yield* first.awaitPersisted;
+            }),
+          );
 
           yield* Effect.promise(async () => {
             const livePath = await NodeFSP.realpath(live);
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
+            const db = UsageCacheDb.open(dbPath);
+            let encodedV19: string;
+            try {
+              const active = db.loadActiveFiles(TEST_FORMAT_MAP);
+              const aliases = Object.fromEntries(db.getSourceAliases());
+              const covered = Object.fromEntries(
+                db
+                  .listSources()
+                  .filter((src) => src.coveredSince !== null)
+                  .map((src) => [`${src.provider}\0${src.root}`, src.coveredSince!]),
+              );
+              encodedV19 = [
+                ...makeScanCacheWriter(TEST_FORMAT_MAP)(active.files, {
+                  sources: aliases,
+                  coveredSince: covered,
+                }),
+              ].join("");
+            } finally {
+              db.close();
+            }
+            for (const suffix of ["", "-wal", "-shm"]) {
+              await NodeFSP.rm(`${dbPath}${suffix}`, { force: true });
+            }
+            const document = decodeUnknownJsonString(encodedV19) as {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
             for (const [path, file] of Object.entries(document.files)) {
@@ -2667,7 +2763,6 @@ describe("UsageService", () => {
               }
             }
             const text = encodeUnknownJsonString({ ...document, version });
-            await NodeFSP.rm(cachePath);
             await NodeFSP.writeFile(legacyPath, text);
             if (version === 6) {
               for (const [name, olderVersion] of [
@@ -2695,11 +2790,11 @@ describe("UsageService", () => {
           );
           yield* upgraded.awaitPersisted;
           assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
+          const entries = yield* Effect.promise(() => NodeFSP.readdir(stateDir));
+          assert.include(entries, USAGE_CACHE_DB_FILE_NAME);
           assert.deepStrictEqual(
-            (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
-              .filter((name) => name.startsWith("usage-scan-cache"))
-              .toSorted(),
-            [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
+            entries.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
+            [`${SCAN_CACHE_FILE_NAME}.active`],
           );
         }).pipe(
           Effect.provide(
@@ -3315,6 +3410,12 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
           assert.include(persistedText, "sha256:");
+          const parsedSummaryCache = decodeUnknownJsonString(persistedText) as {
+            readonly version?: unknown;
+            readonly scanCacheRevision?: unknown;
+          };
+          assert.strictEqual(parsedSummaryCache.version, 2);
+          assert.isString(parsedSummaryCache.scanCacheRevision);
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));
@@ -3325,6 +3426,48 @@ describe("UsageService", () => {
             fast.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
             true,
           );
+
+          // Bumping meta.revision in usage-cache.sqlite invalidates usage-summary-cache-v1.json even without changing rates.
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              const tampered = decodeUnknownJsonString(persistedText) as {
+                entries: Array<{ key: string; summary: UsageSummary }>;
+              };
+              const firstEntry = tampered.entries[0]!;
+              tampered.entries[0] = {
+                ...firstEntry,
+                summary: {
+                  ...firstEntry.summary,
+                  buckets: firstEntry.summary.buckets.map((bucket) => ({
+                    ...bucket,
+                    totals: { ...bucket.totals, outputTokens: 999 },
+                  })),
+                },
+              };
+              await NodeFSP.writeFile(summaryPath, encodeUnknownJsonString(tampered));
+              db.prepare("UPDATE meta SET value = '9999' WHERE key = 'revision'").run();
+            } finally {
+              db.close();
+            }
+          });
+          const afterRevBump = yield* UsageService.make;
+          const afterRevSummary = yield* afterRevBump.readSummary({ ...WINDOW, provisional: true });
+          // Must NOT serve the stale tampered summary (999); falls through to SQLite cache (5).
+          assert.strictEqual(totalOutputTokens(afterRevSummary), 5);
+          // Restore original summary snapshot and revision so the rates invalidation test below still exercises it.
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(summaryPath, persistedText);
+            const db = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              db.prepare("UPDATE meta SET value = ? WHERE key = 'revision'").run(
+                String(parsedSummaryCache.scanCacheRevision),
+              );
+            } finally {
+              db.close();
+            }
+          });
 
           // Changing usage-model-rates.json invalidates the persisted summary snapshot.
           const ratesPath = NodePath.join(stateDir, "usage-model-rates.json");
@@ -3489,6 +3632,165 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "retires deleted Claude transcripts after 7 days into retired_rollup and preserves totals after 30-day blob purge",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 15, "claude-fable-5", "sess-a") +
+              claudeLine(2, 25, "claude-fable-5", "sess-b"),
+          ),
+        );
+        const layer = layerService({
+          prefix: "usage-service-retirement-e2e",
+          home,
+          settings: { ...settings, usageHistoryRetentionDays: "unlimited" },
+          ratesDocument: {
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const dbPath = NodePath.join(stateDir, USAGE_CACHE_DB_FILE_NAME);
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 40);
+          yield* service.awaitPersisted;
+
+          // Delete transcript and run a full walk -> marks missing_since.
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          const afterDelete = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(afterDelete.buckets, initial.buckets);
+          yield* service.awaitPersisted;
+
+          // Advance 7 days and rescan -> retires into retired_rollup while keeping file_blob.
+          yield* TestClock.adjust(Duration.millis(MISSING_RETIRE_AFTER_MS));
+          const afterRetire = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(afterRetire.buckets, initial.buckets);
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const retiredFiles = db
+                .prepare("SELECT COUNT(*) AS c FROM file WHERE retired_at IS NOT NULL")
+                .get() as { readonly c: number };
+              const rollupRows = db.prepare("SELECT COUNT(*) AS c FROM retired_rollup").get() as {
+                readonly c: number;
+              };
+              const blobs = db.prepare("SELECT COUNT(*) AS c FROM file_blob").get() as {
+                readonly c: number;
+              };
+              assert.strictEqual(retiredFiles.c, 1);
+              assert.isAbove(rollupRows.c, 0);
+              assert.strictEqual(blobs.c, 1);
+            } finally {
+              db.close();
+            }
+          });
+
+          // Advance 30 days -> purges file_blob while retired_rollup still serves exact totals on restart.
+          yield* TestClock.adjust(Duration.millis(RETIRED_BLOB_GRACE_MS));
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+
+          yield* Effect.promise(async () => {
+            const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+            try {
+              const blobs = db.prepare("SELECT COUNT(*) AS c FROM file_blob").get() as {
+                readonly c: number;
+              };
+              assert.strictEqual(blobs.c, 0);
+            } finally {
+              db.close();
+            }
+          });
+
+          const restarted = yield* UsageService.make;
+          const afterPurge = yield* restarted.readSummary(WINDOW);
+          assert.deepStrictEqual(afterPurge.buckets, initial.buckets);
+          const claudeSource = afterPurge.sources.find(
+            (source) => source.fingerprint.provider === "claude",
+          );
+          assert.strictEqual(claudeSource?.status, "ok");
+          assert.strictEqual(claudeSource?.distinctSessions, 2);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "preserves Antigravity usage totals via gone_at after deleting a conversation DB and restarting",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { settings, home } = yield* setup;
+        const prefix = "usage-service-antigravity-gone-at-test";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(() => writeAntigravityStep(conversations));
+        const agySettings = withDefaultInstances(settings, "antigravity");
+
+        // Initial scan persists the conversation DB into usage-cache.sqlite's agy_database table.
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(
+            initial.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Delete the conversation DB from disk, restart, and verify usage totals are unchanged.
+        yield* Effect.promise(() => NodeFSP.rm(NodePath.join(conversations, "profile.db")));
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const afterDelete = yield* restarted.readSummary(WINDOW);
+          assert.strictEqual(
+            afterDelete.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+          yield* restarted.awaitPersisted;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
+        );
+
+        // Restart a second time with gone_at persisted in usage-cache.sqlite -> still 7 output tokens.
+        yield* Effect.gen(function* () {
+          const third = yield* UsageService.make;
+          const afterSecondRestart = yield* third.readSummary(WINDOW);
+          assert.strictEqual(
+            afterSecondRestart.buckets
+              .filter((bucket) => bucket.provider === "antigravity")
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix, home, settings: agySettings })),
         );
       }),
   );

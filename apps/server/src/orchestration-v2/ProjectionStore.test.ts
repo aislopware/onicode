@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   EventId,
   CommandId,
+  ChatAttachmentId,
   CheckpointId,
   ContextTransferId,
   CheckpointRef,
@@ -13,6 +14,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   OrchestrationV2ThreadHistoryPage,
@@ -52,6 +54,7 @@ import { findLatestTaskList } from "@onicode/shared/orchestrationV2TaskList";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -19095,3 +19098,560 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect(
+  "returns identical results across every read API before and after cold payload compaction",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:cold-equiv");
+      const projectId = ProjectId.make("project:cold-equiv");
+      const runId = RunId.make("run:cold-equiv:1");
+      const rootNodeId = NodeId.make("node:cold-equiv:root");
+      const cmdNodeId = NodeId.make("node:cold-equiv:cmd");
+      const toolNodeId = NodeId.make("node:cold-equiv:tool");
+      const userMessageId = MessageId.make("msg:cold-equiv:user-1");
+      const attachMessageId = MessageId.make("msg:cold-equiv:user-2");
+      const assistantMessageId = MessageId.make("msg:cold-equiv:asst-1");
+      const htmlAttachmentId = "thread-cold-equiv-11111111-1111-4111-8111-111111111111-html";
+      const imageAttachmentId = ChatAttachmentId.make(
+        "thread-cold-equiv-22222222-2222-4222-8222-222222222222-png",
+      );
+
+      const makeNode = (
+        id: NodeId,
+        kind: OrchestrationV2ExecutionNode["kind"],
+        parentNodeId: NodeId | null,
+        fingerprintChar: string,
+      ): OrchestrationV2ExecutionNode => ({
+        id,
+        threadId,
+        runId,
+        parentNodeId,
+        rootNodeId,
+        kind,
+        status: "completed",
+        countsForRun: true,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver,
+          nativeId: `native:${id}`,
+          strength: "strong",
+          fingerprint: fingerprintChar.repeat(640),
+        },
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: t0,
+        completedAt: t0,
+      });
+
+      const rootNode = makeNode(rootNodeId, "root_turn", null, "r");
+      const cmdNode = makeNode(cmdNodeId, "tool_call", rootNodeId, "c");
+      const toolNode = makeNode(toolNodeId, "tool_call", rootNodeId, "t");
+
+      const cmdItemId = TurnItemId.make("item:cold-equiv:cmd");
+      const failedCmdItemId = TurnItemId.make("item:cold-equiv:cmd-failed");
+      const toolItemId = TurnItemId.make("item:cold-equiv:tool");
+      const htmlToolItemId = TurnItemId.make("item:cold-equiv:html");
+      const reasoningItemId = TurnItemId.make("item:cold-equiv:reasoning");
+      const attachUserItemId = TurnItemId.make("item:cold-equiv:user-attach");
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("evt:cold-equiv:thread"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Cold equivalence thread",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:run"),
+          type: "run.created",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-root"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: rootNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-cmd"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: cmdNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-tool"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: toolNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-user-1"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: userMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Investigate cold payload storage. ".repeat(30),
+            attachments: [],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-user-1"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:cold-equiv:user-1"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "User",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: userMessageId,
+            inputIntent: "turn_start",
+            text: "Investigate cold payload storage. ".repeat(30),
+            attachments: [],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-reasoning"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: reasoningItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: "Reasoning",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "reasoning",
+            text: "Deep reasoning trace line. ".repeat(100),
+            streaming: false,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-cmd"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: {
+            id: cmdItemId,
+            threadId,
+            runId,
+            nodeId: cmdNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 3,
+            status: "completed",
+            title: "Command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "vp test run apps/server/src/orchestration-v2/ColdPayloadStore.test.ts",
+            output: "PASS cold-payload-line\n".repeat(250),
+            exitCode: 0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-cmd-failed"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: {
+            id: failedCmdItemId,
+            threadId,
+            runId,
+            nodeId: cmdNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            status: "completed",
+            title: "Failed command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "cat nonexistent.txt",
+            output: "cat: nonexistent.txt: No such file or directory\n".repeat(40),
+            exitCode: 1,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-tool"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: {
+            id: toolItemId,
+            threadId,
+            runId,
+            nodeId: toolNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 5,
+            status: "completed",
+            title: "Read",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "dynamic_tool",
+            toolName: "Read",
+            input: { file_path: "/repo/foo.ts" },
+            output: { lines: ["export const ok = true;\n".repeat(160)] },
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-html"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: {
+            id: htmlToolItemId,
+            threadId,
+            runId,
+            nodeId: toolNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 6,
+            status: "completed",
+            title: "HTML Render",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "dynamic_tool",
+            toolName: "mcp__onicode__html_render",
+            input: { title: "Chart" },
+            output: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  htmlRender: { attachmentId: htmlAttachmentId, title: "Chart", height: 300 },
+                  pad: "h".repeat(800),
+                }),
+              },
+            ],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-user-attach"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: attachMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Attached screenshot context. ".repeat(30),
+            attachments: [
+              {
+                type: "image",
+                id: imageAttachmentId,
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: 2048,
+              },
+            ],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-user-attach"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: attachUserItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 7,
+            status: "completed",
+            title: "User with image",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: attachMessageId,
+            inputIntent: "steer",
+            text: "Attached screenshot context. ".repeat(30),
+            attachments: [
+              {
+                type: "image",
+                id: imageAttachmentId,
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: 2048,
+              },
+            ],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-asst"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: assistantMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "assistant",
+            createdBy: "agent",
+            creationSource: "provider",
+            text: "Detailed final assistant answer explaining all storage findings. ".repeat(40),
+            attachments: [],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-asst"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:cold-equiv:asst-1"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 8,
+            status: "completed",
+            title: "Assistant",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "assistant_message",
+            messageId: assistantMessageId,
+            text: "Detailed final assistant answer explaining all storage findings. ".repeat(40),
+            streaming: false,
+          },
+        },
+      ];
+
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const historyCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: 99,
+      });
+
+      const readAll = () =>
+        Effect.all({
+          thread: store.getThread(threadId),
+          projection: store.getThreadProjection(threadId),
+          snapshot: store.getThreadSnapshot(threadId),
+          windowGroups: store.getThreadSnapshotWindow(threadId, {
+            rowLimit: 50,
+            userTurnLimit: 10,
+            deferWork: "groups",
+          }),
+          windowTurn: store.getThreadSnapshotWindow(threadId, {
+            rowLimit: 50,
+            userTurnLimit: 10,
+            deferWork: "turn",
+          }),
+          timeline: store.getTimelinePage(threadId, { view: "activity", limit: 100 }),
+          timelineByAttachment: store.getTimelinePage(threadId, {
+            view: "activity",
+            limit: 100,
+            attachmentId: imageAttachmentId,
+          }),
+          historyPage: store.getThreadHistoryPage(
+            threadId,
+            historyCursor,
+            undefined,
+            false,
+            "deferred-groups",
+          ),
+          cmdItem: store.getTurnItem({ threadId, itemId: cmdItemId }),
+          failedCmdItem: store.getTurnItem({ threadId, itemId: failedCmdItemId }),
+          toolItem: store.getTurnItem({ threadId, itemId: toolItemId }),
+          reasoningItem: store.getTurnItem({ threadId, itemId: reasoningItemId }),
+          records: store.getThreadRecords(threadId, ["nodes", "turnItems"]),
+          nodeStoredMatch: store.isNodeStored(cmdNode),
+          nodeStoredMismatch: store.isNodeStored({ ...cmdNode, status: "failed" }),
+          unreadable: store.getUnreadableThreadIds(),
+          byteFloorAbove: store.getTranscriptByteFloor(threadId, 100),
+          byteFloorBelow: store.getTranscriptByteFloor(threadId, 10_000_000),
+          attachments: store.getThreadAttachmentIds(threadId),
+          shell: store.getThreadShell(threadId),
+        });
+
+      const before = yield* readAll();
+      assert.deepStrictEqual(before.unreadable, []);
+      assert.isAbove(before.byteFloorAbove, 5000);
+      assert.strictEqual(before.byteFloorBelow, 0);
+      assert.include(before.attachments, htmlAttachmentId);
+      assert.include(before.attachments, imageAttachmentId);
+      assert.isTrue(before.nodeStoredMatch);
+      assert.isFalse(before.nodeStoredMismatch);
+
+      // Compact the thread once it is >7 days idle.
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.isAbove(compacted.compactedTurnItems, 0);
+      assert.strictEqual(compacted.compactedNodes, 3);
+      assert.isAbove(compacted.chunksWritten, 0);
+      assert.strictEqual(compacted.verifyFailedCount, 0);
+
+      // Verify eligible rows became stubs while inline htmlRender and attachment-bearing items stayed hot.
+      const rawItems = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
+        SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+      `;
+      const rawById = new Map(rawItems.map((row) => [row.turn_item_id, row.payload_json]));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(cmdItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(failedCmdItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(toolItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(reasoningItemId)!));
+      assert.isFalse(ColdPayloadStore.isColdStubJson(rawById.get(htmlToolItemId)!));
+      assert.isFalse(ColdPayloadStore.isColdStubJson(rawById.get(attachUserItemId)!));
+
+      const after = yield* readAll();
+      assert.deepStrictEqual(after, before);
+
+      // Corrupting a cold chunk causes getUnreadableThreadIds to flag ONLY that thread.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8) WHERE thread_id = ${threadId}
+      `;
+      assert.deepStrictEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+    }).pipe(Effect.provide(layerTest)),
+);

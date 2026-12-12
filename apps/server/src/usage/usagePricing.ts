@@ -251,8 +251,32 @@ function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
   return speeds === null || contextTiers === null ? null : { ...speeds, contextTiers };
 }
 
+/**
+ * Ordered prompt-token thresholds (strict `prompt > threshold`) matching LiteLLM's published
+ * long-context pricing tiers. Retired rollups bucket by these bands so repricing matches raw
+ * records to the penny across every tier.
+ */
+export const PROMPT_BAND_THRESHOLDS = [
+  32_000, 100_000, 128_000, 200_000, 256_000, 272_000, 512_000,
+] as const;
+
 function promptTokens(totals: UsageTokenTotals): number {
   return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
+}
+
+export function promptBandFor(totals: UsageTokenTotals, modelCalls?: number): number {
+  const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
+  let band = 0;
+  while (band < PROMPT_BAND_THRESHOLDS.length && prompt > PROMPT_BAND_THRESHOLDS[band]!) {
+    band += 1;
+  }
+  return band;
+}
+
+export function representativePromptTokensForBand(band: number): number {
+  if (band <= 0) return 0;
+  const threshold = PROMPT_BAND_THRESHOLDS[Math.min(band, PROMPT_BAND_THRESHOLDS.length) - 1]!;
+  return threshold + 1;
 }
 
 // A tier without the requested speed keeps the base tier's rate for that speed.
@@ -261,9 +285,14 @@ function ratesAt(
   speed: UsageSpeed,
   totals: UsageTokenTotals,
   modelCalls?: number,
+  promptBand?: number,
 ): TokenRates {
   // Tiers apply per request; a multi-call turn sums its calls, so compare the average.
-  const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
+  // Retired rollups carry their pre-bucketed prompt band so repricing picks the exact same tier.
+  const prompt =
+    promptBand !== undefined
+      ? representativePromptTokensForBand(promptBand)
+      : promptTokens(totals) / Math.max(1, modelCalls ?? 1);
   const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
@@ -340,7 +369,10 @@ export type PricedRecord = Pick<
   | "speed"
   | "modelCalls"
   | "reportedCostUsd"
->;
+> & {
+  /** Pre-bucketed prompt tier index from `promptBandFor`, used when repricing retired rollups. */
+  readonly promptBand?: number;
+};
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
@@ -403,7 +435,7 @@ export function priceUsageWithCacheSavings(
     return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
   }
 
-  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
+  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls, record.promptBand);
   const savings =
     totals.cachedInputTokens *
     (effectiveRates.inputCostPerToken - effectiveRates.cacheReadCostPerToken);
@@ -414,7 +446,12 @@ export function priceUsageWithCacheSavings(
     record.speed === "standard"
       ? 0
       : listCostUsd -
-        sumCategories(costByCategory(record, ratesAt(rate, "standard", totals, record.modelCalls)));
+        sumCategories(
+          costByCategory(
+            record,
+            ratesAt(rate, "standard", totals, record.modelCalls, record.promptBand),
+          ),
+        );
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,
@@ -451,6 +488,6 @@ export function cacheSavingsUsd(
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
   if (rate === null) return 0;
-  const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
+  const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls, record.promptBand);
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

@@ -20,6 +20,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
+import { openAntigravityUsageCacheDb, type UsageCacheDb } from "../../usage/usageCacheDb.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -29,6 +31,7 @@ import {
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
+  type CachedDatabase,
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
@@ -51,6 +54,18 @@ export class AntigravityUsage extends Context.Service<
   }
 >()("onicode/provider/Drivers/AntigravityUsage") {}
 
+const upsertAntigravityBatch = (
+  db: UsageCacheDb,
+  updates: ReadonlyMap<string, CachedDatabase>,
+): { readonly ok: true; readonly agyBytes: number } | { readonly ok: false } => {
+  try {
+    db.upsertAntigravityDatabases(updates);
+    return { ok: true, agyBytes: db.getCacheByteStats().agyBlobBytes };
+  } catch {
+    return { ok: false };
+  }
+};
+
 const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -58,24 +73,70 @@ const make = Effect.gen(function* () {
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
   const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  let cacheDb: UsageCacheDb | null = null;
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
   const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+    Effect.gen(function* () {
+      const opened = yield* Effect.sync(() =>
+        openAntigravityUsageCacheDb({ stateDir: host.paths.stateDir }),
+      );
+      if (opened.outcome !== null) {
+        yield* FeatureMetrics.count(FeatureMetrics.usageCacheMigration, {
+          outcome: opened.outcome,
+        });
+      }
+      if (opened.mode === "sqlite") {
+        cacheDb = opened.db;
+        const loaded = yield* Effect.sync(() => opened.db.loadAntigravityDatabases());
+        for (const [canonical, entry] of loaded) {
           cache.databases.set(canonical, entry);
         }
-      }),
-    ),
+        const stats = yield* Effect.sync(() => opened.db.getCacheByteStats());
+        if (stats.agyBlobBytes > 0) {
+          yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, stats.agyBlobBytes, {
+            kind: "agy_blobs",
+          });
+        }
+        return;
+      }
+      const document = yield* fileSystem.readFileString(cachePath).pipe(
+        Effect.flatMap((raw) => decodeCacheFile(raw)),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+        cache.databases.set(canonical, entry);
+      }
+    }),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
+    const db = cacheDb;
+    if (db !== null) {
+      const dirtyKeys = [...cache.dirtyKeys];
+      cache.dirtyKeys.clear();
+      cache.dirty = false;
+      const updates = new Map<string, CachedDatabase>();
+      const sourceKeys = dirtyKeys.length > 0 ? dirtyKeys : [...cache.databases.keys()];
+      for (const key of sourceKeys) {
+        const entry = cache.databases.get(key);
+        if (entry !== undefined) updates.set(key, entry);
+      }
+      const result = yield* Effect.sync(() => upsertAntigravityBatch(db, updates));
+      if (result.ok) {
+        yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, result.agyBytes, {
+          kind: "agy_blobs",
+        });
+      } else {
+        for (const key of dirtyKeys) cache.dirtyKeys.add(key);
+        cache.dirty = true;
+      }
+      return;
+    }
     cache.dirty = false;
+    cache.dirtyKeys.clear();
     yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -132,7 +193,16 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-  yield* Effect.addFinalizer(() => awaitPersisted);
+  yield* Effect.addFinalizer(() =>
+    awaitPersisted.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          cacheDb?.close();
+          cacheDb = null;
+        }),
+      ),
+    ),
+  );
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
@@ -192,8 +262,8 @@ const make = Effect.gen(function* () {
       const failed = result.errors.some(
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
-      const filesForDir =
-        !exists && !failed ? null : result.files.filter((file) => file.root === dir);
+      const matchingFiles = result.files.filter((file) => file.root === dir);
+      const filesForDir = !exists && !failed && matchingFiles.length === 0 ? null : matchingFiles;
       const hasRecords =
         filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
       scanned.push({

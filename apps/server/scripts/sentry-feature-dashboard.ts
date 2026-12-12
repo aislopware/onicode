@@ -246,6 +246,28 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["action", "outcome"],
     "bar",
   ),
+  widget(
+    "Usage cache SQLite migrations",
+    FeatureMetrics.usageCacheMigration,
+    ["outcome"],
+    "categorical_bar",
+  ),
+  widget("Usage cache size", FeatureMetrics.usageCacheBytes, ["kind"]),
+  widget(
+    "Usage retired transcript files",
+    FeatureMetrics.usageRetiredFiles,
+    ["outcome"],
+    "categorical_bar",
+  ),
+  widget("Cold storage payload size", FeatureMetrics.storageColdBytes, ["table", "stage"]),
+  widget(
+    "Cold storage compaction batches",
+    FeatureMetrics.storageColdBatches,
+    ["outcome"],
+    "categorical_bar",
+  ),
+  widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
+  widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

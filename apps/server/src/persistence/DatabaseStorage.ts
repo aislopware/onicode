@@ -15,13 +15,41 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
-// Bound each reclaim pass to one minute of churn.
-const RECLAIM_PAGES_PER_PASS = 1024;
+// Scale each 1-minute reclaim pass with the freelist (4 MiB up to 64 MiB at 4 KiB pages)
+// while bounding wall-clock execution per pass so foreground work is never stalled.
+const RECLAIM_MIN_PAGES_PER_PASS = 1024;
+const RECLAIM_MAX_PAGES_PER_PASS = 16_384;
+const RECLAIM_MAX_DURATION_MS = 50;
+const RECLAIM_STEP_PAGES = 64;
+const RECLAIM_YIELD_EVERY_PAGES = 8;
+const RECLAIM_MAX_DURATION_NS = BigInt(RECLAIM_MAX_DURATION_MS) * 1_000_000n;
 const COMPACTION_INTERVAL = Duration.hours(6);
+
+export function computeReclaimPageBudget(freelistCount: number): number {
+  if (freelistCount <= 0) return 0;
+  const scaled = Math.ceil(freelistCount / 4);
+  return Math.min(
+    freelistCount,
+    RECLAIM_MAX_PAGES_PER_PASS,
+    Math.max(RECLAIM_MIN_PAGES_PER_PASS, scaled),
+  );
+}
+
+export interface DatabaseStorageMetrics {
+  /** Called after each online incremental_vacuum pass that returns pages to the filesystem. */
+  readonly onReclaimedBytes?: ((bytes: number) => void) | undefined;
+}
+
+/** Optional telemetry hook; defaults to no-ops so callers do not require extra layer wiring. */
+export const DatabaseStorageMetricsRef = Context.Reference<DatabaseStorageMetrics>(
+  "onicode/persistence/DatabaseStorage/Metrics",
+  { defaultValue: () => ({}) },
+);
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -118,20 +146,71 @@ const make = Effect.gen(function* () {
   );
 
   const reclaim = Effect.suspend(() => {
-    let page = 0;
+    let reclaimedPages = 0;
+    let reclaimedBytes = 0;
     return Effect.gen(function* () {
-      if (!(yield* readLayout).incrementalVacuum) return;
-      // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
-      for (; page < RECLAIM_PAGES_PER_PASS; page++) {
-        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-        if ((free[0]?.freelist_count ?? 0) === 0) break;
-        yield* sql`PRAGMA incremental_vacuum(1)`;
+      const currentLayout = yield* readLayout;
+      if (!currentLayout.incrementalVacuum) return;
+      const metrics = yield* DatabaseStorageMetricsRef;
+      const initialFreeRows = yield* sql<{ readonly freelist_count: number }>`
+        PRAGMA freelist_count
+      `;
+      let remainingFree = initialFreeRows[0]?.freelist_count ?? 0;
+      const targetPages = computeReclaimPageBudget(remainingFree);
+      if (targetPages <= 0) return;
+
+      const passStarted = yield* Clock.monotonicTimeNanos;
+      // The driver steps once per statement; incremental_vacuum frees one page per step.
+      // Step in small chunks, yield frequently, and stop once the wall-clock cap or budget is hit.
+      while (reclaimedPages < targetPages && remainingFree > 0) {
+        if (
+          reclaimedPages > 0 &&
+          (yield* Clock.monotonicTimeNanos) - passStarted >= RECLAIM_MAX_DURATION_NS
+        ) {
+          break;
+        }
+        const stepTarget = Math.min(
+          RECLAIM_STEP_PAGES,
+          targetPages - reclaimedPages,
+          remainingFree,
+        );
+        let hitTimeCap = false;
+        for (let i = 0; i < stepTarget; i++) {
+          yield* sql`PRAGMA incremental_vacuum(1)`;
+          reclaimedPages++;
+          if ((i + 1) % RECLAIM_YIELD_EVERY_PAGES === 0) {
+            yield* Effect.yieldNow;
+          }
+          if ((yield* Clock.monotonicTimeNanos) - passStarted >= RECLAIM_MAX_DURATION_NS) {
+            hitTimeCap = true;
+            break;
+          }
+        }
         yield* Effect.yieldNow;
+        if (hitTimeCap || reclaimedPages >= targetPages) break;
+        const nextFreeRows = yield* sql<{ readonly freelist_count: number }>`
+          PRAGMA freelist_count
+        `;
+        remainingFree = nextFreeRows[0]?.freelist_count ?? 0;
+      }
+      reclaimedBytes = reclaimedPages * currentLayout.pageSize;
+      if (reclaimedBytes > 0) {
+        metrics.onReclaimedBytes?.(reclaimedBytes);
+        yield* FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, reclaimedBytes, {
+          trigger: "scheduled",
+        });
       }
     }).pipe(
-      Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
+      Effect.ensuring(
+        Effect.suspend(() =>
+          Effect.annotateCurrentSpan({
+            "db.reclaimed_pages": reclaimedPages,
+            "db.reclaimed_bytes": reclaimedBytes,
+          }),
+        ),
+      ),
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-      // The pass owns the span; tracing each page's two PRAGMAs floods the server trace.
+      // The pass owns the span; tracing each page's PRAGMAs floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
     );
@@ -156,7 +235,10 @@ const make = Effect.gen(function* () {
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0
+      result.purgedRowCount > 0 ||
+      result.compactedColdTurnItemCount > 0 ||
+      result.compactedColdNodeCount > 0 ||
+      result.deletedOrphanColdChunkCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }

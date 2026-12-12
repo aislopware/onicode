@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -138,4 +139,83 @@ it.effect(
       yield* TestClock.adjust(500);
       yield* Deferred.await(restarted);
     }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it("scales reclaim page budget with freelist size between 1024 and 16384 pages", () => {
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(0), 0);
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(500), 500);
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(1536), 1024);
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(8192), 2048);
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(32_768), 8192);
+  assert.strictEqual(DatabaseStorage.computeReclaimPageBudget(100_000), 16_384);
+});
+
+it.effect(
+  "scales online reclaim above 1024 pages for large freelists and reports reclaimed bytes",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const storage = yield* DatabaseStorage.DatabaseStorage;
+      yield* sql`CREATE TABLE large_discarded (value BLOB)`;
+      // 24 MiB = ~6144 4 KiB pages (> 4096 so scaled budget exceeds 1024).
+      yield* sql`INSERT INTO large_discarded VALUES (zeroblob(25165824))`;
+      yield* sql`DROP TABLE large_discarded`;
+
+      const before = yield* freePages;
+      const expectedBudget = DatabaseStorage.computeReclaimPageBudget(before);
+      assert.isAbove(expectedBudget, 1024);
+      const pageSize =
+        (yield* sql<{ readonly page_size: number }>`PRAGMA page_size`)[0]?.page_size ?? 4096;
+
+      const reportedBytes: Array<number> = [];
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+
+      yield* storage.reclaim.pipe(
+        Effect.provideService(DatabaseStorage.DatabaseStorageMetricsRef, {
+          onReclaimedBytes: (bytes) => reportedBytes.push(bytes),
+        }),
+        Effect.withTracer(tracer),
+        Effect.withTracerEnabled(true),
+      );
+
+      const freed = before - (yield* freePages);
+      assert.strictEqual(freed, expectedBudget);
+      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_pages"), expectedBudget);
+      assert.strictEqual(spans[0]?.attributes.get("db.reclaimed_bytes"), expectedBudget * pageSize);
+      assert.deepStrictEqual(reportedBytes, [expectedBudget * pageSize]);
+    }).pipe(Effect.provide(storageLayer(testConfig))),
+);
+
+it.effect("stops online reclaim early when the per-pass wall-clock cap is reached", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    yield* sql`CREATE TABLE timecap_discarded (value BLOB)`;
+    yield* sql`INSERT INTO timecap_discarded VALUES (zeroblob(6291456))`;
+    yield* sql`DROP TABLE timecap_discarded`;
+
+    const before = yield* freePages;
+    assert.isAbove(before, 1024);
+
+    // Advance TestClock by 20ms on every incremental_vacuum step so the 50ms cap stops after 3 pages.
+    const advanceClockOnVacuum: Statement.Transformer = (statement) =>
+      statement.compile()[0].includes("incremental_vacuum")
+        ? TestClock.adjust("20 millis").pipe(Effect.as(statement))
+        : Effect.succeed(statement);
+
+    yield* storage.reclaim.pipe(
+      Effect.provideService(Statement.CurrentTransformer, advanceClockOnVacuum),
+    );
+
+    const freed = before - (yield* freePages);
+    assert.strictEqual(freed, 3);
+    assert.isAbove(yield* freePages, 1000);
+  }).pipe(Effect.provide(storageLayer(testConfig))),
 );

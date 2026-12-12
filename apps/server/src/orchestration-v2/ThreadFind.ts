@@ -21,12 +21,31 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import { hydrateColdPayloads, isColdStubJson } from "./ColdPayloadStore.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
+
+interface HydratedColdRowMeta {
+  readonly messageId?: unknown;
+  readonly runId?: OrchestrationV2TurnItem["runId"];
+  readonly type?: OrchestrationV2TurnItem["type"];
+  readonly text?: unknown;
+}
+
+function parseHydratedColdRowMeta(payloadJson: string): HydratedColdRowMeta | undefined {
+  try {
+    const parsed: unknown = JSON.parse(payloadJson);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as HydratedColdRowMeta)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface FindRow {
   readonly position: number;
@@ -324,19 +343,55 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     }>`
       SELECT item.thread_id, item.turn_item_id, item.payload_json,
         COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
-        json_extract(item.payload_json, '$.runId') AS run_id,
-        json_extract(item.payload_json, '$.type') AS item_type,
+        item.run_id AS run_id,
+        item.type AS item_type,
         trim(json_extract(item.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) = '' AS empty_text
       FROM orchestration_v2_projection_turn_items AS item
       JOIN json_each(${sources}) AS wanted
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
           AND item.turn_item_id = json_extract(wanted.value, '$.id')
     `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
-    for (const row of payloads) {
-      let items = byThread.get(row.thread_id);
-      if (!items) byThread.set(row.thread_id, (items = new Map()));
-      items.set(row.turn_item_id, row);
+    const hydratedPayloads = yield* hydrateColdPayloads(sql, payloads).pipe(
+      Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+    );
+    const byThread = new Map<
+      string,
+      Map<
+        string,
+        {
+          readonly payload_json: string;
+          readonly entry_id: string;
+          readonly run_id: OrchestrationV2TurnItem["runId"];
+          readonly item_type: OrchestrationV2TurnItem["type"];
+          readonly empty_text: boolean;
+        }
+      >
+    >();
+    for (let i = 0; i < payloads.length; i++) {
+      const rawRow = payloads[i]!;
+      const hydratedRow = hydratedPayloads[i]!;
+      let entryId = rawRow.entry_id;
+      let runId = rawRow.run_id;
+      let itemType = rawRow.item_type;
+      let emptyText = rawRow.empty_text === 1;
+      if (isColdStubJson(rawRow.payload_json)) {
+        const parsed = parseHydratedColdRowMeta(hydratedRow.payload_json);
+        if (parsed !== undefined) {
+          entryId = typeof parsed.messageId === "string" ? parsed.messageId : rawRow.turn_item_id;
+          runId = parsed.runId ?? rawRow.run_id;
+          itemType = parsed.type ?? rawRow.item_type;
+          emptyText = typeof parsed.text === "string" && parsed.text.trim() === "";
+        }
+      }
+      let items = byThread.get(rawRow.thread_id);
+      if (!items) byThread.set(rawRow.thread_id, (items = new Map()));
+      items.set(rawRow.turn_item_id, {
+        payload_json: hydratedRow.payload_json,
+        entry_id: entryId,
+        run_id: runId,
+        item_type: itemType,
+        empty_text: emptyText,
+      });
     }
     return yield* Effect.forEach(rows, (row) => {
       const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
@@ -348,7 +403,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             entryId: payload.entry_id,
             runId: payload.run_id,
             type: payload.item_type,
-            emptyText: payload.empty_text === 1,
+            emptyText: payload.empty_text,
           });
     });
   });
