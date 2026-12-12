@@ -8905,3 +8905,4 @@ facad8a353	take	adapted: omitted mobile-nitro ScheduledTasksScreen/scheduledTask
 4801dfc6b4	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already shows the Settings environment filter menu unconditionally with All connected environments
 30195159d5	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile does not persist a sticky modelSelection on new thread creation
 d5d812c3c0	take	adapted: omitted mobile-nitro ComposerCommandMenu.tsx
+dbbff87695	skip	kept Onicode's resolveExistingRealPath in service/pinnedRuntime.ts: already resolves Windows junction shims (including missing leaf executables and UNC guard) with existing test
