@@ -106,33 +106,13 @@ describe("commandProgramName", () => {
     },
   );
 
-  it.each([
-    "if test -f package.json; then vp test; fi",
-    "[[ -f package.json ]]",
-    "test -f package.json",
-    'for file in *; do echo "$file"; done',
-    "check() { vp test; }",
-    "{ vp test; }",
-    "(( count += 1 ))",
-    ". ./script.sh",
-    "export NODE_ENV=test",
-    "repeat 3 echo ok",
-    "return 1",
-    "true",
-  ])("falls back for shell syntax and internal control commands: %s", (command) => {
-    expect(commandProgramName(command)).toBeNull();
-  });
+  // regression: #41718 a leading env-setup eval hid the real program behind "Running command"
 
   it.each([
     ['rg -n "if|for|while" src', "rg"],
     ["vp test && git status", "vp"],
     ["echo `git status`", "echo"],
     ["cat <(rg needle src)", "cat"],
-  ])("uses the first executable-looking program: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  it.each([
     ["cd packages/client-runtime && vp test run", "vp"],
     ["PATH+=:/tools npm test", "npm"],
     ["cd $(find . -type d | head -1) && git status", "git"],
@@ -144,13 +124,7 @@ describe("commandProgramName", () => {
     ["cd /tmp || exit 1 && make", "make"],
     ["builtin cd /tmp || exit 1; make", "make"],
     ["bash -c 'cd /tmp || exit 1; vp test run'", "vp"],
-  ])("skips leading cd commands and uses the next useful program: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  // regression: #41718 a leading env-setup eval hid the real program behind "Running command"
-
-  it.each([
+    ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
     ["unset DEBUG; node app.js", "node"],
     ["/bin/zsh -lc 'source ~/.nvm/nvm.sh && nvm use'", "nvm"],
@@ -270,6 +244,18 @@ describe("commandProgramName", () => {
   it.each([
     "command -v git",
     "command -v rg || exit 1",
+    "if test -f package.json; then vp test; fi",
+    "[[ -f package.json ]]",
+    "test -f package.json",
+    'for file in *; do echo "$file"; done',
+    "check() { vp test; }",
+    "{ vp test; }",
+    "(( count += 1 ))",
+    ". ./script.sh",
+    "export NODE_ENV=test",
+    "repeat 3 echo ok",
+    "return 1",
+    "true",
     "exec > output.log",
     "exec -ca",
     "exec -ca myname",
@@ -291,9 +277,12 @@ describe("commandProgramName", () => {
     "false && cd /tmp || exit 1; make",
     "false && git status || exit 1; make",
     "sudo --preserve-env=PATH",
-  ])("does not treat shell lookup and commandless wrapper forms as executions: %s", (command) => {
-    expect(commandProgramName(command)).toBeNull();
-  });
+  ])(
+    "does not treat shell syntax, lookups, and commandless wrapper forms as executions: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBeNull();
+    },
+  );
 
   it.each([
     ['>"" git status', "git"],
@@ -317,10 +306,6 @@ describe("commandProgramName", () => {
     ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
   ])("labels the command after a lookup guard: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
-  });
-
-  it("uses the command after leading shell comments", () => {
-    expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
 
   it.each([
