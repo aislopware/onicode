@@ -8587,3 +8587,4 @@ ab51840952	take	fix(web): a right-to-left pull request title reads right to left
 0a0600934a	take	fix(web): theme editor Inspect reads switches and toggles by their state colors (#53375)
 b2b382bec7	take	clean port; verified WorktreeMcpService.test.ts
 ea9bf204f5	take	clean port preserving Onicode Capy select.tsx tokens
+35f52e5f59	take	fix(web): settings search finds Automatic worktree cleanup by its displayed title (#53398)
