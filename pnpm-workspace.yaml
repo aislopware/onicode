@@ -28,7 +28,7 @@ allowBuilds:
   objc-js: false
   # Its postinstall only prints a banner.
   react-native-pdf-jsi: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.37-78abcf6f.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz": true
   sharp: true
   # Verifies the workerd binary for the push gateway's local dev server.
   workerd: true
@@ -108,7 +108,8 @@ overrides:
   expo-paste-input: 0.2.2
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.24
-  expo-widgets: 58.0.32
+  expo-widgets: 58.0.33
+  "@expo/ui": 58.1.2
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.3
@@ -127,7 +128,7 @@ overrides:
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
   "@opencode-ai/sdk": 1.19.6
-  expo-modules-core: 58.2.1
+  expo-modules-core: 58.2.2
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "catalog:"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -150,9 +151,8 @@ overrides:
   "@effect/vitest>vitest": "-"
   "@tanstack/oracles>vitest": "-"
   "@expo/dom-webview": 58.0.2
-  "@expo/metro-config": 58.0.26
+  "@expo/metro-config": 58.0.27
   expo-constants: 58.0.16
-  "expo-sharing>@expo/config-types": 58.0.3
   # Resolve below remark-math so Vite, Metro and Node use the same tokenizer.
   "remark-math>micromark-extension-math": npm:micromark-extension-llm-math@3.1.0
   # Its own ^0.16 is the last copy with GHSA-238p-pmpm-9mq7; share the one the web renders with.
@@ -176,12 +176,12 @@ overrides:
   "@opencode/schema>effect": "catalog:"
   node-abi: 4.43.0
   # @expo/metro pins one exact Metro; React Native's ^ ranges would add a newer second copy.
-  metro: 0.88.1
-  metro-config: 0.88.1
-  metro-core: 0.88.1
-  metro-runtime: 0.88.1
-  metro-source-map: 0.88.1
-  metro-symbolicate: 0.88.1
+  metro: 0.88.2
+  metro-config: 0.88.2
+  metro-core: 0.88.2
+  metro-runtime: 0.88.2
+  metro-source-map: 0.88.2
+  metro-symbolicate: 0.88.2
   # react-native-worklets peers on any version, so a fresh resolve takes the newest
   # one; React Native's CLI plugin wants exactly its own. Move with react-native.
   "@react-native/metro-config": 0.88.2
@@ -235,12 +235,12 @@ patchedDependencies:
   # iOS: announces an image read before its files exist, so a send can wait for it.
   expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
   "@effect/vitest@4.2.1": patches/@effect__vitest@4.2.1.patch
-  "@expo/metro-config@58.0.26": patches/@expo__metro-config@58.0.26.patch
+  "@expo/metro-config@58.0.27": patches/@expo__metro-config@58.0.27.patch
   expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
-  expo-widgets@58.0.32: patches/expo-widgets@58.0.32.patch
+  expo-widgets@58.0.33: patches/expo-widgets@58.0.33.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
-  "@expo/ui@58.1.1": patches/@expo__ui@58.1.1.patch
+  "@expo/ui@58.1.2": patches/@expo__ui@58.1.2.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
@@ -261,7 +261,7 @@ patchedDependencies:
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
-  expo-modules-core@58.2.1: patches/expo-modules-core@58.2.1.patch
+  expo-modules-core@58.2.2: patches/expo-modules-core@58.2.2.patch
   app-builder-lib@26.18.1: patches/app-builder-lib@26.18.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
@@ -465,3 +465,17 @@ minimumReleaseAgeExclude:
   - playwright-core@1.66.0
   - tldts@7.6.7
   - tldts-core@7.6.7
+  - "@expo/cli@58.1.25"
+  - "@expo/metro-config@58.0.27"
+  - "@expo/metro-file-map@58.0.10"
+  - "@expo/router-server@58.0.27"
+  - "@expo/ui@58.1.2"
+  - babel-preset-expo@58.0.30
+  - expo-camera@58.0.15
+  - expo-dev-client@58.0.23
+  - expo-dev-launcher@58.1.1
+  - expo-file-system@58.0.18
+  - expo-modules-core@58.2.2
+  - expo-sqlite@58.0.19
+  - expo-widgets@58.0.33
+  - expo@58.1.3
