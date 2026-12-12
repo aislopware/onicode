@@ -17,8 +17,7 @@ import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
-  getQuestionAnswerPreview,
-  hasQuestionAnswer,
+  getQuestionAnswerHistory,
   userInputRequestQuestions,
 } from "@onicode/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
@@ -1483,12 +1482,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const readLabel =
     readTitle && readStatus ? threadReadSentence(readStatus, readTitle, messages) : null;
   const previewText = readLabel ?? rowLabel;
-  const answerPreview = row.workEntry.questionAnswer
-    ? getQuestionAnswerPreview(
-        row.workEntry.questionAnswer,
-        userInputRequestQuestions(row.projectedItem.item),
-      )
+  const answer = row.workEntry.questionAnswer;
+  const history = answer
+    ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
+  const answerPreview = history?.preview;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     readLabel ??
@@ -1625,22 +1623,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               )}
             </WorkLogIconSlot>
-            <WorkLogLabel
-              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-            >
-              {displayText}
-              {answerPreview ? (
+            {answerPreview ? (
+              <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+                <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+                  {displayText}
+                </Text>
                 <Text
-                  className={
-                    !expanded &&
-                    row.workEntry.questionAnswer &&
-                    hasQuestionAnswer(row.workEntry.questionAnswer)
-                      ? "text-foreground"
-                      : "text-foreground-muted"
-                  }
-                >{`  ${answerPreview}`}</Text>
-              ) : null}
-            </WorkLogLabel>
+                  numberOfLines={1}
+                  className={cn(
+                    "max-w-[50%] text-sm",
+                    expanded ? "text-foreground-muted" : "text-foreground",
+                  )}
+                >
+                  {answerPreview}
+                </Text>
+              </View>
+            ) : (
+              <WorkLogLabel
+                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+              >
+                {displayText}
+              </WorkLogLabel>
+            )}
           </>
         )}
 
@@ -1738,12 +1742,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               reasoning ? "ml-3.5 mt-1 mb-1.5 border-l border-border pl-4 py-0.5" : "pb-1 pt-0.5"
             }
           >
-            {row.workEntry.questionAnswer ? (
-              <QuestionAnswerHistory
-                environmentId={props.environmentId}
-                answer={row.workEntry.questionAnswer}
-                questions={userInputRequestQuestions(row.projectedItem.item)}
-              />
+            {history ? (
+              <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
             ) : null}
             {viewedImagePath ? (
               <View className="pb-1.5">

@@ -8929,3 +8929,4 @@ c2c097e372	take	clean port
 b1851fc650	take	Ported composer draft undo history persistence across thread switches; scrubbed onicode/no-unreasoned-state-sync
 440e23b62a	take	Ported terminal IME preedit display at cursor
 97025410ee	take	Remapped threadFeed.{ts,test.ts} to apps/mobile/src/lib/threadActivity.{ts,test.ts}; preserved Wave 77 countSubagentsBlockingRun
+d51a0e8ac4	take	Ported inline question answer previews; omitted mobile-nitro, remapped threadFeed to apps/mobile/src/lib/threadActivity

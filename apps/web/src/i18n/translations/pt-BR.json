@@ -42976,5 +42976,6 @@
   "291741e84bb0c0fd": "Redimensionar imagens anexadas",
   "0385e3e3daecde0e": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas. Salvo neste dispositivo.",
   "1665f300c7036112": "Redefinir o redimensionamento de imagens anexadas para o padrão",
-  "299583213d216715": "redimensionar reduzir 2000px original resolução total foto captura envio compositor"
+  "299583213d216715": "redimensionar reduzir 2000px original resolução total foto captura envio compositor",
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
 }
