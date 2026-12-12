@@ -12,7 +12,6 @@ import {
   changeDraftProject,
   editDraft,
   hasScheduledTaskDraftChanges,
-  moveDraftToThread,
   rebaseScheduledTaskDraft,
   scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
@@ -237,8 +236,12 @@ describe("scheduled task worktree base", () => {
       modelSelection: moved.modelSelection,
     });
     // A thread the user picked stays, with its project and mode.
-    const thread = { id: ThreadId.make("thread:picked"), projectId: rootTask.projectId };
-    expect(rebaseScheduledTaskDraft(moveDraftToThread(edited, thread), moved)).toMatchObject({
+    const picked = {
+      ...edited,
+      threadId: ThreadId.make("thread:picked"),
+      threadMode: "continue" as const,
+    };
+    expect(rebaseScheduledTaskDraft(picked, moved)).toMatchObject({
       projectId: rootTask.projectId,
       threadId: "thread:picked",
       threadMode: "continue",
@@ -402,5 +405,13 @@ describe("scheduled task worktree base", () => {
       workspace: "existing_worktree",
       checkoutPath: "",
     });
+    const bound = editDraft({
+      ...rootTask,
+      threadId: ThreadId.make("thread-bound"),
+      threadMode: "continue",
+    });
+    const moved = changeDraftProject(bound, other);
+    expect(moved.threadId).toBeNull();
+    expect(changeDraftProject(moved, rootTask.projectId).threadId).toBe("thread-bound");
   });
 });
