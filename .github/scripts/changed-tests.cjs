@@ -7,6 +7,7 @@ const fs = require("node:fs");
 
 const READS_OUTSIDE_IMPORTS =
   /node:(fs|child_process|worker_threads)|from ["'](fs|fs\/promises|child_process)["']|import\.meta\.(glob|url|dirname|filename)|\?(raw|url|inline|worker)["']|readFileSync|readdirSync|new Worker\(/;
+const TEST_FILE_PATTERN = /\.(test|spec|story)\.[cm]?[jt]sx?$/;
 
 function listFiles(args) {
   const result = childProcess.spawnSync("vp", ["test", "list", "--filesOnly", ...args], {
@@ -17,7 +18,7 @@ function listFiles(args) {
   return result.stdout
     .split("\n")
     .map((line) => line.replace(/^\[[^\]]+\] /, "").trim())
-    .filter((line) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(line));
+    .filter((line) => TEST_FILE_PATTERN.test(line));
 }
 
 /** The tests to run, or null for the whole suite. */
@@ -72,4 +73,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { select, READS_OUTSIDE_IMPORTS };
+module.exports = { select, READS_OUTSIDE_IMPORTS, TEST_FILE_PATTERN };

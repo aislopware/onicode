@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -505,6 +506,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly threadDisposition?: "reusable" | "broken";
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
@@ -543,7 +545,7 @@ export const ProviderEvents = {
                       milliseconds: input.retry.startedMsAgo,
                     }),
                   }),
-              threadDisposition: "reusable",
+              threadDisposition: input.threadDisposition ?? "reusable",
               ...(input.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
             },
           ],
@@ -924,11 +926,11 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`), or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
     input: {
-      readonly status: "pending" | "completed";
+      readonly status: "pending" | "completed" | "cancelled";
       readonly atPromptStart?: true;
       readonly notification?: true;
     },
@@ -937,7 +939,7 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { messages, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { messages, runs, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         if (input.notification === true) {
           const notificationMessage = messages.findLast(
             (message) => message.delegatedCompletion !== undefined && message.runId !== null,
@@ -978,10 +980,33 @@ export const ProviderEvents = {
               event.payload.status === input.status,
           };
         }
-        const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+        const runById = new Map(runs.map((run) => [run.id, run] as const));
+        const messageIdByTurnItemId = new Map(
+          messages
+            .filter((message) => message.role === "user")
+            .map(
+              (message) =>
+                [IdAllocator.derive.userTurnItem({ messageId: message.id }), message.id] as const,
+            ),
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const steer = turnItems.findLast((item) => {
+          if (item.type === "user_message" && item.inputIntent === "steer") return true;
+          if (item.type !== "notification" || item.runId === null) return false;
+          const messageId = messageIdByTurnItemId.get(item.id);
+          const ownerRun = runById.get(item.runId);
+          return (
+            messageId !== undefined &&
+            ownerRun !== undefined &&
+            ownerRun.userMessageId !== messageId
+          );
+        });
+        const messageId =
+          steer?.type === "user_message"
+            ? steer.messageId
+            : steer?.type === "notification"
+              ? messageIdByTurnItemId.get(steer.id)
+              : undefined;
+        if (steer === undefined || steer.runId === null || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -993,7 +1018,7 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId: steer.messageId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
