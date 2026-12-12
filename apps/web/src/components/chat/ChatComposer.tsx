@@ -71,7 +71,7 @@ import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@onicode/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@onicode/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import { serializeComposerFileLink } from "@onicode/shared/composerTrigger";
+import { isTriggerAtPromptStart, serializeComposerFileLink } from "@onicode/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -1505,9 +1505,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const slashCommandAtPromptStart =
+    composerTrigger?.kind === "slash-command" &&
+    isTriggerAtPromptStart(
+      activePendingProgress ? activePendingProgress.customAnswer : prompt,
+      composerTrigger,
+    );
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
-    prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
     !compactThreadUnavailable &&
     prompt.slice(composerTrigger.rangeEnd).trim() === "" &&
     composerImages.length + composerFiles.length === 0 &&
@@ -1535,6 +1540,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionSupported: props.freshSessionSupported === true,
     compactSlashCommandAvailable,
     providerSessionViews: props.providerSessionViews ?? NO_PROVIDER_SESSION_VIEWS,
+    slashCommandAtPromptStart,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
