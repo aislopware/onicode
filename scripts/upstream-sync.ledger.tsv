@@ -8532,3 +8532,4 @@ da3ba98389	take	preserved Onicode NFD \p{M}* lookbehind alongside JOINER in term
 f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no longer pastes back as an image (#53285)
 219d1aa88f	take	fix(ssh): a failed lock write no longer blocks later SSH launches (#53292)
 61f0c1898d	take	adapted dollar-sign math escaping into shared escapeMarkdownProse in packages/shared/src/pastedMarkdownLinks.ts using markdownMathRanges
+989c1ff08a	skip	kept Onicode PR #1079 (5c06c88d21b) SettingsSidebarNav Escape fix: uses isImeKeyDown and tests both compact and desktop layouts
