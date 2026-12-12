@@ -58,6 +58,7 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import { makeClaudeCompactionCleanup } from "./orchestration-v2/Adapters/claudeCompactionCleanup.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -1283,6 +1284,7 @@ const make = Effect.gen(function* () {
 
   const isDevHome = yield* CheckpointRefCleanup.makeIsDevHome;
   const checkpointRefs = yield* CheckpointRefCleanup.CheckpointRefCleanup;
+  const cleanOrphanedClaudeCompactions = yield* makeClaudeCompactionCleanup({ isDevHome });
   // Dev state under `<home>/dev` sits beside an install's own: that home's worktrees and scratch
   // folders are the install's.
   const sharesInstallHome =
@@ -2678,10 +2680,20 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    const claudeCompactions = yield* cleanOrphanedClaudeCompactions(serverSettings, now).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("orphaned Claude compaction cleanup failed", { error }).pipe(
+          Effect.as({ sessions: 0, files: 0, bytes: 0 }),
+        ),
+      ),
+    );
     const codeModeState = callJournal === undefined ? {} : { codeModeState: callJournal.usage };
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed =
-      (codeModeSpills?.bytes ?? 0) + codeModeOldBuilds.bytes + (callJournal?.freedBytes ?? 0);
+      (codeModeSpills?.bytes ?? 0) +
+      codeModeOldBuilds.bytes +
+      (callJournal?.freedBytes ?? 0) +
+      claudeCompactions.bytes;
     for (const entry of entries) {
       counts[entry.outcome]++;
       if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;

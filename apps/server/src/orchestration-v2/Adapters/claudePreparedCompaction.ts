@@ -72,23 +72,84 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
   return entries;
 }
 
+const isAllowedUnusedCompactionEntry = (entry: Entry) => {
+  if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
+  if (queuedCommand(entry) || field(entry, "type") === "assistant") return false;
+  if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
+    return field(entry, "content") === "/compact";
+  if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
+  const content = field(field(entry, "message"), "content");
+  return (
+    typeof content === "string" &&
+    /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
+  );
+};
+
+export interface UnusedClaudeCompactionScanner {
+  /** Feeds one JSONL line. Returns false once the transcript can no longer be an unused compaction. */
+  readonly push: (line: string) => boolean;
+  /** True when every seen line was valid and allowed and the last custom-title matches `CLAUDE_COMPACTION_TITLE`. */
+  readonly isUnused: () => boolean;
+  /** True when at least one `custom-title` record was seen. */
+  readonly sawCustomTitle: () => boolean;
+  /** Value of the last `custom-title` record's `customTitle`, if any. */
+  readonly lastCustomTitle: () => unknown;
+  /** Distinct non-empty `sessionId` values seen in the transcript records. */
+  readonly sessionIds: () => ReadonlySet<string>;
+}
+
+/**
+ * Single-pass streaming equivalent of `isUnusedClaudeCompaction`. Callers can stop reading a
+ * transcript as soon as `push(line)` returns false.
+ */
+export function createUnusedClaudeCompactionScanner(): UnusedClaudeCompactionScanner {
+  let valid = true;
+  let sawTitle = false;
+  let lastTitle: unknown = undefined;
+  const ids = new Set<string>();
+  return {
+    push: (line) => {
+      if (!valid) return false;
+      if (line.trim() === "") return true;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        valid = false;
+        return false;
+      }
+      if (typeof entry !== "object" || entry === null) {
+        valid = false;
+        return false;
+      }
+      if (field(entry, "type") === "custom-title") {
+        sawTitle = true;
+        lastTitle = field(entry, "customTitle");
+      }
+      const sessionId = field(entry, "sessionId");
+      if (typeof sessionId === "string" && sessionId.length > 0) {
+        ids.add(sessionId);
+      }
+      if (!isAllowedUnusedCompactionEntry(entry)) {
+        valid = false;
+        return false;
+      }
+      return true;
+    },
+    isUnused: () => valid && sawTitle && lastTitle === CLAUDE_COMPACTION_TITLE,
+    sawCustomTitle: () => sawTitle,
+    lastCustomTitle: () => lastTitle,
+    sessionIds: () => ids,
+  };
+}
+
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
 export function isUnusedClaudeCompaction(text: string) {
-  const entries = parseTranscript(text);
-  const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
-  if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
-  return entries.every((entry) => {
-    if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
-    if (queuedCommand(entry) || field(entry, "type") === "assistant") return false;
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
-      return field(entry, "content") === "/compact";
-    if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
-    const content = field(field(entry, "message"), "content");
-    return (
-      typeof content === "string" &&
-      /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
-    );
-  });
+  const scanner = createUnusedClaudeCompactionScanner();
+  for (const line of text.split("\n")) {
+    if (!scanner.push(line)) return false;
+  }
+  return scanner.isUnused();
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
