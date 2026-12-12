@@ -221,4 +221,29 @@ mod tests {
         let scrubbed = scrubber.scrub(&decoded);
         assert_eq!(scrubbed, b"{\"echo\":\"[REDACTED_SECRET]\"}");
     }
+
+    #[test]
+    fn decodes_brotli_and_zstd_before_scrubbing() {
+        let secret = b"cf-secret-token-123456";
+        let payload = b"{\"echo\":\"cf-secret-token-123456\"}";
+        let scrubber = SecretScrubber::new(&[secret]);
+
+        let mut br_out = Vec::new();
+        {
+            let mut br = brotli::CompressorWriter::new(&mut br_out, 4096, 4, 20);
+            br.write_all(payload).unwrap();
+        }
+        let br_decoded = decode_content_encoding(Some("br"), &br_out).unwrap();
+        assert_eq!(
+            scrubber.scrub(&br_decoded),
+            b"{\"echo\":\"[REDACTED_SECRET]\"}"
+        );
+
+        let zstd_out = zstd::stream::encode_all(&payload[..], 0).unwrap();
+        let zstd_decoded = decode_content_encoding(Some("zstd"), &zstd_out).unwrap();
+        assert_eq!(
+            scrubber.scrub(&zstd_decoded),
+            b"{\"echo\":\"[REDACTED_SECRET]\"}"
+        );
+    }
 }

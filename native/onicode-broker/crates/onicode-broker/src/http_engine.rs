@@ -84,7 +84,8 @@ impl EphemeralCa {
         let mut dn = DistinguishedName::new();
         dn.push(rcgen::DnType::CommonName, "Onicode Ephemeral Secret Proxy CA");
         params.distinguished_name = dn;
-        let ca_key = KeyPair::generate().map_err(|e| BrokerError::Crypto(e.to_string()))?;
+        let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|e| BrokerError::Crypto(e.to_string()))?;
         let ca_cert = params
             .self_signed(&ca_key)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
@@ -104,7 +105,8 @@ impl EphemeralCa {
             host.try_into()
                 .map_err(|e: rcgen::Error| BrokerError::Crypto(e.to_string()))?,
         )];
-        let leaf_key = KeyPair::generate().map_err(|e| BrokerError::Crypto(e.to_string()))?;
+        let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|e| BrokerError::Crypto(e.to_string()))?;
         let leaf_cert = params
             .signed_by(&leaf_key, &self.issuer)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
@@ -1062,10 +1064,63 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ephemeral_ca_mints_leaf_cert_in_ram() {
         let ca = EphemeralCa::generate().unwrap();
         assert!(ca.ca_cert_pem.contains("BEGIN CERTIFICATE"));
-        assert!(ca.mint_leaf_server_config("api.cloudflare.com").is_ok());
+        let server_cfg = ca.mint_leaf_server_config("api.cloudflare.com").unwrap();
+
+        // Parse the published PEM CA bundle into a rustls RootCertStore and verify
+        // an in-memory TLS handshake succeeds for the minted host and fails on SNI mismatch.
+        let ca_b64: String = ca
+            .ca_cert_pem
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect();
+        let ca_der = rustls::pki_types::CertificateDer::from(B64_STD.decode(ca_b64).unwrap());
+        let mut root_store = rustls::RootCertStore::empty();
+        root_store.add(ca_der).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let client_cfg = Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(root_store)
+                .with_no_client_auth(),
+        );
+
+        let drive_handshake = |sni: &str| -> Result<(), rustls::Error> {
+            let server_name = ServerName::try_from(sni.to_string()).unwrap();
+            let mut client = rustls::ClientConnection::new(client_cfg.clone(), server_name)?;
+            let mut server = rustls::ServerConnection::new(server_cfg.clone())?;
+            let mut buf = Vec::new();
+            while client.is_handshaking() || server.is_handshaking() {
+                buf.clear();
+                client.write_tls(&mut buf).unwrap();
+                if !buf.is_empty() {
+                    let mut slice = buf.as_slice();
+                    server.read_tls(&mut slice).unwrap();
+                    server.process_new_packets()?;
+                }
+                buf.clear();
+                server.write_tls(&mut buf).unwrap();
+                if !buf.is_empty() {
+                    let mut slice = buf.as_slice();
+                    client.read_tls(&mut slice).unwrap();
+                    client.process_new_packets()?;
+                }
+            }
+            Ok(())
+        };
+
+        assert!(
+            drive_handshake("api.cloudflare.com").is_ok(),
+            "minted leaf cert must validate against published ephemeral CA PEM"
+        );
+        assert!(
+            drive_handshake("evil.example.com").is_err(),
+            "minted leaf cert must reject mismatched SNI"
+        );
     }
 
     #[test]
