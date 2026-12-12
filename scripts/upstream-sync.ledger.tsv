@@ -8743,3 +8743,4 @@ db45ccfc86	take	clean
 3ac9b796a7	take	clean
 a403c3c8ed	take	adapted to Onicode's zoomable bottom toolbar (Draw on image hides on failed load; onError resets editing state)
 6f5497449d	take	clean
+cb2627f047	take	adapted docs/user/keybindings.md prose section
