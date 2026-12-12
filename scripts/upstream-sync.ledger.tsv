@@ -8909,3 +8909,4 @@ dbbff87695	skip	kept Onicode's resolveExistingRealPath in service/pinnedRuntime.
 9cbc983008	take	adapted: used Onicode resolveExistingRealPath and symlinksSupported guard
 2147d99568	take	clean port
 dbc9b1ab4c	take	clean port
+4d4d537ecd	take	clean port, preserved ~/icons
