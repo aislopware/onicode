@@ -8963,3 +8963,4 @@ f8b7ed0ae8	take	Kept Onicode fontCodePages/fontCharsets split with \cpg0 support
 f9d13c1887	take	Ported excludeSubagents in getPullRequestSnapshot using payloadField matching Migration 132 index
 1809b8df0f	take	Ported ODS ruby reading formatting; used fflate TestArchive instead of JSZip
 437602077e	take	fix(shared): preview CSV attachments labeled application/csv as tables (#54341)
+04c911946d	skip	removed mobile-nitro surface; verified classic RN apps/mobile/ uses React Navigation getStateFromPath (parseQueryParams splits strictly on '?') and never parses URL fragments as query parameters
