@@ -8720,3 +8720,4 @@ ee58ea0aa1	take	clean
 33ee8713bd	take	clean
 afbe1322db	take	preserved renderedUri cleanup in composerImages.ts and updated mobile png/gif/webp header fixtures
 80a19fd04c	take	clean
+ed791a75fa	take	preserved stampProviderThreads in EventSink.ts, questionFiles in Orchestrator.ts, and pullRequestWatches/no-analytics in ws.ts
