@@ -8765,3 +8765,4 @@ bf3d21f6fd	take	Pi standalone bun-binary maintenance resolver; isolated HostProc
 a103941880	take	fix(shared): close open raw HTML anchors at Markdown links for thread search and bare placeholders (#53852)
 ddaffabca4	take	fix(web): the active pull request mention suggestion shows in high contrast mode (#53855)
 a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill including Onicode segmented bar branch
+420b6d3f94	take	fix(web): mixed source control writer model settings show a mixed switch and picker (#53845)
