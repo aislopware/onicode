@@ -37,6 +37,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["Project ${project.id} has no default model, so thi", "invalid_request"],
     ["Unable to read thread ${threadId}: ${errorMessage(", "orchestration_error"],
     ["Unable to read thread ${threadId}: ${errorMessage(", "orchestration_error"],
+    ["Unable to read server settings.", "orchestration_error"],
     ["Provider instance ${instanceId} uses driver ${prov", "invalid_request"],
     ["Unable to acknowledge delegated task ${taskId}: ${", "orchestration_error"],
     ["Unable to acknowledge delegated task ${task.id}: $", "orchestration_error"],
@@ -121,6 +122,8 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ],
     ['? new OrchestratorMcpFailure({ code: "conflict", message: error.message })', "conflict"],
     ['code: "orchestration_error",', "orchestration_error"],
+    ["timeoutMs (${timeoutMs}) must be between 1 and ${M", "invalid_request"],
+    ["timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TI", "invalid_request"],
   ],
   "toolkits/attachment/handlers.ts": [
     ["Attachments must be pending uploads or already bel", "invalid_request"],
