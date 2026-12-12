@@ -8983,3 +8983,4 @@ bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the nav
 ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
 5637ac704f	take	fix(web): the project name field shows a right-to-left name from its start (#54417)
 e7ea8e5e9c	take	fix(test): Mermaid attachment toggle no longer flakes when the first diagram lays out slowly (#54441)
+742d91b5aa	take	fix(web): a right-to-left environment name reads in order while renaming (#54434)
