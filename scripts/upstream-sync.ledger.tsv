@@ -8785,3 +8785,4 @@ e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-se
 53b686f213	take	fix(shared): the Browser opens a default-port .localhost address with spaces (#53865)
 5a898edb2d	take	trimCommentBody preserving rendersEmptyMarkdown in pullRequestDetail.logic.ts
 cb752a60bd	take	restore workspaceStrategy on project switch-back in web and classic RN mobile; omitted removed apps/mobile-nitro
+496676b847	take	Codex themeRouting using Code Mode oni.theme.read/set, agentContextBudget 4073, world.cwd eval support, builtIn: ['onicode'] in themes.ndjson

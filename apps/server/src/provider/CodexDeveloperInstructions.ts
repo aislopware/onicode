@@ -59,7 +59,9 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      onicodeOrchestrationSections(options.nativeSubagents, options.device).map(
+      onicodeOrchestrationSections(options.nativeSubagents, options.device, {
+        themeRouting: true,
+      }).map(
         (section, index) => [
           `oni_code_orchestration_${String(index + 1).padStart(2, "0")}`,
           { kind: "application" as const, value: section },
