@@ -2900,6 +2900,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* serverSettings.updateProjectMcpServer(other, "docs", { enabled: false });
       const cleared = yield* serverSettings.updateProjectMcpServer(other, "docs", null);
       assert.isUndefined(cleared.projectSettingsOverrides[other]);
+
+      // removeProjectMcpServer removes a single project override under the settings write lock.
+      yield* serverSettings.updateProjectMcpServer(project, "linear", linear);
+      yield* serverSettings.updateProjectMcpServer(project, "docs", { enabled: false });
+      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
+      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
+      const removedByPatch = yield* serverSettings.updateSettings(removal);
+      assert.deepStrictEqual(removedByPatch.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {},
+      });
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

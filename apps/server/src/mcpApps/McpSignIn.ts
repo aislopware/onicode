@@ -1,5 +1,6 @@
 import {
   type McpGatewayServerInput,
+  type McpGatewaySignOutInput,
   type McpGatewayServers,
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
@@ -33,6 +34,7 @@ import * as Schema from "effect/Schema";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { resolveEnvironmentReferencesKeepUnset } from "../mcp/mcpEnvironmentReferences.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -91,7 +93,7 @@ export class McpSignIn extends Context.Service<
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
     /** Forgets Onicode's sign-in; scripts that reach the server are asked to sign in again. */
     readonly gatewaySignOut: (
-      input: McpGatewayServerInput,
+      input: McpGatewaySignOutInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
     /**
      * Saves an environment server, or with `projectId` a project's own; `null` removes it. A stale
@@ -136,20 +138,28 @@ const make = Effect.gen(function* () {
     Option.isNone(pool) ? Effect.undefined : pool.value.signInTarget(threadId, server);
   const codeModeServerChanged = (server: string) =>
     Option.isNone(pool) ? Effect.void : pool.value.serverChanged(server);
-  /** A sign-in turns the server's notice back on, so a later lapse in it is announced again. */
-  const restoreNotice = (server: string) =>
-    Option.isNone(settings)
-      ? Effect.void
-      : settings.value.getSettings.pipe(
-          Effect.flatMap((current) =>
-            current.dismissedMcpSignIns.includes(server)
-              ? settings.value.updateSettings({
-                  setMcpSignInDismissals: [{ server, dismissed: false }],
-                })
-              : Effect.void,
-          ),
-          Effect.ignoreCause({ log: true }),
-        );
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  /** A sign-in clears the server's startup failure and turns its notice back on. */
+  const signedIn = Effect.fn("McpSignIn.signedIn")(
+    function* (server: string, target?: ProviderMcpSignInStartInput) {
+      yield* mcpSessions.clearStartupFailures(
+        (entry) =>
+          entry.name === server &&
+          (target === undefined
+            ? entry.definedBy === "settings"
+            : entry.signIn?.threadId === target.threadId &&
+              entry.signIn.providerThreadId === target.providerThreadId),
+      );
+      if (Option.isNone(settings)) return;
+      const current = yield* settings.value.getSettings;
+      if (current.dismissedMcpSignIns.includes(server)) {
+        yield* settings.value.updateSettings({
+          setMcpSignInDismissals: [{ server, dismissed: false }],
+        });
+      }
+    },
+    Effect.ignoreCause({ log: true }),
+  );
   /**
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
@@ -223,7 +233,7 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
-      if (authorizationUrl === null) yield* restoreNotice(input.server);
+      if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -253,7 +263,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* restoreNotice(input.server);
+        yield* signedIn(input.server, input);
         // Code mode reads a fresh token for every request, so its agent session stays as it is.
         yield* codeModeServerChanged(input.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
@@ -264,7 +274,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* restoreNotice(input.server);
+      yield* signedIn(input.server, input);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -453,25 +463,9 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* restoreNotice(input.server);
+    yield* signedIn(input.server);
     yield* codeModeServerChanged(input.server);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
-  });
-
-  // A switched-off server can still be signed out of: every sign-in needs a way out.
-  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
-    input: McpGatewayServerInput,
-  ) {
-    const { servers } = yield* serversFor(input.server);
-    const server = servers.find((candidate) => candidate.name === input.server);
-    if (server === undefined || Option.isNone(oauth)) {
-      return yield* fail(input.server, `${input.server} isn't one of this environment's servers.`);
-    }
-    yield* oauth.value
-      .signOut(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open connections end, so each script's next call finds no sign-in and asks for one.
-    yield* codeModeServerChanged(input.server);
   });
 
   /**
@@ -511,6 +505,40 @@ const make = Effect.gen(function* () {
       if (Option.isSome(oauth) && (yield* oauth.value.holdsToken(server))) return true;
     }
     return false;
+  });
+
+  // A switched-off server can still be signed out of: every sign-in needs a way out.
+  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
+    input: McpGatewaySignOutInput,
+  ) {
+    if (Option.isNone(settings) || Option.isNone(oauth)) {
+      return yield* fail(input.server, "This environment's sign-ins aren't available.");
+    }
+    const raw = yield* settings.value.getSettings.pipe(
+      Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
+    );
+    const { server: name, removingFrom } = input;
+    const current =
+      removingFrom === undefined ? withPluginServers(raw, yield* readPluginSessionTools) : raw;
+    const ownServers =
+      removingFrom == null
+        ? current.mcpServers
+        : (current.projectSettingsOverrides[removingFrom]?.mcpServers ?? {});
+    const transport = Object.hasOwn(ownServers, name) ? ownServers[name]?.transport : undefined;
+    if (!transport) return yield* fail(name, `${name} isn't configured here.`);
+    if (
+      removingFrom !== undefined &&
+      (yield* othersUse(current, removingFrom ?? undefined, name, transport))
+    ) {
+      return;
+    }
+    const [server] = yield* expanded([{ name, transport }]);
+    if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
+    yield* oauth.value
+      .signOut(server)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    // Open connections end, so each script's next call finds no sign-in and asks for one.
+    yield* codeModeServerChanged(input.server);
   });
 
   /** Whether two HTTP configs share one OAuth client identity (ignoring `callbackPort`). */

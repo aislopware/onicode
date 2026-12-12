@@ -8491,92 +8491,103 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("asks to sign in to a configured MCP server, but not to a claude.ai connector", () =>
-    Effect.gen(function* () {
-      const runTurns = Effect.fnUntraced(function* (
-        attempt: string,
-        turns: ReadonlyArray<ReadonlyArray<{ readonly name: string; readonly status: string }>>,
-      ) {
-        let statusCalls = 0;
-        const harness = yield* makeWakeHarnessWithOptions({
-          mcp: {
-            mcpServerStatus: Effect.sync((): ReadonlyArray<ClaudeSdk.McpServerStatus> => {
-              statusCalls += 1;
-              return [
-                { name: "linear", status: "needs-auth" },
-                { name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },
-                { name: "docs", status: "connected" },
-                // Onicode's own server answers 401 when its credential expires.
-                { name: "onicode", status: "needs-auth" },
-              ];
-            }),
-          },
+  it.effect(
+    "reports configured MCP startup failures in Settings and skips claude.ai connectors",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const runTurns = Effect.fnUntraced(function* (
+          attempt: string,
+          turns: ReadonlyArray<ReadonlyArray<{ readonly name: string; readonly status: string }>>,
+        ) {
+          let statusCalls = 0;
+          const harness = yield* makeWakeHarnessWithOptions({
+            mcp: {
+              mcpServerStatus: Effect.sync((): ReadonlyArray<ClaudeSdk.McpServerStatus> => {
+                statusCalls += 1;
+                return [
+                  { name: "linear", status: "needs-auth" },
+                  { name: "other", status: "failed" },
+                  { name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },
+                  { name: "docs", status: "connected" },
+                  // Onicode's own server answers 401 when its credential expires.
+                  { name: "onicode", status: "needs-auth" },
+                ];
+              }),
+            },
+          });
+          for (const [ordinal, initServers] of turns.entries()) {
+            yield* harness.runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`${attempt}-${ordinal}`),
+                providerTurnOrdinal: ordinal + 1,
+                text: "Plan the sprint",
+                attachments: [],
+              }),
+            );
+            yield* harness.offerAndWait(
+              claudeSdkFrame({
+                type: "system",
+                subtype: "init",
+                uuid: `${attempt}-${ordinal}-init`,
+                session_id: WAKE_NATIVE_SESSION,
+                mcp_servers: initServers,
+              }),
+            );
+            yield* Queue.offer(
+              harness.sdkMessages,
+              makeResultFrame({ uuid: `${attempt}-${ordinal}-result`, result: "Planned" }),
+            );
+            yield* Queue.take(harness.terminalReceipts);
+          }
+          const signIns = harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "system_notice" &&
+            event.turnItem.mcpSignIn !== undefined
+              ? [event.turnItem.mcpSignIn.server]
+              : [],
+          );
+          return { signIns, statusCalls };
         });
-        for (const [ordinal, initServers] of turns.entries()) {
-          yield* harness.runtime.startTurn(
-            makeClaudeTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make(`${attempt}-${ordinal}`),
-              providerTurnOrdinal: ordinal + 1,
-              text: "Plan the sprint",
-              attachments: [],
-            }),
-          );
-          yield* harness.offerAndWait(
-            claudeSdkFrame({
-              type: "system",
-              subtype: "init",
-              uuid: `${attempt}-${ordinal}-init`,
-              session_id: WAKE_NATIVE_SESSION,
-              mcp_servers: initServers,
-            }),
-          );
-          yield* Queue.offer(
-            harness.sdkMessages,
-            makeResultFrame({ uuid: `${attempt}-${ordinal}-result`, result: "Planned" }),
-          );
-          yield* Queue.take(harness.terminalReceipts);
-        }
-        const signIns = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "system_notice" &&
-          event.turnItem.mcpSignIn !== undefined
-            ? [event.turnItem.mcpSignIn.server]
-            : [],
+        // Remote servers are still connecting at init; whether they need a sign-in settles later.
+        assert.deepEqual(
+          yield* runTurns("mcp-sign-in", [
+            [
+              { name: "linear", status: "pending" },
+              { name: "other", status: "failed" },
+              { name: "claude.ai Gmail", status: "needs-auth" },
+              { name: "docs", status: "connected" },
+              { name: "onicode", status: "pending" },
+            ],
+            [
+              { name: "linear", status: "needs-auth" },
+              { name: "docs", status: "connected" },
+            ],
+          ]),
+          { signIns: [], statusCalls: 2 },
         );
-        return { signIns, statusCalls };
-      });
-      // Remote servers are still connecting at init; whether they need a sign-in settles later.
-      // A server still waiting for its sign-in on the next turn was already announced, so that
-      // turn settles without asking again.
-      assert.deepEqual(
-        yield* runTurns("mcp-sign-in", [
+        const failures = yield* sessions.startupFailures;
+        assert.deepEqual(
+          failures.map(({ name, signIn }) => [name, signIn !== undefined]),
           [
-            { name: "linear", status: "pending" },
-            { name: "claude.ai Gmail", status: "needs-auth" },
-            { name: "docs", status: "connected" },
-            { name: "onicode", status: "pending" },
+            ["linear", true],
+            ["other", false],
           ],
-          [
-            { name: "linear", status: "needs-auth" },
-            { name: "docs", status: "connected" },
-          ],
-        ]),
-        { signIns: ["linear"], statusCalls: 1 },
-      );
-      // Only Onicode's own server pending: nothing to ask, so the turn skips the status request.
-      assert.deepEqual(
-        yield* runTurns("mcp-sign-in-onicode", [
-          [
-            { name: "docs", status: "connected" },
-            { name: "onicode", status: "pending" },
-          ],
-        ]),
-        { signIns: [], statusCalls: 0 },
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        );
+        // Only Onicode's own server pending: nothing to report, so the turn skips the status request.
+        assert.deepEqual(
+          yield* runTurns("mcp-sign-in-onicode", [
+            [
+              { name: "docs", status: "connected" },
+              { name: "onicode", status: "pending" },
+            ],
+          ]),
+          { signIns: [], statusCalls: 0 },
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("finishes a /mcp dialog sign-in from a pasted address and reconnects the server", () =>
@@ -8628,12 +8639,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "asks to sign in to an MCP server once per lost sign-in, even after an idle release reopens Claude",
+    "keeps only current MCP startup failures after an idle release reopens a Claude session",
     () =>
       Effect.gen(function* () {
         let linearStatus: "needs-auth" | "connected" = "needs-auth";
         let failReconnect = false;
-        const noticesAfterTurn: Array<number> = [];
+        const failuresAfterTurn: Array<number> = [];
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
         const harness = yield* makeWakeHarnessWithOptions({
           freshQueueOnReopen: true,
           mcp: {
@@ -8681,14 +8693,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             makeResultFrame({ uuid: `mcp-sign-in-once-result-${ordinal}`, result: "Planned" }),
           );
           yield* Queue.take(harness.terminalReceipts);
-          noticesAfterTurn.push(
-            harness.events.filter(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "system_notice" &&
-                event.turnItem.mcpSignIn !== undefined,
-            ).length,
-          );
+          failuresAfterTurn.push((yield* sessions.startupFailures).length);
         });
 
         yield* runTurn(harness.runtime, harness.providerThread, 1);
@@ -8724,48 +8729,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* runTurn(reopened, resumed, 3);
         linearStatus = "needs-auth";
         yield* runTurn(reopened, resumed, 4);
-        yield* reopened.mcpSignIn!.complete({
-          providerThread: resumed,
-          server: "linear",
-          callbackUrl: "http://localhost:5555/callback?code=1",
-        });
-        yield* runTurn(reopened, resumed, 5);
-        linearStatus = "connected";
-        yield* reopened.mcpSignIn!.complete({
-          providerThread: resumed,
-          server: "linear",
-          callbackUrl: "http://localhost:5555/callback?code=2",
-        });
-        linearStatus = "needs-auth";
-        yield* runTurn(reopened, resumed, 6);
-        yield* reopened.mcpServers!.submitOAuthCallback({
-          providerThread: resumed,
-          server: "linear",
-          callbackUrl: "http://localhost:5555/callback?code=3",
-        });
-        yield* runTurn(reopened, resumed, 7);
-        yield* reopened.mcpServers!.act({
-          providerThread: resumed,
-          server: "linear",
-          action: "reconnect",
-        });
-        yield* runTurn(reopened, resumed, 8);
-        yield* reopened.mcpServers!.act({
-          providerThread: resumed,
-          server: "linear",
-          action: "clear-auth",
-        });
-        yield* runTurn(reopened, resumed, 9);
+        assert.deepEqual(failuresAfterTurn, [1, 1, 0, 1]);
+
+        // Reconnect failures keep the startup failure reported; a successful /mcp reconnect clears it.
         failReconnect = true;
-        const failedComplete = yield* Effect.exit(
-          reopened.mcpSignIn!.complete({
-            providerThread: resumed,
-            server: "linear",
-            callbackUrl: "http://localhost:5555/callback?code=4",
-          }),
-        );
-        assert.isTrue(Exit.isFailure(failedComplete));
-        yield* runTurn(reopened, resumed, 10);
         const failedSubmit = yield* Effect.exit(
           reopened.mcpServers!.submitOAuthCallback({
             providerThread: resumed,
@@ -8774,10 +8741,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(failedSubmit));
-        failReconnect = false;
-        yield* runTurn(reopened, resumed, 11);
+        assert.equal((yield* sessions.startupFailures).length, 1);
 
-        assert.deepEqual(noticesAfterTurn, [1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        failReconnect = false;
+        yield* reopened.mcpServers!.submitOAuthCallback({
+          providerThread: resumed,
+          server: "linear",
+          callbackUrl: "http://localhost:5555/callback?code=3",
+        });
+        assert.equal((yield* sessions.startupFailures).length, 0);
+
+        yield* runTurn(reopened, resumed, 5);
+        assert.equal((yield* sessions.startupFailures).length, 1);
+        yield* reopened.mcpServers!.act({
+          providerThread: resumed,
+          server: "linear",
+          action: "reconnect",
+        });
+        assert.equal((yield* sessions.startupFailures).length, 0);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

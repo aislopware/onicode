@@ -6,6 +6,7 @@ import {
   createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
 import type { EnvironmentId, ServerConfig } from "@onicode/contracts";
+import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { shallow } from "zustand/shallow";
@@ -30,6 +31,32 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   serverConfigValueAtom: presentationConfigAtom,
 });
 
+export const mcpFailuresByEnvironmentAtom = Atom.make((get) => {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  return [...get(environmentPresentations.providersByEnvironmentAtom)].flatMap(
+    ([environmentId, providers]) => {
+      const environment = presentations.get(environmentId);
+      if (environment?.connection.phase !== "connected") return [];
+      const settings = environment.serverConfig?.settings;
+      if (!settings) return [];
+      const failures = providers.flatMap((provider) =>
+        !provider.enabled
+          ? []
+          : (provider.mcpStartupFailures ?? [])
+              .filter(({ name }) => !isAgentMcpServerOff(settings, name))
+              .map((failure) => ({
+                ...failure,
+                instanceId: provider.instanceId,
+                provider: provider.displayName ?? provider.driver,
+              })),
+      );
+      if (!failures.length) return [];
+      return [{ environmentId, label: environment.entry.target.label, failures }];
+    },
+  );
+}).pipe(Atom.withLabel("web-mcp-startup-failures"));
+
+export const hasMcpFailuresAtom = Atom.make((get) => get(mcpFailuresByEnvironmentAtom).length > 0);
 export const environmentSummaries = createEnvironmentSummaryAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationAtom: environmentPresentations.presentationAtom,

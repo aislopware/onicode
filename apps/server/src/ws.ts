@@ -284,6 +284,7 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./service/selfUpdate.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -2264,6 +2265,22 @@ export const layerWsRpc = (
       const plugins = yield* PluginService.PluginService;
       const publicAccess = yield* PublicAccess.PublicAccess;
       const mcpOAuth = yield* McpOAuth.McpOAuth;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const withMcpFailures = (
+        providers: ReadonlyArray<ServerProvider>,
+        failures: Effect.Success<typeof mcpSessions.startupFailures>,
+      ) =>
+        failures.length === 0
+          ? providers
+          : providers.map((provider) => {
+              const mcpStartupFailures = failures.flatMap(({ instanceId, ...failure }) =>
+                instanceId === provider.instanceId ? [failure] : [],
+              );
+              return mcpStartupFailures.length === 0
+                ? provider
+                : { ...provider, mcpStartupFailures };
+            });
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const repositoryMcpServers = yield* Effect.serviceOption(
         RepositoryMcpServers.RepositoryMcpServers,
@@ -2938,7 +2955,13 @@ export const layerWsRpc = (
             keybindingsConfig: options.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
-            currentProviders: providerRegistry.getProviders,
+            currentProviders: canManageProviders
+              ? Effect.zipWith(
+                  providerRegistry.getProviders,
+                  mcpSessions.startupFailures,
+                  withMcpFailures,
+                )
+              : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
@@ -5914,6 +5937,14 @@ export const layerWsRpc = (
                 (providers, sources) =>
                   usageLimitsCommand ? withUsageLimitsCommands(providers, sources) : providers,
               ).pipe(
+                (updates) =>
+                  canManageProviders
+                    ? Stream.zipLatestWith(
+                        updates,
+                        mcpSessions.startupFailureChanges,
+                        withMcpFailures,
+                      )
+                    : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
                 Stream.mapEffect((commandProviders) =>
                   workspaceSnapshotsOnDemand

@@ -57,6 +57,11 @@
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
   "8c98e3bc48894bde": ["Policyn för ", ["organization"], " tillåter inte länkade miljöer."],
+  "7f077a6f7a5a8548": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+  ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
@@ -4390,6 +4395,8 @@
     ]
   ],
   "7ac271fd763812bc": "Köat meddelande",
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
@@ -4442,6 +4449,7 @@
   "66b784f787acf8c1": "En annan röstinspelning är redan aktiv.",
   "8863b8ff85b21afd": "Rösttranskribering är inte tillgänglig.",
   "2f7255bb3a8f19cc": "Mikrofonåtkomst krävs för röstinmatning.",
+  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades.",
   "9f7fb2408b2b8d4c": "Kunde inte starta röstinspelningen.",
   "1772cf06f647b1bf": "Röstinspelningen avbröts.",
   "5b8c82da953a2290": "Röstinmatningen stoppades när appen flyttades till bakgrunden.",
@@ -7237,6 +7245,7 @@
       }
     ]
   ],
+  "eaf3beb8101eccd9": "Inget valt",
   "49b406b255637447": "Förhandsvisning är begränsad till filer under 50 MB.",
   "ad271893f311ae30": "Det här arkivet innehåller fler än 2 048 poster.",
   "81cddad25a0e45f4": "En sökväg i arkivet är för lång för att förhandsvisas.",
@@ -7787,6 +7796,7 @@
   "6218c3fb8624cbcd": "Bara aviseringar",
   "763ad513af5fa9d2": "Bara ljud",
   "9dd3469b2a5a9163": "Aviseringar med ljud",
+  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
   "df4264a13829e7f0": "Läser in meddelanden…",
   "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
@@ -7827,6 +7837,8 @@
   "39616a09efe97827": "Standard",
   "46869d51bf04342d": "Lås proportioner",
   "7dbe0ec516217751": "Lås upp proportioner",
+  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
+  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
   "ccb938b1de43bad1": [["label"], ". Använd piltangenterna för att ändra storlek."],
   "8fef72f17b8b2003": "Ändra storlek på webbläsarens visningsyta från vänsterkanten",
   "4273d02029fb65eb": "Ändra storlek på webbläsarens visningsyta från högerkanten",
@@ -8149,6 +8161,7 @@
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
   "9d41bd09a6e0a18a": "Uppdatera den här miljöns Onicode-server för att använda sidochattar.",
+  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "f8abce94738017ae": "Det gick inte att komprimera kontexten.",
@@ -8533,6 +8546,9 @@
   "b787aa9ced655c64": "Bärbar dator",
   "1dee05196915a0c0": "Mini-PC",
   "e72aa4c8d6e56a06": "Arbetsstation",
+  "de15a761c845d969": "Föregående träff",
+  "0a64b8e3c2f85eed": "Nästa träff",
+  "a5c773ea160bd33a": "Stäng sökningen",
   "2622efbd254ba5c2": "Pullar de senaste ändringarna…",
   "25062252ee139088": "Startar versionshanteringsåtgärd…",
   "ee305820609daa52": [
@@ -10005,6 +10021,7 @@
   "0f1b6a056664b5d9": "Det gick inte att öppna sökvägen",
   "6a3e1703658aff72": "Det gick inte att initiera libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Stäng och öppna terminalen igen för att försöka igen."],
+  "75564189a4660dd1": "Sök i terminalen",
   "7ddf4a6c388df5f9": "Enkel",
   "8439849a7c713585": "Staplade",
   "bceed73aed25e9b6": "Sida vid sida",
@@ -10045,6 +10062,7 @@
   "5c6a6009aedbf1d0": "Markera allt",
   "24c98c5086b8e76e": "Välj ingen",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "Filutdrag",
   "ebabfd5ade14ab44": "Granskningskommentar",
   "46514921584caa25": [
     [
@@ -10960,11 +10978,11 @@
   "8203f2f0724e25c3": "Kommentera markerad text",
   "392f151cfaf9c7cc": "Enter för att spara citatkommentaren; Command/Ctrl+Enter för att spara och skicka; Shift+Enter för ny rad.",
   "fc064ca26ee7531b": "Lägg till en valfri kommentar…",
-  "5faaba2f94d48413": "Korta ned kommentaren",
   "49e356fb6a8bc6f1": ["Spara i inmatningsfältet (", ["shortcut"], ")"],
+  "5faaba2f94d48413": "Korta ned kommentaren",
+  "55ea4384a5bea291": "Spara",
   "b667ece21d884a48": ["Spara och skicka (", ["shortcut"], ")"],
   "5b77aa0071e5b735": "Skicka",
-  "55ea4384a5bea291": "Spara",
   "f4238bce6dd83f34": [
     "Kommentarer får innehålla högst",
     " ",
@@ -11239,6 +11257,7 @@
   "3f3fb47cac945d51": "Stoppar",
   "e7bc4bcbd3a22324": "Stoppa generering",
   "5274e0fdc6fa45c5": "Stoppar…",
+  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
   "54ecd49e45235577": "Avbryt",
   "b81daff902d87761": "Föregående fråga",
   "786e36352b17e2bf": "Föregående",
@@ -11580,6 +11599,7 @@
   "e302f2ff8b95e12b": "Det gick inte att kopiera den relativa sökvägen",
   "62464c2e857ca14f": "Det gick inte att kopiera den fullständiga sökvägen",
   "c0da2587fc795ced": "Förhandsvisa media",
+  "0a669d9783403000": "Öppna diff",
   "ca22903258f8a238": "Öppna i den integrerade webbläsaren",
   "46377bad527326ed": "Ladda ned",
   "ca2745d6d9c14356": ["Filalternativ för ", ["label"]],
@@ -11638,9 +11658,9 @@
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
   "83be7aade7ff6360": "Inloggad",
   "f43fa890850a3e27": "Avstängd",
-  "ec21b232e0eacd4a": "Logga in",
   "34866ffe6c166212": "Stäng av",
   "7833bb766b06f6d4": "Fråga inte igen",
+  "ec21b232e0eacd4a": "Logga in",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "1433798d6416fb4a": [["server"], " behöver en inloggning i Onicode"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -12398,6 +12418,9 @@
   "a082cfba804653ff": ["Kontext: ", ["used"], " % använt"],
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " token använda"],
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
+  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % kvar"],
@@ -12418,9 +12441,6 @@
   "eb14f029220a1981": "Stäng fel",
   "e2dd1df33d37f171": "Användningsgränsen för ChatGPT har nåtts",
   "847d9f569fae7112": "Kopiera begäran till administratören",
-  "de15a761c845d969": "Föregående träff",
-  "0a64b8e3c2f85eed": "Nästa träff",
-  "a5c773ea160bd33a": "Stäng sökningen",
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
@@ -12755,6 +12775,16 @@
   "3a02a2fef4bc8115": "Aktivitet",
   "2e3883e61e916493": "bild",
   "ba2e438fdf4bed98": "Verktygsanrop",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv agent"],
+        "other": [["count"], " aktiva agenter"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Konfigurationsskript",
   "573cc24c455d486e": [
     "Konfigurationen i bakgrunden körs fortfarande: ",
@@ -13686,6 +13716,7 @@
   "3c36a7c887389a2b": "Det gick inte att ta en skärmbild. Försök igen.",
   "d42b8c628ac8a27d": "Oväntat vikningssvar från Android.",
   "c586847a4804bd0e": ["Vikkommandot misslyckades (", ["status"], ")."],
+  "1d693f240f41851d": "Citera",
   "f3722f25e8b86480": "Ta bort kommentar",
   "af7899e312a4e8a6": "Lägg till en kommentar…",
   "2460963f1dc69e20": ["Kommentera raderna ", ["rangeLabel"]],
@@ -13893,6 +13924,9 @@
     },
     ". Kontrollera länkens sökväg eller leta upp filen i Filer."
   ],
+  "dcb66ca96253d444": "Citera markering i inmatningsfältet",
+  "d1e9fedec3944e77": "Kommentera markering",
+  "742ebcf8df19d4d8": "Kommentera",
   "a88409ec4e4a99a3": "Teckensnittet kunde inte läsas in.",
   "e57f07999371a29c": "Förhandsvisningar av teckensnitt är begränsade till 10 MB.",
   "2e6b284aee404f34": "Teckensnittet är inte tillgängligt.",
@@ -15797,6 +15831,23 @@
   ],
   "becf3e34a74397c7": "Kunde inte kontrollera medlemskap i stacken",
   "6b9d2b7e175ebfa0": "Kontrollerar medlemskap i stacken…",
+  "1957ad8996a70911": [
+    "I kö (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "låst",
+        "mergeable": "redo att slås ihop",
+        "other": "väntar på kontroller",
+        "queued": "väntar",
+        "unmergeable": "kan inte slås ihop"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatisk merge",
   "d37a348d26551bcc": [
     "Fäll ihop panelen för ",
@@ -18974,6 +19025,7 @@
   "1c49865d3474a6fc": "Tråd: nästa",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
+  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
   "8298dd9ebe225f36": "Tråd: generera om titel",
   "e1fd2948276c18e3": "Tråd: ångra",
   "a3bcedcc70a86ee9": "Användning: kostnad",
@@ -19043,6 +19095,7 @@
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
+  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "c7db92800b6b1f4c": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns Onicode-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
@@ -19050,6 +19103,7 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
+  "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "3836976622328d61": "Vad agenter här får göra där",
@@ -19516,7 +19570,6 @@
   "6cb2ba29a0e46a59": "Mikrofontest är inte tillgängligt i den här webbläsaren. Använd HTTPS eller skrivbordsappen.",
   "e1acd960a4559a88": "Inget ljud spelades in. Försök igen.",
   "d951f80d14c53fe4": "Kunde inte spela in ljud från mikrofonen. Försök igen.",
-  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades.",
   "44e71e90eca5da2f": "Kunde inte komma åt mikrofonen.",
   "81884cf4474c0fab": "Spela in",
   "dd2d9da97c1faf1f": "Inspelningstid",
@@ -21364,6 +21417,7 @@
   "086390aaf8ac8864": "Visa färdigheter i snedstrecksmenyn",
   "a8b9148b7c375981": "Inmatningsfält med formaterad text",
   "707775b217e0ff0b": "Kortkommando för att skicka",
+  "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
   "606a5e428d8689d7": "Beteende för uppföljningar",
   "a31a6194d7041928": "Öppna subagenter och sidochattar i",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
@@ -21415,6 +21469,8 @@
   "38eb041dfa98da64": "Återställ inmatningsfält med formaterad text till standard",
   "eeaf7e17a6924e98": "Välj när Enter skickar en prompt eller infogar en ny rad",
   "9258c0e31a62c306": "Återställ kortkommando för att skicka till standard",
+  "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
+  "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
   "67684646fd3d0740": "Ta även med färdigheter i kommandomenyn /. Färdigheter visas alltid när du skriver $.",
   "5330d83faeb09d76": "Återställ färdigheter i snedstrecksmenyn till standard",
   "35e215c75ee4d42c": "Uppföljningar",
@@ -21735,6 +21791,16 @@
   "776b57ff6b80a04d": "Sök i inställningar",
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server kräver åtgärd"],
+        "other": [["count"], " MCP-servrar kräver åtgärd"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
@@ -22335,6 +22401,7 @@
   "851cfdd5c0526192": "Återställ mallar för pull requests till standard",
   "1bc708752a0c225c": "Följ mallar för pull requests",
   "4125238369262ae7": "Modell för commit-meddelanden, text i pull requests och namn på grenar eller bokmärken. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
+  "0a8e9faa011e7f80": ["Återställ ", ["title"], " till standard"],
   "bfd67f86669476ae": "Modellen för versionshanteringstexter sparades inte",
   "33e5bc3860f0adaf": "Skrivmodellen sparades inte",
   "3bf1007d65221692": "Använd en separat modell för versionshanteringstexter",
@@ -22579,6 +22646,19 @@
   "b0448bb421176d00": ["Synkroniserad · ", ["count"], " datorer"],
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " datorer nåbara"],
   "062d35b77066ccc5": "1 dator",
+  "1e09bda1a46f3985": "Synktäckning",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " av ",
+    ["totalRepos"],
+    " arkiv länkade · ",
+    ["synced"],
+    " av ",
+    ["totalNotes"],
+    " anteckningar synkade"
+  ],
+  "d83089669a5cd9ca": [["count"], " fjärr ändrad"],
+  "8b276c8eecc61ac3": [["count"], " kvarhållna"],
   "a8fcd117cea78144": [["count"], " krypterade"],
   "bbbe435fa85cb367": "Totalsträckskrypterad med varje dators nyckel. Synkroniserar leverantörers API-nycklar och OAuth-token, MCP-headers/env och OAuth-inloggningar, källkodstoken och röstnycklar. Claude CLI-inloggningar stannar i varje dators OS-nyckelring.",
   "090209815d74f169": "Datorer i den här profilen",
@@ -22663,10 +22743,19 @@
   "a746e464a428cd43": "Valda datorer släpper sina separata lokala inställningar och antar denna delade profil direkt.",
   "97da54536213ed17": "Gå med i befintlig profil…",
   "937f78c821fc8c0c": "Skapa synkprofil",
+  "c51866382504d968": "Relä konfigurerat men oanvändbart på den här datorn",
+  "354e825c36692025": "Godkänn den synkade reläkonfigurationen under Kräver åtgärd innan den här datorn kan synka via den.",
+  "c84894029f2b1775": "Lägg till autentiseringsuppgifter för S3-reläet på den här datorn så att den når ditt delade relä.",
+  "4abded1c659ab025": "Din organisations hanterade policy blockerar reläsynk på den här datorn.",
+  "344aa4257ba93420": "Granska din reläkonfiguration så att datorer offline kan fortsätta synka.",
+  "8cd3bed98a2df980": "Konfigurera relä",
+  "ffbabef61017fb1d": "Andra datorer kan inte nås",
+  "1039eb8012484abc": "Ingen annan dator är ansluten just nu och inget relä är konfigurerat. Konfigurera ett relä så att ändringar synkas även när datorer inte är online samtidigt.",
   "6a0ba286ff1cc99d": "Separata lokala åsidosättningar upptäcktes",
   "01a32d435eddd605": "Ta bort alla lokala åsidosättningar",
   "b14d921976ac882c": "Lägg till dator…",
   "2b3ba291c3dc8eae": "Lämna profil…",
+  "f42e8ca9284e6e82": "Granska och länka",
   "d9c7c1db04b4e789": "Synkronisera autentiseringsuppgifter",
   "2756e04d7d32a352": "Läser in datorer…",
   "557a92f5a97dfded": "Läser synkroniserade datorer från denna profil.",
@@ -23241,16 +23330,19 @@
   "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "a0348d1b5eacbdbb": ["Kunde inte återställa inloggningsuppmaningen för ", ["server"]],
   "987a5347ee934741": "Serverstatus:",
+  "969c6dfdfacd5f51": "Behöver åtgärdas",
+  "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
+  "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
   "20ddf247eea5c25a": "Avfärdade inloggningsuppmaningar",
   "b6b16f486b5df425": ["Visa inloggningsuppmaningen igen för ", ["server"]],
-  "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
-  "7f29049c25857579": ["Utloggad från ", ["server"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
+  "bdd62a8bfb353e67": ["Ta bort ", ["server"], " från Onicode"],
+  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
+  "7f29049c25857579": ["Utloggad från ", ["server"]],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
-  "4f9386d0bebc066a": ["Mer för ", ["server"]],
-  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "79c8f2527d4fa7d0": ["Slå på ", ["server"], " igen för agenter i Onicode"],
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
@@ -23303,11 +23395,11 @@
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
+  "0edf45c2c023510a": "Agenter i Onicode slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
+  "1990463d040d6e03": "Onicode loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
   "ce3e67b64d87bb9c": "Loggar ut …",
   "9ec433045537acfc": "Kontrollera igen",
-  "36fad970eee80a94": "Visa inloggningsuppmaning igen",
-  "37059d149bb3450b": "Agenterna slutar få den från Onicode, och Onicode loggar ut från den.",
-  "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
   "6e033e6754f40bdd": "Slå på",
   "df6a5361d1d78d30": "Servrar som dina agenters egna konfigurationer nämner. Onicode kopierar in dem när den hittar dem och stänger av dem i sessioner, så att varje agent når dem via Onicode med en inloggning. Agentens egen konfiguration förblir som den är.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
@@ -23625,7 +23717,6 @@
   "f07b905ec4f8c3cb": "CLI:t hittades inte i PATH.",
   "08edaeb8f59af541": ["Inte autentiserad · ", ["method"]],
   "95ed222ecd6d69b3": "Installerad · Inloggning inte kontrollerad",
-  "969c6dfdfacd5f51": "Behöver åtgärdas",
   "847d799e8022d258": "Leverantören är installerad, men servern kunde inte verifiera den helt.",
   "93195db6f63012c0": "Inte tillgänglig",
   "0beaafddbbdc15ea": "Leverantören klarade inte sina startkontroller.",
@@ -23675,7 +23766,6 @@
   "a13bf104e9658b64": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att återställa åsidosättningen.",
   "ccbf9b85953438d9": "Anslut miljöerna för att återställa åsidosättningarna.",
   "bb07d11abf370eed": "Detaljer om bakgrundspolicy",
-  "0a8e9faa011e7f80": ["Återställ ", ["title"], " till standard"],
   "c0b6755ebd063022": "Återställ åsidosättning till standard",
   "e84e6c201ab89df1": "Återställ till ärvt värde",
   "4bec371d2bc40155": "Blandat bland valda miljöer",
@@ -23769,6 +23859,7 @@
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
+  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
@@ -23807,6 +23898,7 @@
   "4a474a930795b92a": "kommandomeny dollar $ snedstreck /",
   "6f260bda07e34519": "inmatningsfält formaterad text tiptap fet kursiv markdown formaterad wysiwyg",
   "6aa85bf2d9d5f5e1": "enter retur command ctrl flera rader prompt ny rad inmatningsfält",
+  "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare",
   "f4746c09bca05263": "kö styr om pågående omgång skicka standardbeteende inmatningsfält",
   "638e14382e89a758": "subagent sidochatt länkad tråd klick högerpanel sidopanel huvudvy kommando ctrl mittenklick",
   "dc537c6650e2c7b3": "installerade cli versioner nyare tillgänglig codex claude cursor grok fx kiro opencode",
@@ -24050,6 +24142,16 @@
       "v": "v"
     },
     " väntande"
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
   ],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
@@ -25479,95 +25581,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " tråd med pull request"],
-        "other": [["shown"], " trådar med pull request"]
-      }
-    ]
-  ],
-  "1957ad8996a70911": [
-    "I kö (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "låst",
-        "mergeable": "redo att slås ihop",
-        "other": "väntar på kontroller",
-        "queued": "väntar",
-        "unmergeable": "kan inte slås ihop"
-      }
-    ],
-    ")"
-  ],
-  "7f077a6f7a5a8548": [
-    "Förbered kontexten medan agenten arbetar med ",
-    ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
-  ],
-  "bfe8496c33b2169d": "Komprimering i bakgrunden",
-  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
-  "0a669d9783403000": "Öppna diff",
-  "75564189a4660dd1": "Sök i terminalen",
-  "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
-  "1fc9a5b50f2757e7": "Det gick inte att öppna trådfönstret",
-  "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
-  "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
-  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
-  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
-  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
-  "d01cbbcbbb3545c6": "Flytta upp",
-  "020d18c320e5dd3f": "Flytta ned",
-  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
-  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "d5fee41d56b41893": "Filutdrag",
-  "1d693f240f41851d": "Citera",
-  "dcb66ca96253d444": "Citera markering i inmatningsfältet",
-  "d1e9fedec3944e77": "Kommentera markering",
-  "742ebcf8df19d4d8": "Kommentera",
-  "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
-  "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
-  "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
-  "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare",
-  "eaf3beb8101eccd9": "Inget valt",
-  "63765670d612e2c0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aktiv agent"],
-        "other": [["count"], " aktiva agenter"]
-      }
-    ]
-  ],
-  "1e09bda1a46f3985": "Synktäckning",
-  "a0e0096977bb9611": [
-    ["bound"],
-    " av ",
-    ["totalRepos"],
-    " arkiv länkade · ",
-    ["synced"],
-    " av ",
-    ["totalNotes"],
-    " anteckningar synkade"
-  ],
-  "d83089669a5cd9ca": [["count"], " fjärr ändrad"],
-  "8b276c8eecc61ac3": [["count"], " kvarhållna"],
-  "c51866382504d968": "Relä konfigurerat men oanvändbart på den här datorn",
-  "354e825c36692025": "Godkänn den synkade reläkonfigurationen under Kräver åtgärd innan den här datorn kan synka via den.",
-  "c84894029f2b1775": "Lägg till autentiseringsuppgifter för S3-reläet på den här datorn så att den når ditt delade relä.",
-  "4abded1c659ab025": "Din organisations hanterade policy blockerar reläsynk på den här datorn.",
-  "344aa4257ba93420": "Granska din reläkonfiguration så att datorer offline kan fortsätta synka.",
-  "8cd3bed98a2df980": "Konfigurera relä",
-  "ffbabef61017fb1d": "Andra datorer kan inte nås",
-  "1039eb8012484abc": "Ingen annan dator är ansluten just nu och inget relä är konfigurerat. Konfigurera ett relä så att ändringar synkas även när datorer inte är online samtidigt.",
-  "f42e8ca9284e6e82": "Granska och länka"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

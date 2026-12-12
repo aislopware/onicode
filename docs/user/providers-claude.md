@@ -102,7 +102,10 @@ same breakdown under it.
 
 Send `/mcp` to see the MCP servers the thread's Claude session loaded, their status and
 tools. Claude gets MCP servers from Onicode only: the servers in Claude Code's own settings,
-its claude.ai connectors and a repository's `.mcp.json` stay out of the session. See
+its claude.ai connectors and a repository's `.mcp.json` stay out of the session. When a
+Claude MCP server needs sign-in, open **Settings → Tools**, select **Sign in** next to the
+server, approve in your browser, and paste the final redirect URL into Onicode (**Finish
+sign-in**). Connectors added on `claude.ai` authenticate there instead. See
 [MCP servers](./tools.md) for how Onicode copies yours in.
 
 `/status`, `/agents`, `/skills`, `/memory`, `/output-style`, `/hooks`, `/permissions` and

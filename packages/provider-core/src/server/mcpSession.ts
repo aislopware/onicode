@@ -1,6 +1,7 @@
 import type {
   AgentBrowserUseTarget,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ResolvedMcpServer,
   ThreadId,
@@ -157,6 +158,9 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  readonly mcpProject?:
+    | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
+    | undefined;
 }
 
 /**

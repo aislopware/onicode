@@ -922,6 +922,7 @@ export const layerWithOptions = (
       ) {
         if (Option.isNone(serverSettings)) {
           return {
+            mcpProject: undefined,
             browser: true,
             device: false,
             computer: false,
@@ -932,6 +933,14 @@ export const layerWithOptions = (
         const settings = prefetchedSettings ?? (yield* serverSettings.value.getSettings);
         onSettingsRead?.(settings);
         const thread = yield* projectionStore.getThread(threadId);
+        const mcpProject = {
+          id: thread.projectId,
+          servers: new Set(
+            Object.entries(
+              settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
+            ).flatMap(([name, config]) => (config.transport ? [name] : [])),
+          ),
+        };
         const entries = Object.values(settings.projectSettingsOverrides);
         const browserUseOverridden = entries.some(
           (entry) => entry.enableAgentBrowserUse !== undefined,
@@ -959,6 +968,7 @@ export const layerWithOptions = (
           if (Option.isNone(project)) {
             const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
             return {
+              mcpProject,
               browser,
               device:
                 settings.enableDeviceSupport &&
@@ -980,6 +990,7 @@ export const layerWithOptions = (
         }
         const effective = resolveProjectSettings(settings, thread.projectId).settings;
         return {
+          mcpProject,
           browser: effective.enableAgentBrowserAccess,
           device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
           computer: effective.enableAgentComputerAccess && providerAllowsComputer,
@@ -1034,6 +1045,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  mcpProject: undefined,
                   computer: false,
                   browserUse: undefined,
                   tools: agentTools(
@@ -1359,6 +1371,7 @@ export const layerWithOptions = (
             const { key: skillInputs, settings: prefetchedSettings } = yield* readSkillInputs;
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
+              mcpProject,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               computer: computerAllowed,
@@ -1472,6 +1485,7 @@ export const layerWithOptions = (
                   );
                   yield* mcpSessions.set({
                     ...kept,
+                    mcpProject,
                     ...codeModeSession(resolved.capabilities),
                     tools: direct,
                   });
@@ -1507,6 +1521,7 @@ export const layerWithOptions = (
             );
             yield* mcpSessions.set({
               ...credential.config,
+              mcpProject,
               ...codeModeSession(capabilities),
               tools: direct,
               hasPendingWake: projectionStore

@@ -9036,3 +9036,4 @@ b5e4247f4b	take	Preserved unread-delegated-steers recovery path, subagents_pendi
 1cb262300a	take	Kept stoppedSubagents alongside subagentStatuses in ProjectionRecordFilter
 93d45d5337	take	Used worker reply() helper and preserved synchronous reply-port drain + settleRollback while returning reader cancellation finalizer; adapted test to replyObserver on RecordedChannel/receiveMessageOnPort
 00506e68f1	take	Ported cleanly
+50fa02dd91	take	Adapted to Onicode Code Mode hub (no HTTP gateway): preserved setMcpSignInDismissals, sameOAuthClient, othersUse, plugin servers, RepositoryMcpServerRows, ~/icons, and 11-locale i18n

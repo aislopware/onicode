@@ -13,6 +13,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -42,6 +43,7 @@ const harness = (options: {
     codeModeChanged: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
       Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
@@ -201,6 +203,7 @@ const toolsHarness = (
     codeModeChanged: [] as Array<string>,
     notices: [] as Array<string>,
     signedOut: [] as Array<string>,
+    signedOutServers: [] as Array<ResolvedMcpServer>,
   };
   const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
     ...(options.projectSettingsOverrides === undefined
@@ -247,6 +250,7 @@ const toolsHarness = (
     },
   });
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(
       Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
         serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
@@ -284,6 +288,7 @@ const toolsHarness = (
             : Effect.sync(() => {
                 signedIn.delete(grantOf(server));
                 calls.signedOut.push(server.name);
+                calls.signedOutServers.push(server);
               }),
       }),
     ),
@@ -490,6 +495,32 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
     const keyed = listed.servers.find((server) => server.name === "keyed");
     assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${ONICODE_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
+  }),
+);
+
+it.effect("removing a project server signs out only its unshared address", () =>
+  Effect.gen(function* () {
+    const project = ProjectId.make("project-a");
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://old.example/mcp", headers: [] },
+    };
+    const { calls, signIn } = toolsHarness({
+      projectSettingsOverrides: {
+        [project]: { mcpServers: { old: shared, private: shared } },
+      },
+    });
+    const service = yield* signIn;
+    yield* service.gatewaySignOut({ server: McpServerName.make("old"), removingFrom: project });
+    yield* service.gatewaySignOut({ server: McpServerName.make("old"), removingFrom: null });
+    assert.strictEqual(
+      (yield* service.gatewayServers).servers.find((s) => s.name === "old")?.signIn,
+      "signed-in",
+    );
+    yield* service.gatewaySignOut({ server: McpServerName.make("private"), removingFrom: project });
+    assert.deepStrictEqual(calls.signedOutServers, [
+      { name: McpServerName.make("private"), transport: shared.transport },
+    ]);
   }),
 );
 

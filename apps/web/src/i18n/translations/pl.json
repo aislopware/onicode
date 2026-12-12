@@ -61,6 +61,11 @@
     " nie pozwala na polecenia układu worktree projektów."
   ],
   "8c98e3bc48894bde": ["Zasady ", ["organization"], " nie zezwalają na powiązane środowiska."],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+  ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
   "6df173423afc9e8e": "Zanim wygaśnie pamięć podręczna (beta)",
@@ -5323,6 +5328,8 @@
     ]
   ],
   "7ac271fd763812bc": "Wiadomość w kolejce",
+  "d01cbbcbbb3545c6": "Przenieś wyżej",
+  "020d18c320e5dd3f": "Przenieś niżej",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy się zmieniła. Spróbuj ją wczytać ponownie.",
@@ -5375,6 +5382,7 @@
   "66b784f787acf8c1": "Inne nagranie głosowe jest już aktywne.",
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosowego.",
   "1772cf06f647b1bf": "Nagrywanie głosowe zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
@@ -8191,6 +8199,7 @@
       }
     ]
   ],
+  "eaf3beb8101eccd9": "Nic nie wybrano",
   "49b406b255637447": "Podgląd ograniczony do plików poniżej 50 MB.",
   "ad271893f311ae30": "To archiwum zawiera więcej niż 2048 wpisów.",
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
@@ -8769,6 +8778,7 @@
   "6218c3fb8624cbcd": "Tylko powiadomienia",
   "763ad513af5fa9d2": "Tylko dźwięk",
   "9dd3469b2a5a9163": "Powiadomienia z dźwiękiem",
+  "1fc9a5b50f2757e7": "Nie udało się otworzyć okna wątku",
   "df4264a13829e7f0": "Ładowanie wiadomości…",
   "31bba4f1e8eedc76": "Synchronizowanie wiadomości…",
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
@@ -8809,6 +8819,8 @@
   "39616a09efe97827": "Standardowe",
   "46869d51bf04342d": "Zablokuj proporcje",
   "7dbe0ec516217751": "Odblokuj proporcje",
+  "9bcd5d376f71671d": "Ta karta przeglądarki jest w głównym oknie",
+  "8d5cae422ef84b98": "Wróć do głównego okna, aby zobaczyć przeglądarkę",
   "ccb938b1de43bad1": [["label"], ". Użyj klawiszy strzałek, aby zmienić rozmiar."],
   "8fef72f17b8b2003": "Zmiana rozmiaru viewportu przeglądarki z lewej krawędzi",
   "4273d02029fb65eb": "Zmiana rozmiaru viewportu przeglądarki z prawej krawędzi",
@@ -9153,6 +9165,7 @@
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
   "9d41bd09a6e0a18a": "Zaktualizuj serwer Onicode tego środowiska, aby korzystać z czatów bocznych.",
+  "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
@@ -9549,6 +9562,9 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Stacja robocza",
+  "de15a761c845d969": "Poprzednie dopasowanie",
+  "0a64b8e3c2f85eed": "Następne dopasowanie",
+  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "2622efbd254ba5c2": "Pobieranie najnowszych zmian…",
   "25062252ee139088": "Uruchamianie akcji kontroli wersji…",
   "ee305820609daa52": [
@@ -11170,6 +11186,7 @@
   "0f1b6a056664b5d9": "Nie można otworzyć ścieżki",
   "6a3e1703658aff72": "Nie można zainicjalizować libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Zamknij i otwórz ponownie terminal, aby ponowić."],
+  "75564189a4660dd1": "Znajdź w terminalu",
   "7ddf4a6c388df5f9": "Pojedynczy",
   "8439849a7c713585": "Skumulowany",
   "bceed73aed25e9b6": "Obok siebie",
@@ -11210,6 +11227,7 @@
   "5c6a6009aedbf1d0": "Zaznacz wszystko",
   "24c98c5086b8e76e": "Odznacz wszystko",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "Fragment pliku",
   "ebabfd5ade14ab44": "Komentarz przeglądu",
   "46514921584caa25": [
     [
@@ -12171,11 +12189,11 @@
   "8203f2f0724e25c3": "Skomentuj zaznaczony tekst",
   "392f151cfaf9c7cc": "Enter zapisuje komentarz do cytatu; Command/Ctrl+Enter zapisuje i wysyła; Shift+Enter tworzy nową linię.",
   "fc064ca26ee7531b": "Dodaj opcjonalny komentarz…",
-  "5faaba2f94d48413": "Skróć komentarz",
   "49e356fb6a8bc6f1": ["Zapisz w polu wiadomości (", ["shortcut"], ")"],
+  "5faaba2f94d48413": "Skróć komentarz",
+  "55ea4384a5bea291": "Zapisz",
   "b667ece21d884a48": ["Zapisz i wyślij (", ["shortcut"], ")"],
   "5b77aa0071e5b735": "Wyślij",
-  "55ea4384a5bea291": "Zapisz",
   "f4238bce6dd83f34": [
     "Komentarze mogą zawierać do",
     " ",
@@ -12456,6 +12474,7 @@
   "3f3fb47cac945d51": "Zatrzymywanie",
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
+  "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
   "54ecd49e45235577": "Przerwij",
   "b81daff902d87761": "Poprzednie pytanie",
   "786e36352b17e2bf": "Poprzednie",
@@ -12807,6 +12826,7 @@
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
   "c0da2587fc795ced": "Podejrzyj multimedia",
+  "0a669d9783403000": "Otwórz diff",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
   "ca2745d6d9c14356": ["Opcje pliku ", ["label"]],
@@ -12866,9 +12886,9 @@
   "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
   "83be7aade7ff6360": "Zalogowano",
   "f43fa890850a3e27": "Wyłączony",
-  "ec21b232e0eacd4a": "Zaloguj się",
   "34866ffe6c166212": "Wyłącz",
   "7833bb766b06f6d4": "Nie pytaj ponownie",
+  "ec21b232e0eacd4a": "Zaloguj się",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "1433798d6416fb4a": [["server"], " wymaga zalogowania w Onicode"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
@@ -13644,6 +13664,9 @@
   "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
+  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
+  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "97e259062514b692": ["pozostało ", ["left"], "%"],
@@ -13664,9 +13687,6 @@
   "eb14f029220a1981": "Zamknij błąd",
   "e2dd1df33d37f171": "Osiągnięto limit użycia ChatGPT",
   "847d9f569fae7112": "Skopiuj żądanie dla administratora",
-  "de15a761c845d969": "Poprzednie dopasowanie",
-  "0a64b8e3c2f85eed": "Następne dopasowanie",
-  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
@@ -14001,6 +14021,18 @@
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
   "ba2e438fdf4bed98": "Wywołania narzędzi",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne agenty"],
+        "many": [["count"], " aktywnych agentów"],
+        "one": [["count"], " aktywny agent"],
+        "other": [["count"], " aktywnych agentów"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Skrypt konfiguracji",
   "573cc24c455d486e": [
     "Konfiguracja w tle nadal działa: ",
@@ -15003,6 +15035,7 @@
   "3c36a7c887389a2b": "Nie udało się przechwycić zrzutu ekranu. Spróbuj ponownie.",
   "d42b8c628ac8a27d": "Nieoczekiwana odpowiedź Androida na polecenie złożenia.",
   "c586847a4804bd0e": ["Polecenie złożenia nie powiodło się (", ["status"], ")."],
+  "1d693f240f41851d": "Cytuj",
   "f3722f25e8b86480": "Usuń komentarz",
   "af7899e312a4e8a6": "Dodaj komentarz…",
   "2460963f1dc69e20": ["Skomentuj wiersze ", ["rangeLabel"]],
@@ -15226,6 +15259,9 @@
     },
     ". Sprawdź ścieżkę linku lub znajdź plik w Plikach."
   ],
+  "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
+  "d1e9fedec3944e77": "Skomentuj zaznaczenie",
+  "742ebcf8df19d4d8": "Skomentuj",
   "a88409ec4e4a99a3": "Nie udało się wczytać czcionki.",
   "e57f07999371a29c": "Podglądy czcionek są ograniczone do 10 MB.",
   "2e6b284aee404f34": "Czcionka jest niedostępna.",
@@ -17259,6 +17295,23 @@
   ],
   "becf3e34a74397c7": "Nie udało się sprawdzić przynależności do stacka",
   "6b9d2b7e175ebfa0": "Sprawdzanie przynależności do stacka…",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
   "d37a348d26551bcc": [
     "Zwiń panel ",
@@ -20712,6 +20765,7 @@
   "1c49865d3474a6fc": "Wątek: Następny",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
+  "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
   "e1fd2948276c18e3": "Wątek: Cofnij",
   "a3bcedcc70a86ee9": "Użycie: Koszt",
@@ -20781,6 +20835,7 @@
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
+  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy.",
   "d5955ff43dc976f4": "Osobne okna wątków",
   "c7db92800b6b1f4c": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym Onicode tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "b43641ed4dc3539a": "Przepływy pracy",
@@ -20788,6 +20843,7 @@
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "bb45f1f3e73b1a88": "Mieszane",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
   "830cf538cac08412": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego Onicode, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
@@ -21291,7 +21347,6 @@
   "6cb2ba29a0e46a59": "Test mikrofonu nie jest dostępny w tej przeglądarce. Użyj HTTPS lub aplikacji pulpitowej.",
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",
   "d951f80d14c53fe4": "Nie udało się nagrać dźwięku z mikrofonu. Spróbuj ponownie.",
-  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "44e71e90eca5da2f": "Nie udało się uzyskać dostępu do mikrofonu.",
   "81884cf4474c0fab": "Nagrywaj",
   "dd2d9da97c1faf1f": "Czas nagrania",
@@ -23171,6 +23226,7 @@
   "086390aaf8ac8864": "Pokazuj umiejętności w menu slash",
   "a8b9148b7c375981": "Composer tekstu sformatowanego",
   "707775b217e0ff0b": "Skrót wysyłania",
+  "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "606a5e428d8689d7": "Zachowanie kontynuacji",
   "a31a6194d7041928": "Otwieraj subagentów i rozmowy boczne w",
   "9ef3a733ac26bb62": "Wywołania narzędzi w czacie",
@@ -23222,6 +23278,8 @@
   "38eb041dfa98da64": "Zresetuj composer tekstu sformatowanego do domyślnego",
   "eeaf7e17a6924e98": "Wybierz, kiedy Enter wysyła prompt lub wstawia nowy wiersz",
   "9258c0e31a62c306": "Zresetuj skrót wysyłania do domyślnego",
+  "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
+  "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
   "67684646fd3d0740": "Uwzględnij też umiejętności w menu poleceń /. Umiejętności pojawiają się zawsze, gdy wpisujesz $.",
   "5330d83faeb09d76": "Zresetuj umiejętności w menu slash do domyślnych",
   "35e215c75ee4d42c": "Kontynuacje",
@@ -23542,6 +23600,18 @@
   "776b57ff6b80a04d": "Szukaj w ustawieniach",
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP wymaga uwagi"],
+        "other": ["Serwery MCP wymagające uwagi (", ["count"], ")"],
+        "few": [["count"], " serwery MCP wymagają uwagi"],
+        "many": [["count"], " serwerów MCP wymaga uwagi"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
@@ -24143,6 +24213,7 @@
   "851cfdd5c0526192": "Zresetuj szablony pull requestów do domyślnych",
   "1bc708752a0c225c": "Zastosuj się do szablonów pull requestów",
   "4125238369262ae7": "Model do komunikatów commitów, treści pull requestów oraz nazw gałęzi lub zakładek. Gdy wyłączone, używany jest model generowania tekstu skonfigurowany dla tego środowiska.",
+  "0a8e9faa011e7f80": ["Zresetuj ", ["title"], " do domyślnego"],
   "bfd67f86669476ae": "Nie zapisano modelu agenta zapisu kontroli wersji",
   "33e5bc3860f0adaf": "Nie zapisano modelu zapisu",
   "3bf1007d65221692": "Użyj osobnego modelu agenta zapisu kontroli wersji",
@@ -24413,6 +24484,19 @@
   "b0448bb421176d00": ["Zsynchronizowano · ", ["count"], " maszyny"],
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " maszyn osiągalnych"],
   "062d35b77066ccc5": "1 maszyna",
+  "1e09bda1a46f3985": "Zakres synchronizacji",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " z ",
+    ["totalRepos"],
+    " repozytoriów połączonych · ",
+    ["synced"],
+    " z ",
+    ["totalNotes"],
+    " notatek zsynchronizowanych"
+  ],
+  "d83089669a5cd9ca": [["count"], " ze zmienionym remote"],
+  "8b276c8eecc61ac3": [["count"], " wstrzymanych"],
   "a8fcd117cea78144": [["count"], " zaszyfrowanych"],
   "bbbe435fa85cb367": "Szyfrowane end-to-end kluczem każdej maszyny. Synchronizuje klucze API i tokeny OAuth dostawców, nagłówki/env i logowania OAuth MCP, tokeny kontroli wersji oraz klucze głosowe. Logowania Claude CLI pozostają w pęku kluczy systemu.",
   "090209815d74f169": "Komputery w tym profilu",
@@ -24496,10 +24580,19 @@
   "a746e464a428cd43": "Wybrane maszyny porzucą osobne ustawienia lokalne i od razu przejmą ten wspólny profil.",
   "97da54536213ed17": "Dołącz do istniejącego profilu…",
   "937f78c821fc8c0c": "Utwórz profil synchronizacji",
+  "c51866382504d968": "Przekaźnik skonfigurowany, ale niedostępny na tym komputerze",
+  "354e825c36692025": "Zatwierdź zsynchronizowaną konfigurację przekaźnika w sekcji Wymaga uwagi, zanim ten komputer będzie mógł z niej korzystać.",
+  "c84894029f2b1775": "Dodaj dane uwierzytelniające przekaźnika S3 na tym komputerze, aby mógł połączyć się ze wspólnym przekaźnikiem.",
+  "4abded1c659ab025": "Zasady zarządzane przez Twoją organizację blokują synchronizację przez przekaźnik na tym komputerze.",
+  "344aa4257ba93420": "Sprawdź konfigurację przekaźnika, aby komputery offline pozostawały zsynchronizowane.",
+  "8cd3bed98a2df980": "Skonfiguruj przekaźnik",
+  "ffbabef61017fb1d": "Inne komputery są nieosiągalne",
+  "1039eb8012484abc": "Żaden inny komputer nie jest obecnie połączony i nie skonfigurowano przekaźnika. Skonfiguruj przekaźnik, aby zmiany synchronizowały się nawet wtedy, gdy komputery nie są jednocześnie online.",
   "6a0ba286ff1cc99d": "Wykryto osobne lokalne nadpisania",
   "01a32d435eddd605": "Usuń wszystkie lokalne nadpisania",
   "b14d921976ac882c": "Dodaj komputer…",
   "2b3ba291c3dc8eae": "Opuść profil…",
+  "f42e8ca9284e6e82": "Sprawdź i połącz",
   "d9c7c1db04b4e789": "Synchronizuj poświadczenia",
   "2756e04d7d32a352": "Wczytywanie maszyn…",
   "557a92f5a97dfded": "Odczytywanie zsynchronizowanych maszyn z tego profilu.",
@@ -25093,16 +25186,19 @@
   "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "a0348d1b5eacbdbb": ["Nie udało się przywrócić monitu logowania dla ", ["server"]],
   "987a5347ee934741": "Status serwera:",
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
+  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "20ddf247eea5c25a": "Ukryte monity logowania",
   "b6b16f486b5df425": ["Pokaż ponownie monit logowania dla ", ["server"]],
-  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
-  "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
+  "bdd62a8bfb353e67": ["Usuń ", ["server"], " z Onicode"],
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
-  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
-  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "79c8f2527d4fa7d0": ["Włącz ponownie ", ["server"], " dla agentów w Onicode"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
@@ -25155,11 +25251,11 @@
   "1513719fec2eab1c": "Zalogowane",
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
+  "0edf45c2c023510a": "Agenci w Onicode przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
+  "1990463d040d6e03": "Onicode wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
+  "8c5c52778b03ca0e": "Agenci przestają go dostawać od Onicode.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
   "9ec433045537acfc": "Sprawdź ponownie",
-  "36fad970eee80a94": "Pokaż ponownie monit logowania",
-  "37059d149bb3450b": "Agenci przestają go dostawać od Onicode, a Onicode się z niego wylogowuje.",
-  "8c5c52778b03ca0e": "Agenci przestają go dostawać od Onicode.",
   "6e033e6754f40bdd": "Włącz",
   "df6a5361d1d78d30": "Serwery wymienione we własnych konfiguracjach Twoich agentów. Onicode kopiuje je, gdy je znajdzie, i wyłącza je w sesjach, więc każdy agent korzysta z nich przez Onicode z jednym logowaniem. Konfiguracja agenta pozostaje bez zmian.",
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
@@ -25490,7 +25586,6 @@
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
   "95ed222ecd6d69b3": "Zainstalowano · logowanie niesprawdzone",
-  "969c6dfdfacd5f51": "Wymaga uwagi",
   "847d799e8022d258": "Dostawca jest zainstalowany, ale serwer nie mógł go w pełni zweryfikować.",
   "93195db6f63012c0": "Niedostępne",
   "0beaafddbbdc15ea": "Dostawca nie przeszedł sprawdzeń startowych.",
@@ -25540,7 +25635,6 @@
   "a13bf104e9658b64": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zresetować to nadpisanie.",
   "ccbf9b85953438d9": "Połącz środowiska, aby zresetować te nadpisania.",
   "bb07d11abf370eed": "Szczegóły zasad w tle",
-  "0a8e9faa011e7f80": ["Zresetuj ", ["title"], " do domyślnego"],
   "c0b6755ebd063022": "Zresetuj nadpisanie do domyślnego",
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "4bec371d2bc40155": "Mieszane na wybranych środowiskach",
@@ -25634,6 +25728,7 @@
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
   "7980d0b2268783f3": "wyślij mikrofon audio dyktowanie cel mowa głos stt transkrypcja środowisko maszyna zgoda prywatność chmura OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
@@ -25672,6 +25767,7 @@
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
+  "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor",
   "f4746c09bca05263": "kolejka steruj uruchomione tura wyślij domyślne zachowanie composer",
   "638e14382e89a758": "podagent czat boczny powiązany wątek kliknięcie prawy panel panel boczny widok główny komenda ctrl środkowe kliknięcie",
   "dc537c6650e2c7b3": "zainstalowane wersje cli nowsza dostępna codex claude cursor grok fx kiro opencode",
@@ -25962,6 +26058,18 @@
       "v": "v"
     },
     " oczekujące"
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["shown"], " wątki z pull requestem"],
+        "many": [["shown"], " wątków z pull requestem"],
+        "one": [["shown"], " wątek z pull requestem"],
+        "other": [["shown"], " wątku z pull requestem"]
+      }
+    ]
   ],
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
@@ -27507,99 +27615,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["shown"], " wątki z pull requestem"],
-        "many": [["shown"], " wątków z pull requestem"],
-        "one": [["shown"], " wątek z pull requestem"],
-        "other": [["shown"], " wątku z pull requestem"]
-      }
-    ]
-  ],
-  "1957ad8996a70911": [
-    "W kolejce (#",
-    ["position"],
-    ", ",
-    [
-      "state",
-      "select",
-      {
-        "locked": "zablokowano",
-        "mergeable": "gotowe do scalenia",
-        "other": "oczekiwanie na testy",
-        "queued": "oczekiwanie",
-        "unmergeable": "nie można scalić"
-      }
-    ],
-    ")"
-  ],
-  "7f077a6f7a5a8548": [
-    "Przygotowuj kontekst, gdy agent pracuje z ",
-    ["providers"],
-    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
-  ],
-  "bfe8496c33b2169d": "Kompaktowanie w tle",
-  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
-  "0a669d9783403000": "Otwórz diff",
-  "75564189a4660dd1": "Znajdź w terminalu",
-  "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
-  "1fc9a5b50f2757e7": "Nie udało się otworzyć okna wątku",
-  "9bcd5d376f71671d": "Ta karta przeglądarki jest w głównym oknie",
-  "8d5cae422ef84b98": "Wróć do głównego okna, aby zobaczyć przeglądarkę",
-  "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
-  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy.",
-  "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
-  "d01cbbcbbb3545c6": "Przenieś wyżej",
-  "020d18c320e5dd3f": "Przenieś niżej",
-  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
-  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "d5fee41d56b41893": "Fragment pliku",
-  "1d693f240f41851d": "Cytuj",
-  "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
-  "d1e9fedec3944e77": "Skomentuj zaznaczenie",
-  "742ebcf8df19d4d8": "Skomentuj",
-  "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
-  "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
-  "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
-  "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor",
-  "eaf3beb8101eccd9": "Nic nie wybrano",
-  "63765670d612e2c0": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " aktywne agenty"],
-        "many": [["count"], " aktywnych agentów"],
-        "one": [["count"], " aktywny agent"],
-        "other": [["count"], " aktywnych agentów"]
-      }
-    ]
-  ],
-  "1e09bda1a46f3985": "Zakres synchronizacji",
-  "a0e0096977bb9611": [
-    ["bound"],
-    " z ",
-    ["totalRepos"],
-    " repozytoriów połączonych · ",
-    ["synced"],
-    " z ",
-    ["totalNotes"],
-    " notatek zsynchronizowanych"
-  ],
-  "d83089669a5cd9ca": [["count"], " ze zmienionym remote"],
-  "8b276c8eecc61ac3": [["count"], " wstrzymanych"],
-  "c51866382504d968": "Przekaźnik skonfigurowany, ale niedostępny na tym komputerze",
-  "354e825c36692025": "Zatwierdź zsynchronizowaną konfigurację przekaźnika w sekcji Wymaga uwagi, zanim ten komputer będzie mógł z niej korzystać.",
-  "c84894029f2b1775": "Dodaj dane uwierzytelniające przekaźnika S3 na tym komputerze, aby mógł połączyć się ze wspólnym przekaźnikiem.",
-  "4abded1c659ab025": "Zasady zarządzane przez Twoją organizację blokują synchronizację przez przekaźnik na tym komputerze.",
-  "344aa4257ba93420": "Sprawdź konfigurację przekaźnika, aby komputery offline pozostawały zsynchronizowane.",
-  "8cd3bed98a2df980": "Skonfiguruj przekaźnik",
-  "ffbabef61017fb1d": "Inne komputery są nieosiągalne",
-  "1039eb8012484abc": "Żaden inny komputer nie jest obecnie połączony i nie skonfigurowano przekaźnika. Skonfiguruj przekaźnik, aby zmiany synchronizowały się nawet wtedy, gdy komputery nie są jednocześnie online.",
-  "f42e8ca9284e6e82": "Sprawdź i połącz"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

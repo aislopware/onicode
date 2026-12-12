@@ -6857,7 +6857,7 @@ interface ClaudeLiveQueryContext {
   openedPermissionMode: PermissionMode;
   receivedInit: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
-  checkMcpSignIns: boolean;
+  checkMcpStartup: boolean;
   // From system/init; feature-detects control requests such as MCP Apps.
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
@@ -7800,20 +7800,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     { readonly providerTurnId: string; readonly skills: ReadonlyMap<string, ClaudeSkillTarget> }
   >();
 
-  // Outlives sessions: idle release reopens one every few minutes. A connected server is forgotten,
-  // so losing its sign-in later is announced again.
-  const announcedMcpSignIns = new Set<string>();
-  const mcpSignInKey = (nativeThreadId: string, server: string) =>
-    `${nativeThreadId}\u0000${server}`;
-  const rememberAnnouncedMcpSignIn = (key: string) => {
-    announcedMcpSignIns.delete(key);
-    announcedMcpSignIns.add(key);
-    if (announcedMcpSignIns.size > 1000) {
-      const oldest = announcedMcpSignIns.values().next().value;
-      if (oldest !== undefined) announcedMcpSignIns.delete(oldest);
-    }
-  };
-
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
@@ -8586,15 +8572,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (sessionCronNativeThreads.delete(fromId)) sessionCronNativeThreads.add(toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
             possibleEarlyWakeNativeThreads.add(toId);
-          }
-          const signInPrefix = mcpSignInKey(fromId, "");
-          const rekeyedSignIns: Array<string> = [];
-          for (const key of announcedMcpSignIns) {
-            if (key.startsWith(signInPrefix)) rekeyedSignIns.push(key);
-          }
-          for (const key of rekeyedSignIns) {
-            announcedMcpSignIns.delete(key);
-            announcedMcpSignIns.add(mcpSignInKey(toId, key.slice(signInPrefix.length)));
           }
           yield* moveRefMapKey(taskListsByNativeThread, fromId, toId);
           yield* moveRefMapKey(lastTurnRouteByNativeThread, fromId, toId);
@@ -11476,67 +11453,44 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return liveQuery;
         });
         /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
-        const announceMcpSignIns = Effect.fn("ClaudeAdapterV2.announceMcpSignIns")(function* (
-          liveQuery: ClaudeLiveQueryContext,
-          context: ActiveClaudeTurnContext,
-        ) {
-          if (!liveQuery.checkMcpSignIns) return;
-          const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-            Effect.timeoutOrElse({
-              duration: "2 seconds",
-              orElse: () => Effect.succeed<ReadonlyArray<ClaudeMcpServerStatus>>([]),
-            }),
-            Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
-          );
-          // Onicode's own server answers 401 when its credential expires; Onicode renews it.
-          const userStatuses = statuses.filter(
-            (status) => status.name !== ONICODE_CLAUDE_MCP_SERVER,
-          );
-          liveQuery.checkMcpSignIns = userStatuses.some((status) => status.status === "pending");
-          for (const status of userStatuses) {
-            const key = mcpSignInKey(liveQuery.nativeThreadId, status.name);
-            if (status.status === "connected") announcedMcpSignIns.delete(key);
-            // Every claude.ai connector the user never connected reports this too.
-            if (status.scope === "claudeai") continue;
-            if (status.status !== "needs-auth") continue;
-            if (announcedMcpSignIns.has(key)) continue;
-            if (yield* ServerSettings.mcpSignInNoticeDismissed(serverSettings, status.name))
-              continue;
-            rememberAnnouncedMcpSignIn(key);
-            const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
-            const now = yield* DateTime.now;
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CLAUDE_PROVIDER,
-              turnItem: {
-                id: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId,
-                }),
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                nodeId: context.input.rootNodeId,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef: {
-                  driver: CLAUDE_PROVIDER,
-                  nativeId: nativeItemId,
-                  strength: "weak",
-                },
-                parentItemId: null,
-                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                type: "system_notice",
-                status: "completed",
-                title: `MCP server ${status.name} needs a sign-in`,
-                message: `The ${status.name} MCP server needs a sign-in before Claude can use it.`,
-                mcpSignIn: { server: status.name },
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
-            });
-          }
-        });
+        const reportMcpStartupFailures = Effect.fn("ClaudeAdapterV2.reportMcpStartupFailures")(
+          function* (liveQuery: ClaudeLiveQueryContext, context: ActiveClaudeTurnContext) {
+            if (!liveQuery.checkMcpStartup) return;
+            const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+              Effect.timeoutOrElse({
+                duration: "2 seconds",
+                orElse: () => Effect.succeed<ReadonlyArray<ClaudeMcpServerStatus>>([]),
+              }),
+              Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
+            );
+            // Onicode's own server answers 401 when its credential expires; Onicode renews it.
+            const userStatuses = statuses.filter(
+              (status) => status.name !== ONICODE_CLAUDE_MCP_SERVER,
+            );
+            liveQuery.checkMcpStartup = userStatuses.some((status) => status.status === "pending");
+            for (const status of userStatuses) {
+              if (status.scope === "claudeai") continue;
+              if (status.status === "connected") {
+                yield* mcpSessions.reportStartup(
+                  context.input.threadId,
+                  adapterOptions.instanceId,
+                  status.name,
+                  null,
+                );
+                continue;
+              }
+              if (status.status !== "needs-auth" && status.status !== "failed") continue;
+              const threadId = context.input.threadId;
+              const signIn = status.status === "needs-auth";
+              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, status.name, {
+                canDisable: true,
+                ...(signIn
+                  ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
+                  : {}),
+              });
+            }
+          },
+        );
 
         // Session views never start a CLI; a thread whose process is gone reports no session.
         const liveSessionContext = Effect.fn("ClaudeAdapterV2.liveSessionContext")(function* (
@@ -15503,7 +15457,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "result") {
             if (context === (yield* Ref.get(activeTurn))) {
-              yield* announceMcpSignIns(liveQuery, context);
+              yield* reportMcpStartupFailures(liveQuery, context);
             }
             const streamedUsage = context.streamUsage?.usage;
             const contextUsage =
@@ -17640,7 +17594,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
             receivedInit: false,
-            checkMcpSignIns: false,
+            checkMcpStartup: false,
             capabilities: new Set(),
             claudeCodeVersion: undefined,
             draftActivityRefused: false,
@@ -17724,25 +17678,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   if (message.type === "system" && message.subtype === "init") {
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
-                        announcedMcpSignIns.delete(
-                          mcpSignInKey(context.nativeThreadId, server.name),
+                        yield* mcpSessions.reportStartup(
+                          turnInput.threadId,
+                          adapterOptions.instanceId,
+                          server.name,
+                          null,
                         );
                       }
                     }
                     // Recorded frames from older CLIs can omit the list.
-                    context.checkMcpSignIns = (message.mcp_servers ?? []).some(
+                    context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
                         server.name !== ONICODE_CLAUDE_MCP_SERVER &&
                         // claude.ai connectors the user never connected need a sign-in too.
                         !server.name.startsWith("claude.ai ") &&
                         (server.status === "pending" ||
-                          ((server.status === "needs-auth" ||
-                            // A server Onicode relays fails when Onicode must sign it in again.
-                            server.status === "failed") &&
-                            // A server reports this every turn until signed in; its notice shows once.
-                            !announcedMcpSignIns.has(
-                              mcpSignInKey(context.nativeThreadId, server.name),
-                            ))),
+                          server.status === "needs-auth" ||
+                          server.status === "failed"),
                     );
                   }
                   if (
@@ -19676,7 +19628,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               switch (action) {
                 case "reconnect":
                   yield* query.reconnectMcpServer(server).pipe(Effect.mapError(failed));
-                  announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
+                  if (providerThread.appThreadId !== null) {
+                    yield* mcpSessions.reportStartup(
+                      providerThread.appThreadId,
+                      adapterOptions.instanceId,
+                      server,
+                      null,
+                    );
+                  }
                   return {};
                 case "enable":
                 case "disable":
@@ -19691,7 +19650,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   );
                 case "clear-auth":
                   yield* query.clearMcpServerAuth(server).pipe(Effect.mapError(failed));
-                  announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
                   return {};
               }
             }),
@@ -19708,7 +19666,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const statuses = yield* query.mcpServerStatus.pipe(Effect.mapError(failed));
               // A browser on this machine may already have finished it on Claude's own page.
               if (statuses.find((status) => status.name === server)?.status === "connected") {
-                announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
+                if (providerThread.appThreadId !== null) {
+                  yield* mcpSessions.reportStartup(
+                    providerThread.appThreadId,
+                    adapterOptions.instanceId,
+                    server,
+                    null,
+                  );
+                }
                 return;
               }
               const pasted = yield* Effect.try({
@@ -19718,7 +19683,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* query
                 .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
                 .pipe(Effect.mapError(failed));
-              announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
               // The CLI reconnects after its own callback page, but not after a pasted address.
               yield* query
                 .reconnectMcpServer(server)
@@ -19729,6 +19693,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ),
                   ),
                 );
+              if (providerThread.appThreadId !== null) {
+                yield* mcpSessions.reportStartup(
+                  providerThread.appThreadId,
+                  adapterOptions.instanceId,
+                  server,
+                  null,
+                );
+              }
             }),
           },
           sessionSettings: {
@@ -20051,7 +20023,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
               // A browser on this machine may already have finished it on Claude's own page.
               if (statuses.find((status) => status.name === server)?.status === "connected") {
-                announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
                 return;
               }
               const pasted = yield* Effect.try({
@@ -20068,7 +20039,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ),
                   ),
                 );
-              announcedMcpSignIns.delete(mcpSignInKey(liveQuery.nativeThreadId, server));
               // The CLI reconnects after its own callback page, but not after a pasted address.
               yield* liveQuery.query
                 .reconnectMcpServer(server)

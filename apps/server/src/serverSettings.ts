@@ -317,7 +317,6 @@ function projectMcpServersWith(
   const next = server === null ? others : { ...others, [name]: server };
   return Object.keys(next).length === 0 ? null : next;
 }
-
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
     definition.kind as string,
@@ -476,6 +475,32 @@ function patchAsStoredForVetting(
       Array.from(new Set(base)),
     );
     next = { ...rest, disabledAgentMcpServers };
+  }
+  if (next.setAgentMcpServerOff !== undefined) {
+    const { setAgentMcpServerOff, ...rest } = next;
+    const base = next.disabledAgentMcpServers ?? effectiveCurrent.disabledAgentMcpServers;
+    const disabledAgentMcpServers = setAgentMcpServerOff.off
+      ? Array.from(new Set([...base, setAgentMcpServerOff.name]))
+      : base.filter((server) => server !== setAgentMcpServerOff.name);
+    next = { ...rest, disabledAgentMcpServers };
+  }
+  if (next.removeProjectMcpServer !== undefined) {
+    const { removeProjectMcpServer, ...rest } = next;
+    const { projectId, name } = removeProjectMcpServer;
+    const existingOverride =
+      rest.projectSettingsOverrides?.[projectId] ??
+      effectiveCurrent.projectSettingsOverrides[projectId];
+    const { [name]: _removed, ...others } = existingOverride?.mcpServers ?? {};
+    next = {
+      ...rest,
+      projectSettingsOverrides: {
+        ...rest.projectSettingsOverrides,
+        [projectId]: {
+          ...existingOverride,
+          mcpServers: others,
+        },
+      },
+    };
   }
   return next;
 }
