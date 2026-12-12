@@ -184,6 +184,7 @@ const managed = ["connect", "disconnect", "auth", "daemon"];
 const args = process.argv.slice(2);
 const end = args.indexOf("--");
 const options = end < 0 ? args : args.slice(0, end);
+const userOptions = [...options];
 const valued = new Set(${JSON.stringify(VALUE_FLAGS)});
 let name = "";
 for (let index = 0; index < args.length; index++) {
@@ -240,10 +241,12 @@ delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
 ${
   allowInsecureTransport
-    ? `if (!valueOf("--daemon-base-url")) {
+    ? `const overrideFlags = ["--daemon-base-url", "--config", "--remote-config", "--metro-proxy-base-url"];
+const hasUserOverride = userOptions.some(arg => arg.split(/\\s+/).some(token => overrideFlags.some(flag => token === flag || token.startsWith(flag + "="))));
+if (!informational && !skip.includes("--config") && !hasUserOverride) {
   const boundConfigIndex = bound.indexOf("--config");
   const boundConfig = boundConfigIndex >= 0 ? bound[boundConfigIndex + 1] : undefined;
-  if (boundConfig && valueOf("--config") === boundConfig) {
+  if (boundConfig) {
     try {
       const configured = new URL(JSON.parse(readFileSync(boundConfig, "utf8")).daemonBaseUrl);
       if (configured.protocol === "http:") env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT = "1";

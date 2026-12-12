@@ -435,14 +435,40 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         expect(yield* Effect.promise(() => run(farmHttp, ["snapshot"]))).toEqual({ allow: "1" });
         expect(yield* Effect.promise(() => run(farmHttps, ["snapshot"]))).toEqual({ allow: null });
         expect(yield* Effect.promise(() => run(localHttp, ["snapshot"]))).toEqual({ allow: null });
-        // Overriding --daemon-base-url or --config must not inherit insecure transport opt-in.
+        // Overriding --daemon-base-url, --config, --remote-config, or --metro-proxy-base-url
+        // (including duplicate or empty-prefix flags) must not inherit insecure transport opt-in.
         expect(
           yield* Effect.promise(() =>
             run(farmHttp, ["snapshot", "--daemon-base-url", "http://100.64.0.9:8787"]),
           ),
         ).toEqual({ allow: null });
         expect(
+          yield* Effect.promise(() =>
+            run(farmHttp, [
+              "snapshot",
+              "--daemon-base-url=",
+              "--daemon-base-url",
+              "http://100.64.0.9:8787",
+            ]),
+          ),
+        ).toEqual({ allow: null });
+        expect(
           yield* Effect.promise(() => run(farmHttp, ["snapshot", "--config", otherHttpConfig])),
+        ).toEqual({ allow: null });
+        expect(
+          yield* Effect.promise(() =>
+            run(farmHttp, ["snapshot", "--config", httpConfig, "--config", otherHttpConfig]),
+          ),
+        ).toEqual({ allow: null });
+        expect(
+          yield* Effect.promise(() =>
+            run(farmHttp, ["snapshot", "--remote-config", otherHttpConfig]),
+          ),
+        ).toEqual({ allow: null });
+        expect(
+          yield* Effect.promise(() =>
+            run(farmHttp, ["snapshot", "--metro-proxy-base-url", "http://100.64.0.9:8787"]),
+          ),
         ).toEqual({ allow: null });
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
