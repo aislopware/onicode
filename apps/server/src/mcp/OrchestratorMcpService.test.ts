@@ -5137,12 +5137,134 @@ describe("OrchestratorMcpService provider resolution", () => {
       modelSelection: { instanceId: ProviderInstanceId.make("muse"), model: "muse-model" },
       supportedRuntimeModes: ["approval-required", "full-access"] as const,
     };
+    const agyNoAuto = {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+      },
+      supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"] as const,
+    };
 
     it.effect("steps an inherited mode down to the broadest one the provider offers", () =>
       Effect.gen(function* () {
         assert.equal(yield* resolveRuntimeMode("full-access", "inherit", muse), "full-access");
         assert.equal(yield* resolveRuntimeMode("auto", undefined, muse), "approval-required");
+        assert.equal(yield* resolveRuntimeMode("auto", undefined, agyNoAuto), "auto-accept-edits");
+        const explicitRefused = yield* resolveRuntimeMode("auto", "auto", agyNoAuto).pipe(
+          Effect.exit,
+        );
+        assert.isTrue(Exit.isFailure(explicitRefused));
+        assert.include(JSON.stringify(explicitRefused), "would run as auto-accept-edits");
       }),
+    );
+
+    it.effect(
+      "appends a step-down notice to async delegateTask next on inherited downgrade, and omits it on explicit mode or completed wait",
+      () =>
+        Effect.gen(function* () {
+          const targetId = ProviderInstanceId.make("antigravity-no-auto");
+          const runDelegate = (input: {
+            readonly mode: "async" | "wait";
+            readonly runtimeMode?: "inherit" | "auto-accept-edits";
+            readonly childStatus: "running" | "completed";
+          }) => {
+            const commands: Array<unknown> = [];
+            const task = {
+              id: taskId,
+              threadId: parentThreadId,
+              origin: "app_owned",
+              childThreadId,
+              providerInstanceId: targetId,
+              model: "gemini-4-neon",
+              status: input.childStatus,
+              result: input.childStatus === "completed" ? { summary: "Done." } : null,
+            };
+            const parent = () => {
+              const base = parentProjection(commands.length > 0 ? [task] : [], {
+                instanceId: targetId,
+                model: "gemini-4-neon",
+              });
+              return { ...base, thread: { ...base.thread, runtimeMode: "auto" as const } };
+            };
+            const childProj = {
+              ...childProjection,
+              runs: childProjection.runs.map((run) => ({
+                ...run,
+                status: input.childStatus,
+                modelSelection: { instanceId: targetId, model: "gemini-4-neon" },
+              })),
+            };
+            const dependencies = Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                hasReceipt: () => Effect.succeed(false),
+                assertProviderInstanceEnabled: () => Effect.void,
+                getThreadEventSequence: () => Effect.succeed(1),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed((threadId === parentThreadId ? parent() : childProj) as never),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return {
+                      sequence: 1,
+                      storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                    } as never;
+                  }),
+              }),
+              ServerSettings.layerTest(),
+              providerRegistryLayer([
+                {
+                  ...providerSnapshot({
+                    instanceId: targetId,
+                    driver: ProviderDriverKind.make("antigravity"),
+                    model: "gemini-4-neon",
+                  }),
+                  supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+                },
+              ]),
+              adapterRegistryLayer([targetId]),
+              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            );
+            return Effect.gen(function* () {
+              const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+              return yield* service.delegateTask(scope, {
+                task: "Check",
+                target: { providerInstanceId: targetId, model: "gemini-4-neon" },
+                mode: input.mode,
+                ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+                clientRequestId: `downgrade-${input.mode}-${input.runtimeMode ?? "default"}-${input.childStatus}`,
+              });
+            }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+          };
+
+          const inheritedRunning = yield* runDelegate({
+            mode: "async",
+            childStatus: "running",
+          });
+          assert.isDefined(inheritedRunning.next);
+          assert.include(
+            inheritedRunning.next!,
+            "Target provider does not advertise auto; child runs in auto-accept-edits",
+          );
+
+          const explicitMode = yield* runDelegate({
+            mode: "async",
+            runtimeMode: "auto-accept-edits",
+            childStatus: "running",
+          });
+          assert.isDefined(explicitMode.next);
+          assert.notInclude(explicitMode.next!, "Target provider does not advertise");
+
+          const completedWait = yield* runDelegate({
+            mode: "wait",
+            childStatus: "completed",
+          });
+          assert.isUndefined(completedWait.next);
+        }),
     );
   });
 });

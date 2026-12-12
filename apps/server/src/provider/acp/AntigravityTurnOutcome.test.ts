@@ -807,4 +807,147 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "classifies Gemini corrupted thought signature as broken, unknown model key as non-retryable, and wrapped 500 stream idle timeouts as resumable transport errors",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "d2e4f6a8-1b3c-4d5e-9f0a-123456789abc";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        let nextIndex = 0;
+        const checkSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, 0, ?)");
+              for (const [type, status, payload] of steps) {
+                insert.run(nextIndex++, type, status, payload);
+              }
+            } finally {
+              database.close();
+            }
+            return yield* check({ stopReason: "end_turn" });
+          });
+
+        const expectOutcome = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const outcome = yield* checkSteps(steps);
+            if (!outcome || outcome === "completed") {
+              assert.fail(`expected structured failure outcome, got ${String(outcome)}`);
+            }
+            return outcome;
+          });
+
+        const corrupted = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 400, Message: Corrupted thought signature in conversation history., Status: INVALID_ARGUMENT, Details: []",
+            ),
+          ],
+        ]);
+        assert.equal(corrupted.threadDisposition, "broken");
+        assert.equal(corrupted.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.equal(corrupted.failure.retryable, true);
+        assert.isUndefined(corrupted.resumeWith);
+
+        const missingThoughtSig = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 400, Message: Function call is missing a thought_signature in functionCall parts., Status: INVALID_ARGUMENT, Details: []",
+            ),
+          ],
+        ]);
+        assert.equal(missingThoughtSig.threadDisposition, "broken");
+        assert.equal(missingThoughtSig.failure.code, "INVALID_THINKING_SIGNATURE");
+
+        const unknownModel = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 400, Message: unknown model key MODEL_PLACEHOLDER_M99, Status: INVALID_ARGUMENT, Details: []",
+            ),
+          ],
+        ]);
+        assert.equal(unknownModel.threadDisposition, "reusable");
+        assert.equal(unknownModel.failure.code, "UNKNOWN_MODEL");
+        assert.equal(unknownModel.failure.retryable, false);
+        assert.equal(unknownModel.failure.message, "unknown model key MODEL_PLACEHOLDER_M99");
+
+        // A transient capacity error naming an internal MODEL_PLACEHOLDER_* must stay retryable capacity, not UNKNOWN_MODEL.
+        const capacityWithPlaceholder = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 429, Message: No capacity available for model MODEL_PLACEHOLDER_M99., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:MODEL_CAPACITY_EXHAUSTED]]",
+            ),
+          ],
+        ]);
+        assert.equal(capacityWithPlaceholder.failure.code, "MODEL_CAPACITY_EXHAUSTED");
+        assert.equal(capacityWithPlaceholder.failure.retryable, true);
+
+        // Exercises the real API_ERROR 500/INTERNAL branch (would fail if isTransportWrappedApiError reverted to apiError === null).
+        const wrappedTimeout = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 500, Message: request failed: stream idle timeout, Status: INTERNAL, Details: []",
+            ),
+          ],
+        ]);
+        assert.equal(wrappedTimeout.failure.class, "transport_error");
+        assert.equal(wrappedTimeout.failure.code, "STREAM_IDLE_TIMEOUT");
+        assert.equal(wrappedTimeout.resumeWith, "continue");
+
+        const wrappedStatusError = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
+          [
+            ERROR_MESSAGE,
+            4,
+            Buffer.from("INTERNAL (code 500): request failed: stream idle timeout"),
+          ],
+        ]);
+        assert.equal(wrappedStatusError.failure.class, "transport_error");
+        assert.equal(wrappedStatusError.failure.code, "STREAM_IDLE_TIMEOUT");
+        assert.equal(wrappedStatusError.resumeWith, "continue");
+
+        // A 400 INVALID_ARGUMENT mentioning stream idle timeout must NOT be reclassified as a transport error.
+        const clientErrorNotTransport = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
+          [
+            ERROR_MESSAGE,
+            4,
+            errorPayload(
+              "Error 400, Message: request failed: stream idle timeout, Status: INVALID_ARGUMENT, Details: []",
+            ),
+          ],
+        ]);
+        assert.notEqual(clientErrorNotTransport.failure.class, "transport_error");
+        assert.isUndefined(clientErrorNotTransport.resumeWith);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

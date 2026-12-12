@@ -1,13 +1,11 @@
 import { describe } from "@effect/vitest";
-import { FX_SUPPORTED_RUNTIME_MODES } from "@onicode/provider-fx/testing";
 
 import { FxOrchestratorReplayHarness } from "../Adapters/FxAdapterV2.testkit.ts";
-import { providerRuntimeMode } from "../RuntimePolicy.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "./ProviderReplayFixtures.ts";
 
 describe("fx replay fixtures", () => {
-  // Recorded where fx's snapshot offers no Full access (0.0.13), so a thread
-  // set to it runs as RuntimePolicy resolves it there: Supervised.
+  // Recorded on fx 0.0.13 in Supervised (`ask`) when Full access fell back to Supervised.
+  // Pin the recorded runtime mode so historical fx 0.0.13 transcripts continue replaying verbatim.
   itRunsReplayFixtures("fx", (input) =>
     runReplayFixture({
       ...input,
@@ -15,10 +13,7 @@ describe("fx replay fixtures", () => {
         const fixtureInput = input.buildInput();
         return {
           ...fixtureInput,
-          runtimeMode: providerRuntimeMode(
-            fixtureInput.runtimeMode ?? "full-access",
-            FX_SUPPORTED_RUNTIME_MODES,
-          ),
+          runtimeMode: fixtureInput.runtimeMode ?? "approval-required",
         };
       },
       harness: FxOrchestratorReplayHarness,

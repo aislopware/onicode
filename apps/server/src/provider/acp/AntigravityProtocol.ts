@@ -1,7 +1,8 @@
-import type {
-  ProviderApprovalOption,
-  ProviderUserInputAnswers,
-  UserInputQuestion,
+import {
+  parseRunCodeHeader,
+  type ProviderApprovalOption,
+  type ProviderUserInputAnswers,
+  type UserInputQuestion,
 } from "@onicode/contracts";
 import { isWorkspaceImagePreviewPath } from "@onicode/shared/filePreview";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
@@ -42,7 +43,10 @@ import {
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
+/** Matches `RESULT_TEXT_MAX_BYTES.antigravity` so inline `run_code` results keep their whole body in preview. */
+const RUN_CODE_TEXT_LIMIT = 9 * 1024;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+const RUN_CODE_PREVIEW_TRUNCATED = "\n\n… [output truncated in preview] …\n\n";
 const COMPARED_CUT_TAIL = TOOL_TEXT_LIMIT - 64;
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
@@ -286,12 +290,30 @@ export function makeAntigravityUserInputResponse(
   return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined;
 }
 
+function boundRunCodeText(text: string, limit = TOOL_TEXT_LIMIT): string {
+  if (text.length <= limit) return text;
+  const headerEnd = text.indexOf("\n");
+  if (headerEnd < 0) {
+    return copyBoundedText(
+      `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
+    );
+  }
+  const header = text.slice(0, headerEnd);
+  const available = limit - header.length - RUN_CODE_PREVIEW_TRUNCATED.length;
+  if (available <= 64) {
+    return copyBoundedText(
+      `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
+    );
+  }
+  const tail = text.slice(graphemeCeil(text, text.length - available));
+  return copyBoundedText(`${header}${RUN_CODE_PREVIEW_TRUNCATED}${tail}`);
+}
+
 function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
-  return text.length <= limit
-    ? text
-    : copyBoundedText(
-        `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
-      );
+  if (text.length <= limit) return text;
+  return copyBoundedText(
+    `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
+  );
 }
 
 function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
@@ -300,6 +322,9 @@ function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
     (text.length <= limit + TOOL_TEXT_TRUNCATED.length && text.startsWith(TOOL_TEXT_TRUNCATED))
   ) {
     return text;
+  }
+  if (parseRunCodeHeader(text) !== undefined) {
+    return boundRunCodeText(text, limit);
   }
   const tail = text.slice(graphemeCeil(text, text.length - limit));
   return copyBoundedText(`${TOOL_TEXT_TRUNCATED}${tail}`);
@@ -331,13 +356,25 @@ const COMMAND_TEXT_FIELDS = new Set([
 export { boundText as boundAntigravityToolText };
 
 /** True when bounding cut some of this text. */
-export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
+export const isCutAntigravityToolText = (text: string) =>
+  text.includes(TOOL_TEXT_TRUNCATED) || text.includes(RUN_CODE_PREVIEW_TRUNCATED);
 // Builds cut at different places inside the character at the boundary (an emoji's low half, a
 // skin tone), so cut text compares by the tail every build kept.
-export const comparableAntigravityToolText = (text: string) =>
-  text.startsWith(TOOL_TEXT_TRUNCATED)
-    ? `${TOOL_TEXT_TRUNCATED}${text.slice(-COMPARED_CUT_TAIL)}`
-    : text;
+export const comparableAntigravityToolText = (text: string) => {
+  if (text.startsWith(TOOL_TEXT_TRUNCATED)) {
+    return `${TOOL_TEXT_TRUNCATED}${text.slice(-COMPARED_CUT_TAIL)}`;
+  }
+  const markerIndex = text.indexOf(RUN_CODE_PREVIEW_TRUNCATED);
+  if (markerIndex !== -1) {
+    const tail = text.slice(markerIndex + RUN_CODE_PREVIEW_TRUNCATED.length);
+    const comparedTailLength = Math.max(
+      0,
+      TOOL_TEXT_LIMIT - markerIndex - RUN_CODE_PREVIEW_TRUNCATED.length - 64,
+    );
+    return `${text.slice(0, markerIndex)}${RUN_CODE_PREVIEW_TRUNCATED}${tail.slice(-comparedTailLength)}`;
+  }
+  return text;
+};
 
 interface ToolPayloadBudget {
   nodes: number;
@@ -375,7 +412,9 @@ function sanitizeToolValue(
           : COMMAND_TEXT_FIELDS.has(field)
             ? boundCommandText
             : boundText;
-    const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
+    const isRunCodeText = bound === boundCommandText && parseRunCodeHeader(value) !== undefined;
+    const textLimit = isRunCodeText ? RUN_CODE_TEXT_LIMIT : TOOL_TEXT_LIMIT;
+    const text = bound(value, Math.min(textLimit, budget.text));
     budget.text -= text.length;
     return text;
   }
@@ -749,7 +788,9 @@ function localImagePath(imagePath: string | undefined): string | undefined {
 }
 
 function hasTruncatedText(value: unknown): boolean {
-  if (typeof value === "string") return value.startsWith(TOOL_TEXT_TRUNCATED);
+  if (typeof value === "string") {
+    return value.startsWith(TOOL_TEXT_TRUNCATED) || value.includes(RUN_CODE_PREVIEW_TRUNCATED);
+  }
   return Predicate.isObject(value) && Object.values(value).some(hasTruncatedText);
 }
 
