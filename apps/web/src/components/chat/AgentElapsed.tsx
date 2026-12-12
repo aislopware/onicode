@@ -4,7 +4,6 @@ import { isOrchestrationV2WorkActive, type EnvironmentId } from "@onicode/contra
 import { deriveSubagentElapsedMs } from "@onicode/shared/orchestrationTiming";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickTextContent } from "~/lib/tickTextContent";
 
 function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
@@ -28,11 +27,7 @@ function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): s
   );
 }
 
-function formatCompactElapsedSeconds(
-  totalSeconds: number,
-  resolve: MessageResolver,
-  decimal: Intl.NumberFormat,
-): string {
+function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   if (seconds < 60) return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   const minutes = Math.floor(seconds / 60);
@@ -42,11 +37,7 @@ function formatCompactElapsedSeconds(
       msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`,
     );
   }
-  return resolve(
-    msg({
-      context: "elapsed time, hours",
-    })`${{ hours: decimal.format(Math.floor(minutes / 6) / 10) }}h`,
-  );
+  return formatElapsedSeconds(seconds, resolve);
 }
 
 export function AgentElapsed({
@@ -59,7 +50,6 @@ export function AgentElapsed({
   compact?: boolean;
 }) {
   const m = useMessages();
-  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 1 });
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
@@ -73,7 +63,7 @@ export function AgentElapsed({
           { status, startedAt, completedAt },
           toServerClock(environmentId, nowMs),
         );
-        return elapsedMs === null ? "" : format(elapsedMs / 1000, m, decimal);
+        return elapsedMs === null ? "" : format(elapsedMs / 1000, m);
       }, live)}
       className="tabular-nums"
     />
