@@ -25918,6 +25918,30 @@
       }
     ]
   ],
+  "44f4b38d4af447bd": [
+    "Обновить ",
+    [
+      "providers",
+      "plural",
+      {
+        "few": [["providers"], " провайдера"],
+        "many": [["providers"], " провайдеров"],
+        "one": [["providers"], " провайдер"],
+        "other": [["providers"], " провайдера"]
+      }
+    ],
+    " на ",
+    [
+      "machines",
+      "plural",
+      {
+        "few": [["machines"], " машинах"],
+        "many": [["machines"], " машинах"],
+        "one": [["machines"], " машине"],
+        "other": [["machines"], " машины"]
+      }
+    ]
+  ],
   "74285ef9addd8e87": ["перезапуск через ", ["seconds"], " с"],
   "c277f3ed47d88909": "перезапуск",
   "5d4ce58a69bafd3b": "загрузка",
