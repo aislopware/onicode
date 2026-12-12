@@ -22,8 +22,10 @@ import {
   ZoomOutIcon,
 } from "~/icons";
 import { cn } from "~/lib/utils";
+import { isElementOfAnyWindow, isHtmlElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { usePortalContainer } from "../ui/portal-container";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -150,7 +152,7 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 }
 
 const isMediaBackdrop = (target: EventTarget) =>
-  target instanceof Element && target.hasAttribute("data-media-backdrop");
+  isElementOfAnyWindow(target) && target.hasAttribute("data-media-backdrop");
 
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
@@ -178,10 +180,14 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     stage: null,
     view: null,
   });
+  const ownerWindow = useOwnerWindow();
+  const portalContainer = usePortalContainer();
+  const dialogView = portalContainer?.ownerDocument.defaultView ?? ownerWindow;
   const attachStage = (element: HTMLDivElement) => {
+    const stageView = element.ownerDocument.defaultView ?? dialogView;
     const measure = () => {
       // Side gutters keep the edge navigation buttons off the media.
-      const gutter = window.innerWidth >= 640 ? 96 : 0;
+      const gutter = stageView.innerWidth >= 640 ? 96 : 0;
       const width = Math.max(1, element.clientWidth - gutter);
       const height = Math.max(1, element.clientHeight);
       setStage((current) =>
@@ -189,10 +195,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       );
     };
     measure();
-    return observeResize(element, measure);
+    const stopResize = observeResize(element, measure);
+    stageView.addEventListener("resize", measure);
+    return () => {
+      stopResize();
+      stageView.removeEventListener("resize", measure);
+    };
   };
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = dialogView.document.activeElement;
+    const target = isHtmlElementOfAnyWindow(active) ? active : null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -265,8 +277,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
-      return;
+    const isVideoTarget =
+      isHtmlElementOfAnyWindow(event.target) && event.target.localName === "video";
+    if (event.defaultPrevented || isContextMenuOpen() || isVideoTarget) return;
     if (!editing && zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       event.stopPropagation();

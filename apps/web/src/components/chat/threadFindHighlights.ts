@@ -34,7 +34,10 @@ const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
 
 // Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
 const collapsesSpaces = (element: Element | null) =>
-  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+  element !== null &&
+  !/^(pre|pre-wrap|break-spaces)$/.test(
+    (element.ownerDocument.defaultView ?? window).getComputedStyle(element).whiteSpace,
+  );
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
@@ -134,7 +137,7 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
-  const range = new Range();
+  const range = start.node.ownerDocument?.createRange() ?? new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
   return range;
@@ -347,11 +350,12 @@ const textRunsByMatches = new WeakMap<readonly ThreadFindRange[], readonly TextR
 function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly TextRun[] {
   const cached = textRunsByMatches.get(matches);
   if (cached) return cached;
+  const view = row.ownerDocument.defaultView ?? window;
   const displays = new Map<Element, string>();
   const displayOf = (element: Element) => {
     let display = displays.get(element);
     if (display === undefined) {
-      display = getComputedStyle(element).display;
+      display = view.getComputedStyle(element).display;
       displays.set(element, display);
     }
     return display;
@@ -360,7 +364,7 @@ function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly T
   const inColumns = (element: Element): boolean => {
     let multicol = columns.get(element);
     if (multicol === undefined) {
-      const style = getComputedStyle(element);
+      const style = view.getComputedStyle(element);
       multicol =
         style.columnCount !== "auto" ||
         style.columnWidth !== "auto" ||
