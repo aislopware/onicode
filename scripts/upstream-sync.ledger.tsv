@@ -8496,3 +8496,4 @@ af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-ob
 6c277d076a	skip	removed Relay Postgres migration (infra/relay/migrations/postgres)
 0ed0eca0d7	take	fix(web): the timeline minimap tooltip leaves out a GitHub alert marker (#53204)
 9468890d55	take	kept Onicode's @onicode/shared/String graphemeFloor over local snapToGraphemeStart/Intl.Segmenter in measureSlack
+704ca544b8	take	fix(web): wide notebook HTML outputs no longer show a stray vertical scrollbar (#53178)
