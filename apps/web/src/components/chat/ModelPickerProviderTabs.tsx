@@ -79,7 +79,7 @@ export function ModelPickerProviderTabs(props: {
         )}
         <Tabs.Indicator
           // A keyboard move lands at once: the plate must not trail the focus ring.
-          className="pointer-events-none absolute top-0 left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) translate-y-(--active-tab-top) rounded-(--control-radius) bg-card shadow-raised transition-[translate,height] duration-200 ease-out-quint motion-reduce:transition-none in-[[role=tablist]:has(:focus-visible)]:transition-none dark:bg-white/8"
+          className="pointer-events-none absolute top-0 left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) translate-y-(--active-tab-top) rounded-(--control-radius) bg-card shadow-raised transition-[translate,height] duration-200 ease-out-quint motion-reduce:transition-none in-[[role=tablist]:has(:focus-visible)]:transition-none dark:bg-white/8 forced-colors:border-2 forced-colors:border-[Highlight]"
         />
       </Tabs.List>
       {props.onAddProvider ? (
