@@ -127,6 +127,7 @@ const MIN_IDLE_POOL_CAP = 1;
 const MAX_IDLE_POOL_CAP = 6;
 const IDLE_CAP_BYTES_PER_SESSION = 2 * 1024 * 1024 * 1024;
 const IDLE_CAP_MEMORY_CACHE_MS = 10_000;
+const FOREGROUND_SETUP_GRACE_MS = 500;
 
 /** Computes global idle session pool cap: clamp(floor(memAvailableGB / 2), 1, 6). */
 export function computeIdlePoolCap(memAvailableBytes: number): number {
@@ -461,6 +462,8 @@ interface LiveSessionEntry {
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly idleSinceMs: number | null;
   readonly pinnedSinceMs: number | null;
+  /** Short grace after foreground open/adoption so cap enforcement never evicts before markBusy. */
+  readonly foregroundSetupUntilMs: number | null;
   readonly prewarm: { readonly threadId: ThreadId; readonly optionsHash: string } | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
@@ -2484,6 +2487,11 @@ export const layerWithOptions = (
               yield* retryReleaseRecords(records);
               return yield* recorded;
             }
+          } else {
+            const key = sessionKey(input.providerSessionId);
+            if (latestOpenGeneration.get(key) === entry.openGeneration) {
+              latestOpenGeneration.delete(key);
+            }
           }
           if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
             return yield* Effect.failCause(closeExit.value.cause);
@@ -2626,6 +2634,7 @@ export const layerWithOptions = (
       const enforceIdlePoolCap = poolMaintenanceLock.withPermits(1)(
         Effect.gen(function* () {
           if (shutdownSignal.received) return;
+          const now = yield* Clock.currentTimeMillis;
           const cap = yield* readIdlePoolCap;
           const current = yield* Ref.get(sessions);
           const idleEntries = [...current.values()].filter(
@@ -2643,6 +2652,12 @@ export const layerWithOptions = (
           let remaining = ordered.length;
           for (const candidate of ordered) {
             if (remaining <= cap) break;
+            if (
+              candidate.foregroundSetupUntilMs !== null &&
+              now < candidate.foregroundSetupUntilMs
+            ) {
+              continue;
+            }
             if (!(yield* canEvictIdleEntry(candidate))) continue;
             const providerSessionId = candidate.runtime.providerSessionId;
             const generation = candidate.idleGeneration;
@@ -2653,6 +2668,7 @@ export const layerWithOptions = (
               detail: "Idle provider pool cap reached.",
               onlyIfIdleGeneration: generation,
               expectedRuntime: candidate.runtime,
+              keepIf: hasPendingRuntimeRequestsFor(candidate.attachedThreadIds, providerSessionId),
               onRemoved: () => {
                 removed = true;
               },
@@ -2725,6 +2741,10 @@ export const layerWithOptions = (
                   detail: `Released idle session under ${level} host memory pressure.`,
                   onlyIfIdleGeneration: generation,
                   expectedRuntime: candidate.runtime,
+                  keepIf: hasPendingRuntimeRequestsFor(
+                    candidate.attachedThreadIds,
+                    providerSessionId,
+                  ),
                   onRemoved: () => {
                     removed = true;
                   },
@@ -3242,6 +3262,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 idleSinceMs: null,
                 pinnedSinceMs: null,
+                foregroundSetupUntilMs: null,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -3272,6 +3293,7 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns,
+                foregroundSetupUntilMs: null,
               });
               return updated;
             });
@@ -4910,6 +4932,7 @@ export const layerWithOptions = (
                 existing.prewarm.optionsHash === expectedHash
               ) {
                 yield* refreshSkillTools(existing, input.threadId);
+                const promotedAt = yield* Clock.currentTimeMillis;
                 // Atomically promote prewarm -> live while incrementing idleGeneration and taking its idleFiber
                 // so a concurrently woken releaseIfStillIdle cannot remove the newly adopted session.
                 const promotion = yield* Ref.modify(sessions, (current) => {
@@ -4927,6 +4950,7 @@ export const layerWithOptions = (
                     prewarm: null,
                     idleGeneration: latest.idleGeneration + 1,
                     idleFiber: null,
+                    foregroundSetupUntilMs: promotedAt + FOREGROUND_SETUP_GRACE_MS,
                   };
                   updated.set(key, promoted);
                   return [{ promoted, staleIdleFiber: latest.idleFiber }, updated] as const;
@@ -5162,6 +5186,8 @@ export const layerWithOptions = (
                 idleFiber: null,
                 idleSinceMs: openedAt,
                 pinnedSinceMs: null,
+                foregroundSetupUntilMs:
+                  prewarmMeta === null ? openedAt + FOREGROUND_SETUP_GRACE_MS : null,
                 prewarm: prewarmMeta,
                 idleThreadUnloads: new Map(),
               };

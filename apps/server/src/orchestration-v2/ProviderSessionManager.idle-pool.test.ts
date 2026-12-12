@@ -872,3 +872,47 @@ it.effect(
       );
     }),
 );
+
+it.effect("protects a freshly opened foreground session from immediate cap eviction at cap=1", () =>
+  Effect.gen(function* () {
+    const harness = yield* makePoolHarness({ idlePoolCap: 1 });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const viewers = yield* ThreadViewers.ThreadViewers;
+      const tViewed = ThreadId.make("thread:cap1-viewed");
+      const tForeground = ThreadId.make("thread:cap1-fg");
+      const sViewed = ProviderSessionId.make("session:cap1-viewed");
+      const sForeground = ProviderSessionId.make("session:cap1-fg");
+      yield* seedReleasedClaudeThread({ threadId: tViewed, providerSessionId: sViewed });
+      yield* seedReleasedClaudeThread({ threadId: tForeground, providerSessionId: sForeground });
+
+      const viewScope = yield* Scope.make();
+      yield* viewers.view(tViewed).pipe(Effect.provideService(Scope.Scope, viewScope));
+
+      yield* manager.open({
+        threadId: tViewed,
+        providerSessionId: sViewed,
+        modelSelection: defaultModelSelection,
+        runtimePolicy: defaultRuntimePolicy,
+      });
+      yield* TestClock.adjust(Duration.seconds(1));
+
+      // Opening an unviewed foreground session at cap=1 must NOT evict the freshly opened session itself.
+      yield* manager.open({
+        threadId: tForeground,
+        providerSessionId: sForeground,
+        modelSelection: defaultModelSelection,
+        runtimePolicy: defaultRuntimePolicy,
+      });
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(50));
+
+      assert.isTrue(yield* manager.isLive(sForeground));
+      assert.isFalse(yield* manager.isLive(sViewed));
+      yield* Scope.close(viewScope, Exit.void);
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, harness.metricSink),
+    );
+  }),
+);
