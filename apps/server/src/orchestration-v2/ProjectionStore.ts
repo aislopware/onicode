@@ -11777,6 +11777,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ON r.run_id = i.run_id
       WHERE i.type IN ('command_execution', 'dynamic_tool', 'subagent')
         AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND i.status <> 'idle'
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends
@@ -12637,6 +12638,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_turn_items item ${PENDING_ITEMS_INDEX}
         WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
           AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
+          AND item.status <> 'idle'
       )
       OR t.thread_id IN (
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request

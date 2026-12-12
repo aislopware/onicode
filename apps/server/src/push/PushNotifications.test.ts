@@ -33,6 +33,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -173,7 +174,7 @@ const setup = Effect.fn(function* (options?: {
   let publishCount = 0;
   const threads = new Map<ThreadId, OrchestrationV2ThreadShell>([[THREAD, shell()]]);
   const projectTitles = new Map<ProjectId, string>([[PROJECT, "onicode"]]);
-  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent | "fail">();
   const pulls = yield* Queue.unbounded<void>();
   const projectEvents = yield* Queue.unbounded<ApplicationStoredEvent | "fail">();
   const projectPulls = yield* Queue.unbounded<void>();
@@ -332,7 +333,17 @@ const setup = Effect.fn(function* (options?: {
             })),
           ),
         streamDomainEvents: Stream.fromEffectRepeat(
-          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+          Queue.offer(pulls, undefined).pipe(
+            Effect.andThen(Queue.take(events)),
+            Effect.filterOrFail(
+              (next): next is OrchestrationV2DomainEvent => next !== "fail",
+              () =>
+                new Orchestrator.OrchestratorProjectionError({
+                  threadId: THREAD,
+                  cause: new Error("domain stream dropped"),
+                }),
+            ),
+          ),
         ),
       }),
     ]),
@@ -430,6 +441,20 @@ const setup = Effect.fn(function* (options?: {
     yield* Queue.take(projectPulls);
     yield* push.drain;
   });
+  /** Mutates stored thread state directly without emitting a domain event (simulates missed/failed update). */
+  const mutateWithoutEvent = (overrides: Partial<OrchestrationV2ThreadShell>) => {
+    threads.set(overrides.id ?? THREAD, shell(overrides));
+  };
+  /** Fails the live domain stream and mutates thread state while disconnected, then awaits reconnect. */
+  const failDomainStreamAndMutate = Effect.fn(function* (
+    overrides: Partial<OrchestrationV2ThreadShell>,
+  ) {
+    threads.set(overrides.id ?? THREAD, shell(overrides));
+    yield* Queue.offer(events, "fail");
+    yield* TestClock.adjust("1 second");
+    yield* Queue.take(pulls);
+    yield* push.drain;
+  });
   const register = Effect.fn(function* (
     request = registration(),
     deviceId = PHONE,
@@ -447,6 +472,8 @@ const setup = Effect.fn(function* (options?: {
     sql,
     emit,
     change,
+    mutateWithoutEvent,
+    failDomainStreamAndMutate,
     updateProjectMeta,
     failProjectStreamAndRename,
     register,
@@ -1989,6 +2016,226 @@ describe("PushNotifications", () => {
           messages.at(-1)?.activity?.state?.activities.map((row) => row.projectTitle),
           ["renamed-after-retry", "renamed-after-retry"],
         );
+      }),
+  );
+
+  it.effect(
+    "drops settled threads with background holds immediately instead of counting them as working",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register();
+        taken();
+        messages.length = 0;
+
+        // Thread settles with a completed run still holding a background subagent / PR watch.
+        yield* change(
+          {
+            status: "completed",
+            settledOverride: "settled",
+            pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" }],
+            latestRunCompletedAt: DateTime.makeUnsafe(1_000),
+            updatedAt: DateTime.makeUnsafe(1_000),
+          },
+          "thread.settled",
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state, null);
+      }),
+  );
+
+  it.effect(
+    "hides a completed thread when snoozed later and ignores stale metadata/PR-sync resurfaces",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register();
+        taken();
+
+        // Thread completes at t = 0 and shows as Done.
+        yield* change(finishedAt(0));
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
+        taken();
+        messages.length = 0;
+
+        // Snoozing the already-completed thread removes it immediately instead of extending it.
+        yield* change(
+          {
+            ...finishedAt(0),
+            snoozedAt: DateTime.makeUnsafe(10_000),
+            snoozedUntil: DateTime.makeUnsafe(600_000),
+            updatedAt: DateTime.makeUnsafe(10_000),
+          },
+          "thread.snoozed",
+        );
+        assert.strictEqual(messages.at(-1)?.activity?.state, null);
+        taken();
+        messages.length = 0;
+
+        // After the 15m terminal window expires, metadata/PR-sync/unsettled events must not resurrect it.
+        yield* TestClock.adjust("20 minutes");
+        yield* push.drain;
+        taken();
+        messages.length = 0;
+        const staleAt = 20 * 60_000 + 5_000;
+        for (const eventType of [
+          "thread.pull-request-synced",
+          "thread.metadata-updated",
+          "thread.unsettled",
+          "thread.unsnoozed",
+        ] as const) {
+          yield* change(
+            {
+              ...finishedAt(0),
+              snoozedAt: null,
+              snoozedUntil: null,
+              updatedAt: DateTime.makeUnsafe(staleAt),
+            },
+            eventType,
+          );
+          assert.deepStrictEqual(taken(), []);
+        }
+
+        // Explicit mark-unread intentionally brings the result back without alerting again.
+        yield* change(
+          {
+            ...finishedAt(0),
+            snoozedAt: null,
+            snoozedUntil: null,
+            updatedAt: DateTime.makeUnsafe(staleAt),
+          },
+          "thread.marked-unread",
+        );
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
+        assert.isUndefined(messages.at(-1)?.notification);
+      }),
+  );
+
+  it.effect(
+    "deduplicates relayed hub threads across rotated peer sessions and ignores own environment echoes",
+    () =>
+      Effect.gen(function* () {
+        const { push, register, taken, messages } = yield* setup();
+        const here = EnvironmentId.make("env-1");
+        yield* register(
+          registration({ preferences: { ...registration().preferences, activityHub: here } }),
+        );
+        taken();
+        messages.length = 0;
+
+        const relayedThread = (env: string, tid: string) => ({
+          environmentId: EnvironmentId.make(env),
+          threadId: ThreadId.make(tid),
+          projectTitle: "proj",
+          threadTitle: `Work ${tid}`,
+          phase: "running" as const,
+          headline: "Working",
+          modelTitle: "Claude",
+          updatedAt: EPOCH,
+          deepLink: `/threads/${env}/${tid}`,
+        });
+
+        // Session 1 from peer env-peer reports two working threads (+ 1 local = 3 working).
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-v1"),
+          request: {
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-peer", "peer-1"), relayedThread("env-peer", "peer-2")],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 3);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini · MacBook Pro");
+
+        // Peer rotates to session 2 after peer-1 finishes; hub must supersede session 1 completely
+        // (2 working total, not 3 or 4, and no duplicate label) and ignore own-env echoes.
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-v2"),
+          request: {
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-peer", "peer-2"), relayedThread("env-1", THREAD)],
+          },
+        });
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 2);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini · MacBook Pro");
+        assert.deepStrictEqual(
+          messages.at(-1)?.activity?.state?.activities.map((row) => row.threadId),
+          ["peer-2", THREAD],
+        );
+      }),
+  );
+
+  it.effect(
+    "tightens confirm grace when a completing run transitions to failed and cancels on restart",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register();
+        taken();
+        messages.length = 0;
+
+        // First hits 5s completion confirm grace, then 500ms later transitions to failed (2s grace).
+        yield* change(finishedAt(0));
+        yield* TestClock.adjust("500 millis");
+        yield* change({
+          status: "failed",
+          latestRunCompletedAt: DateTime.makeUnsafe(500),
+          updatedAt: DateTime.makeUnsafe(500),
+        });
+        // Should resolve after the shorter 2s failure grace (at t = 2500ms), before the original 5s deadline.
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state?.failedCount, 1);
+      }),
+  );
+
+  it.effect(
+    "recovers after a domain-event stream outage and self-heals drifted tracked threads on keepalive",
+    () =>
+      Effect.gen(function* () {
+        const {
+          push,
+          change,
+          mutateWithoutEvent,
+          failDomainStreamAndMutate,
+          register,
+          taken,
+          messages,
+        } = yield* setup();
+        yield* register();
+        taken();
+        messages.length = 0;
+
+        // Simulate a thread completing while the domain-event stream drops and retries.
+        yield* failDomainStreamAndMutate({
+          ...finishedAt(1_000),
+          settledOverride: "settled",
+        });
+        assert.strictEqual(messages.at(-1)?.activity?.state, null);
+
+        // Start a new running thread, then mutate it to settled without emitting a domain event:
+        // the periodic keepalive refresh must reconcile tracked threads and clear it.
+        yield* change({ status: "running" });
+        assert.strictEqual(messages.at(-1)?.activity?.state?.activeCount, 1);
+        taken();
+        messages.length = 0;
+
+        mutateWithoutEvent({
+          ...finishedAt(60_000),
+          settledOverride: "settled",
+        });
+        yield* TestClock.adjust("50 minutes");
+        yield* push.drain;
+        // Confirmation grace of 5s runs after reconcile detects completion; after 5s it clears.
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.strictEqual(messages.at(-1)?.activity?.state, null);
       }),
   );
 });

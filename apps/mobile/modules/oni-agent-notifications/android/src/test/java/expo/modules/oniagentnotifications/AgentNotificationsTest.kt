@@ -1080,4 +1080,18 @@ class AgentNotificationsLanguageTest : AgentNotificationsFixture() {
       }
     )
   }
+
+  @Test
+  fun singleVisibleRowWithHigherThreadCountStillShowsSummaryCount() {
+    AgentNotifications.receive(
+      context,
+      update("unlinkable", true) + mapOf(
+        "activity_line_0" to "Working\tFirst\tProject",
+        "activity_phase" to "running",
+        "activity_active_count" to "2",
+        "activity_attention_count" to "0",
+      )
+    )
+    assertEquals("2 working", title())
+  }
 }
