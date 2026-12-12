@@ -2130,4 +2130,27 @@ describe("composerDraftStore accountRouting lifecycle", () => {
     expect(store.getComposerDraft(otherRef)?.prompt).toBe("hello");
     expect(store.getComposerDraft(otherRef)?.accountRouting).toBeUndefined();
   });
+
+  it("keeps a pending accountRouting change during reconciliation until the server thread matches it", () => {
+    const harness = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const poolId = ProviderPoolId.make("claude-managed");
+    const autoRouting = { mode: "auto" as const, poolId };
+    const pinnedRouting = { mode: "pinned" as const, poolId };
+    const serverModel = harness.model();
+    harness.update({ accountRouting: autoRouting });
+
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(threadRef, serverModel, {
+      explicit: true,
+      accountRouting: pinnedRouting,
+    });
+    harness.flush();
+
+    // Model matches, but routing changed from auto -> pinned, so reconciliation must NOT drop it!
+    expect(store.getComposerDraft(threadRef)?.accountRouting).toEqual(pinnedRouting);
+
+    // Once the server accepts pinned routing, reconciliation releases both modelSelection and accountRouting.
+    harness.update({ accountRouting: pinnedRouting });
+    expect(store.getComposerDraft(threadRef)?.accountRouting).toBeUndefined();
+  });
 });

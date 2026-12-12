@@ -61,6 +61,7 @@ import {
 } from "../lib/composerAttachmentPreviewRetention";
 import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
+import { randomHex } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
@@ -770,8 +771,11 @@ function withComposerDraft(
 
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
+let nextDraftSequence = 0;
+
 function newDraftId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  nextDraftSequence += 1;
+  return `${Date.now().toString(36)}-${nextDraftSequence.toString(36)}-${randomHex(4)}`;
 }
 
 export function migrateLegacyNewTaskDraft(
@@ -1576,6 +1580,19 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.threadRefsAtom,
     (refs) => new Set(refs.map(scopedThreadKey)),
   );
+  const draftAccountRoutingMatchesThread = (
+    draftRouting: ThreadAccountRouting | null | undefined,
+    threadRouting: ThreadAccountRouting | null | undefined,
+  ): boolean => {
+    if (draftRouting === undefined) return true;
+    const normalizedThread = threadRouting ?? null;
+    if (draftRouting === null || normalizedThread === null) {
+      return draftRouting === normalizedThread;
+    }
+    return (
+      draftRouting.mode === normalizedThread.mode && draftRouting.poolId === normalizedThread.poolId
+    );
+  };
   const matchesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
     const matches: Array<readonly [string, ComposerDraft]> = [];
@@ -1584,8 +1601,13 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection))
+      if (
+        !thread ||
+        !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection) ||
+        !draftAccountRoutingMatchesThread(draft.accountRouting, thread.accountRouting)
+      ) {
         continue;
+      }
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -1596,7 +1618,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection)
+        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection) &&
+        draftAccountRoutingMatchesThread(draft.accountRouting, authoritativeThread.accountRouting)
       ) {
         matches.push([key, draft]);
       }
@@ -1809,6 +1832,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.context === b.context &&
     a.importedShareIds === b.importedShareIds &&
     a.modelSelection === b.modelSelection &&
+    a.accountRouting === b.accountRouting &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
@@ -1829,6 +1853,8 @@ const draftPlace = (draft: ComposerDraft) => {
 const settingsEdited = (before: ComposerDraft, after: ComposerDraft) =>
   before.runtimeMode !== after.runtimeMode ||
   before.interactionMode !== after.interactionMode ||
+  (after.accountRouting !== undefined &&
+    JSON.stringify(before.accountRouting) !== JSON.stringify(after.accountRouting)) ||
   (after.modelSelection !== undefined &&
     JSON.stringify(before.modelSelection) !== JSON.stringify(after.modelSelection));
 
@@ -1899,6 +1925,7 @@ export function undoComposerDraftMergeState(
   const undoSetting = <
     K extends
       | "modelSelection"
+      | "accountRouting"
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
@@ -1920,6 +1947,7 @@ export function undoComposerDraftMergeState(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
     modelSelection: undoSetting("modelSelection"),
+    accountRouting: undoSetting("accountRouting"),
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),

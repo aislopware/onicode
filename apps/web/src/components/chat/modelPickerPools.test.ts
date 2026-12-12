@@ -9,6 +9,7 @@ import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   accountStripHeadroom,
   buildModelPickerPoolIndex,
+  hasAutoEligibleModelSupport,
   hasEligibleAutoMember,
   resolveAutoPoolTargetInstanceId,
   resolvePoolTargetInstanceId,
@@ -202,6 +203,8 @@ describe("modelPickerPools", () => {
     });
     const poolItem = index.poolItemByPoolId.get(poolId)!;
     expect(hasEligibleAutoMember(poolItem)).toBe(true);
+    expect(hasAutoEligibleModelSupport(poolItem, "gemini-4-neon")).toBe(true);
+    expect(hasAutoEligibleModelSupport(poolItem, "api-only-model")).toBe(false);
     // Even when subAgy is 100% exhausted so ranking is empty, Auto must never fall back to apiKeyAgy.
     expect(
       resolveAutoPoolTargetInstanceId({

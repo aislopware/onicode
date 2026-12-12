@@ -4908,6 +4908,10 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.threadRefsAtom,
     (refs) => new Set(refs.map(scopedThreadKey)),
   );
+  const draftAccountRoutingMatchesThread = (
+    draftRouting: ThreadAccountRouting | null | undefined,
+    threadRouting: ThreadAccountRouting | null | undefined,
+  ): boolean => draftRouting === undefined || Equal.equals(draftRouting, threadRouting ?? null);
   const matchesAtom = Atom.make((get) => {
     const state = get(draftsAtom);
     const threadKeys = get(threadKeysAtom);
@@ -4919,7 +4923,13 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const pick = draft.modelSelectionByProvider[draft.activeProvider];
       if (!ref || !pick || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
+      if (
+        !thread ||
+        !draftModelPickMatchesThread(pick, thread.modelSelection) ||
+        !draftAccountRoutingMatchesThread(draft.accountRouting, thread.accountRouting)
+      ) {
+        continue;
+      }
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -4930,7 +4940,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
+        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection) &&
+        draftAccountRoutingMatchesThread(draft.accountRouting, authoritativeThread.accountRouting)
       ) {
         matches.push([key, draft]);
       }

@@ -150,6 +150,25 @@ export function hasEligibleAutoMember(
 }
 
 /**
+ * True when at least one Auto-eligible, unlocked member in the pool advertises `model`.
+ * Prevents Auto mode from showing models offered only by manual-only or API-key members as pickable.
+ */
+export function hasAutoEligibleModelSupport(
+  poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>,
+  model: string,
+  isLockedOut?: ((entry: ProviderInstanceEntry) => boolean) | undefined,
+): boolean {
+  const roleById = new Map(poolItem.pool.members.map((member) => [member.instanceId, member.role]));
+  return poolItem.members.some(
+    (entry) =>
+      roleById.get(entry.instanceId) !== "manual_only" &&
+      isProviderEligibleForAutoPool(entry.snapshot) &&
+      isLockedOut?.(entry) !== true &&
+      providerSupportsModel(entry.snapshot, model),
+  );
+}
+
+/**
  * Resolves the best eligible Auto target inside a pool without ever falling back to paid API-key,
  * manual-only, or locked-out accounts. Preserves the thread's current healthy member when requested
  * so opening the picker on a started Auto thread never moves accounts unnecessarily.

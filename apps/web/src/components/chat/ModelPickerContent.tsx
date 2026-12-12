@@ -49,6 +49,7 @@ import { ModelPickerProviderTabs, type ModelPickerTab } from "./ModelPickerProvi
 import { ModelPickerAccountStrip, type AccountStripValue } from "./ModelPickerAccountStrip";
 import {
   buildModelPickerPoolIndex,
+  hasAutoEligibleModelSupport,
   hasEligibleAutoMember,
   resolveAutoPoolTargetInstanceId,
   resolvePoolTargetInstanceId,
@@ -663,7 +664,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const appendInstanceModels = (
       entry: ProviderInstanceEntry,
       attributedTo: ProviderInstanceEntry,
-      poolDisabledReason?: string,
+      poolDisabledReason?: string | ((modelSlug: string) => string | undefined),
     ) => {
       const models = modelOptionsByInstance.get(entry.instanceId);
       if (!models) return;
@@ -677,6 +678,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         const key = modelPickerModelKey(attributedTo.instanceId, model.slug);
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
+        const disabledReason =
+          typeof poolDisabledReason === "function"
+            ? poolDisabledReason(model.slug)
+            : poolDisabledReason;
         out.push({
           slug: model.slug,
           name: model.name,
@@ -685,7 +690,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
-          ...(poolDisabledReason ? { poolDisabledReason } : {}),
+          ...(disabledReason ? { poolDisabledReason: disabledReason } : {}),
           instanceId: attributedTo.instanceId,
           driverKind: attributedTo.driverKind,
           instanceDisplayName: attributedTo.displayName,
@@ -721,7 +726,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         appendInstanceModels(
           member,
           targetEntry,
-          autoMode ? undefined : gt`Unavailable on ${{ account: targetEntry.displayName }}`,
+          autoMode
+            ? (modelSlug) =>
+                hasAutoEligibleModelSupport(item, modelSlug, isEntryLockedOut)
+                  ? undefined
+                  : gt`Unavailable in Auto mode`
+            : gt`Unavailable on ${{ account: targetEntry.displayName }}`,
         );
       }
     }
