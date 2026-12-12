@@ -8533,3 +8533,78 @@ f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no
 219d1aa88f	take	fix(ssh): a failed lock write no longer blocks later SSH launches (#53292)
 61f0c1898d	take	adapted dollar-sign math escaping into shared escapeMarkdownProse in packages/shared/src/pastedMarkdownLinks.ts using markdownMathRanges
 989c1ff08a	skip	kept Onicode PR #1079 (5c06c88d21b) SettingsSidebarNav Escape fix: uses isImeKeyDown and tests both compact and desktop layouts
+20a23fa00a	take	fix(shared): preview JSON5 attachments as text (#53289)
+752a21fd04	take	fix(shared): keep Bengali র‍্য and Sinhala touching conjuncts intact in project monograms (#53286)
+1bfd214cfa	take	fix(shared): open local addresses with spaces in queries and fragments (#53295)
+056d4ecb99	take	fix(server): a scheduled task's gate script checks its thread's worktree (#53283)
+c9dfc7b486	skip	removed docs/user/telemetry.md surface; docs/operations/04_observability.md documents Settings > Diagnostics inline
+b3642f6597	take	ported quoteColonPlainScalars; preserved ANTIGRAVITY_PLUGIN_MARKER, fallbackName, openZipArchive, and FRONTMATTER_PATTERN
+b651e3cabf	skip	kept Onicode's GitHubCredentials.ts: already caches GitHubCliTimeoutError (15s) and macOS locked-keychain failures (2s) with tests
+41a7948b12	take	preserved Onicode Capy toggleVariants classes and appended forced-colors:data-pressed utilities
+f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer (#53304)
+81aa05401c	take	fix(web): Read Aloud skips footnote back links and the hidden Footnotes heading (#53303)
+52c69fa110	take	fix(web): the timeline minimap tooltip runs inline HTML text together (#53314)
+9077b8374b	take	clean port (preserved onicode.diffFileTreeOpen)
+352bab1a00	skip	kept Onicode's composerInlineTokens.ts: already uses [mMbBtT][nN]? supporting uppercase MN/BN/TN with 7 tests
+59713472c2	take	fix(web): terminal links drop nested closing brackets around sentence punctuation (#53315)
+77f3fe8131	take	fix(web): Copy as Markdown keeps a table column's left alignment (#53316)
+c38e044a32	skip	removed apps/mobile-nitro surface; classic RN NewTaskDraftScreen + pending-thread-feed already hold optimistic messages
+37054575b2	take	fix(web): a collapsed right-to-left comment preview reads right to left (#53326)
+38576e11ca	take	fix(server): AI commit messages and PR text skip binary file contents (#53288)
+24a5119033	take	fix(web): keep multi-backtick inline code spans literal in the composer (#53330)
+0ca737230d	skip	removed apps/mobile-nitro surface; classic RN OniScrollEdgeBleedView does not paint scrollView.backgroundColor natively
+28accbcbf9	take	preserved onicode.json and desktop-only quit-confirmation omission
+348bf5c2d3	skip	removed apps/mobile-nitro surface; classic RN ThreadAgentsSheet/ThreadWorkflowGroup already have TreeRow/TreeBranch and useSubagentStop
+89ea817cba	take	preserved Onicode uppercase [mMbBtT][nN]? amount tests alongside +tax/+VAT cases
+1fea9872e1	take	adapted SSH recovery lock wording to An Onicode server launch
+9417d39068	skip	removed apps/mobile-nitro surface + Nitro-only performance docs; classic RN does not run JS synchronously in didFinishLaunching
+447c4291c4	skip	removed apps/mobile-nitro surface + patches/nitro-ui-navigation@0.4.0.patch; classic RN uses React Navigation
+d33531669d	take	ported 7 Effect LS rules + 3 oxlint-plugin-onicode rules (no-unbounded-retry, prefer-redacted-config, require-error-cause); skipped @effect/tsgo bump (already 0.76.2) and 9 removed files; fixed all Onicode-only lint & Effect LS hits across all 49 packages
+e73c0efe2e	take	fix(web): copied image alt text keeps its literal dollar signs (#53346)
+9a770d338c	take	fix(web): lay a linked right-to-left comment excerpt out right to left (#53348)
+ac2fe75c4d	take	fix(web): project action shortcuts record the layout's key, like the Keybindings settings (#53345)
+5470ecc5fc	take	Validate inputs in the server (#53376)
+997b50ac58	take	resolved Orchestrator.ts adjacent comment conflict; kept both ensureLaunchWorktree and Onicode steer comment
+cfdceea152	take	resolved ServerBrowser.ts keeping TITLE_REPORT_INTERVAL_MS throttle and HostedBrowserWebview.tsx keeping useViewportValue/noteUserInput; brand-adapted oni-preview-page and __oniPreviewTitleChanged
+af5a0aa288	take	fix(mobile): disabled secondary buttons no longer look enabled (#35362)
+44576f6fff	skip	t3-connect/clerk/relay removed in Onicode
+e0f5734121	take	fix(web): the keyboard-highlighted menu item shows in Windows contrast themes (#53341)
+6b1005d8b9	take	fix(pi): slow extension model_select hooks no longer fail the turn (#53371)
+5cfddb1f26	skip	apps/mobile-nitro removed in Onicode; classic RN OniReviewDiffView already returns early on empty rows
+11271e6923	take	adapted @onicode/* and ~/icons; generated and translated 2 new web i18n keys across all 11 locales (i18n:check passed)
+a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the cursor (#53365)
+0c82e3777d	take	preserved environmentId and toServerClock(environmentId, nowMs) while dropping decimal formatting
+5413302cfd	take	combined Onicode combining-mark lookbehind with upstream ,&! quoted path characters in terminal-links.ts
+6dbfe45717	take	fix(web): sidebar thread titles and rename fields use the full row width (#53388)
+7babbde307	take	preserved ~/icons and @onicode/contracts; verified i18n:check across all 11 locales
+2dbb7d083d	take	preserved Onicode uppercase [mMbBtT][nN]? and safer SKILL_TRAILING_BOUNDARY escaping alongside upstream price-range support
+2a40e52f90	take	spliced 4-line otherAxisFloor reset into patches/@legendapp__list@3.9.4.patch (react-native.js and .mjs) and refreshed pnpm-lock.yaml via vp i
+4a0f625847	skip	HOSTED_LINK / hosted thread links removed in Onicode
+72cfa32850	take	fix(web): terminal links under a spaced folder stop at a Markdown link destination (#53361)
+60c8afe618	take	hybrid Adopt-vs-Keep: kept Onicode changeRequestsClosedByItem (pull_request_merge + pull_request_update close) and adopted upstream nested args unwrap, stack:true -> any, stale agentEnds cleanup, and compactDynamicToolOutput toolName arg
+ab51840952	take	fix(web): a right-to-left pull request title reads right to left (#53377)
+285c370e48	take	adapted docs/user/cli.md to onicode, ~/.onicode/userdata, and no --channel nightly
+0a0600934a	take	fix(web): theme editor Inspect reads switches and toggles by their state colors (#53375)
+b2b382bec7	take	clean port; verified WorktreeMcpService.test.ts
+ea9bf204f5	take	clean port preserving Onicode Capy select.tsx tokens
+35f52e5f59	take	fix(web): settings search finds Automatic worktree cleanup by its displayed title (#53398)
+96d43d3318	take	fix(web): keep three-or-more tilde runs literal instead of strikethrough in the composer (#53405)
+a23353625d	take	Adopt-vs-Keep: implemented normalizeThreadSearchQuery with Onicode graphemeFloor + trimCutPrefix; skipped removed apps/mobile-nitro/src/state/threadList.ts
+2cdc46c69a	take	preserved addOpenCodeTokens overflow-safe accounting and @onicode/shared/HostProcess; removed superseded duplicate readModels; resolved adjacent test conflict
+6d1ae09c3c	take	fix(shared): open .localhost subdomain addresses with spaces from the Browser address bar (#53403)
+c3c092e1ea	take	fix(web): expanded tool lists stop toggling their height after a resize (#48266)
+47127772e6	take	preserved Onicode text-sidebar-foreground while adding dir={textDirection(group.displayName)}
+6faf584c52	take	clean port keeping fflate test helper; verified EPUB tests
+b45be29c1e	skip	already fixed in Onicode documentTextWorker.ts (repeatCount(node.attrs.c, 0) with minimum = 1 and MAX_SAFE_INTEGER clamp)
+068f903963	take	preserved Onicode cwd: windowsSystem32Path in runCommandOutput alongside upstream single-probe slowTimeout
+4763c5f77c	take	resolved 3-way hunk offset in markdownChunks.ts, passing math && mathHtmlBlocks to readLinkDefinitions(textLines, index, ...)
+a5840ea426	take	fix(web): the timeline minimap and turn announcements read Codex citations and follow-ups as the chat shows them (#53407)
+ad17ea38b9	take	fix(shared): command output keeps form feed and vertical tab line breaks (#53425)
+af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; verified onicode.extension_status_reset and brand-clean pi_transcript.ndjson; passed Pi adapter + PiReplayFixtures tests
+5f52c7b176	take	clean port preserving Onicode Capy combobox.tsx tokens
+3c25e61049	take	fix(desktop): drop Chromium-detached PreviewManager debugger sessions without reattaching (#53402)
+18961c2b0b	take	fix(web): a right-to-left pull request title in the condensed crumbs keeps its opening words (#53441)
+2daf5fe406	take	applied combined checksQueuedRun || gateScript updatedAt re-read guard and appended new test; verified Manager.test.ts and ScheduledTaskService.test.ts
+8308bf4e07	take	preserved windowsPrefix !== undefined in ProjectionStore INDEXED BY and WHERE BETWEEN while removing insideWorktreePath; updated ProjectionStore.test.ts to test c:/répo/wt/ Unicode folding; verified ProjectionStore, TaskFolders, and ws symlink tests
+d24be88f9f	take	fix(web): terminal links under a spaced folder end at a full-width mark (#53440)
+07eb5ad541	take	fix(server): match accented workspace searches in either case (#53442)

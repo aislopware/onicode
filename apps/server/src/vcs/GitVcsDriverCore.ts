@@ -157,6 +157,7 @@ const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
 const REVIEW_DIFF_ARGS = [
+  ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
   "-c",
   "diff.suppressBlankEmpty=false",
   "diff",
@@ -2559,6 +2560,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
     ).pipe(
+      // A background poll must not start the repository's hooks (e.g. reference-transaction).
+      Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
       Effect.mapError((error) =>
         error._tag === "GitCommandError"
           ? error
@@ -5006,7 +5009,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               maxOutputBytes: PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
               appendTruncationMarker: true,
             },
-          );
+          ).pipe(Effect.map(collapseBinaryFormatPatches));
 
           return {
             stagedSummary,
@@ -6044,7 +6047,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
           },
-        ),
+        ).pipe(Effect.map(collapseBinaryFormatPatches)),
       ],
       { concurrency: "unbounded" },
     );

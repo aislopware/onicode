@@ -2080,6 +2080,56 @@ it.effect("finishes an empty worktree launch retried after a server restart", ()
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("does not run a message in the project root after an empty worktree launch fails", () => {
+  const harness = makeHarness({
+    createWorktree: (input) =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "GitVcsDriver.createWorktree",
+          command: "git worktree add",
+          cwd: input.cwd,
+          detail: "fatal: could not create work tree dir",
+          exitCode: 128,
+        }),
+      ),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { threadId } = yield* launches.launch({
+      ...launchInput({
+        command: "command:launch:empty-worktree-failure",
+        thread: "thread:launch:empty-worktree-failure",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/failed" },
+      }),
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* tracker.awaitWorkspaceRelease(threadId);
+    const sent = yield* Effect.exit(
+      threads.sendToThread({
+        commandId: CommandId.make("command:send:empty-worktree-failure"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:empty-worktree-failure"),
+        text: "Work on the feature",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+    );
+    if (Exit.isFailure(sent)) return;
+    const { thread, runs } = yield* threads.getThreadProjection(threadId);
+    // The worktree was never made, so the message must not start in the project's own checkout.
+    assert.isFalse(
+      thread.worktreePath === null && runs.some((run) => run.status === "starting"),
+      "the message starts in the project root although its worktree launch failed",
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
@@ -2861,7 +2911,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       },
     };
     const getThreadShell = threads.getThreadShell;
-    const shellFailure = yield* Effect.gen(function* () {
+    let shellFailure;
+    {
       using _shell = vi
         .spyOn(threads, "getThreadShell")
         .mockImplementation((id) =>
@@ -2871,8 +2922,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               )
             : getThreadShell(id),
         );
-      return yield* ThreadMessageIntake.launchThread(unread).pipe(Effect.flip);
-    });
+      shellFailure = yield* ThreadMessageIntake.launchThread(unread).pipe(Effect.flip);
+    }
     assert.equal(shellFailure._tag, "ThreadLaunchError");
     const unreadAttachment = (yield* threads.getThreadProjection(unread.threadId)).messages[0]
       ?.attachments[0];

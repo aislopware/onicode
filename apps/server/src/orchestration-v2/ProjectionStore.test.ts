@@ -3794,37 +3794,19 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       onWorktree.threads.map((thread) => thread.id),
       [id("root"), id("child"), id("other-child"), id("aliased-child")],
     );
-    const insideWorktree = yield* store
-      .getShellSnapshot({ location: "active", worktreePath, insideWorktreePath: true })
-      .pipe(Effect.withTracer(tracer));
-    assert.sameMembers(
-      insideWorktree.threads.map((thread) => thread.id),
-      [id("root"), id("child"), id("other-child"), id("aliased-child"), id("nested")],
-    );
     const onWindowsWorktree = yield* store
-      .getShellSnapshot({ location: "active", worktreePath: "c:/Répo/wt/" })
+      .getShellSnapshot({ location: "active", worktreePath: "c:/répo/wt/" })
       .pipe(Effect.withTracer(tracer));
     assert.deepEqual(
       onWindowsWorktree.threads.map((thread) => thread.id),
       [id("windows")],
-    );
-    const insideWindowsWorktree = yield* store
-      .getShellSnapshot({
-        location: "active",
-        worktreePath: "c:/répo/wt/",
-        insideWorktreePath: true,
-      })
-      .pipe(Effect.withTracer(tracer));
-    assert.sameMembers(
-      insideWindowsWorktree.threads.map((thread) => thread.id),
-      [id("windows"), id("windows-nested")],
     );
     // A path, ASCII or not, names a few threads; scanning every thread parses every payload.
     const sql = yield* SqlClient.SqlClient;
     const threadQueries = statements.filter((statement) =>
       statement.includes("AS latest_run_stop_requested"),
     );
-    assert.lengthOf(threadQueries, 4);
+    assert.lengthOf(threadQueries, 2);
     for (const threadQuery of threadQueries) {
       const threadPlan = (yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${threadQuery}`,

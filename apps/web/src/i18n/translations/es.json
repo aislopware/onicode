@@ -15512,6 +15512,20 @@
   "23185f14edb9c8ae": "Descartar los comentarios de línea pendientes",
   "9864e63ca4ff358a": "Cerrar el cuadro de mensaje",
   "29fb3b6df867952f": "Comentario",
+  "3b15f9504d621ef8": "No se pudo enviar la revisión",
+  "0f6d03b1323bca27": "Algo salió mal. Inténtalo de nuevo.",
+  "30f9faf608c0b074": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitud de cambios",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " aprobada"
+  ],
   "ea920c951eb5d3d8": "Resolver conflictos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -15520,6 +15534,9 @@
   "087be4f220cd9c0d": "Activando…",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
+  "444097f14feb63c5": "Aprobada",
+  "1549a5d96bbb3b25": "Aprobar",
+  "5bfd2fec5d870931": "Aprobando...",
   "249c643b02ef3ea5": [
     "Hacer checkout de esta",
     " ",
@@ -15543,6 +15560,7 @@
   "9118979e7d982335": "Lista para revisión",
   "68be0490e24fc785": "Aprobar la ejecución de los flujos de trabajo",
   "981704551d2ae102": "¿Confirmar la aprobación?",
+  "dc51df37e4ab575c": "Terminar revisión",
   "cfed8e1691896c65": "Volver a las pull requests de este hilo",
   "a1eaadb274d99e6f": [
     "Abrir la ",
@@ -16126,21 +16144,7 @@
   "9dde74668b73ad29": "Responder",
   "0bfeccb3889fefd7": "Comentar",
   "c92c71007261fb79": "Revisión enviada",
-  "1549a5d96bbb3b25": "Aprobar",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
   "0521b5748d7f17ca": "Solicitar cambios",
-  "3b15f9504d621ef8": "No se pudo enviar la revisión",
   "796008d45d7ae861": "El host rechazó la revisión. Tu borrador sigue aquí para volver a intentarlo.",
   "58b486c702e22919": "Resume tu revisión (opcional)",
   "6cbed79da5c82edb": "Resume tu revisión (obligatorio para solicitar cambios)",
@@ -16907,7 +16911,6 @@
   "573791b020560b33": "Todas las comprobaciones se superaron",
   "0e5132973ebc16b0": "Algunas comprobaciones no se superaron",
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
-  "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
   "359dba03e38fe003": "Solicitó cambios en una versión anterior",
   "bc9204b56ac17f2f": "Revisión de cambios anteriores descartada",
@@ -17456,7 +17459,7 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "a28418c4fb8f07c2": "segundos",
+  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -25421,7 +25424,6 @@
       "v": "v"
     }
   ],
-  "dc51df37e4ab575c": "Terminar revisión",
   "ecf7a70f99c95a3a": [
     "No se pudo cargar el diff, así que faltan fragmentos: ",
     {

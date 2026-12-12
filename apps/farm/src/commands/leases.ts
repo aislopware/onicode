@@ -606,18 +606,18 @@ export const screenshotCommand = Command.make(
     const fs = yield* FileSystem.FileSystem;
     const { client } = yield* makeResolvedClient(flags);
 
-    const shot =
-      Option.isSome(opts.device) && Option.isNone(opts.lease)
-        ? yield* client.deviceScreenshot(opts.device.value)
-        : yield* Effect.gen(function* () {
-            const active = yield* resolveActiveLease(client, {
-              leaseId: Option.getOrUndefined(opts.lease),
-              deviceId: Option.getOrUndefined(opts.device),
-            });
-            return yield* client.leaseScreenshot(active.id, {
-              format: Option.getOrUndefined(opts.format),
-            });
-          });
+    let shot;
+    if (Option.isSome(opts.device) && Option.isNone(opts.lease)) {
+      shot = yield* client.deviceScreenshot(opts.device.value);
+    } else {
+      const active = yield* resolveActiveLease(client, {
+        leaseId: Option.getOrUndefined(opts.lease),
+        deviceId: Option.getOrUndefined(opts.device),
+      });
+      shot = yield* client.leaseScreenshot(active.id, {
+        format: Option.getOrUndefined(opts.format),
+      });
+    }
 
     const outOpt = Option.getOrUndefined(opts.out);
     if (outOpt === "-") {

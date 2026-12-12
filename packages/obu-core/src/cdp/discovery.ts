@@ -219,6 +219,13 @@ const getJson = Effect.fnUntraced(function* (base: string, path: string, operati
   }
   const reply = yield* httpGet(endpoint, path, operation);
   const parsed = yield* decodeJsonText(reply.body.toString("utf8")).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("obu.discovery.invalid_json", {
+        endpoint: endpoint.display,
+        operation,
+        cause,
+      }),
+    ),
     Effect.mapError(
       () =>
         new DiscoveryError({

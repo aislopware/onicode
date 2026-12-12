@@ -38,7 +38,7 @@ const TRANSIENT_OAUTH_ERRORS = new Set(["temporarily_unavailable", "server_error
 const isTransientHttpStatus = (status: number) => status === 408 || status === 429 || status >= 500;
 class TransientExchangeError extends Schema.TaggedError<TransientExchangeError>()(
   "CodexChatGptTransientExchangeError",
-  { detail: Schema.String },
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
@@ -147,9 +147,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     if (metadata) return metadata;
     const response = yield* http.get(options.discoveryUrl ?? DISCOVERY).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new TransientExchangeError({
             detail: "Could not reach ChatGPT sign-in. Try again.",
+            cause,
           }),
       ),
     );
@@ -358,6 +359,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       .pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line onicode/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
             new TransientExchangeError({
               detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
             }),

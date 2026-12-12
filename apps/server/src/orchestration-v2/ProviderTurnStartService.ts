@@ -1660,27 +1660,25 @@ export const layer: Layer.Layer<
       // and only those that ended after the last turn that told the note.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
-      const stoppedTasks =
-        stoppedRunIds.length === 0 || compactionMessageIds().has(run.userMessageId)
-          ? []
-          : yield* Effect.gen(function* () {
-              const history = {
-                providerThreadId: run.providerThreadId,
-                runs: projection.runs,
-                providerTurns: projection.providerTurns,
-                attempts: projection.attempts,
-                compactionMessageIds: compactionMessageIds(),
-              };
-              const { subagents } = yield* projectionStore.getThreadRecords(
-                projection.thread.id,
-                ["subagents"],
-                {
-                  subagentRunIds: stoppedRunIds,
-                  stoppedSubagents: { endedSince: stoppedNoteToldAt(history) },
-                },
-              );
-              return pendingStoppedDelegatedTasks({ ...history, subagents });
-            });
+      let stoppedTasks: ReturnType<typeof pendingStoppedDelegatedTasks> = [];
+      if (stoppedRunIds.length > 0 && !compactionMessageIds().has(run.userMessageId)) {
+        const history = {
+          providerThreadId: run.providerThreadId,
+          runs: projection.runs,
+          providerTurns: projection.providerTurns,
+          attempts: projection.attempts,
+          compactionMessageIds: compactionMessageIds(),
+        };
+        const { subagents } = yield* projectionStore.getThreadRecords(
+          projection.thread.id,
+          ["subagents"],
+          {
+            subagentRunIds: stoppedRunIds,
+            stoppedSubagents: { endedSince: stoppedNoteToldAt(history) },
+          },
+        );
+        stoppedTasks = pendingStoppedDelegatedTasks({ ...history, subagents });
+      }
       const restartNote = [
         previousTurnInterruptedOnFailure({
           run,
@@ -2196,7 +2194,7 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
-      const loadedProviderThread = yield* Effect.gen(function* () {
+      const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
@@ -2445,7 +2443,7 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status === "pending",
         );
-        const rejectedHistoryState = yield* Effect.gen(function* () {
+        const readRejectedHistoryState = Effect.gen(function* () {
           const acceptedAttemptIds = new Set(
             projection.providerTurns
               .filter(isDeliveredProviderTurn)
@@ -2498,6 +2496,7 @@ export const layer: Layer.Layer<
             corruptedMedia: previousErrors.some((item) => isCorruptedMediaFailure(item.failure)),
           };
         });
+        const rejectedHistoryState = yield* readRejectedHistoryState;
         const rejectedHistory = rejectedHistoryState.rejected;
         const failForPendingWork = loadFromProvider(
           Effect.fail(
@@ -2771,6 +2770,7 @@ export const layer: Layer.Layer<
         recoveryTurnItem = handoffTurnItem;
         return replacement;
       });
+      const loadedProviderThread = yield* loadProviderThread;
       if (loadedProviderThread === undefined) return;
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
@@ -2905,24 +2905,27 @@ export const layer: Layer.Layer<
                 occurredAt: now,
                 payload: recoveryTurnItem,
               },
-              ...(yield* Effect.gen(function* () {
+              ...(yield* (() => {
                 const prompt = projection.turnItems.find(
                   (item) => item.type === "user_message" && item.messageId === message.id,
                 );
-                if (prompt?.type !== "user_message" || prompt.modelSwitch === undefined) return [];
+                if (prompt?.type !== "user_message" || prompt.modelSwitch === undefined)
+                  return Effect.succeed([]);
                 const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
-                return [
-                  {
-                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                    type: "turn-item.updated" as const,
-                    threadId: projection.thread.id,
-                    runId: run.id,
-                    providerInstanceId: run.providerInstanceId,
-                    occurredAt: now,
-                    payload: userItem,
-                  },
-                ];
-              })),
+                return idAllocator.allocate.event({ threadId: projection.thread.id }).pipe(
+                  Effect.map((id) => [
+                    {
+                      id,
+                      type: "turn-item.updated" as const,
+                      threadId: projection.thread.id,
+                      runId: run.id,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: now,
+                      payload: userItem,
+                    },
+                  ]),
+                );
+              })()),
             ]),
         {
           id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),

@@ -224,6 +224,9 @@ export const collectWorkflowImportClosure = Effect.fn("WorkflowRuntime.collectIm
         const stat = yield* fs.stat(candidate).pipe(Effect.option);
         if (Option.isNone(stat) || stat.value.type !== "File") continue;
         const resolved = yield* fs.realPath(candidate).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("workflow.import_closure.realpath_failed", { specifier, cause }),
+          ),
           Effect.mapError(
             () =>
               new WorkflowImportClosureError({
@@ -255,6 +258,9 @@ export const collectWorkflowImportClosure = Effect.fn("WorkflowRuntime.collectIm
 
     const entryPath = path.join(realRoot, entryFile);
     const entryReal = yield* fs.realPath(entryPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("workflow.import_closure.entry_realpath_failed", { entryFile, cause }),
+      ),
       Effect.mapError(
         () =>
           new WorkflowImportClosureError({

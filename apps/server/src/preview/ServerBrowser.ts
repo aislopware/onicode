@@ -700,9 +700,10 @@ const editingCommand = (key: string, modifiers: number) => {
 // Every title report is a snapshot sent to each client, so a ticking title must not stream them.
 const TITLE_REPORT_INTERVAL_MS = 1_000;
 const TITLE_WORLD = "oni-preview-title";
+const TITLE_BINDING = "__oniPreviewTitleChanged";
 // Observe root replacement without subscribing to body subtree mutations.
 // Keep `truncate` in sync with `truncatePreviewTitle` in packages/contracts/src/preview.ts.
-const titleChange = (reported: string) => `new Promise((resolve) => {
+const titleChange = (reported: string) => `void new Promise((resolve) => {
   const limit = ${PREVIEW_TITLE_MAX_LENGTH};
   let seg;
   const truncate = (title) => {
@@ -759,7 +760,7 @@ const titleChange = (reported: string) => `new Promise((resolve) => {
     }
   };
   observe();
-})`;
+}).then(() => ${TITLE_BINDING}(""))`;
 
 const CLIPBOARD_TEXT_LIMIT = 1024 * 1024;
 const CLIPBOARD_WORLD = "oni-preview-clipboard";
@@ -1093,7 +1094,8 @@ const make = Effect.gen(function* () {
     void watchTitle(tab, title);
   };
 
-  // A title change fires no page event, so one watch per document reports the next one.
+  // A title change fires no page event, so one watch per document reports the next one. It
+  // answers through a binding: a desktop guest stays painted while any command is unanswered.
   const watchTitle = async (tab: ServerTab, title: string) => {
     // Chromium keeps one world per name and document, so a new document gets a new context.
     const world = await tab.cdp
@@ -1104,24 +1106,29 @@ const make = Effect.gen(function* () {
           worldName: TITLE_WORLD,
         }),
       )
+      // Without Runtime.enable, a binding reaches only the worlds that exist when it is added.
+      .then((world) =>
+        tab.cdp
+          .send("Runtime.addBinding", { name: TITLE_BINDING, executionContextName: TITLE_WORLD })
+          .then(() => world),
+      )
       .catch(() => null);
     if (!world) return;
     const watch = { contextId: world.executionContextId, title };
     if (tab.titleWatch?.contextId === watch.contextId && tab.titleWatch.title === title) return;
     tab.titleWatch = watch;
-    const changed = await tab.cdp
-      .send("Runtime.evaluate", {
-        contextId: watch.contextId,
-        expression: titleChange(title),
-        awaitPromise: true,
-      })
+    const watching = await tab.cdp
+      .send("Runtime.evaluate", { contextId: watch.contextId, expression: titleChange(title) })
       .then(
         ({ exceptionDetails }) => exceptionDetails === undefined,
         () => false,
       );
-    if (tab.titleWatch !== watch) return;
+    if (!watching && tab.titleWatch === watch) tab.titleWatch = null;
+  };
+
+  const titleChanged = async (tab: ServerTab, contextId: number) => {
+    if (tab.titleWatch?.contextId !== contextId) return;
     tab.titleWatch = null;
-    if (!changed) return;
     await sleepUntil(tab.lastTitleReportAt + TITLE_REPORT_INTERVAL_MS);
     // A dropped tab's page can still change its title while it unloads.
     if (tab.closing || tab.loadError) return;
@@ -1310,8 +1317,8 @@ const make = Effect.gen(function* () {
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
   yield* manager.registerBeforeClose((snapshots) =>
-    Effect.promise(async () => {
-      await Promise.all(
+    Effect.suspend(() =>
+      Effect.forEach(
         snapshots.map((snapshot) => {
           const key = tabKey(snapshot.threadId, snapshot.tabId);
           const tab = tabs.get(key);
@@ -1334,8 +1341,10 @@ const make = Effect.gen(function* () {
           unloadingTabs.set(tab, unloading);
           return unloading;
         }),
-      );
-    }),
+        (closing) => (closing === undefined ? Effect.void : Effect.promise(() => closing)),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
   );
 
   const dropTab = (tab: ServerTab, closeSession: boolean, reopening = false) => {
@@ -1571,6 +1580,9 @@ const make = Effect.gen(function* () {
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await presentAsChrome(cdp, host);
     if (!desktop) await recordCopies(cdp);
+    cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
+      if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
+    });
     if (!desktop) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
@@ -4428,9 +4440,10 @@ const make = Effect.gen(function* () {
           (left, right) =>
             Number(right.own) - Number(left.own) || right.tab.createdAt - left.tab.createdAt,
         );
-      return yield* Effect.promise(() =>
-        Promise.all(
-          live.map(async ({ tab, own }) => ({
+      return yield* Effect.forEach(
+        live,
+        ({ tab, own }) =>
+          Effect.promise(async () => ({
             tabId: tab.tabId,
             url: tab.page.url(),
             // A page blocked by a dialog never answers.
@@ -4440,7 +4453,7 @@ const make = Effect.gen(function* () {
             ),
             own,
           })),
-        ),
+        { concurrency: "unbounded" },
       );
     },
   );

@@ -69,6 +69,7 @@ export const layer = HttpApiBuilder.group(
           const covered = yield* push
             .acceptRelay({ sender: caller.sessionId, request: args.payload })
             .pipe(
+              Effect.tapError((cause) => Effect.logWarning("peer.push_relay_failed", { cause })),
               Effect.mapError(
                 () =>
                   new EnvironmentHttpInternalServerError({

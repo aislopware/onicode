@@ -352,10 +352,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     }),
   );
   // Without code mode the user's MCP servers are agy's own, beside Onicode's.
-  const userStubs = yield* Effect.promise(() =>
-    Promise.all(
-      (codeMode ? [] : Object.entries(testCase.setup.mcpServers ?? {})).map(
-        async ([server, { tools }]) =>
+  const userStubs = yield* Effect.forEach(
+    codeMode ? [] : Object.entries(testCase.setup.mcpServers ?? {}),
+    ([server, { tools }]) =>
+      Effect.promise(
+        async () =>
           [
             server,
             await startStubServer({
@@ -389,7 +390,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
             }),
           ] as const,
       ),
-    ),
+    { concurrency: "unbounded" },
   );
   // Without code mode the thread's obu is agy's own `browser` server, as Onicode attaches it.
   const browserStub =
@@ -649,7 +650,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
         signal("SIGTERM");
         await Promise.race([exited, delay(5_000).then(() => signal("SIGKILL"))]);
         await stub.close();
-        await Promise.all(userStubs.map(([, userStub]) => userStub.close()));
+        for (const [, userStub] of userStubs) await userStub.close();
         await browserStub?.close();
       }),
     ),

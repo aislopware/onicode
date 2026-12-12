@@ -130,7 +130,11 @@ const warnUnlessInterrupted =
 const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(Effect.tapCause(warnUnlessInterrupted(message)), Effect.retry(backoff));
+    effect.pipe(
+      Effect.tapCause(warnUnlessInterrupted(message)),
+      // oxlint-disable-next-line onicode/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
+      Effect.retry(backoff),
+    );
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",

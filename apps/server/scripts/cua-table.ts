@@ -56,7 +56,7 @@ export const renderCuaTable = Effect.fn("cuaTable.render")(function* () {
         Effect.map((decoded) => [os, decoded.tools] as const),
       ),
     ),
-  ) as Record<CuaOs, Schema.Schema.Type<typeof ToolSpecs>["tools"]>;
+  ) as Record<CuaOs, (typeof ToolSpecs.Type)["tools"]>;
   const table = yield* encodeJson(computeCuaTable(specs));
   const version = yield* encodeJson(CUA_TABLE_VERSION);
   const source = [

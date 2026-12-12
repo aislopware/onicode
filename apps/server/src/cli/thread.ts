@@ -92,6 +92,7 @@ export class ThreadToolFailedError extends Schema.TaggedError<ThreadToolFailedEr
 
 export class ThreadUsageError extends Schema.TaggedError<ThreadUsageError>()("ThreadUsageError", {
   detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
@@ -768,41 +769,51 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     }
     return false;
   });
-  const followed = yield* Effect.gen(function* () {
-    let workOutlivedRun = false;
-    while (true) {
-      const waited = yield* waitSlice(WAIT_SLICE_MS, true);
-      // `resultRun` is the thread's latest finished run, whoever sent it.
-      const result = waited.timedOut ? undefined : waited.resultRun;
-      // A later run can submit the result the asked run owes, so read it again.
-      const settled = waited.output === undefined ? outcome : { ...outcome, output: waited.output };
-      const after = yield* runsAfter(tools, threadId, finalRunId);
-      if (after.sent) return settled;
-      if (!waited.timedOut) {
-        if (result !== undefined && after.later.some((run) => run.runId === result.runId)) {
-          // A run that work woke was not asked for the result; the run before it holds it.
-          return {
-            type: "ended",
-            runId: result.runId,
-            status: result.status,
-            ...(settled.output === undefined ? {} : { output: settled.output }),
-          } satisfies WaitOutcome;
-        }
-        if (!workOutlivedRun) return settled;
-        if (after.later.some((run) => !TERMINAL_RUN_STATUSES.has(run.status))) continue;
-        if (after.later.length === 0 && (yield* wakeRunRecorded)) continue;
-        return settled;
-      }
-      workOutlivedRun = true;
-      const { thread } = yield* tools.call(
-        "oni_thread_read",
-        { threadId, limit: 1, runLimit: 1 },
-        OrchestratorMcpThreadReadResult,
-      );
-      // Earlier runs have ended, so the request is on a run this one's work woke.
-      if (thread.pendingRequestCount > 0) return { type: "needs_input" } satisfies WaitOutcome;
+  let followed: WaitOutcome;
+  let workOutlivedRun = false;
+  while (true) {
+    const waited = yield* waitSlice(WAIT_SLICE_MS, true);
+    // `resultRun` is the thread's latest finished run, whoever sent it.
+    const result = waited.timedOut ? undefined : waited.resultRun;
+    // A later run can submit the result the asked run owes, so read it again.
+    const settled = waited.output === undefined ? outcome : { ...outcome, output: waited.output };
+    const after = yield* runsAfter(tools, threadId, finalRunId);
+    if (after.sent) {
+      followed = settled;
+      break;
     }
-  });
+    if (!waited.timedOut) {
+      if (result !== undefined && after.later.some((run) => run.runId === result.runId)) {
+        // A run that work woke was not asked for the result; the run before it holds it.
+        followed = {
+          type: "ended",
+          runId: result.runId,
+          status: result.status,
+          ...(settled.output === undefined ? {} : { output: settled.output }),
+        } satisfies WaitOutcome;
+        break;
+      }
+      if (!workOutlivedRun) {
+        followed = settled;
+        break;
+      }
+      if (after.later.some((run) => !TERMINAL_RUN_STATUSES.has(run.status))) continue;
+      if (after.later.length === 0 && (yield* wakeRunRecorded)) continue;
+      followed = settled;
+      break;
+    }
+    workOutlivedRun = true;
+    const { thread } = yield* tools.call(
+      "oni_thread_read",
+      { threadId, limit: 1, runLimit: 1 },
+      OrchestratorMcpThreadReadResult,
+    );
+    // Earlier runs have ended, so the request is on a run this one's work woke.
+    if (thread.pendingRequestCount > 0) {
+      followed = { type: "needs_input" } satisfies WaitOutcome;
+      break;
+    }
+  }
   if (!outputAsked || followed.type !== "ended") return followed;
   return yield* rereadOutput(followed);
 });
@@ -990,7 +1001,9 @@ const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
-    Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
+    ),
   );
 
 // The server's unknown-argument diagnostic, plain or JSON-escaped inside a JSON-RPC error.
@@ -1112,7 +1125,7 @@ const threadStartCommand = Command.make("start", {
       const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
-        Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
       );
       yield* withThreadTools(
         flags,

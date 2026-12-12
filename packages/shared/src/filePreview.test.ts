@@ -171,6 +171,8 @@ describe("attachment preview classification", () => {
     ["episode.srt", "application/x-subrip", "text"],
     ["episode.sami", "application/x-sami", "text"],
     ["app.coffee", "application/vnd.coffeescript", "text"],
+    ["renovate.json5", "application/json5", "text"],
+    ["renovate.json5", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["guide.mdx", "application/x-genesis-32x-rom", "markdown"],
