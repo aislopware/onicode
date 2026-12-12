@@ -599,6 +599,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     OrchestrationV2ThreadStreamItem,
     { kind: "event" | "text-delta" | "unknown-event" }
   >;
+  // Hold live progress that arrives before its background `exec-item:` or parallel row lands.
+  const pendingCodeModeProgress = new Map<
+    string,
+    Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "code-mode-progress" }>["progress"]
+  >();
+  const MAX_PENDING_CODE_MODE_PROGRESS = 16;
+
+  const flushPendingCodeModeProgress = (
+    projection: OrchestrationV2ThreadProjection,
+  ): OrchestrationV2ThreadProjection => {
+    if (pendingCodeModeProgress.size === 0) return projection;
+    let next = projection;
+    for (const [execId, progress] of pendingCodeModeProgress) {
+      const updated = applyOrchestrationV2CodeModeProgress(next, progress);
+      if (updated !== null && updated !== next) {
+        next = updated;
+        pendingCodeModeProgress.delete(execId);
+      }
+    }
+    return next;
+  };
+
   // Per-batch streaming spans add trace volume without a useful timing boundary.
   const applyEventsLocked = Effect.fnUntraced(function* (
     items: ReadonlyArray<SequencedItem>,
@@ -776,15 +798,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         if (applied && Option.isSome(current.data)) {
+          const flushedProjection = flushPendingCodeModeProgress(current.data.value);
           return [
             {
               _tag: "applied",
               sequence: committedSequence,
-              projection: current.data.value,
+              projection: flushedProjection,
               history: current.history,
             },
             {
               ...current,
+              data:
+                flushedProjection === current.data.value
+                  ? current.data
+                  : Option.some(flushedProjection),
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
               sequence: committedSequence,
             },
@@ -865,28 +892,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     return false;
   });
 
-  // Hold live progress that arrives before its background `exec-item:` row lands on the stream.
-  const pendingCodeModeProgress = new Map<
-    string,
-    Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "code-mode-progress" }>["progress"]
-  >();
-  const MAX_PENDING_CODE_MODE_PROGRESS = 16;
-
-  const flushPendingCodeModeProgress = (
-    projection: OrchestrationV2ThreadProjection,
-  ): OrchestrationV2ThreadProjection => {
-    if (pendingCodeModeProgress.size === 0) return projection;
-    let next = projection;
-    for (const [execId, progress] of pendingCodeModeProgress) {
-      const updated = applyOrchestrationV2CodeModeProgress(next, progress);
-      if (updated !== null && updated !== next) {
-        next = updated;
-        pendingCodeModeProgress.delete(execId);
-      }
-    }
-    return next;
-  };
-
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
     item: OrchestrationV2ThreadStreamItem,
   ) {
@@ -959,15 +964,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     yield* applyEventsLocked([item], false);
-    if (pendingCodeModeProgress.size > 0) {
-      yield* SubscriptionRef.updateSome(state, (current) => {
-        if (Option.isNone(current.data)) return Option.none();
-        const flushed = flushPendingCodeModeProgress(current.data.value);
-        return flushed === current.data.value
-          ? Option.none()
-          : Option.some({ ...current, data: Option.some(flushed) });
-      });
-    }
   });
 
   // Items held until the completion marker apply together, so a replay-only resume renders once.

@@ -119,4 +119,23 @@ describe("CodeModeLiveProgress", () => {
       expect(afterPrompt[0]?.waiting).toBeUndefined();
     }).pipe(Effect.provide(CodeModeLiveProgress.layer)),
   );
+
+  it.effect("transitions op-level waiting ops to idle after scheduleIdle grace window", () =>
+    Effect.gen(function* () {
+      const progress = yield* CodeModeLiveProgress.CodeModeLiveProgress;
+      yield* progress.report(THREAD_ID, makeProgress(1, "oni.threads.wait", { waiting: true }));
+      expect((yield* progress.snapshot(THREAD_ID))[0]?.waiting).toBe(true);
+
+      // Op completes and inFlight hits 0 -> scheduleIdle clears opWaiting and idles after grace.
+      yield* progress.scheduleIdle(THREAD_ID, EXEC_ID);
+      yield* TestClock.adjust(
+        Duration.millis(CodeModeLiveProgress.CODE_MODE_PROGRESS_IDLE_GRACE_MS),
+      );
+      yield* Effect.yieldNow;
+
+      const afterIdle = yield* progress.snapshot(THREAD_ID);
+      expect(afterIdle[0]?.phase).toBe("idle");
+      expect(afterIdle[0]?.waiting).toBeUndefined();
+    }).pipe(Effect.provide(CodeModeLiveProgress.layer)),
+  );
 });

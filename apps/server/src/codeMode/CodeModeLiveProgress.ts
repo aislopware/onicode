@@ -232,11 +232,10 @@ const make = Effect.gen(function* () {
 
   const scheduleIdle = Effect.fnUntraced(function* (threadId: ThreadId, execId: ExecId) {
     const existing = activeByThread.get(threadId)?.get(execId);
-    if (
-      existing === undefined ||
-      existing.latest.phase === "idle" ||
-      existing.latest.waiting === true
-    ) {
+    if (existing === undefined) return;
+    // `scheduleIdle` is only called when no gate op is in flight, so any op-level wait has ended.
+    existing.opWaiting = false;
+    if (existing.latest.phase === "idle" || existing.userWaiting) {
       return;
     }
     const oldIdle = detachIdle(existing);
@@ -250,7 +249,7 @@ const make = Effect.gen(function* () {
           if (existing.idleGen !== gen) return;
           existing.idleFiber = undefined;
           if (activeByThread.get(threadId)?.get(execId) !== existing) return;
-          if (existing.latest.phase === "idle" || existing.latest.waiting === true) return;
+          if (existing.latest.phase === "idle" || existing.userWaiting) return;
           const oldFlush = detachFlush(existing);
           existing.pending = undefined;
           const next: CodeModeLiveProgressPayload = {

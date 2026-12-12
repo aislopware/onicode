@@ -1637,5 +1637,58 @@ describe("code-mode live progress reducer", () => {
     const stripped = stripOrchestrationV2CodeModeProgress(next);
     expect(getProgressAt(stripped, 0)).toBeUndefined();
     expect(stripOrchestrationV2CodeModeProgress(stripped)).toBe(stripped);
+
+    // Unmatched codeHash for a not-yet-landed parallel script must not hijack another script's item.
+    const earlyUnmatched = applyOrchestrationV2CodeModeProgress(base, {
+      execId: ExecId.make("exec-early-other"),
+      runId,
+      codeHash: "eeee5555ffff6666",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.ci.logs", tool: "ci_logs" },
+      phase: "running",
+    });
+    expect(earlyUnmatched).toBe(base);
+
+    // Detach retarget (`exec:<execId>`) arriving before `exec-item:` must not overwrite the
+    // foreground item, so the stream consumer can buffer it until `exec-item:` lands.
+    const fgItem = makeRunCodeItem("item-fg-1", {
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: "toolu_fg_1",
+        strength: "strong",
+      },
+    });
+    const fgBase: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [run],
+      turnItems: [fgItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: fgItem.id,
+          item: fgItem,
+        },
+      ],
+    };
+    const detachExecId = ExecId.make("exec-detach-1");
+    const withFgProgress = applyOrchestrationV2CodeModeProgress(fgBase, {
+      execId: detachExecId,
+      runId,
+      toolUseId: "toolu_fg_1",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      phase: "running",
+    })!;
+    const retargetBeforeBg = applyOrchestrationV2CodeModeProgress(withFgProgress, {
+      execId: detachExecId,
+      runId,
+      toolUseId: `exec:${detachExecId}`,
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      phase: "running",
+    });
+    expect(retargetBeforeBg).toBe(withFgProgress);
   });
 });

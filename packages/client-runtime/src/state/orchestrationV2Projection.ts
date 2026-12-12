@@ -773,11 +773,20 @@ export function applyOrchestrationV2CodeModeProgress(
         return index;
       }
     }
-    // 2. Existing item already tracking this execId.
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]!;
-      if (isMatchingRunCode(item) && item.codeModeProgress?.execId === progress.execId) {
-        return index;
+    // 2. Existing item already tracking this execId (never mis-route a detach retarget back to
+    // the foreground item before `exec-item:<execId>` lands, and never contradict an explicit toolUseId).
+    if (progress.toolUseId !== bgRef) {
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index]!;
+        if (
+          isMatchingRunCode(item) &&
+          item.codeModeProgress?.execId === progress.execId &&
+          (progress.toolUseId === undefined ||
+            item.nativeItemRef?.nativeId === undefined ||
+            item.nativeItemRef.nativeId === progress.toolUseId)
+        ) {
+          return index;
+        }
       }
     }
     // 3. Disambiguate parallel scripts on providers without toolUseId by script codeHash.
@@ -795,13 +804,15 @@ export function applyOrchestrationV2CodeModeProgress(
       }
     }
     // 4. Last-resort fallback for providers without toolUseId or codeHash.
+    // Never hijack an item whose known codeHash disagrees with this progress's codeHash.
     if (progress.toolUseId === undefined) {
       for (let index = items.length - 1; index >= 0; index -= 1) {
         const item = items[index]!;
         if (
           isMatchingRunCode(item) &&
           item.runId === progress.runId &&
-          item.codeModeProgress === undefined
+          item.codeModeProgress === undefined &&
+          (progress.codeHash === undefined || item.codeModeSummary?.codeHash === undefined)
         ) {
           return index;
         }
