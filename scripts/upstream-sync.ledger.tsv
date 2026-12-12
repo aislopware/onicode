@@ -8517,3 +8517,4 @@ f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriv
 7a9e8a290c	take	fix(web): screen readers name the model, branch and font search fields again (#53237)
 83dec14a7c	take	fix(web): pending review comment follows right-to-left text (#53241)
 95685cb268	take	fix(web): drops on a collapsed group heading join the group whichever member is open (#51998)
+c1bb10873c	take	fix(contracts): allow sending file comments on deeply nested paths (#53243)
