@@ -8874,3 +8874,4 @@ c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and
 13e8bab99a	take	fix(web): copying compact raw HTML lists keeps each block on its own line (#54109)
 acf7a72103	take	remap client-runtime/state/threadOrder.ts to apps/mobile/src/features/threads/threadOrder.ts; preserve groupsFirst planIds
 ceed760210	take	preserve turn-item.updated branch in deliverDeferredSteers
+71469b0f91	take	preserve delegated fast-settle queued-run guard in Orchestrator.ts, payloadField() in ProjectionStore.ts, and CommandId/MessageId imports in UsageLimitRecoveryWorker.ts
