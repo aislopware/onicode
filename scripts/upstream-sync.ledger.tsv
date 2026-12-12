@@ -9039,3 +9039,4 @@ b5e4247f4b	take	Preserved unread-delegated-steers recovery path, subagents_pendi
 50fa02dd91	take	Adapted to Onicode Code Mode hub (no HTTP gateway): preserved setMcpSignInDismissals, sameOAuthClient, othersUse, plugin servers, RepositoryMcpServerRows, ~/icons, and 11-locale i18n
 d5114aeb50	take	Preserved fallbackProjects on ProjectFavicon
 cd1a2ed27e	take	Ported cleanly
+7a4f1f1d00	take	Ported cleanly
