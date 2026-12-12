@@ -9072,3 +9072,4 @@ e3fa84f516	take	preserved resetCachedWorkHistory beside onlyOpenStatsChanged
 06ae492725	skip	kept Onicode's @onicode/client-runtime/terminal-input-writer-backed terminalPaste.ts (shared with desktop, supports TerminalInputTarget/allowInterrupt/not-dispatched) and omitted removed mobile-nitro surface
 08440a3209	skip	kept Onicode's PR #1112 pollFiberRef + retentionSemaphore + clearIdleCaches in PortScanner.ts: tears down idle poll fiber and clears stale PID/socket caches, strictly stronger than upstream Latch loop
 d62f2a25c6	take	clean port (PR #1142 retention recheck preserved)
+feb9328cb2	take	also removed duplicate driverKind/configSchema/defaultConfig from Onicode-only packages/provider-command-code/src/server/adapter.ts
