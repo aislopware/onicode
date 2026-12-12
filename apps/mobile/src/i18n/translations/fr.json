@@ -15970,15 +15970,11 @@
   "49c4cd88ca4d260a": "Aucune activité dans cette fenêtre.",
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "e530f384a0d19632": "Annuler la dictée",
-  "f03e8cc5b9869a42": "Terminer la dictée",
   "27462e1470f4846e": "Préparation de la saisie vocale",
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
   "acceb71163899fef": "Brouillon",
-  "28e0e9951a3121ab": [["status"], ", dictée dans ", ["destination"]],
-  "26fd3bee79115f93": "Affiche les contrôles de dictée",
-  "c43ff42b3f7fabea": "Masque les contrôles de dictée",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "048e5d07e2ae001e": "Votre choix de transcription a changé.",
   "3c3a60f7ed588826": "Cet enregistrement n’a pas pu être lu. Essayez de réenregistrer.",
@@ -15986,7 +15982,6 @@
   "a10ccb794f8ad2a5": "Installez un modèle de transcription pour cet environnement dans Paramètres → Voix, puis réessayez.",
   "cc61e38b6c24e852": "Mettez à jour Onicode pour transcrire dans un environnement.",
   "392ddd7038b5cc2b": "Préparation",
-  "357e12a1c75e47a0": ["Enregistrement ", ["time"]],
   "ab3942bf93ba68fc": "Transcription",
   "d5c3087874b4aaba": "Impossible d’envoyer la réponse",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
@@ -16629,5 +16624,6 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "b40f317a248dc666": "Enregistrement"
 }

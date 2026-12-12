@@ -15713,15 +15713,11 @@
   "49c4cd88ca4d260a": "No activity in this window.",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
-  "f03e8cc5b9869a42": "Finish dictation",
   "27462e1470f4846e": "Preparing voice input",
   "af3f008d527296eb": "Stop voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
   "acceb71163899fef": "Draft",
-  "28e0e9951a3121ab": [["status"], ", dictating into ", ["destination"]],
-  "26fd3bee79115f93": "Shows dictation controls",
-  "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "048e5d07e2ae001e": "Your transcription choice changed.",
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
@@ -15729,7 +15725,6 @@
   "a10ccb794f8ad2a5": "Install a transcription model for this environment in Settings → Voice, then try again.",
   "cc61e38b6c24e852": "Update Onicode to transcribe on an environment.",
   "392ddd7038b5cc2b": "Preparing",
-  "357e12a1c75e47a0": ["Recording ", ["time"]],
   "ab3942bf93ba68fc": "Transcribing",
   "d5c3087874b4aaba": "Could not send the answer",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
@@ -16364,5 +16359,6 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "b40f317a248dc666": "Recording"
 }

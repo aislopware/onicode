@@ -588,7 +588,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               ),
           })
       : undefined;
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, 0, messages);
+  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
   // placeholder. A draft that already had text stays readable, and its level floats above instead.
@@ -1398,7 +1398,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 </Animated.View>
                 <ComposerDictationCancelAction
                   size={usesLargeControls ? "large" : "regular"}
-                  presentation={voicePresentation}
+                  state={voiceInput.state}
                   onCancel={voiceInput.cancel}
                 />
                 <ComposerDictationButton

@@ -76,11 +76,11 @@ function renderControls(
     act(() => root.unmount());
     container.remove();
   });
-  const presentation = resolveVoiceComposerPresentation(state, 5);
+  const presentation = resolveVoiceComposerPresentation(state);
   act(() => {
     root.render(
       <>
-        <ComposerDictationCancelAction presentation={presentation} onCancel={handlers.onCancel} />
+        <ComposerDictationCancelAction state={state} onCancel={handlers.onCancel} />
         <ComposerDictationButton
           state={state}
           statusLabel={presentation.statusLabel}

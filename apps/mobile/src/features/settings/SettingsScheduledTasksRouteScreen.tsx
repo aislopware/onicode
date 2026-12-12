@@ -614,9 +614,12 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     },
     disabled: saving,
   });
-  const preventRemove = hasChanges || saving;
+  const discardDictation = voiceInput.discard;
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- the shared recorder must release this draft when its editor closes or changes environments
+  useEffect(() => discardDictation, [discardDictation]);
+  const preventRemove = hasChanges || saving || voiceInput.isBusy;
   const guardRemoval = (action: NavigationAction) => {
-    if (saved.current || !scheduledTaskEditorBlocksRemoval()) {
+    if (saved.current || (!scheduledTaskEditorBlocksRemoval() && !voiceInput.isBusy)) {
       navigation.dispatch(action);
       return;
     }
@@ -630,7 +633,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         text: gt`Discard changes`,
         style: "destructive",
         onPress: () => {
-          if (voiceInput.isBusy) voiceInput.cancel();
+          discardDictation();
           discardScheduledTaskEditor();
           navigation.dispatch(action);
         },
