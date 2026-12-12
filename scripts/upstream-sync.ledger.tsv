@@ -8879,3 +8879,4 @@ a52dd34836	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobi
 c7c6075cff	take	preserved Capy radio tokens while appending forced-colors utilities
 50631219dd	take	adopted packages/shared/src/reviewCommentFormat.ts across web+mobile, mapped Hugeicons Android CursorTextIcon/QuoteIcon, kept Capy citationCardClassName + composerContextLinkMarkdown + !imagesLoading + LargeFilePreview reveal + FilePreviewPanel draft, omitted 12 mobile-nitro files
 c85d66e709	take	regenerated AnnotationStyles.generated.ts with --oni-* tokens, kept PR #1103 ComposerDictationCancelAction + recallPrompt + guardRemoval + isImeKeyDown + Capy tokens, omitted 2 mobile-nitro files
+0eba1f173c	skip	removed T3 Connect / Clerk mobile welcome sign-in flow and mobile-nitro surface
