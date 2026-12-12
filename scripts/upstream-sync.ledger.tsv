@@ -8827,3 +8827,4 @@ c9412447f0	take	Port Pi & OpenCode 1.x background compaction (brand-adapted OPEN
 a5199e2c6e	take	Port sidebar & PullRequestsPage sweep drag out-of-list cancel (Sidebar.browser.test.tsx 35/35 green)
 a307085db2	take	Port worktree cleanup git output overflow fixes and archived-delete worktree prompt (preserved withWorkspaceRemovalReservation + stopIndexRefresh in storageCleanup.ts and extra noisy-remove test in GitVcsDriverCore.test.ts)
 c22e61f7a7	take	Port mic & send button separation (omitted absent StageBackdropButtonArt; restored Onicode sendButton focus-ring styling and ~/icons)
+665d77d6ac	take	Port oni_thread_wait timeout validation & oni_thread_read boilerplate trim (brand-adapted threadAccess.ts & WorkflowAgentLinks.ts; preserved afterPosition:-1 firstPage semantics and shorter-requested wait budget test)
