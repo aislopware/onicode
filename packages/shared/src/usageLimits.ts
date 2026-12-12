@@ -98,6 +98,8 @@ export function resolveNewThreadModelSelection(input: {
   const unchanged = { selection, fallback: null };
   if (!selection) return unchanged;
   const autoRouting = input.accountRouting?.mode === "auto";
+  const pinnedRouting = input.accountRouting?.mode === "pinned";
+  if (pinnedRouting) return unchanged;
   if (input.explicitSelection && !autoRouting) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
@@ -110,7 +112,11 @@ export function resolveNewThreadModelSelection(input: {
   });
   const pool =
     (input.accountRouting
-      ? pools.find((entry) => entry.poolId === input.accountRouting?.poolId)
+      ? pools.find(
+          (entry) =>
+            entry.poolId === input.accountRouting?.poolId &&
+            (provider === undefined || entry.driver === provider.driver),
+        )
       : undefined) ?? findPoolForInstance(pools, selection.instanceId);
   if (pool && (autoRouting || (window !== undefined && pool.mode !== "manual"))) {
     const ranked = rankPoolMembers({

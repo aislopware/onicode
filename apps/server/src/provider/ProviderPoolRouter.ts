@@ -21,6 +21,7 @@ import {
   type ResolvedProviderPool,
   earliestPoolResetAt,
   findPoolForInstance,
+  providerAccountIdentityKey,
   providerHeadroom,
   rankPoolMembers,
   resolveEffectiveProviderPools,
@@ -33,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -84,6 +86,7 @@ export interface FailoverTargetSelection {
   readonly targetInstanceId: ProviderInstanceId;
   readonly targetModelSelection: ModelSelection;
   readonly poolId: ProviderPoolId;
+  readonly reservationId: string;
   readonly fromZone?: string | undefined;
   readonly toZone?: string | undefined;
 }
@@ -125,6 +128,7 @@ export interface ProviderPoolRouterShape {
     readonly projectId?: ProjectId | null | undefined;
     readonly accountRouting?: ThreadAccountRouting | null | undefined;
     readonly activeRunsByInstance?: ReadonlyMap<ProviderInstanceId, number> | undefined;
+    readonly allowedInstanceIds?: ReadonlySet<ProviderInstanceId> | undefined;
   }) => Effect.Effect<DelegationPoolSelection | null>;
 
   readonly releaseReservation: (reservationId: string) => Effect.Effect<void>;
@@ -206,6 +210,15 @@ function withSccPoolEnvironment(
   ];
 }
 
+const MAX_INSTANCE_ID_CHARS = 64;
+
+function clampInstanceIdBase(prefix: string, suffix: string, reserveForCounter = 0): string {
+  const maxLen = Math.max(prefix.length + 1, MAX_INSTANCE_ID_CHARS - reserveForCounter);
+  const raw = `${prefix}${suffix}`;
+  const clamped = raw.slice(0, maxLen).replace(/-+$/gu, "");
+  return clamped.length > 0 ? clamped : prefix.replace(/-+$/gu, "");
+}
+
 function slugifyPoolInstanceId(poolName: string, taken: ReadonlySet<string>): ProviderInstanceId {
   const normalized = poolName
     .trim()
@@ -213,13 +226,14 @@ function slugifyPoolInstanceId(poolName: string, taken: ReadonlySet<string>): Pr
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-+|-+$/gu, "");
   const suffix = normalized.length > 0 ? normalized : "pool";
-  const base = `claude-${suffix}`;
+  const base = clampInstanceIdBase("claude-", suffix);
   if (!taken.has(base)) return ProviderInstanceId.make(base);
+  const counterBase = clampInstanceIdBase("claude-", suffix, 4);
   for (let i = 2; i < 100; i += 1) {
-    const candidate = `${base}-${i}`;
+    const candidate = `${counterBase}-${i}`;
     if (!taken.has(candidate)) return ProviderInstanceId.make(candidate);
   }
-  return ProviderInstanceId.make(`claude-pool-${suffix}`);
+  return ProviderInstanceId.make(clampInstanceIdBase("claude-pool-", suffix));
 }
 
 function defaultManagedPoolDisplayName(
@@ -279,6 +293,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const failoverHopsRef = yield* Ref.make<ReadonlyMap<ThreadId, ReadonlyArray<FailoverHopRecord>>>(
     new Map(),
   );
+  const syncMutex = yield* Semaphore.make(1);
 
   const loadPools = Effect.fnUntraced(function* (projectId?: ProjectId | null) {
     const [settings, providers] = yield* Effect.all([
@@ -324,11 +339,25 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const selectForNewThread: ProviderPoolRouterShape["selectForNewThread"] = Effect.fn(
     "ProviderPoolRouter.selectForNewThread",
   )(function* (input) {
+    if (input.accountRouting?.mode === "pinned") {
+      return {
+        modelSelection: input.modelSelection,
+        accountRouting: input.accountRouting,
+        switched: false,
+      };
+    }
     const nowMs = yield* Clock.currentTimeMillis;
     const { pools, providers } = yield* loadPools(input.projectId);
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === input.modelSelection.instanceId,
+    );
     const pool =
       (input.accountRouting
-        ? pools.find((entry) => entry.poolId === input.accountRouting?.poolId)
+        ? pools.find(
+            (entry) =>
+              entry.poolId === input.accountRouting?.poolId &&
+              (currentProvider === undefined || entry.driver === currentProvider.driver),
+          )
         : undefined) ?? findPoolForInstance(pools, input.modelSelection.instanceId);
 
     const isAuto = input.accountRouting?.mode === "auto";
@@ -340,9 +369,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       };
     }
 
-    const currentProvider = providers.find(
-      (provider) => provider.instanceId === input.modelSelection.instanceId,
-    );
     const currentHeadroom = currentProvider
       ? providerHeadroom(currentProvider, nowMs, input.modelSelection.model)
       : undefined;
@@ -429,6 +455,14 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const preferredProvider = input.preferredInstanceId
       ? providers.find((provider) => provider.instanceId === input.preferredInstanceId)
       : undefined;
+    const excludedInstances =
+      input.allowedInstanceIds === undefined
+        ? undefined
+        : new Set(
+            pool.members
+              .map((member) => member.instanceId)
+              .filter((id) => !input.allowedInstanceIds!.has(id)),
+          );
     const seq = yield* Ref.updateAndGet(reservationSeqRef, (n) => n + 1);
     const reservationId = `pool-res:${nowMs}:${seq}`;
 
@@ -447,6 +481,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         currentInstanceId: input.preferredInstanceId,
         preferredEgressZone: preferredProvider?.managedPool?.egressZone,
         purpose: "delegate",
+        ...(excludedInstances === undefined ? {} : { excludedInstanceIds: excludedInstances }),
       });
       const best = ranked[0];
       if (best === undefined) {
@@ -506,9 +541,15 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     }
     const nowMs = yield* Clock.currentTimeMillis;
     const { pools, providers } = yield* loadPools(input.projectId);
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === input.currentSelection.instanceId,
+    );
     const pool =
-      pools.find((entry) => entry.poolId === input.accountRouting?.poolId) ??
-      findPoolForInstance(pools, input.currentSelection.instanceId);
+      pools.find(
+        (entry) =>
+          entry.poolId === input.accountRouting?.poolId &&
+          (currentProvider === undefined || entry.driver === currentProvider.driver),
+      ) ?? findPoolForInstance(pools, input.currentSelection.instanceId);
     if (pool === undefined || !pool.autoFailover) {
       return null;
     }
@@ -526,40 +567,66 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       return null;
     }
 
-    // Never ping-pong back to an instance (or egress zone) that already failed in this window.
+    // Never ping-pong back to an instance, underlying login identity, or egress zone that
+    // already failed in this window.
     const excludedInstances = new Set<ProviderInstanceId>([input.currentSelection.instanceId]);
+    const excludedIdentityKeys = new Set<string>();
     const failedZones = new Set<string>();
+    if (currentProvider !== undefined) {
+      excludedIdentityKeys.add(providerAccountIdentityKey(currentProvider));
+    }
+    const providerById = new Map(providers.map((provider) => [provider.instanceId, provider]));
     for (const hop of recentHops) {
       excludedInstances.add(hop.fromInstanceId);
+      const failedProvider = providerById.get(hop.fromInstanceId);
+      if (failedProvider !== undefined) {
+        excludedIdentityKeys.add(providerAccountIdentityKey(failedProvider));
+      }
       if (hop.fromZone) failedZones.add(hop.fromZone);
     }
 
-    const currentProvider = providers.find(
-      (provider) => provider.instanceId === input.currentSelection.instanceId,
-    );
     const currentZone = currentProvider?.managedPool?.egressZone;
-    const reservations = yield* Ref.get(reservationsRef);
-    const activeRuns = mergedActiveRuns(input.activeRunsByInstance, reservations, nowMs);
+    const seq = yield* Ref.updateAndGet(reservationSeqRef, (n) => n + 1);
+    const reservationId = `pool-failover-res:${nowMs}:${seq}`;
 
-    const ranked = rankPoolMembers({
-      pool,
-      model: input.currentSelection.model,
-      nowMs,
-      activeRunsByInstance: activeRuns,
-      currentInstanceId: input.currentSelection.instanceId,
-      preferredEgressZone: currentZone,
-      purpose: "failover",
-      excludedInstanceIds: excludedInstances,
-    }).filter((candidate) => {
-      const candidateZone = candidate.member.provider.managedPool?.egressZone;
-      if (candidateZone && candidateZone !== currentZone && failedZones.has(candidateZone)) {
-        return false;
+    // Atomically pick + reserve a slot so multiple threads failing simultaneously spread across
+    // eligible targets instead of piling onto one account past maxConcurrentRuns.
+    const chosen = yield* Ref.modify(reservationsRef, (current) => {
+      const cleaned = new Map<string, ActiveReservation>();
+      for (const [id, entry] of current) {
+        if (entry.expiresAtMs > nowMs) cleaned.set(id, entry);
       }
-      return true;
+      const activeRuns = mergedActiveRuns(input.activeRunsByInstance, cleaned, nowMs);
+      const ranked = rankPoolMembers({
+        pool,
+        model: input.currentSelection.model,
+        nowMs,
+        activeRunsByInstance: activeRuns,
+        currentInstanceId: input.currentSelection.instanceId,
+        preferredEgressZone: currentZone,
+        purpose: "failover",
+        excludedInstanceIds: excludedInstances,
+        excludedIdentityKeys,
+      }).filter((candidate) => {
+        const candidateZone = candidate.member.provider.managedPool?.egressZone;
+        if (candidateZone && candidateZone !== currentZone && failedZones.has(candidateZone)) {
+          return false;
+        }
+        return true;
+      });
+      const best = ranked[0];
+      if (best === undefined) {
+        return [null, cleaned] as const;
+      }
+      cleaned.set(reservationId, {
+        id: reservationId,
+        instanceId: best.member.instanceId,
+        expiresAtMs: nowMs + RESERVATION_TTL_MS,
+      });
+      return [best, cleaned] as const;
     });
 
-    const best = ranked[0];
-    if (best === undefined) {
+    if (chosen === null) {
       yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
         action: "failover",
         provider: providerMetricKind(pool.driver),
@@ -575,15 +642,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     });
 
     return {
-      targetInstanceId: best.member.instanceId,
+      targetInstanceId: chosen.member.instanceId,
       targetModelSelection: {
         ...input.currentSelection,
-        instanceId: best.member.instanceId,
+        instanceId: chosen.member.instanceId,
       },
       poolId: pool.poolId,
+      reservationId,
       ...(currentZone ? { fromZone: currentZone } : {}),
-      ...(best.member.provider.managedPool?.egressZone
-        ? { toZone: best.member.provider.managedPool.egressZone }
+      ...(chosen.member.provider.managedPool?.egressZone
+        ? { toZone: chosen.member.provider.managedPool.egressZone }
         : {}),
     };
   });
@@ -593,10 +661,12 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* (input) {
     const nowMs = yield* Clock.currentTimeMillis;
     yield* Ref.update(failoverHopsRef, (current) => {
-      const next = new Map(current);
-      const existing = (next.get(input.threadId) ?? []).filter(
-        (hop) => nowMs - hop.atMs < FAILOVER_WINDOW_MS,
-      );
+      const next = new Map<ThreadId, ReadonlyArray<FailoverHopRecord>>();
+      for (const [tid, hops] of current) {
+        const recent = hops.filter((hop) => nowMs - hop.atMs < FAILOVER_WINDOW_MS);
+        if (recent.length > 0) next.set(tid, recent);
+      }
+      const existing = next.get(input.threadId) ?? [];
       next.set(input.threadId, [
         ...existing,
         {
@@ -614,11 +684,19 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const earliestResetForPool: ProviderPoolRouterShape["earliestResetForPool"] = Effect.fn(
     "ProviderPoolRouter.earliestResetForPool",
   )(function* (input) {
+    if (input.accountRouting?.mode === "pinned") return null;
     const nowMs = yield* Clock.currentTimeMillis;
-    const { pools } = yield* loadPools(input.projectId);
+    const { pools, providers } = yield* loadPools(input.projectId);
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === input.currentInstanceId,
+    );
     const pool =
       (input.accountRouting
-        ? pools.find((entry) => entry.poolId === input.accountRouting?.poolId)
+        ? pools.find(
+            (entry) =>
+              entry.poolId === input.accountRouting?.poolId &&
+              (currentProvider === undefined || entry.driver === currentProvider.driver),
+          )
         : undefined) ?? findPoolForInstance(pools, input.currentInstanceId);
     if (pool === undefined) return null;
     const earliest = earliestPoolResetAt({
@@ -634,116 +712,179 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     };
   });
 
-  const syncManagedClaudePools: ProviderPoolRouterShape["syncManagedClaudePools"] = Effect.fn(
-    "ProviderPoolRouter.syncManagedClaudePools",
-  )(function* () {
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderPoolSyncError({
-            message: `Unable to load server settings: ${String(cause)}`,
-            cause,
-          }),
-      ),
-    );
-    const defaultClaudeId = ProviderInstanceId.make("claudeAgent");
-    const defaultClaudeConfig = settings.providerInstances[defaultClaudeId];
-    const binaryPath = binaryPathFromConfig(defaultClaudeConfig?.config);
-    const cacheFilePath = path.join(
-      providerHost.paths.providerStatusCacheDir,
-      MANAGED_STATUS_CACHE_FILENAME,
-    );
+  const syncManagedClaudePoolsImpl = Effect.fn("ProviderPoolRouter.syncManagedClaudePools")(
+    function* () {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderPoolSyncError({
+              message: `Unable to load server settings: ${String(cause)}`,
+              cause,
+            }),
+        ),
+      );
+      const defaultClaudeId = ProviderInstanceId.make("claudeAgent");
+      const defaultClaudeConfig = settings.providerInstances[defaultClaudeId];
+      const binaryPath = binaryPathFromConfig(defaultClaudeConfig?.config);
+      const cacheFilePath = path.join(
+        providerHost.paths.providerStatusCacheDir,
+        MANAGED_STATUS_CACHE_FILENAME,
+      );
 
-    const hostEnv = yield* HostProcess.Environment;
-    const managedDetection = yield* detectManagedClaudeBinary(binaryPath, hostEnv).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-    );
+      const hostEnv = yield* HostProcess.Environment;
+      const managedDetection = yield* detectManagedClaudeBinary(binaryPath, hostEnv).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
 
-    if (!managedDetection.isManaged) {
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "sync_managed_pools",
-        provider: "claudeAgent",
-        outcome: "unchanged",
-      });
-      return {
-        managed: false,
-        pools: [],
-      } satisfies ProviderSyncManagedClaudePoolsResult;
-    }
-
-    const status = yield* readClaudeManagedStatus(binaryPath, hostEnv, {
-      bypassCache: true,
-      cacheFilePath,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
-
-    if (status === undefined || !status.pools || status.pools.length === 0) {
-      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-        action: "sync_managed_pools",
-        provider: "claudeAgent",
-        outcome: "failed",
-      });
-      return yield* new ProviderPoolSyncError({
-        message:
-          "Managed Claude did not report any pools. Ensure `claude managed status` succeeds and launcher >= 0.1.123 is installed.",
-      });
-    }
-
-    const existingInstances = settings.providerInstances;
-    const takenIds = new Set<string>(Object.keys(existingInstances));
-    const usedColors = new Set<string>();
-    for (const instance of Object.values(existingInstances)) {
-      if (instance.driver === "claudeAgent" && instance.accentColor) {
-        usedColors.add(instance.accentColor.toLowerCase());
+      if (!managedDetection.isManaged) {
+        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
+          action: "sync_managed_pools",
+          provider: "claudeAgent",
+          outcome: "unchanged",
+        });
+        return {
+          managed: false,
+          pools: [],
+        } satisfies ProviderSyncManagedClaudePoolsResult;
       }
-    }
 
-    const syncedPools: Array<ProviderSyncedManagedClaudePool> = [];
-    const syncedMemberIds: Array<ProviderInstanceId> = [];
+      const status = yield* readClaudeManagedStatus(binaryPath, hostEnv, {
+        bypassCache: true,
+        cacheFilePath,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
 
-    for (const pool of status.pools) {
-      const normalizedPool = pool.name.trim().toLowerCase();
-      // Find any existing Claude instance already configured for this pool.
-      let matchedId: ProviderInstanceId | undefined;
-      for (const [rawId, config] of Object.entries(existingInstances)) {
-        if (config.driver !== "claudeAgent") continue;
-        const configuredPool = configuredSccPoolOf(config);
-        if (configuredPool?.toLowerCase() === normalizedPool) {
-          matchedId = ProviderInstanceId.make(rawId);
-          break;
+      if (status === undefined || !status.pools || status.pools.length === 0) {
+        yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
+          action: "sync_managed_pools",
+          provider: "claudeAgent",
+          outcome: "failed",
+        });
+        return yield* new ProviderPoolSyncError({
+          message:
+            "Managed Claude did not report any pools. Ensure `claude managed status` succeeds and launcher >= 0.1.123 is installed.",
+        });
+      }
+
+      const instancesById: Record<string, ProviderInstanceConfig> = {
+        ...settings.providerInstances,
+      };
+      const takenIds = new Set<string>(Object.keys(instancesById));
+      const claimedIds = new Set<ProviderInstanceId>();
+      const usedColors = new Set<string>();
+      for (const instance of Object.values(instancesById)) {
+        if (instance.driver === "claudeAgent" && instance.accentColor) {
+          usedColors.add(instance.accentColor.toLowerCase());
         }
       }
 
-      if (matchedId === undefined && pool.isDefault === true) {
-        matchedId = defaultClaudeId;
-      }
+      const syncedPools: Array<ProviderSyncedManagedClaudePool> = [];
+      const syncedMemberIds: Array<ProviderInstanceId> = [];
 
-      let created = false;
-      let updated = false;
-      let finalDisplayName: typeof TrimmedNonEmptyString.Type;
+      for (const pool of status.pools) {
+        const trimmedPoolName = pool.name.trim();
+        if (trimmedPoolName.length === 0) continue;
+        const normalizedPool = trimmedPoolName.toLowerCase();
+        // 1. Prefer an unclaimed Claude instance already configured for this exact pool.
+        let matchedId: ProviderInstanceId | undefined;
+        for (const [rawId, config] of Object.entries(instancesById)) {
+          const candidateId = ProviderInstanceId.make(rawId);
+          if (config.driver !== "claudeAgent" || claimedIds.has(candidateId)) continue;
+          const configuredPool = configuredSccPoolOf(config);
+          if (configuredPool?.toLowerCase() === normalizedPool) {
+            matchedId = candidateId;
+            break;
+          }
+        }
 
-      if (matchedId !== undefined) {
-        const current = existingInstances[matchedId];
-        const currentPool = configuredSccPoolOf(current);
-        finalDisplayName =
-          current?.displayName ?? defaultManagedPoolDisplayName(pool.name, pool.countryCode);
-        if (current === undefined || currentPool !== pool.name) {
+        // 2. For the server's default pool, only claim default `claudeAgent` if it has no explicit
+        //    SCC_POOL yet (never overwrite a user's explicit pool assignment on `claudeAgent`).
+        if (
+          matchedId === undefined &&
+          pool.isDefault === true &&
+          !claimedIds.has(defaultClaudeId)
+        ) {
+          const defaultConfig = instancesById[defaultClaudeId];
+          if (configuredSccPoolOf(defaultConfig) === undefined) {
+            matchedId = defaultClaudeId;
+          }
+        }
+
+        // 3. On a ProfileSync peer where `SCC_POOL` is awaiting approval, reuse the unclaimed
+        //    canonical `claude-<slug>` instance if it has no `SCC_POOL` configured yet.
+        if (matchedId === undefined) {
+          const canonicalId = slugifyPoolInstanceId(trimmedPoolName, new Set());
+          const existingCanonical = instancesById[canonicalId];
+          if (
+            existingCanonical !== undefined &&
+            existingCanonical.driver === "claudeAgent" &&
+            !claimedIds.has(canonicalId) &&
+            configuredSccPoolOf(existingCanonical) === undefined
+          ) {
+            matchedId = canonicalId;
+          }
+        }
+
+        let created = false;
+        let updated = false;
+        let finalDisplayName: typeof TrimmedNonEmptyString.Type;
+
+        if (matchedId !== undefined) {
+          const current = instancesById[matchedId];
+          const currentPool = configuredSccPoolOf(current);
+          finalDisplayName =
+            current?.displayName ??
+            defaultManagedPoolDisplayName(trimmedPoolName, pool.countryCode);
+          if (current === undefined || currentPool !== trimmedPoolName) {
+            const nextInstance: ProviderInstanceConfig = {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              ...(current?.displayName
+                ? { displayName: current.displayName }
+                : matchedId === defaultClaudeId
+                  ? {}
+                  : { displayName: finalDisplayName }),
+              ...(current?.accentColor ? { accentColor: current.accentColor } : {}),
+              environment: withSccPoolEnvironment(current?.environment, trimmedPoolName),
+              enabled: current?.enabled ?? true,
+              ...(current?.usageAccess === undefined ? {} : { usageAccess: current.usageAccess }),
+              ...(current?.config === undefined ? {} : { config: current.config }),
+            };
+            yield* serverSettings
+              .updateProviderInstance({
+                operation: "upsert",
+                instanceId: matchedId,
+                instance: nextInstance,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderPoolSyncError({
+                      message: `Failed updating managed pool instance ${matchedId}: ${String(cause)}`,
+                      cause,
+                    }),
+                ),
+              );
+            instancesById[matchedId] = nextInstance;
+            updated = true;
+          }
+        } else {
+          matchedId = slugifyPoolInstanceId(trimmedPoolName, takenIds);
+          takenIds.add(matchedId);
+          finalDisplayName = defaultManagedPoolDisplayName(trimmedPoolName, pool.countryCode);
+          const accentColor = pickUnusedAccentColor(usedColors);
+          usedColors.add(accentColor.toLowerCase());
+          const inheritedConfig = binaryPath !== "claude" ? { binaryPath } : undefined;
           const nextInstance: ProviderInstanceConfig = {
             driver: ProviderDriverKind.make("claudeAgent"),
-            ...(current?.displayName
-              ? { displayName: current.displayName }
-              : matchedId === defaultClaudeId
-                ? {}
-                : { displayName: finalDisplayName }),
-            ...(current?.accentColor ? { accentColor: current.accentColor } : {}),
-            environment: withSccPoolEnvironment(current?.environment, pool.name),
-            enabled: current?.enabled ?? true,
-            ...(current?.usageAccess === undefined ? {} : { usageAccess: current.usageAccess }),
-            ...(current?.config === undefined ? {} : { config: current.config }),
+            displayName: finalDisplayName,
+            accentColor,
+            environment: withSccPoolEnvironment(undefined, trimmedPoolName),
+            enabled: true,
+            ...(inheritedConfig === undefined ? {} : { config: inheritedConfig }),
           };
           yield* serverSettings
             .updateProviderInstance({
@@ -755,141 +896,123 @@ const makeProviderPoolRouter = Effect.gen(function* () {
               Effect.mapError(
                 (cause) =>
                   new ProviderPoolSyncError({
-                    message: `Failed updating managed pool instance ${matchedId}: ${String(cause)}`,
+                    message: `Failed creating managed pool instance ${matchedId}: ${String(cause)}`,
                     cause,
                   }),
               ),
             );
-          updated = true;
+          instancesById[matchedId] = nextInstance;
+          created = true;
         }
-      } else {
-        matchedId = slugifyPoolInstanceId(pool.name, takenIds);
-        takenIds.add(matchedId);
-        finalDisplayName = defaultManagedPoolDisplayName(pool.name, pool.countryCode);
-        const accentColor = pickUnusedAccentColor(usedColors);
-        usedColors.add(accentColor.toLowerCase());
-        const inheritedConfig = binaryPath !== "claude" ? { binaryPath } : undefined;
-        const nextInstance: ProviderInstanceConfig = {
-          driver: ProviderDriverKind.make("claudeAgent"),
+
+        claimedIds.add(matchedId);
+        syncedMemberIds.push(matchedId);
+        const trimmedZone = pool.egressZone.trim();
+        const trimmedCountry = pool.countryCode?.trim() ?? "";
+        const activeAccounts =
+          typeof pool.activeAccounts === "number" && Number.isFinite(pool.activeAccounts)
+            ? Math.max(0, Math.floor(pool.activeAccounts))
+            : undefined;
+        syncedPools.push({
+          pool: TrimmedNonEmptyString.make(trimmedPoolName),
+          instanceId: matchedId,
           displayName: finalDisplayName,
-          accentColor,
-          environment: withSccPoolEnvironment(undefined, pool.name),
-          enabled: true,
-          ...(inheritedConfig === undefined ? {} : { config: inheritedConfig }),
-        };
-        yield* serverSettings
-          .updateProviderInstance({
-            operation: "upsert",
-            instanceId: matchedId,
-            instance: nextInstance,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderPoolSyncError({
-                  message: `Failed creating managed pool instance ${matchedId}: ${String(cause)}`,
-                  cause,
-                }),
-            ),
-          );
-        created = true;
+          ...(trimmedZone.length > 0
+            ? { egressZone: TrimmedNonEmptyString.make(trimmedZone) }
+            : {}),
+          ...(trimmedCountry.length > 0
+            ? { countryCode: TrimmedNonEmptyString.make(trimmedCountry) }
+            : {}),
+          ...(pool.kind === undefined ? {} : { kind: pool.kind }),
+          ...(activeAccounts === undefined ? {} : { activeAccounts }),
+          created,
+          updated,
+        });
       }
 
-      syncedMemberIds.push(matchedId);
-      syncedPools.push({
-        pool: TrimmedNonEmptyString.make(pool.name),
-        instanceId: matchedId,
-        displayName: finalDisplayName,
-        ...(pool.egressZone.trim().length > 0
-          ? { egressZone: TrimmedNonEmptyString.make(pool.egressZone) }
-          : {}),
-        ...(pool.countryCode && pool.countryCode.trim().length > 0
-          ? { countryCode: TrimmedNonEmptyString.make(pool.countryCode) }
-          : {}),
-        ...(pool.kind === undefined ? {} : { kind: pool.kind }),
-        ...(pool.activeAccounts === undefined ? {} : { activeAccounts: pool.activeAccounts }),
-        created,
-        updated,
+      // Upsert `claude-managed` pool config preserving user's existing mode/autoFailover/order.
+      const existingPool = settings.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID];
+      const existingMembersById = new Map<ProviderInstanceId, ProviderPoolMemberConfig>(
+        (existingPool?.members ?? []).map((member) => [member.instanceId, member]),
+      );
+      const nextMembers: Array<ProviderPoolMemberConfig> = [];
+      const includedIds = new Set<ProviderInstanceId>();
+      // Preserve existing member order first (for any still-valid member).
+      for (const member of existingPool?.members ?? []) {
+        const stillValid =
+          syncedMemberIds.includes(member.instanceId) ||
+          Object.hasOwn(instancesById, member.instanceId);
+        if (stillValid && !includedIds.has(member.instanceId)) {
+          nextMembers.push(member);
+          includedIds.add(member.instanceId);
+        }
+      }
+      // Append newly discovered pool instances in server order.
+      for (const instanceId of syncedMemberIds) {
+        if (includedIds.has(instanceId)) continue;
+        nextMembers.push(
+          existingMembersById.get(instanceId) ?? {
+            instanceId,
+            role: "primary",
+          },
+        );
+        includedIds.add(instanceId);
+      }
+
+      const nextPoolConfig: ProviderPoolConfig = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        label: existingPool?.label ?? TrimmedNonEmptyString.make("Claude Managed"),
+        mode: existingPool?.mode ?? "priority_drain",
+        autoFailover: existingPool?.autoFailover ?? false,
+        ...(existingPool?.softReservePercent === undefined
+          ? {}
+          : { softReservePercent: existingPool.softReservePercent }),
+        preferSameEgressZone: existingPool?.preferSameEgressZone ?? true,
+        members: nextMembers,
+      };
+
+      yield* serverSettings
+        .updateSettings({
+          providerPools: {
+            [IMPLICIT_CLAUDE_MANAGED_POOL_ID]: nextPoolConfig,
+          },
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderPoolSyncError({
+                message: `Failed updating managed Claude pool config: ${String(cause)}`,
+                cause,
+              }),
+          ),
+        );
+
+      yield* providerRegistry.refresh(ProviderDriverKind.make("claudeAgent")).pipe(Effect.ignore);
+
+      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
+        action: "sync_managed_pools",
+        provider: "claudeAgent",
+        outcome: "ok",
       });
-    }
 
-    // Upsert `claude-managed` pool config preserving user's existing mode/autoFailover/order.
-    const existingPool = settings.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID];
-    const existingMembersById = new Map<ProviderInstanceId, ProviderPoolMemberConfig>(
-      (existingPool?.members ?? []).map((member) => [member.instanceId, member]),
-    );
-    const nextMembers: Array<ProviderPoolMemberConfig> = [];
-    const includedIds = new Set<ProviderInstanceId>();
-    // Preserve existing member order first (for any still-valid member).
-    for (const member of existingPool?.members ?? []) {
-      const stillValid =
-        syncedMemberIds.includes(member.instanceId) ||
-        Object.hasOwn(existingInstances, member.instanceId);
-      if (stillValid && !includedIds.has(member.instanceId)) {
-        nextMembers.push(member);
-        includedIds.add(member.instanceId);
-      }
-    }
-    // Append newly discovered pool instances in server order.
-    for (const instanceId of syncedMemberIds) {
-      if (includedIds.has(instanceId)) continue;
-      nextMembers.push(
-        existingMembersById.get(instanceId) ?? {
-          instanceId,
-          role: "primary",
-        },
-      );
-      includedIds.add(instanceId);
-    }
+      const trimmedServerUrl = status.serverUrl?.trim() ?? "";
+      const trimmedLauncherVersion = status.launcherVersion?.trim() ?? "";
+      return {
+        managed: true,
+        ...(trimmedServerUrl.length > 0
+          ? { serverUrl: TrimmedNonEmptyString.make(trimmedServerUrl) }
+          : {}),
+        ...(trimmedLauncherVersion.length > 0
+          ? { launcherVersion: TrimmedNonEmptyString.make(trimmedLauncherVersion) }
+          : {}),
+        poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+        pools: syncedPools,
+      } satisfies ProviderSyncManagedClaudePoolsResult;
+    },
+  );
 
-    const nextPoolConfig: ProviderPoolConfig = {
-      driver: ProviderDriverKind.make("claudeAgent"),
-      label: existingPool?.label ?? TrimmedNonEmptyString.make("Claude Managed"),
-      mode: existingPool?.mode ?? "priority_drain",
-      autoFailover: existingPool?.autoFailover ?? false,
-      ...(existingPool?.softReservePercent === undefined
-        ? {}
-        : { softReservePercent: existingPool.softReservePercent }),
-      preferSameEgressZone: existingPool?.preferSameEgressZone ?? true,
-      members: nextMembers,
-    };
-
-    yield* serverSettings
-      .updateSettings({
-        providerPools: {
-          [IMPLICIT_CLAUDE_MANAGED_POOL_ID]: nextPoolConfig,
-        },
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderPoolSyncError({
-              message: `Failed updating managed Claude pool config: ${String(cause)}`,
-              cause,
-            }),
-        ),
-      );
-
-    yield* providerRegistry.refresh(ProviderDriverKind.make("claudeAgent")).pipe(Effect.ignore);
-
-    yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
-      action: "sync_managed_pools",
-      provider: "claudeAgent",
-      outcome: "ok",
-    });
-
-    return {
-      managed: true,
-      ...(status.serverUrl && status.serverUrl.trim().length > 0
-        ? { serverUrl: TrimmedNonEmptyString.make(status.serverUrl) }
-        : {}),
-      ...(status.launcherVersion && status.launcherVersion.trim().length > 0
-        ? { launcherVersion: TrimmedNonEmptyString.make(status.launcherVersion) }
-        : {}),
-      poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
-      pools: syncedPools,
-    } satisfies ProviderSyncManagedClaudePoolsResult;
-  });
+  const syncManagedClaudePools: ProviderPoolRouterShape["syncManagedClaudePools"] = () =>
+    syncMutex.withPermit(syncManagedClaudePoolsImpl());
 
   return {
     listEffectivePools,

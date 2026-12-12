@@ -143,6 +143,7 @@ describe("pool auto-failover and earliest pool reset", () => {
             usageLimitResetAt: null,
             limitKind: "quota",
             hasPendingBackgroundTasks: true,
+            limitRecovery: null,
             snoozedUntil: null,
           },
           {
@@ -159,6 +160,7 @@ describe("pool auto-failover and earliest pool reset", () => {
             usageLimitResetAt: null,
             limitKind: "quota",
             hasPendingBackgroundTasks: false,
+            limitRecovery: null,
             snoozedUntil: null,
           },
         ];
@@ -175,7 +177,12 @@ describe("pool auto-failover and earliest pool reset", () => {
               }),
               Layer.mock(ThreadManagement.ThreadManagementService)({
                 dispatch: (command) =>
-                  Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
+                  Queue.offer(dispatched, command).pipe(
+                    Effect.as({
+                      replayed: false,
+                      storedEvents: [{ event: { type: "run.created" } }],
+                    } as never),
+                  ),
               }),
               Layer.mock(Orchestrator.OrchestratorV2)({
                 streamDomainEvents: Stream.never,
@@ -198,11 +205,13 @@ describe("pool auto-failover and earliest pool reset", () => {
                             instanceId: ProviderInstanceId.make("claude-team"),
                           },
                           poolId,
+                          reservationId: "res-1",
                           fromZone: "default",
                           toZone: "default",
                         }
                       : null,
                   ),
+                releaseReservation: () => Effect.void,
                 recordFailoverHop: (hop) =>
                   Ref.update(recordedHops, (hops) => [
                     ...hops,
@@ -258,7 +267,13 @@ describe("pool auto-failover and earliest pool reset", () => {
           usageLimitResetAt: "2026-07-01T12:00:00.000Z",
           limitKind: "quota",
           hasPendingBackgroundTasks: false,
-          snoozedUntil: null,
+          limitRecovery: {
+            runId: RunId.make("run:all-exhausted"),
+            resetAt: "2026-07-01T12:00:00.000Z",
+            autoResume: false,
+          },
+          // Auto-limit snooze set to Account A's 12:00 reset must NOT block Account B's 09:01 reset.
+          snoozedUntil: DateTime.makeUnsafe("2026-07-01T12:00:00.000Z"),
         };
 
         const layer = UsageLimitRecoveryWorker.layer.pipe(
@@ -273,7 +288,12 @@ describe("pool auto-failover and earliest pool reset", () => {
               }),
               Layer.mock(ThreadManagement.ThreadManagementService)({
                 dispatch: (command) =>
-                  Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
+                  Queue.offer(dispatched, command).pipe(
+                    Effect.as({
+                      replayed: false,
+                      storedEvents: [{ event: { type: "run.created" } }],
+                    } as never),
+                  ),
               }),
               Layer.mock(Orchestrator.OrchestratorV2)({
                 streamDomainEvents: Stream.never,
@@ -281,7 +301,7 @@ describe("pool auto-failover and earliest pool reset", () => {
               Layer.mock(ServerSettings.ServerSettingsService)({
                 getSettings: Effect.succeed({
                   autoResumeLimitedThreads: false,
-                  snoozeLimitedThreads: false,
+                  snoozeLimitedThreads: true,
                 } as never),
                 streamChanges: Stream.never,
               }),
@@ -297,10 +317,12 @@ describe("pool auto-failover and earliest pool reset", () => {
                               instanceId: ProviderInstanceId.make("claude-au"),
                             },
                             poolId,
+                            reservationId: "res-2",
                           }
                         : null,
                     ),
                   ),
+                releaseReservation: () => Effect.void,
                 recordFailoverHop: () => Effect.void,
                 earliestResetForPool: () =>
                   Effect.succeed({

@@ -1051,8 +1051,6 @@ function metadataUpdateContinuation(
       };
 }
 
-// A later command for the first message would leave the new thread committed with no run,
-// and every client would show it idle until that command landed.
 function accountRoutingsEqual(
   left: ThreadAccountRouting | null | undefined,
   right: ThreadAccountRouting | null | undefined,
@@ -1078,6 +1076,8 @@ function resolveNextAccountRouting(
   return { ...current, mode: "pinned" as const };
 }
 
+// A later command for the first message would leave the new thread committed with no run,
+// and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
 ): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> | undefined {
@@ -3772,6 +3772,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
+      const nextQueuedAccountRouting = resolveNextAccountRouting(
+        projection.thread.accountRouting,
+        undefined,
+        projection.thread.providerInstanceId,
+        queuedRun.providerInstanceId,
+      );
       yield* writeSystemEvents(
         [
           ...(selectionChanged
@@ -3788,6 +3794,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...projection.thread,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
+                    ...(nextQueuedAccountRouting === undefined
+                      ? {}
+                      : { accountRouting: nextQueuedAccountRouting }),
                     updatedAt: now,
                   },
                 },
@@ -8979,9 +8988,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.failoverContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
       const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
       const hasActiveBackgroundWork = projection.providerThreads.some((providerThread) =>
         backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? []),
       );
+      const recovery = projection.thread.limitRecovery;
+      const isAutoLimitSnooze =
+        recovery != null &&
+        source !== undefined &&
+        recovery.runId === source.id &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === recovery.resetAt;
+      const manuallySnoozed =
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) > nowMs &&
+        !isAutoLimitSnooze;
       if (
         command.dispatchMode.type !== "start_immediately" ||
         command.modelSelection === undefined ||
@@ -8989,12 +9010,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         source.status !== "failed" ||
         source.failoverContinuationOfRunId !== undefined ||
+        projection.thread.providerInstanceId !== source.providerInstanceId ||
+        command.modelSelection.instanceId === source.providerInstanceId ||
         failure?.class !== "usage_limit" ||
         failure.limitKind !== "quota" ||
         projection.thread.accountRouting?.mode !== "auto" ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
+        manuallySnoozed ||
         hasActiveBackgroundWork ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
@@ -19002,33 +19026,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           if (target !== null) {
             const failoverKey = `pool-failover:${childThreadId}:${childRun.id}`;
-            const failoverDispatched = yield* dispatchWithReceipt({
-              type: "message.dispatch",
-              commandId: CommandId.make(failoverKey),
-              messageId: MessageId.make(failoverKey),
-              threadId: childThreadId,
-              modelSelection: target.targetModelSelection,
-              accountRouting: childControls.thread.accountRouting,
-              failoverContinuationOfRunId: childRun.id,
-              text: "Continue where you left off.",
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-              createdBy: "agent",
-              creationSource: "server",
-            }).pipe(
-              Effect.map((result) =>
-                result.storedEvents.some((stored) => stored.event.type === "run.created"),
-              ),
-              Effect.orElseSucceed(() => false),
-            );
-            if (failoverDispatched) {
-              yield* poolRouterOption.value.recordFailoverHop({
-                threadId: childThreadId,
-                fromInstanceId: childControls.thread.modelSelection.instanceId,
-                toInstanceId: target.targetInstanceId,
-                fromZone: target.fromZone,
-                toZone: target.toZone,
-              });
+            // Callers already hold threadDispatch(parent). Lock only threadDispatch(child) directly
+            // (bypassing messageIntake(child)) to preserve strict parent -> child lock order.
+            const failoverOutcome = yield* threadDispatch
+              .withLock(
+                childThreadId,
+                dispatchWithReceiptEffect({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(failoverKey),
+                  messageId: MessageId.make(failoverKey),
+                  threadId: childThreadId,
+                  modelSelection: target.targetModelSelection,
+                  accountRouting: childControls.thread.accountRouting,
+                  failoverContinuationOfRunId: childRun.id,
+                  text: "Continue where you left off.",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: "agent",
+                  creationSource: "server",
+                }),
+              )
+              .pipe(
+                Effect.map((result) => ({
+                  createdRun: result.storedEvents.some(
+                    (stored) => stored.event.type === "run.created",
+                  ),
+                  replayed: result.replayed,
+                })),
+                Effect.orElseSucceed(() => ({ createdRun: false, replayed: false })),
+                Effect.ensuring(poolRouterOption.value.releaseReservation(target.reservationId)),
+              );
+            if (failoverOutcome.createdRun) {
+              if (!failoverOutcome.replayed) {
+                yield* poolRouterOption.value.recordFailoverHop({
+                  threadId: childThreadId,
+                  fromInstanceId: childControls.thread.modelSelection.instanceId,
+                  toInstanceId: target.targetInstanceId,
+                  fromZone: target.fromZone,
+                  toZone: target.toZone,
+                });
+              }
               return;
             }
           }

@@ -2319,7 +2319,27 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               continue;
             }
             const validated = decodedField.value;
-            settingsPatch[entry.key] = validated;
+            // Shared maps merged per-entry by applyServerSettingsPatch require explicit `null`
+            // tombstones so removals propagate when ProfileSyncService applies settingsPatch.
+            if (
+              (entry.key === "providerPools" ||
+                entry.key === "usagePriceOverrides" ||
+                entry.key === "usageModelAliases") &&
+              workingSettings !== null &&
+              isRecord(validated) &&
+              isRecord(workingSettings[entry.key])
+            ) {
+              const previousMap = workingSettings[entry.key] as Record<string, unknown>;
+              const patchMap: Record<string, unknown> = { ...validated };
+              for (const existingKey of Object.keys(previousMap)) {
+                if (!Object.hasOwn(validated, existingKey)) {
+                  patchMap[existingKey] = null;
+                }
+              }
+              settingsPatch[entry.key] = patchMap;
+            } else {
+              settingsPatch[entry.key] = validated;
+            }
             if (workingSettings !== null) {
               workingSettings[entry.key] = validated;
               if (entry.key === "idleCompaction" && typeof validated === "string") {
@@ -3490,7 +3510,22 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const defaultVal =
             key === "idleCompaction" ? "beforeCacheExpires" : DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
-            settingsPatch[typedKey] = defaultVal;
+            if (
+              (key === "providerPools" ||
+                key === "usagePriceOverrides" ||
+                key === "usageModelAliases") &&
+              isRecord(nextSettings[typedKey])
+            ) {
+              const tombstones: Record<string, null> = {};
+              for (const existingKey of Object.keys(
+                nextSettings[typedKey] as Record<string, unknown>,
+              )) {
+                tombstones[existingKey] = null;
+              }
+              settingsPatch[typedKey] = tombstones;
+            } else {
+              settingsPatch[typedKey] = defaultVal;
+            }
             (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;
             settingsMutated = true;
           }

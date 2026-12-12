@@ -4347,7 +4347,7 @@ export const layerWsRpc = (
                 detail: "Provider pool router is not available on this server.",
               });
             }
-            return yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
+            const result = yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
               Effect.mapError(
                 (error) =>
                   new ProviderSetupError({
@@ -4358,6 +4358,27 @@ export const layerWsRpc = (
                   }),
               ),
             );
+            if (Option.isSome(profileSyncOpt) && result.managed) {
+              const updatedSettings = yield* serverSettings.getSettings.pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
+              if (updatedSettings !== undefined) {
+                yield* profileSyncOpt.value
+                  .publishLocalSettingsChange({
+                    userSettings: updatedSettings,
+                    explicitlyChangedKeys: new Set(["providerInstances", "providerPools"]),
+                  })
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        "Failed to publish synced managed Claude pools to profile sync",
+                        { error },
+                      ),
+                    ),
+                  );
+              }
+            }
+            return result;
           },
         ),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
@@ -4930,6 +4951,9 @@ export const layerWsRpc = (
                 const explicitlyChangedKeys = new Set<string>(Object.keys(nextPatch));
                 if (providerInstanceMutation !== undefined) {
                   explicitlyChangedKeys.add("providerInstances");
+                  if (providerInstanceMutation.operation === "remove") {
+                    explicitlyChangedKeys.add("providerPools");
+                  }
                 }
                 yield* profileSyncOpt.value
                   .publishLocalSettingsChange({

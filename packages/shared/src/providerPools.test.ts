@@ -48,7 +48,22 @@ describe("providerPools", () => {
     const claudeManaged = makeProvider({
       instanceId: "claudeAgent",
       driver: "claudeAgent",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "http://127.0.0.1:41234",
+      },
       managedPool: { pool: "main", egressZone: "default", countryCode: "VN" },
+    });
+    const claudeBedrock = makeProvider({
+      instanceId: "claudeBedrock",
+      driver: "claudeAgent",
+      auth: { status: "authenticated", type: "bedrock" },
+    });
+    const codexApiKey = makeProvider({
+      instanceId: "codexApi",
+      driver: "codex",
+      auth: { status: "authenticated", type: "apiKey" },
     });
     const claudeApiKey = makeProvider({
       instanceId: "claudeApi",
@@ -72,6 +87,8 @@ describe("providerPools", () => {
     });
 
     expect(isProviderEligibleForAutoPool(claudeManaged)).toBe(true);
+    expect(isProviderEligibleForAutoPool(claudeBedrock)).toBe(false);
+    expect(isProviderEligibleForAutoPool(codexApiKey)).toBe(false);
     expect(isProviderEligibleForAutoPool(claudeApiKey)).toBe(false);
     expect(isProviderEligibleForAutoPool(claudeGateway)).toBe(false);
     expect(isProviderEligibleForAutoPool(agyOauth)).toBe(true);
@@ -242,15 +259,25 @@ describe("providerPools", () => {
     });
     expect(forClaude[0]?.member.instanceId).toBe("antigravity");
 
-    // Active run penalty spreads concurrent delegates across accounts.
-    const underLoad = rankPoolMembers({
+    // Soft reserve (90%) protects agy1 (95% used) from fresh Gemini delegates while agy2 has headroom.
+    const protectedBySoftReserve = rankPoolMembers({
       pool: pool!,
       model: "gemini-4-neon",
       nowMs: NOW,
       activeRunsByInstance: new Map([[ProviderInstanceId.make("antigravity2"), 5]]),
       purpose: "delegate",
     });
-    expect(underLoad[0]?.member.instanceId).toBe("antigravity");
+    expect(protectedBySoftReserve[0]?.member.instanceId).toBe("antigravity2");
+
+    // When both accounts are below soft reserve, active run penalty spreads concurrent delegates.
+    const underLoad = rankPoolMembers({
+      pool: pool!,
+      model: "claude-opus-5-5",
+      nowMs: NOW,
+      activeRunsByInstance: new Map([[ProviderInstanceId.make("antigravity"), 5]]),
+      purpose: "delegate",
+    });
+    expect(underLoad[0]?.member.instanceId).toBe("antigravity2");
   });
 
   it("finds earliest future reset across all non-manual pool members", () => {

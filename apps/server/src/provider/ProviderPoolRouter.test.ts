@@ -510,4 +510,71 @@ describe("ProviderPoolRouter", () => {
       expect(target).toBeNull();
     }).pipe(Effect.provide(makeTestLayer({ providers })));
   });
+
+  it.effect(
+    "syncManagedClaudePools never overwrites claudeAgent when it is explicitly pinned to another pool",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-pool-pinned-" });
+        const fakeManagedBin = path.join(tmpDir, "claude");
+        yield* fs.writeFileString(fakeManagedBin, "#!/bin/sh\n");
+        yield* fs.chmod(fakeManagedBin, 0o755);
+        yield* fs.writeFileString(path.join(tmpDir, ".claude-managed"), "");
+        const initialSettings: ServerSettings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { binaryPath: fakeManagedBin },
+              environment: [
+                {
+                  name: ProviderInstanceEnvironmentVariableName.make("SCC_POOL"),
+                  value: "au",
+                  sensitive: false,
+                },
+              ],
+              enabled: true,
+            },
+          },
+        });
+        const statusJson = JSON.stringify({
+          serverUrl: "https://scc.example.com",
+          launcherVersion: "0.1.123",
+          pools: [
+            { name: "main", kind: "personal", isDefault: true, egressZone: "default" },
+            { name: "au", kind: "personal", isDefault: false, egressZone: "au" },
+          ],
+        });
+
+        yield* Effect.gen(function* () {
+          yield* TestClock.setTime(TEST_NOW_MS);
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const settingsService = yield* ServerSettingsService;
+          const result = yield* router.syncManagedClaudePools();
+
+          const mainPool = result.pools.find((p) => p.pool === "main");
+          const auPool = result.pools.find((p) => p.pool === "au");
+          expect(mainPool?.instanceId).toBe("claude-main");
+          expect(mainPool?.created).toBe(true);
+          expect(auPool?.instanceId).toBe("claudeAgent");
+          expect(auPool?.created).toBe(false);
+          expect(auPool?.updated).toBe(false);
+
+          const updatedSettings = yield* settingsService.getSettings;
+          const defaultEnv =
+            updatedSettings.providerInstances[ProviderInstanceId.make("claudeAgent")]?.environment;
+          expect(defaultEnv?.find((v) => v.name === "SCC_POOL")?.value).toBe("au");
+        }).pipe(
+          Effect.provide(
+            makeTestLayer({
+              initialSettings,
+              providers: [],
+              mockManagedStatusJson: statusJson,
+              cacheDir: tmpDir,
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

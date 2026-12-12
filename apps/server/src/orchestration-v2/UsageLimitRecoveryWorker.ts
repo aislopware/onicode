@@ -123,7 +123,7 @@ const makeSweep = Effect.gen(function* () {
     // Opt-in 1-hop pool auto-failover (acts only on confirmed quota failures for Auto threads).
     if (Option.isSome(poolRouterOption)) {
       const poolRouter = poolRouterOption.value;
-      const failoverCandidates = yield* projections.getFailoverCandidates();
+      const failoverCandidates = yield* projections.getFailoverCandidates({ now });
       const activeRunsByInstance =
         failoverCandidates.length > 0
           ? yield* projections
@@ -133,7 +133,14 @@ const makeSweep = Effect.gen(function* () {
 
       for (const candidate of failoverCandidates) {
         if (candidate.hasPendingBackgroundTasks) continue;
+        // Distinguish automatic limit-recovery snooze (set to the failed account's own reset)
+        // from manual user snooze so snoozeLimitedThreads never blocks an earlier pool reset.
+        const isAutoLimitSnooze =
+          candidate.limitRecovery?.runId === candidate.latestRunId &&
+          candidate.snoozedUntil != null &&
+          DateTime.formatIso(candidate.snoozedUntil) === candidate.limitRecovery.resetAt;
         if (
+          !isAutoLimitSnooze &&
           candidate.snoozedUntil != null &&
           DateTime.toEpochMillis(candidate.snoozedUntil) > nowMs
         ) {
@@ -153,7 +160,7 @@ const makeSweep = Effect.gen(function* () {
         });
         if (target !== null) {
           const failoverKey = `pool-failover:${candidate.id}:${candidate.latestRunId}`;
-          const dispatched = yield* threads
+          const outcome = yield* threads
             .dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(failoverKey),
@@ -169,25 +176,33 @@ const makeSweep = Effect.gen(function* () {
               creationSource: "server",
             })
             .pipe(
-              Effect.as(true),
+              Effect.map((result) => ({
+                createdRun: result.storedEvents.some(
+                  (stored) => stored.event.type === "run.created",
+                ),
+                replayed: result.replayed,
+              })),
               Effect.catchCause((cause) =>
                 Effect.logWarning("orchestration-v2.pool-failover.dispatch-failed", {
                   threadId: candidate.id,
                   targetInstanceId: target.targetInstanceId,
                   cause,
-                }).pipe(Effect.as(false)),
+                }).pipe(Effect.as({ createdRun: false, replayed: false })),
               ),
+              Effect.ensuring(poolRouter.releaseReservation(target.reservationId)),
             );
-          if (dispatched) {
+          if (outcome.createdRun) {
             acted = true;
             failedOverThreadIds.add(candidate.id);
-            yield* poolRouter.recordFailoverHop({
-              threadId: candidate.id,
-              fromInstanceId: candidate.modelSelection.instanceId,
-              toInstanceId: target.targetInstanceId,
-              fromZone: target.fromZone,
-              toZone: target.toZone,
-            });
+            if (!outcome.replayed) {
+              yield* poolRouter.recordFailoverHop({
+                threadId: candidate.id,
+                fromInstanceId: candidate.modelSelection.instanceId,
+                toInstanceId: target.targetInstanceId,
+                fromZone: target.fromZone,
+                toZone: target.toZone,
+              });
+            }
           }
         } else {
           // All pool members exhausted: schedule wake at the pool's earliest reset timestamp.

@@ -29,6 +29,8 @@ export interface ProviderHeadroomSnapshot {
   readonly usedPercent: number | null;
   readonly exhausted: boolean;
   readonly resetsAt: string | null;
+  /** Latest future reset among currently exhausted windows (when this account actually unblocks). */
+  readonly unblocksAt: string | null;
   readonly stale: boolean;
 }
 
@@ -77,8 +79,14 @@ export function isProviderEligibleForAutoPool(provider: ServerProvider): boolean
     return false;
   }
   if (provider.driver === "claudeAgent") {
+    // Managed Claude routes through its local launcher proxy (setting auth.endpoint / customEndpoint),
+    // which is subscription-backed and eligible for automatic pooling.
+    if (provider.managedPool !== undefined) {
+      return true;
+    }
     if (
       provider.auth.type === "apiKey" ||
+      provider.auth.type === "bedrock" ||
       Boolean(provider.auth.endpoint) ||
       Boolean(provider.auth.endpointUrl)
     ) {
@@ -92,6 +100,15 @@ export function isProviderEligibleForAutoPool(provider: ServerProvider): boolean
     }
     return true;
   }
+  if (
+    provider.auth.type === "apiKey" ||
+    provider.auth.type === "amazonBedrock" ||
+    provider.auth.type === "gcp" ||
+    Boolean(provider.auth.endpoint) ||
+    Boolean(provider.auth.endpointUrl)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -100,7 +117,7 @@ export function isProviderEligibleForAutoPool(provider: ServerProvider): boolean
  * deduplicated as a single capacity slot, while distinct Managed Claude pools (`main`, `team`, `au`)
  * stay separate.
  */
-function providerAccountIdentityKey(provider: ServerProvider): string {
+export function providerAccountIdentityKey(provider: ServerProvider): string {
   if (provider.managedPool !== undefined) {
     const server = provider.managedPool.serverUrl?.trim().toLowerCase() || "local";
     const pool = provider.managedPool.pool.trim().toLowerCase();
@@ -159,6 +176,7 @@ export function providerHeadroom(
       usedPercent: null,
       exhausted: exhaustedWin !== undefined,
       resetsAt: exhaustedWin?.resetsAt ?? null,
+      unblocksAt: exhaustedWin?.resetsAt ?? null,
       stale: true,
     };
   }
@@ -171,29 +189,50 @@ export function providerHeadroom(
       usedPercent: null,
       exhausted: exhaustedWin !== undefined,
       resetsAt: exhaustedWin?.resetsAt ?? null,
+      unblocksAt: exhaustedWin?.resetsAt ?? null,
       stale,
     };
   }
 
   let bindingUsed = 0;
   let bindingReset: string | null = null;
+  let latestExhaustedReset: string | null = null;
+  let latestExhaustedResetMs = -Infinity;
   for (const window of windows) {
     const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
     // An expired window whose reset time is already in the past does not block headroom.
     const expired = Number.isFinite(resetMs) && resetMs <= nowMs;
     const effectiveUsed = expired ? 0 : Math.max(0, Math.min(100, window.usedPercent));
-    if (effectiveUsed >= bindingUsed) {
-      bindingUsed = effectiveUsed;
-      bindingReset = window.resetsAt ?? null;
+    if (!expired && effectiveUsed >= bindingUsed) {
+      if (effectiveUsed > bindingUsed || (effectiveUsed > 0 && bindingReset === null)) {
+        bindingUsed = effectiveUsed;
+        bindingReset = window.resetsAt ?? null;
+      } else if (effectiveUsed > 0 && window.resetsAt) {
+        const currentResetMs = bindingReset ? Date.parse(bindingReset) : NaN;
+        if (
+          !Number.isFinite(currentResetMs) ||
+          (Number.isFinite(resetMs) && resetMs > currentResetMs)
+        ) {
+          bindingReset = window.resetsAt;
+        }
+      }
+    }
+    if (!expired && effectiveUsed >= 100 && window.resetsAt && Number.isFinite(resetMs)) {
+      if (resetMs > latestExhaustedResetMs) {
+        latestExhaustedResetMs = resetMs;
+        latestExhaustedReset = window.resetsAt;
+      }
     }
   }
 
-  const exhausted = exhaustedWin !== undefined || bindingUsed >= 100;
+  // Respect driver-specific exhaustion rules (e.g. Codex plan windows vs credit cap).
+  const exhausted = exhaustedWin !== undefined;
   return {
     headroomPercent: Math.max(0, Math.min(100, Math.round((100 - bindingUsed) * 10) / 10)),
     usedPercent: Math.round(bindingUsed * 10) / 10,
     exhausted,
     resetsAt: exhaustedWin?.resetsAt ?? bindingReset,
+    unblocksAt: exhausted ? (latestExhaustedReset ?? exhaustedWin.resetsAt ?? null) : null,
     stale,
   };
 }
@@ -239,6 +278,17 @@ export function resolveEffectiveProviderPools(input: {
   for (const [rawPoolId, config] of Object.entries(explicit) as Array<
     [ProviderPoolId, ProviderPoolConfig]
   >) {
+    // Collect eligible members first when deduplicating by identity so an unavailable duplicate
+    // never shadows a healthy instance sharing the same underlying login.
+    const eligibleIdentities = new Set<string>();
+    for (const memberConfig of config.members) {
+      const provider = byId.get(memberConfig.instanceId);
+      if (provider === undefined || provider.driver !== config.driver) continue;
+      if (!projectAllows(provider.instanceId)) continue;
+      if (isProviderEligibleForAutoPool(provider)) {
+        eligibleIdentities.add(providerAccountIdentityKey(provider));
+      }
+    }
     const seenIdentities = new Set<string>();
     const members: Array<ResolvedProviderPoolMember> = [];
     for (const memberConfig of config.members) {
@@ -246,6 +296,9 @@ export function resolveEffectiveProviderPools(input: {
       if (provider === undefined || provider.driver !== config.driver) continue;
       if (!projectAllows(provider.instanceId)) continue;
       const identityKey = providerAccountIdentityKey(provider);
+      if (!isProviderEligibleForAutoPool(provider) && eligibleIdentities.has(identityKey)) {
+        continue;
+      }
       if (seenIdentities.has(identityKey)) continue;
       seenIdentities.add(identityKey);
       claimedInstances.add(provider.instanceId);
@@ -398,26 +451,28 @@ export function rankPoolMembers(input: {
   readonly preferredEgressZone?: string | undefined;
   readonly purpose: PoolSelectionPurpose;
   readonly excludedInstanceIds?: ReadonlySet<ProviderInstanceId> | undefined;
+  readonly excludedIdentityKeys?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<RankedPoolCandidate> {
   const { pool, model, nowMs, purpose } = input;
   const preferSameZone =
     pool.preferSameEgressZone &&
     input.preferredEgressZone !== undefined &&
     input.preferredEgressZone.length > 0 &&
-    (purpose === "failover" || purpose === "recovery");
+    (purpose === "failover" || purpose === "recovery" || purpose === "delegate");
 
   const ranked: Array<{ readonly order: number; readonly candidate: RankedPoolCandidate }> = [];
 
   for (let index = 0; index < pool.members.length; index++) {
     const member = pool.members[index]!;
     if (input.excludedInstanceIds?.has(member.instanceId)) continue;
+    if (input.excludedIdentityKeys?.has(member.identityKey)) continue;
     if (
       (purpose === "failover" || purpose === "recovery") &&
       member.instanceId === input.currentInstanceId
     ) {
       continue;
     }
-    if (purpose !== "recovery" && member.role === "manual_only") continue;
+    if (member.role === "manual_only") continue;
     if (!isProviderEligibleForAutoPool(member.provider)) continue;
     if (!providerSupportsModel(member.provider, model)) continue;
 
@@ -438,10 +493,12 @@ export function rankPoolMembers(input: {
     const aboveSoftReserve =
       headroom.usedPercent !== null && headroom.usedPercent >= pool.softReservePercent;
 
-    // Score for balanced_headroom (higher is better).
-    const baseHeadroom = headroom.headroomPercent ?? 50;
-    const urgency = resetUrgencyBonus(headroom.resetsAt, nowMs);
-    const score = baseHeadroom + urgency - activeRuns * CONCURRENCY_PENALTY_PER_RUN;
+    // Score for balanced_headroom (higher is better). Penalize stale/unknown usage so confirmed
+    // healthy accounts win over unprobed ones.
+    const baseHeadroom = headroom.headroomPercent ?? 25;
+    const stalePenalty = headroom.stale ? 15 : 0;
+    const urgency = headroom.stale ? 0 : resetUrgencyBonus(headroom.resetsAt, nowMs);
+    const score = baseHeadroom + urgency - stalePenalty - activeRuns * CONCURRENCY_PENALTY_PER_RUN;
 
     ranked.push({
       order: index,
@@ -463,18 +520,24 @@ export function rankPoolMembers(input: {
     const a = left.candidate;
     const b = right.candidate;
 
-    // On failover/recovery, stay in the same egress zone (e.g. VN main <-> team) before crossing regions.
+    // Stay in the same egress zone (e.g. VN main <-> team) before crossing regions.
     if (preferSameZone && a.sameZone !== b.sameZone) {
       return a.sameZone ? -1 : 1;
     }
 
+    // Soft reserve keeps fresh threads/delegates from draining an account past its threshold
+    // while another healthy member still has headroom (applies to both priority_drain and balanced_headroom).
+    const applySoftReserve = purpose === "new_thread" || purpose === "delegate";
+    if (applySoftReserve && a.aboveSoftReserve !== b.aboveSoftReserve) {
+      return a.aboveSoftReserve ? 1 : -1;
+    }
+
+    // On failover, prefer members with fresh usage measurements over stale/unknown ones.
+    if (purpose === "failover" && a.headroom.stale !== b.headroom.stale) {
+      return a.headroom.stale ? 1 : -1;
+    }
+
     if (pool.mode === "priority_drain" || pool.mode === "manual") {
-      // Soft reserve keeps fresh threads/delegates from draining an account past its threshold
-      // while another healthy member still has headroom.
-      const applySoftReserve = purpose === "new_thread" || purpose === "delegate";
-      if (applySoftReserve && a.aboveSoftReserve !== b.aboveSoftReserve) {
-        return a.aboveSoftReserve ? 1 : -1;
-      }
       const roleDiff = roleRank(a.member.role) - roleRank(b.member.role);
       if (roleDiff !== 0) return roleDiff;
       if (purpose === "delegate" && a.activeRuns !== b.activeRuns) {
@@ -483,7 +546,7 @@ export function rankPoolMembers(input: {
       return left.order - right.order;
     }
 
-    // balanced_headroom: still keep primary ahead of spillover, then sort by highest effective score.
+    // balanced_headroom: keep primary ahead of spillover (below soft reserve), then highest score.
     const roleDiff = roleRank(a.member.role) - roleRank(b.member.role);
     if (roleDiff !== 0) return roleDiff;
     if (Math.abs(b.score - a.score) > 0.001) {
@@ -514,11 +577,12 @@ export function earliestPoolResetAt(input: {
     if (!isProviderEligibleForAutoPool(member.provider)) continue;
     if (!providerSupportsModel(member.provider, input.model)) continue;
     const headroom = providerHeadroom(member.provider, input.nowMs, input.model);
-    if (!headroom.resetsAt) continue;
-    const resetMs = Date.parse(headroom.resetsAt);
+    const resetIso = headroom.unblocksAt ?? headroom.resetsAt;
+    if (!resetIso) continue;
+    const resetMs = Date.parse(resetIso);
     if (!Number.isFinite(resetMs) || resetMs <= input.nowMs) continue;
     if (earliest === null || resetMs < earliest.resetMs) {
-      earliest = { resetsAt: headroom.resetsAt, resetMs, instanceId: member.instanceId };
+      earliest = { resetsAt: resetIso, resetMs, instanceId: member.instanceId };
     }
   }
   return earliest === null
