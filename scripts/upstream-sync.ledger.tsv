@@ -8715,3 +8715,4 @@ adaa9aa871	take	omitted absent hasClaudeSyntheticReply block
 0546d8a700	take	preserved locateClaudeTranscript options, claudeProjectsDir(session.cwd), & rollback.*
 1d9b67f30f	take	clean
 d8b915cfd6	take	preserved git.checkWorktreeSource guard in resolvesIn
+ee58ea0aa1	take	clean
