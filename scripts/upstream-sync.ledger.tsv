@@ -8531,3 +8531,4 @@ da3ba98389	take	preserved Onicode NFD \p{M}* lookbehind alongside JOINER in term
 0a592cf163	take	kept Onicode stricter regex repeat() in documentPreviewXml.ts, adapted FilePreviewPanel.test.ts to TestArchive + odt/odp, took empty-space span guard in extendedDocumentPreview.ts
 f0d2300131	take	fix(web): copying a file chip right after an exclamation mark no longer pastes back as an image (#53285)
 219d1aa88f	take	fix(ssh): a failed lock write no longer blocks later SSH launches (#53292)
+61f0c1898d	take	adapted dollar-sign math escaping into shared escapeMarkdownProse in packages/shared/src/pastedMarkdownLinks.ts using markdownMathRanges
