@@ -8520,3 +8520,4 @@ f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriv
 c1bb10873c	take	fix(contracts): allow sending file comments on deeply nested paths (#53243)
 13ab2d37cc	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR
 d0ca53eec5	take	fix(web): the browser shortcut no longer opens an agent's background tab (#53257)
+cab0882d79	take	fix(web): copied images with an empty source and a title paste back as images (#53258)
