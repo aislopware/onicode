@@ -235,6 +235,44 @@ describe("a scheduled task save refused by another client's change", () => {
     const rebased = rebaseDraft({ ...taskToDraft(loaded), filters: [] }, current);
     expect(scheduleFromDraft(rebased)).toMatchObject({ filters: [] });
   });
+
+  it("rebases gateScript and masks it in webhook mode", () => {
+    const loaded = {
+      ...legacyTask,
+      schedule: { type: "interval", everyMs: 60_000 },
+      gateScript: "test -f a",
+    } as const;
+    const withNewGate = { ...loaded, gateScript: "test -f b" } as const;
+
+    // Untouched gateScript takes the stored value; edited gateScript stays.
+    expect(rebaseDraft({ ...taskToDraft(loaded), title: "Renamed" }, withNewGate).gateScript).toBe(
+      "test -f b",
+    );
+    expect(
+      rebaseDraft({ ...taskToDraft(loaded), gateScript: "test -f c" }, withNewGate).gateScript,
+    ).toBe("test -f c");
+
+    // An edited gateScript keeps a timed schedule when another client switched the task to webhook.
+    const asWebhook = {
+      ...legacyTask,
+      schedule: { type: "webhook", signature: null },
+    } as const;
+    const keptTimed = rebaseDraft({ ...taskToDraft(loaded), gateScript: "test -f c" }, asWebhook);
+    expect(keptTimed.scheduleMode).toBe("interval");
+    expect(keptTimed.gateScript).toBe("test -f c");
+
+    // A gateScript left behind by a trip through a timed mode is masked on a webhook draft.
+    const hookDraft = taskToDraft(asWebhook);
+    expect(
+      hasDraftChanges(hookDraft, { ...hookDraft, gateScript: "test -f stale" }, "codex:gpt-5"),
+    ).toBe(false);
+    const rebasedHook = rebaseDraft(
+      { ...hookDraft, title: "Renamed", gateScript: "test -f stale" },
+      withNewGate,
+    );
+    expect(rebasedHook.scheduleMode).toBe("interval");
+    expect(rebasedHook.gateScript).toBe("test -f b");
+  });
 });
 
 describe("fixed-time scheduled tasks", () => {

@@ -25,6 +25,7 @@ export function scheduledTaskExpected(task: ScheduledTask): ScheduledTaskExpecte
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
+    gateScript: task.gateScript ?? null,
   };
 }
 

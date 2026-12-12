@@ -707,7 +707,7 @@ export function ThemeLibrary({
             className={cn(
               "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-ring-inset",
               isActive
-                ? "border-primary bg-accent forced-colors:bg-[Highlight]"
+                ? "border-primary bg-accent forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-color-adjust-none"
                 : "border-border hover:bg-accent/60",
             )}
             key={mode}
@@ -718,7 +718,9 @@ export function ThemeLibrary({
             <span
               className={cn(
                 "flex items-center justify-center text-xs font-medium",
-                isActive ? "text-foreground" : "text-muted-foreground",
+                isActive
+                  ? "text-foreground forced-colors:text-[HighlightText]"
+                  : "text-muted-foreground",
               )}
             >
               {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : gt`Dark`}

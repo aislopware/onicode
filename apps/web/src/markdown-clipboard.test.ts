@@ -182,11 +182,29 @@ describe("serializeRenderedMarkdownFragment", () => {
     "Café 🙂 costs $a$ or $b$",
     "C:\\work\\file$a$.txt",
     "$x C:\\a\\b$ and $y$",
+    "\\$x$",
+    "$a $b$c$",
   ])("copies literal dollar signs that do not read back as math: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
     const markdown = serializeRenderedMarkdownFragment(asNode(container));
     for (const math of [true, false]) {
       expect(readBack(markdown, { math }).children.map(inline)).toEqual([["text", value]]);
+    }
+  });
+
+  it("escapes literal dollar signs split across inline elements", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(
+        new FakeText("$a "),
+        new FakeElement("STRONG").append(new FakeText("$b")),
+      ),
+    );
+    const markdown = serializeRenderedMarkdownFragment(asNode(container));
+    for (const math of [true, false]) {
+      expect(readBack(markdown, { math }).children.map(inline)).toEqual([
+        ["text", "$a "],
+        ["strong", "$b"],
+      ]);
     }
   });
 

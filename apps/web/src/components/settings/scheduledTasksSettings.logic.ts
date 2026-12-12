@@ -425,10 +425,13 @@ export function rebaseDraft(draft: DraftState, current: ScheduledTask): DraftSta
   const filtersEdited =
     draft.scheduleMode === "webhook" &&
     webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
-  // Edited filters belong to a webhook trigger, so they keep the task one.
+  // A gate script left behind by a trip through a timed mode is no edit on a webhook.
+  const gateScriptEdited = draft.scheduleMode !== "webhook" && !untouched("gateScript");
+  // Edited filters keep a webhook trigger; an edited gate script keeps a timed trigger.
   const takeStoredSchedule =
     scheduleSettingsSignature(draft) === scheduleSettingsSignature(loaded) &&
-    !(filtersEdited && now.scheduleMode !== "webhook");
+    !(filtersEdited && now.scheduleMode !== "webhook") &&
+    !(gateScriptEdited && now.scheduleMode === "webhook");
   // A webhook the user kept over a stored timer keeps its filters too.
   const keepFilters =
     filtersEdited ||
@@ -474,6 +477,7 @@ export function rebaseDraft(draft: DraftState, current: ScheduledTask): DraftSta
       : {}),
     ...(untouched("runtimeMode") ? { runtimeMode: now.runtimeMode } : {}),
     ...(untouched("interactionMode") ? { interactionMode: now.interactionMode } : {}),
+    ...(gateScriptEdited ? {} : { gateScript: now.gateScript }),
     // Edited filter rows stay; untouched ones take what is stored now.
     ...(keepFilters ? {} : { filters: now.filters }),
     savedFilters: now.savedFilters,
@@ -521,6 +525,7 @@ function relevantDraftFields(draft: DraftState, defaultModelKey: string) {
     startFromOrigin: draft.workspaceMode === "worktree" ? draft.startFromOrigin : false,
     existingWorktreePath:
       draft.workspaceMode === "existing_worktree" ? draft.existingWorktreePath : "",
+    gateScript: webhook ? "" : draft.gateScript,
   };
 }
 

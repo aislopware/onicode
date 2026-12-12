@@ -7335,7 +7335,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
           Stream.runDrain,
           Effect.forkScoped({ startImmediately: true }),
         );
-        yield* TestClock.adjust("1 second");
+        // Confirming steer read at the exact same millisecond as dispatch must still report read=true.
         for (const status of ["pending", "completed"] as const) {
           yield* Queue.offer(events, {
             type: "steer.updated",

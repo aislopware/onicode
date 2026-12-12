@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readAtom: vi.fn(),
   upload: vi.fn(),
+  fileExists: true,
   writeFile: vi.fn(),
   deleteFile: vi.fn(),
   readBase64: vi.fn(),
@@ -89,7 +90,9 @@ vi.mock("./uuid", () => ({
 vi.mock("expo-file-system", () => ({
   File: class {
     readonly uri: string;
-    exists = true;
+    get exists() {
+      return mocks.fileExists;
+    }
     constructor(uri: string, name?: string) {
       this.uri = name ? `${uri}/${name}` : uri;
     }
@@ -550,6 +553,36 @@ describe("prepareTurnAttachments", () => {
         expect(err.message).not.toContain("NSURLErrorDomain");
         expect((err.cause as Error).cause).toBe(nativeError);
         expect(removeCallsFor(MINTED_ID)).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "reports a missing or unreadable local file without claiming a connection failure",
+    () =>
+      Effect.gen(function* () {
+        const missingError = new Error(
+          'Error Domain=NSCocoaErrorDomain Code=260 "The file could not be opened because there is no such file."',
+        );
+        mocks.fileExists = false;
+        mocks.upload.mockRejectedValue(missingError);
+        try {
+          const err = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+          expect(err.message).toBe(
+            "This attachment is no longer available. Attach the file again.",
+          );
+          expect(err.message).not.toContain("Check the connection");
+          expect(err.message).not.toContain("NSCocoaErrorDomain");
+          expect((err.cause as Error).cause).toBe(missingError);
+          expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+            expect.anything(),
+            mocks.checkHttpOrigin,
+            expect.anything(),
+            expect.anything(),
+          );
+          expect(removeCallsFor(MINTED_ID)).toBe(1);
+        } finally {
+          mocks.fileExists = true;
+        }
       }),
   );
 });

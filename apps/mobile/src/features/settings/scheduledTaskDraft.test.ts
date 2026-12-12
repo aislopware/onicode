@@ -304,6 +304,32 @@ describe("scheduled task worktree base", () => {
     expect(keptOnTimer.mode).toBe("webhook");
     expect(keptOnTimer.filters.map((filter) => filter.value)).toEqual(["opened"]);
     expect(keptOnTimer.savedFilters).toEqual([]);
+    // Gate scripts rebase like other fields, keep a timed schedule when edited, and are masked on webhooks.
+    const gated = { ...rootTask, gateScript: "test -f a" } satisfies ScheduledTask;
+    const regated = { ...rootTask, gateScript: "test -f b" } satisfies ScheduledTask;
+    expect(
+      rebaseScheduledTaskDraft({ ...editDraft(gated), prompt: "Review twice" }, regated).gateScript,
+    ).toBe("test -f b");
+    expect(
+      rebaseScheduledTaskDraft({ ...editDraft(gated), gateScript: "test -f c" }, regated)
+        .gateScript,
+    ).toBe("test -f c");
+    const keptTimed = rebaseScheduledTaskDraft(
+      { ...editDraft(gated), gateScript: "test -f c" },
+      webhookTask,
+    );
+    expect(keptTimed.schedule.mode).toBe("interval");
+    expect(keptTimed.gateScript).toBe("test -f c");
+    const webhookDraft = editDraft(webhookTask);
+    expect(
+      hasScheduledTaskDraftChanges(webhookDraft, { ...webhookDraft, gateScript: "test -f stale" }),
+    ).toBe(false);
+    const rebasedFromWebhook = rebaseScheduledTaskDraft(
+      { ...webhookDraft, prompt: "Review twice", gateScript: "test -f stale" },
+      regated,
+    );
+    expect(rebasedFromWebhook.schedule.mode).toBe("interval");
+    expect(rebasedFromWebhook.gateScript).toBe("test -f b");
     // A value an "exists" filter ignores is no edit.
     const existsTask = {
       ...webhookTask,

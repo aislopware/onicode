@@ -288,7 +288,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     worktree ? draft.startFromOrigin : null,
     draft.runtimeMode,
-    draft.gateScript,
+    draft.schedule.mode === "webhook" ? null : draft.gateScript,
   ]);
 }
 
@@ -376,11 +376,15 @@ export function rebaseScheduledTaskDraft(
     JSON.stringify(draft.modelSelection) === JSON.stringify(loaded.modelSelection);
   const nextSchedule = scheduleDraftForTask(current);
   const editedFilters = filtersEdited(draft.schedule);
-  // Edited filters belong to a webhook trigger, so they keep the task one.
+  // A gate script left behind by a trip through a timed mode is no edit on a webhook.
+  const gateScriptEdited =
+    draft.schedule.mode !== "webhook" && draft.gateScript !== opened.gateScript;
+  // Edited filters keep a webhook trigger; an edited gate script keeps a timed trigger.
   const takeStoredSchedule =
     JSON.stringify(scheduleSettingsSignature(draft.schedule)) ===
       JSON.stringify(scheduleSettingsSignature(scheduleDraftForTask(loaded))) &&
-    !(editedFilters && nextSchedule.mode !== "webhook");
+    !(editedFilters && nextSchedule.mode !== "webhook") &&
+    !(gateScriptEdited && nextSchedule.mode === "webhook");
   // A webhook the user kept over a stored timer keeps its filters too.
   const keepFilters =
     editedFilters ||
@@ -407,6 +411,7 @@ export function rebaseScheduledTaskDraft(
       : {}),
     ...(modelUntouched ? { modelSelection: now.modelSelection } : {}),
     ...(draft.runtimeMode === loaded.runtimeMode ? { runtimeMode: current.runtimeMode } : {}),
+    ...(gateScriptEdited ? {} : { gateScript: now.gateScript }),
     task: current,
   };
 }

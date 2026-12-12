@@ -307,6 +307,25 @@ export function ComposerDictationLevel(props: {
 }
 
 /**
+ * Announces dictation phases that have no text status in `ComposerSpeechNotice` (`preparing`,
+ * `recording`, `transcribing`) so screen readers are not silent while the level bars are shown.
+ * Stays mounted so assistive technologies announce every phase transition.
+ */
+export function ComposerDictationStatusRegion(props: { state: VoiceInputState }) {
+  const m = useMessages();
+  const { phase } = props.state;
+  const announcement =
+    phase === "preparing" || phase === "recording" || phase === "transcribing"
+      ? (resolveSpeechPresentation(props.state, null, m).status ?? "")
+      : "";
+  return (
+    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {announcement}
+    </span>
+  );
+}
+
+/**
  * The level meter for a draft that already had text when dictation began. It floats above the
  * composer, so the text stays readable while its transcript is on the way.
  */
