@@ -78,6 +78,10 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.runs(parent, ["running", "cancelled"]),
         Story.projection(parent, (p) => {
           assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+          assert.lengthOf(p.subagents, 2);
+          for (const subagent of p.subagents) {
+            assert.equal(subagent.completionDelivery?.observedByRunId, p.runs[0]?.id);
+          }
         }),
 
         Story.emit(Provider.turnCompleted(parent)),

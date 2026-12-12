@@ -41,14 +41,19 @@ export interface QuiescenceController {
   readonly awaitIdle: Effect.Effect<void>;
 }
 
+class CurrentBusyId extends Context.Reference<symbol | undefined>(
+  "@onicode/shared/Quiescence/CurrentBusyId",
+  { defaultValue: () => undefined },
+) {}
+
 /** Creates an active quiescence controller for Story/test runners. */
 export const makeController = (): QuiescenceController => {
-  let busyCount = 0;
-  let waitingCount = 0;
+  const activeBusy = new Set<symbol>();
+  const waitingDepth = new Map<symbol, number>();
   let queuedCount = 0;
   const waiters = new Set<Deferred.Deferred<void>>();
 
-  const isIdle = () => queuedCount === 0 && busyCount <= waitingCount;
+  const isIdle = () => queuedCount === 0 && activeBusy.size === waitingDepth.size;
 
   const notifyIfIdle = () => {
     if (!isIdle() || waiters.size === 0) return;
@@ -62,27 +67,38 @@ export const makeController = (): QuiescenceController => {
     busy: (effect) =>
       Effect.acquireUseRelease(
         Effect.sync(() => {
-          busyCount += 1;
+          const id = Symbol("quiescence-busy");
+          activeBusy.add(id);
+          return id;
         }),
-        () => effect,
-        () =>
+        (id) => Effect.provideService(effect, CurrentBusyId, id),
+        (id) =>
           Effect.sync(() => {
-            busyCount = Math.max(0, busyCount - 1);
+            activeBusy.delete(id);
+            waitingDepth.delete(id);
             notifyIfIdle();
           }),
       ),
     waiting: (effect) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          waitingCount += 1;
-          notifyIfIdle();
-        }),
-        () => effect,
-        () =>
+      Effect.flatMap(CurrentBusyId, (id) => {
+        if (id === undefined || !activeBusy.has(id)) return effect;
+        return Effect.acquireUseRelease(
           Effect.sync(() => {
-            waitingCount = Math.max(0, waitingCount - 1);
+            if (!activeBusy.has(id)) return false;
+            waitingDepth.set(id, (waitingDepth.get(id) ?? 0) + 1);
+            notifyIfIdle();
+            return true;
           }),
-      ),
+          () => effect,
+          (tracked) =>
+            Effect.sync(() => {
+              if (!tracked) return;
+              const next = (waitingDepth.get(id) ?? 0) - 1;
+              if (next > 0) waitingDepth.set(id, next);
+              else waitingDepth.delete(id);
+            }),
+        );
+      }),
     enqueue: () => {
       queuedCount += 1;
       let released = false;
@@ -117,7 +133,7 @@ export const makeController = (): QuiescenceController => {
 
   return {
     tracker,
-    snapshot: () => ({ busy: busyCount, waiting: waitingCount, queued: queuedCount }),
+    snapshot: () => ({ busy: activeBusy.size, waiting: waitingDepth.size, queued: queuedCount }),
     isIdle,
     awaitIdle,
   };
