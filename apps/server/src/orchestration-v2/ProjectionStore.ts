@@ -122,12 +122,24 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@onicode/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@onicode/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  COLD_STUB_PREFIX,
+  hydrateColdPayload,
+  hydrateColdPayloads,
+  hydrateColdPayloadsPerRow,
+  hydrateColdPayloadStrings,
+  isColdStubJson,
+  jsonOutputTextBytes,
+  type ColdPayloadError,
+  type HydrateColdPayloadOptions,
+} from "./ColdPayloadStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -765,7 +777,8 @@ export interface ProjectionStoreV2Shape {
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /**
    * Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`.
-   * A deleted thread, like a missing one, is not found.
+   * Stops accumulating cold rows once the lower bound exceeds `limit`. A deleted thread, like a
+   * missing one, is not found.
    */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -2877,6 +2890,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
 
+    // Shared cold-payload hydration helpers used before every node / turn_item decode.
+    // Synchronous fast path returns directly with zero extra fiber hops when all rows are hot.
+    const hydrateAndDecodeNodeRows =
+      (threadId: ThreadId) =>
+      (
+        rows: ReadonlyArray<PayloadRow>,
+      ): Effect.Effect<Array<OrchestrationV2ExecutionNode>, ProjectionStoreReadError> =>
+        rows.length === 0 || !rows.some((row) => isColdStubJson(row.payload_json))
+          ? decodeRows(decodeNodePayload, threadId)(rows)
+          : hydrateColdPayloads(sql, rows, { threadId }).pipe(
+              Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+              Effect.flatMap(decodeRows(decodeNodePayload, threadId)),
+            );
+
+    const hydrateAndDecodeTurnItemRows =
+      (threadId: ThreadId) =>
+      (
+        rows: ReadonlyArray<PayloadRow>,
+      ): Effect.Effect<Array<OrchestrationV2TurnItem>, ProjectionStoreReadError> =>
+        rows.length === 0 || !rows.some((row) => isColdStubJson(row.payload_json))
+          ? decodeRows(decodeTurnItemPayload, threadId)(rows)
+          : hydrateColdPayloads(sql, rows, { threadId }).pipe(
+              Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+              Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)),
+            );
+
+    const hydrateAndDecodeNodePayload = (payloadJson: string, threadId?: ThreadId) =>
+      isColdStubJson(payloadJson)
+        ? hydrateColdPayload(sql, payloadJson, { threadId }).pipe(Effect.flatMap(decodeNodePayload))
+        : decodeNodePayload(payloadJson);
+
+    const hydrateAndDecodeTurnItemPayload = (payloadJson: string, threadId?: ThreadId) =>
+      isColdStubJson(payloadJson)
+        ? hydrateColdPayload(sql, payloadJson, { threadId }).pipe(
+            Effect.flatMap(decodeTurnItemPayload),
+          )
+        : decodeTurnItemPayload(payloadJson);
+
     // A legacy malformed payload reads NULL instead of failing the statement, so one broken row
     // fails no commit or list. CASE, not AND: SQLite may evaluate both operands of an AND.
     const payloadField = (
@@ -3059,6 +3110,70 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ELSE ${TURN_FOLD_LONG_TEXT_SENTINEL}
       END
     `;
+    const boundAssistantFoldText = (raw: unknown): string | null => {
+      if (typeof raw !== "string") return null;
+      if (raw === "") return "";
+      if (raw.length <= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return raw;
+      const trimmed = raw.trim();
+      if (trimmed === "") return " ";
+      if (trimmed.length <= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return trimmed;
+      return TURN_FOLD_LONG_TEXT_SENTINEL;
+    };
+    const hydrateAssistantFoldRows = <
+      Row extends {
+        readonly assistant_text: string | null;
+        readonly cold_stub_json: string | null;
+      },
+    >(
+      rows: ReadonlyArray<Row>,
+      options?: HydrateColdPayloadOptions,
+    ): Effect.Effect<
+      ReadonlyArray<Row & { readonly assistant_text: string | null }>,
+      ColdPayloadError | SqlError.SqlError
+    > => {
+      if (
+        rows.length === 0 ||
+        !rows.some((row) => row.cold_stub_json !== null && isColdStubJson(row.cold_stub_json))
+      ) {
+        return Effect.succeed(rows);
+      }
+      return Effect.gen(function* () {
+        const coldIndices: Array<number> = [];
+        const coldPayloads: Array<string> = [];
+        const coldThreadIds: Array<string | null | undefined> | undefined =
+          options?.threadIds !== undefined ? [] : undefined;
+        for (let i = 0; i < rows.length; i++) {
+          const stub = rows[i]!.cold_stub_json;
+          if (stub !== null && isColdStubJson(stub)) {
+            coldIndices.push(i);
+            coldPayloads.push(stub);
+            if (coldThreadIds !== undefined) {
+              coldThreadIds.push(options!.threadIds![i]);
+            }
+          }
+        }
+        const hydrated = yield* hydrateColdPayloadStrings(
+          sql,
+          coldPayloads,
+          coldThreadIds !== undefined
+            ? { threadIds: coldThreadIds }
+            : options?.threadId !== undefined
+              ? { threadId: options.threadId }
+              : undefined,
+        );
+        const updated: Array<Row & { readonly assistant_text: string | null }> = [...rows];
+        for (let j = 0; j < coldIndices.length; j++) {
+          const rowIndex = coldIndices[j]!;
+          const row = updated[rowIndex]!;
+          const parsed = parseEncodedPayload(hydrated[j]!);
+          updated[rowIndex] = {
+            ...row,
+            assistant_text: boundAssistantFoldText(parsed.text),
+          };
+        }
+        return updated;
+      });
+    };
 
     type AssistantMessagePhase = Extract<
       OrchestrationV2TurnItem,
@@ -4639,6 +4754,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly has_question_answer: number;
               readonly is_workspace_preparation: number;
               readonly updated_at: string;
+              readonly cold_stub_json: string | null;
             }>`
               SELECT
                 base.turn_item_id, base.run_id, base.parent_item_id, base.type, base.status,
@@ -4648,11 +4764,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
                 base.assistant_has_attachments, base.is_workflow_subagent,
                 base.tool_name, base.has_question_answer, base.is_workspace_preparation,
-                base.updated_at
+                base.updated_at, base.cold_stub_json
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
                   COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS updated_at,
+                  CASE WHEN item.type = 'assistant_message' AND substr(item.payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+                    THEN item.payload_json END AS cold_stub_json,
                   attempt.attempt_id, attempt.status AS attempt_status,
                   CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
                   CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
@@ -4690,9 +4808,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY base.ordinal ASC, base.turn_item_id ASC
             `,
           ]);
+          const hydratedRunMetaRows = yield* hydrateAssistantFoldRows(runMetaRows, { threadId });
           const anchorCutoffOrdinal = anchorCutoffRows[0]?.ordinal;
-          const runMetaByRunId = new Map<string, Array<(typeof runMetaRows)[number]>>();
-          for (const row of runMetaRows) {
+          const runMetaByRunId = new Map<string, Array<(typeof hydratedRunMetaRows)[number]>>();
+          for (const row of hydratedRunMetaRows) {
             const list = runMetaByRunId.get(row.run_id);
             if (list) list.push(row);
             else runMetaByRunId.set(row.run_id, [row]);
@@ -5163,7 +5282,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
         WHERE thread_id = ${threadId} AND type = 'user_message'
           AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
-      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+      `.pipe(Effect.flatMap(hydrateAndDecodeTurnItemRows(threadId)));
 
     const completedCommandRunFloor = Effect.fn("ProjectionStore.completedCommandRunFloor")(
       function* (threadId: ThreadId, targetProviderInstanceId?: ProviderInstanceId) {
@@ -5255,7 +5374,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_turn_items
           INDEXED BY orchestration_v2_projection_turn_items_failed_error_idx
         WHERE thread_id = ${threadId} AND type = 'error' AND status = 'failed'
-      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+      `.pipe(Effect.flatMap(hydrateAndDecodeTurnItemRows(threadId)));
       const read = new Set<string>(recentRunIds);
       for (const run of runs) if (run.freshContext === true || run.ordinal === 1) read.add(run.id);
       const prompts = yield* readCommandPrompts(threadId, [...read]);
@@ -5430,10 +5549,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY retained.ordinal ASC, retained.turn_item_id ASC
               `;
         // Decode items once for cohort ids and projection; repeated parsing duplicates retained tool output.
-        const decodedTurnItems = yield* decodeRows(
-          decodeTurnItemPayload,
-          threadId,
-        )(boundedTurnItemRows);
+        const decodedTurnItems = yield* hydrateAndDecodeTurnItemRows(threadId)(boundedTurnItemRows);
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
@@ -6274,7 +6390,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ] = yield* Effect.all([
           decodeRows(decodeRunPayload, threadId)(runRows),
           decodeRows(decodeRunAttemptPayload, threadId)(attemptRows),
-          decodeRows(decodeNodePayload, threadId)(nodeRows),
+          hydrateAndDecodeNodeRows(threadId)(nodeRows),
           decodeRows(decodeSubagentPayload, threadId)(subagentRows),
           decodeRows(decodeProviderSessionPayload, threadId)(providerSessionRows),
           decodeRows(decodeProviderThreadPayload, threadId)(providerThreadRows),
@@ -6784,15 +6900,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
-        const rows = yield* sql<{
-          readonly thread_id: string;
-          readonly payload_json: string;
-          readonly updated_at: string;
-          readonly run_id: string;
-          readonly completed_at: string | null;
-          readonly failure_payload_json: string;
-          readonly last_error: string | null;
-        }>`
+        const { rows, hydratedFailurePayloads } = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<{
+              readonly thread_id: string;
+              readonly payload_json: string;
+              readonly updated_at: string;
+              readonly run_id: string;
+              readonly completed_at: string | null;
+              readonly failure_payload_json: string;
+              readonly last_error: string | null;
+            }>`
           SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
             (
@@ -6892,12 +7010,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
           ORDER BY t.thread_id
         `;
+            const hydratedFailurePayloads = yield* hydrateColdPayloadsPerRow(
+              sql,
+              rows.map((row) => row.failure_payload_json),
+              { threadIds: rows.map((row) => row.thread_id) },
+            );
+            return { rows, hydratedFailurePayloads };
+          }),
+        );
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
-        for (const row of rows) {
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i]!;
           const decoded = yield* decodeListedThreadRow(row);
           if (Option.isNone(decoded)) continue;
           const thread = decoded.value;
-          const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+          const hydrated = hydratedFailurePayloads[i]!;
+          if (!hydrated.ok) {
+            yield* Effect.logWarning(
+              "Skipping limit recovery candidate with unreadable cold failure payload",
+              {
+                threadId: row.thread_id,
+                runId: row.run_id,
+                reason: hydrated.error.reason,
+                chunkId: hydrated.error.chunkId,
+              },
+            );
+            continue;
+          }
+          const item = yield* decodeTurnItemPayload(hydrated.payload);
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,
             row.last_error,
@@ -7001,17 +7141,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
           ORDER BY t.thread_id
         `;
-        const candidates: Array<ProjectionFailoverCandidate> = [];
+        const eligible: Array<{
+          readonly row: (typeof rows)[number];
+          readonly thread: OrchestrationV2AppThread;
+          readonly accountRouting: ThreadAccountRouting;
+          readonly completedAt: DateTime.Utc | null;
+        }> = [];
         for (const row of rows) {
           const decoded = yield* decodeListedThreadRow(row);
           if (Option.isNone(decoded)) continue;
           const thread = decoded.value;
-          if (thread.accountRouting?.mode !== "auto") continue;
+          const accountRouting = thread.accountRouting;
+          if (accountRouting?.mode !== "auto") continue;
           const completedAt =
             row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at);
           const failedAtMs = DateTime.toEpochMillis(completedAt ?? thread.updatedAt);
           if (nowMs - failedAtMs > MAX_FAILOVER_AGE_MS) continue;
-          const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+          eligible.push({ row, thread, accountRouting, completedAt });
+        }
+        const hydratedFailurePayloads = yield* hydrateColdPayloadsPerRow(
+          sql,
+          eligible.map(({ row }) => row.failure_payload_json),
+          { threadIds: eligible.map(({ row }) => row.thread_id) },
+        );
+        const candidates: Array<ProjectionFailoverCandidate> = [];
+        for (let i = 0; i < eligible.length; i++) {
+          const { row, thread, accountRouting, completedAt } = eligible[i]!;
+          const hydrated = hydratedFailurePayloads[i]!;
+          if (!hydrated.ok) {
+            yield* Effect.logWarning(
+              "Skipping failover candidate with unreadable cold failure payload",
+              {
+                threadId: row.thread_id,
+                runId: row.run_id,
+                reason: hydrated.error.reason,
+                chunkId: hydrated.error.chunkId,
+              },
+            );
+            continue;
+          }
+          const item = yield* decodeTurnItemPayload(hydrated.payload);
           if (
             item.type !== "error" ||
             item.failure?.class !== "usage_limit" ||
@@ -7038,7 +7207,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             id: thread.id,
             projectId: thread.projectId,
             modelSelection: thread.modelSelection,
-            accountRouting: thread.accountRouting,
+            accountRouting,
             latestRunId: RunId.make(row.run_id),
             latestRunCompletedAt: completedAt,
             updatedAt: thread.updatedAt,
@@ -7051,7 +7220,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         return candidates;
       },
-      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      (effect) =>
+        sql
+          .withTransaction(effect)
+          .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause }))),
     );
 
     const countActiveRunsByProviderInstance = Effect.fn(
@@ -7597,29 +7769,51 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         for (const table of tables) {
           let afterRowId = 0;
           while (true) {
-            const rows = yield* sql<{
-              readonly row_id: number;
-              readonly entity_id: string;
-              readonly thread_id: string | null;
-              readonly target_thread_id: string | null;
-              readonly payload_json: string;
-              readonly updated_at: string | null;
-            }>`
-              SELECT rowid AS row_id, ${sql(table.id)} AS entity_id,
-                ${sql(table.name === "context_transfers" ? "source_thread_id" : "thread_id")} AS thread_id,
-                ${table.name === "context_transfers" ? sql`target_thread_id` : sql`NULL`} AS target_thread_id,
-                payload_json,
-                ${table.name === "threads" ? sql`updated_at` : sql`NULL`} AS updated_at
-              FROM ${sql(`orchestration_v2_projection_${table.name}`)}
-              WHERE rowid > ${afterRowId}
-              ORDER BY rowid ASC LIMIT ${pageSize}
-            `;
-            for (const row of rows) {
+            const { rows, hydratedRows } = yield* sql.withTransaction(
+              Effect.gen(function* () {
+                const rows = yield* sql<{
+                  readonly row_id: number;
+                  readonly entity_id: string;
+                  readonly thread_id: string | null;
+                  readonly target_thread_id: string | null;
+                  readonly payload_json: string;
+                  readonly updated_at: string | null;
+                }>`
+                  SELECT rowid AS row_id, ${sql(table.id)} AS entity_id,
+                    ${sql(table.name === "context_transfers" ? "source_thread_id" : "thread_id")} AS thread_id,
+                    ${table.name === "context_transfers" ? sql`target_thread_id` : sql`NULL`} AS target_thread_id,
+                    payload_json,
+                    ${table.name === "threads" ? sql`updated_at` : sql`NULL`} AS updated_at
+                  FROM ${sql(`orchestration_v2_projection_${table.name}`)}
+                  WHERE rowid > ${afterRowId}
+                  ORDER BY rowid ASC LIMIT ${pageSize}
+                `;
+                const hydratedRows =
+                  table.name === "nodes" || table.name === "turn_items"
+                    ? yield* hydrateColdPayloadsPerRow(
+                        sql,
+                        rows.map((row) => row.payload_json),
+                        { threadIds: rows.map((row) => row.thread_id) },
+                      )
+                    : undefined;
+                return { rows, hydratedRows };
+              }),
+            );
+            for (let i = 0; i < rows.length; i++) {
+              const row = rows[i]!;
               if (table.name === "threads") actualThreadIds.add(ThreadId.make(row.entity_id));
-              const decoded = yield* Effect.exit(
-                Effect.suspend(() => table.decode(row, row.entity_id)),
-              );
-              if (decoded._tag === "Success") continue;
+              const hydrated = hydratedRows?.[i];
+              let readable = false;
+              if (hydrated === undefined || hydrated.ok) {
+                const payloadJson = hydrated === undefined ? row.payload_json : hydrated.payload;
+                const decoded = yield* Effect.exit(
+                  Effect.suspend(() =>
+                    table.decode({ ...row, payload_json: payloadJson }, row.entity_id),
+                  ),
+                );
+                readable = decoded._tag === "Success";
+              }
+              if (readable) continue;
               if (table.name === "provider_sessions") {
                 const bindings = yield* sql<{ readonly thread_id: string }>`
                   SELECT thread_id FROM orchestration_v2_projection_provider_session_bindings
@@ -7684,7 +7878,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               -- Look up the root node by key, not every node in the thread.
               INDEXED BY sqlite_autoindex_orchestration_v2_projection_nodes_1
               WHERE thread_id = ${threadId} AND node_id IN (SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
+            `.pipe(Effect.flatMap(hydrateAndDecodeNodeRows(threadId)));
             // Only the completed provider-native ones are routed, and routing only needs their IDs.
             const routableSubagents = yield* sql`
               SELECT child_thread_id AS "childThreadId", provider_thread_id AS "providerThreadId"
@@ -7770,7 +7964,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               -- Look up one run's items by key, not by walking the thread's whole history in ordinal order.
               INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
               WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal ASC, turn_item_id ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+            `.pipe(Effect.flatMap(hydrateAndDecodeTurnItemRows(threadId)));
             const providerSessions = yield* sql<PayloadRow>`
               SELECT sessions.payload_json FROM orchestration_v2_projection_provider_sessions AS sessions
               INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings
@@ -7796,7 +7990,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY items.ordinal DESC, items.turn_item_id DESC
               LIMIT 1
             `.pipe(
-              Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)),
+              Effect.flatMap(hydrateAndDecodeTurnItemRows(threadId)),
               Effect.map((items) =>
                 items.filter(
                   (
@@ -7878,31 +8072,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         const nonNullRunIds = runIds?.filter((id): id is RunId => id !== null);
         const includeNullRunId = runIds?.includes(null) === true;
-        const rows =
-          runIds === undefined
-            ? yield* sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_turn_items
-                WHERE thread_id = ${threadId}
-                  AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
-                ORDER BY ordinal ASC, turn_item_id ASC
-              `
-            : !includeNullRunId
-              ? yield* sql<PayloadRow>`
-                  SELECT payload_json FROM orchestration_v2_projection_turn_items
-                    INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
-                  WHERE thread_id = ${threadId}
-                    AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
-                    AND run_id IN (SELECT value FROM json_each(${encodeIdList(nonNullRunIds!)}))
-                  ORDER BY ordinal ASC, turn_item_id ASC
-                `
-              : yield* sql<PayloadRow>`
-                  SELECT payload_json FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${threadId}
-                    AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
-                    ${turnItemRunIdsMatch(threadId, runIds)}
-                  ORDER BY ordinal ASC, turn_item_id ASC
-                `;
-        return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const rows =
+              runIds === undefined
+                ? yield* sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId}
+                      AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `
+                : !includeNullRunId
+                  ? yield* sql<PayloadRow>`
+                      SELECT payload_json FROM orchestration_v2_projection_turn_items
+                        INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                      WHERE thread_id = ${threadId}
+                        AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
+                        AND run_id IN (SELECT value FROM json_each(${encodeIdList(nonNullRunIds!)}))
+                      ORDER BY ordinal ASC, turn_item_id ASC
+                    `
+                  : yield* sql<PayloadRow>`
+                      SELECT payload_json FROM orchestration_v2_projection_turn_items
+                      WHERE thread_id = ${threadId}
+                        AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
+                        ${turnItemRunIdsMatch(threadId, runIds)}
+                      ORDER BY ordinal ASC, turn_item_id ASC
+                    `;
+            return yield* hydrateAndDecodeTurnItemRows(threadId)(rows);
+          }),
+        );
       },
       (effect, threadId, _runIds) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
@@ -7947,12 +8145,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
                     ORDER BY +ordinal ASC, turn_item_id ASC
                   `;
+            const nonNullPayloads: Array<string> = [];
+            const nonNullRowIndices: Array<number> = [];
+            for (let i = 0; i < rows.length; i++) {
+              const payloadJson = rows[i]!.payload_json;
+              if (payloadJson !== null) {
+                nonNullRowIndices.push(i);
+                nonNullPayloads.push(payloadJson);
+              }
+            }
+            const hydratedNonNull = yield* hydrateColdPayloadStrings(sql, nonNullPayloads, {
+              threadId,
+            });
+            const hydratedByRowIndex = new Map<number, string>();
+            for (let j = 0; j < nonNullRowIndices.length; j++) {
+              hydratedByRowIndex.set(nonNullRowIndices[j]!, hydratedNonNull[j]!);
+            }
             const items: Array<ProviderSwitchHistoryItem> = [];
-            for (const row of rows) {
-              if (row.payload_json === null) {
+            for (let i = 0; i < rows.length; i++) {
+              const row = rows[i]!;
+              const payloadJson = hydratedByRowIndex.get(i);
+              if (payloadJson === undefined) {
                 items.push({ id: TurnItemId.make(row.turn_item_id), skipped: true });
               } else {
-                items.push(yield* decodeTurnItemPayload(row.payload_json));
+                items.push(yield* decodeTurnItemPayload(payloadJson));
               }
             }
             return items;
@@ -8339,14 +8555,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ] = yield* Effect.all([
             decodeRows(decodeRunPayload, threadId)(readRows("runs")),
             decodeRows(decodeRunAttemptPayload, threadId)(readRows("attempts")),
-            decodeRows(decodeNodePayload, threadId)(readRows("nodes")),
+            hydrateAndDecodeNodeRows(threadId)(readRows("nodes")),
             decodeRows(decodeSubagentPayload, threadId)(readRows("subagents")),
             decodeRows(decodeProviderSessionPayload, threadId)(readRows("providerSessions")),
             decodeRows(decodeProviderThreadPayload, threadId)(readRows("providerThreads")),
             decodeRows(decodeProviderTurnPayload, threadId)(readRows("providerTurns")),
             decodeRows(decodeRuntimeRequestPayload, threadId)(readRows("runtimeRequests")),
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
-            decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
+            hydrateAndDecodeTurnItemRows(threadId)(readRows("turnItems")),
           ]);
           return {
             thread,
@@ -8363,13 +8579,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           } satisfies ProjectionRuntimeRecoveryState;
         },
         (effect, threadId) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isProjectionStoreThreadNotFoundError(cause)
-                ? cause
-                : new ProjectionStoreReadError({ threadId, cause }),
+          sql
+            .withTransaction(effect)
+            .pipe(
+              Effect.mapError((cause) =>
+                isProjectionStoreThreadNotFoundError(cause)
+                  ? cause
+                  : new ProjectionStoreReadError({ threadId, cause }),
+              ),
             ),
-          ),
       );
 
     const selectThread = (threadId: ThreadId) =>
@@ -8452,8 +8670,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const requestIds = new Set(runtimeRequests.map((request) => request.id));
             return {
               runtimeRequests,
-              nodes: yield* decodeRows(decodeNodePayload, threadId)(nodeRows),
-              turnItems: (yield* decodeRows(decodeTurnItemPayload, threadId)(itemRows)).filter(
+              nodes: yield* hydrateAndDecodeNodeRows(threadId)(nodeRows),
+              turnItems: (yield* hydrateAndDecodeTurnItemRows(threadId)(itemRows)).filter(
                 (item) => item.type === "user_input_request" && requestIds.has(item.requestId),
               ),
             };
@@ -8517,11 +8735,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const payloadJson = yield* encodeNodePayload(node);
         const cache = (yield* ProviderBatchProjectionState)?.nodeReads;
         if (cache?.has(node.id)) return cache.get(node.id) === payloadJson;
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
-        `;
-        cache?.set(node.id, rows[0]?.payload_json);
-        return rows[0]?.payload_json === payloadJson;
+        const storedPayload = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<PayloadRow>`
+              SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
+            `;
+            return rows[0] === undefined
+              ? undefined
+              : yield* hydrateColdPayload(sql, rows[0].payload_json, { threadId: node.threadId });
+          }),
+        );
+        cache?.set(node.id, storedPayload);
+        return storedPayload === payloadJson;
       },
       (effect, node) => effect.pipe(Effect.mapError(controlReadError(node.threadId))),
     );
@@ -8705,11 +8930,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               node:
                 nodeRows[0] === undefined
                   ? undefined
-                  : yield* decodeNodePayload(nodeRows[0].payload_json),
+                  : yield* hydrateAndDecodeNodePayload(nodeRows[0].payload_json, threadId),
               item:
                 itemRows[0] === undefined
                   ? undefined
-                  : yield* decodeTurnItemPayload(itemRows[0].payload_json),
+                  : yield* hydrateAndDecodeTurnItemPayload(itemRows[0].payload_json, threadId),
               session:
                 sessionRows[0] === undefined
                   ? undefined
@@ -8900,7 +9125,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               rootNode:
                 nodeRows[0] === undefined
                   ? undefined
-                  : yield* decodeNodePayload(nodeRows[0].payload_json),
+                  : yield* hydrateAndDecodeNodePayload(nodeRows[0].payload_json, threadId),
               scope:
                 scopeRows[0] === undefined
                   ? undefined
@@ -9101,7 +9326,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ? undefined
                   : yield* decodeProviderSessionPayload(sessionRows[0].payload_json),
               rolledBackAttemptIds: rolledBackAttempts.map(({ id }) => id),
-              rootNodes: yield* decodeRows(decodeNodePayload, threadId)(nodeRows),
+              rootNodes: yield* hydrateAndDecodeNodeRows(threadId)(nodeRows),
               providerTurns: yield* decodeRows(decodeProviderTurnPayload, threadId)(turnRows),
               staleCheckpoints: yield* decodeRows(decodeCheckpointPayload, threadId)(staleRows),
             };
@@ -9256,6 +9481,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const TRANSCRIPT_PREFLIGHT_HYDRATE_BATCH_SIZE = 32;
     // Tool output reaches the export unchanged, so the bytes of its text, also inside a structured
     // result, are a floor for the export. Other stored bytes are not: decoding drops fields. A
     // rolled back run is the only way the export hides a tool row, and rows a fork inherits only
@@ -9271,9 +9497,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (thread === undefined || thread.deleted === 1) {
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
-        const [floor] = yield* sql<{ bytes: number }>`
+        const [floor] = yield* sql<{
+          readonly bytes: number;
+          readonly total_bytes: number;
+          readonly cold_count: number;
+        }>`
           WITH tool_rows AS (
-            SELECT payload_json FROM orchestration_v2_projection_turn_items
+            SELECT
+              payload_json,
+              CASE WHEN substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX} AND json_valid(payload_json)
+                THEN 1 ELSE 0 END AS is_cold,
+              CASE WHEN substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX} AND json_valid(payload_json)
+                THEN COALESCE(json_extract(payload_json, '$.$cold[2]'), octet_length(payload_json))
+                ELSE octet_length(payload_json) END AS effective_bytes
+            FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId}
               AND type IN ('command_execution', 'dynamic_tool')
               AND (run_id IS NULL OR run_id NOT IN (
@@ -9281,21 +9518,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} AND status = 'rolled_back'
               ))
           )
-          SELECT CASE
-            WHEN (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM tool_rows) <= ${limit}
-              THEN 0
-            ELSE (
-              -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
-              SELECT COALESCE(SUM(CASE WHEN json_valid(payload_json) THEN (
-                SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
-                FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
-                WHERE leaf.type = 'text'
-              ) ELSE 0 END), 0)
-              FROM tool_rows
-            )
-          END AS bytes
+          SELECT
+            (SELECT COALESCE(SUM(effective_bytes), 0) FROM tool_rows) AS total_bytes,
+            (SELECT COALESCE(SUM(is_cold), 0) FROM tool_rows) AS cold_count,
+            CASE
+              WHEN (SELECT COALESCE(SUM(effective_bytes), 0) FROM tool_rows) <= ${limit}
+                THEN 0
+              ELSE (
+                -- json_valid is false past SQLite's nesting limit, where json_tree would fail.
+                SELECT COALESCE(SUM(CASE WHEN is_cold = 0 AND json_valid(payload_json) THEN (
+                  SELECT COALESCE(SUM(octet_length(leaf.value)), 0)
+                  FROM json_tree(tool_rows.payload_json, '$.output') AS leaf
+                  WHERE leaf.type = 'text'
+                ) ELSE 0 END), 0)
+                FROM tool_rows
+              )
+            END AS bytes
         `;
-        return floor?.bytes ?? 0;
+        if (floor === undefined || floor.total_bytes <= limit) {
+          return 0;
+        }
+        let totalOutputBytes = floor.bytes;
+        if (floor.cold_count > 0 && totalOutputBytes <= limit) {
+          const coldToolRows = yield* sql<PayloadRow>`
+            SELECT payload_json FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId}
+              AND type IN ('command_execution', 'dynamic_tool')
+              AND substr(payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+              AND (run_id IS NULL OR run_id NOT IN (
+                SELECT run_id FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId} AND status = 'rolled_back'
+              ))
+            ORDER BY rowid ASC
+          `;
+          for (
+            let offset = 0;
+            offset < coldToolRows.length;
+            offset += TRANSCRIPT_PREFLIGHT_HYDRATE_BATCH_SIZE
+          ) {
+            const batch = coldToolRows.slice(
+              offset,
+              offset + TRANSCRIPT_PREFLIGHT_HYDRATE_BATCH_SIZE,
+            );
+            const hydratedCold = yield* hydrateColdPayloads(sql, batch, { threadId });
+            for (const row of hydratedCold) {
+              totalOutputBytes += jsonOutputTextBytes(row.payload_json);
+              if (totalOutputBytes > limit) {
+                return totalOutputBytes;
+              }
+            }
+          }
+        }
+        return totalOutputBytes;
       },
       (effect, threadId, _limit) =>
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
@@ -9382,11 +9656,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = item.thread_id
           WHERE item.turn_item_id = ${itemId} AND item.thread_id = ${threadId}`;
         if (row === undefined) return null;
-        const item = yield* decodeTurnItemPayload(row.payload_json);
+        const item = yield* hydrateAndDecodeTurnItemPayload(row.payload_json, threadId);
         if (row.deleted !== 0 && !(yield* isShownByLiveFork(threadId, item))) return null;
         return yield* withRecoveredCommandNoticeDetail(threadId, item);
       },
-      (effect, { threadId }) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+      (effect, { threadId }) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
     const withRecoveredCommandNoticeDetail = (
@@ -9533,12 +9808,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
       ]);
+      const hydratedRenders = yield* hydrateColdPayloads(sql, renders, { threadId });
       return [
         ...messages.map((row) => row.id),
         ...answerFiles.map((row) => row.id),
         ...threadHtmlRenderAttachmentIds(
           threadId,
-          renders.map((row) => {
+          hydratedRenders.map((row) => {
             const item = parseEncodedPayload(row.payload_json);
             return {
               toolName: typeof item.toolName === "string" ? item.toolName : null,
@@ -9610,7 +9886,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ];
       },
       (effect, threadId) =>
-        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+        sql
+          .withTransaction(effect)
+          .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(
@@ -9954,6 +10232,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly tool_name: string | null;
           readonly has_question_answer: number;
           readonly is_workspace_preparation: number;
+          readonly cold_stub_json: string | null;
         }>`
         SELECT
           base.thread_id,
@@ -9967,7 +10246,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           base.is_workflow_subagent,
           base.tool_name,
           base.has_question_answer,
-          base.is_workspace_preparation
+          base.is_workspace_preparation,
+          base.cold_stub_json
         FROM (
           SELECT
             item.thread_id,
@@ -9981,7 +10261,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
             CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
             CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
-            CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
+            CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation,
+            CASE WHEN item.type = 'assistant_message' AND substr(item.payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+              THEN item.payload_json END AS cold_stub_json
           FROM json_each(${encodedRuns}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
@@ -9991,9 +10273,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             OR (item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace')
         ) AS base
       `;
+        const hydratedRows = yield* hydrateAssistantFoldRows(rows, {
+          threadIds: rows.map((row) => row.thread_id),
+        });
         const metaByRunKey = new Map<string, Map<string, TurnFoldItemMeta>>();
         for (const run of runs) metaByRunKey.set(run.key, new Map());
-        for (const row of rows) {
+        for (const row of hydratedRows) {
           const runMap = metaByRunKey.get(`${row.thread_id}:${row.run_id}`);
           if (runMap === undefined) continue;
           const phase = assistantPhase(row.assistant_phase);
@@ -11024,8 +11309,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+              const hydratedPayloads = yield* hydrateColdPayloads(sql, payloads, {
+                threadIds: payloads.map((row) => row.thread_id),
+              }).pipe(
+                Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+              );
               const byIdentity = new Map(
-                payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+                hydratedPayloads.map((row) => [
+                  `${row.thread_id}:${row.turn_item_id}`,
+                  row.payload_json,
+                ]),
               );
               // One synchronous pass: a jump materializes thousands of rows, and a fiber
               // step per row costs more than decoding it.
@@ -11100,7 +11393,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT
                     item.thread_id,
                     item.turn_item_id,
-                    octet_length(item.payload_json) AS bytes,
+                    CASE
+                      WHEN substr(item.payload_json, 1, 10) = ${COLD_STUB_PREFIX}
+                        AND json_valid(item.payload_json)
+                        THEN COALESCE(
+                          json_extract(item.payload_json, '$.$cold[2]'),
+                          octet_length(item.payload_json)
+                        )
+                      ELSE octet_length(item.payload_json)
+                    END AS bytes,
                     CASE
                       WHEN item.type = 'subagent' AND item.thread_id = ${threadId}
                         THEN json_extract(item.payload_json, '$.subagentId')
@@ -11687,8 +11988,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+            const hydratedPayloads = yield* hydrateColdPayloads(sql, payloads, {
+              threadIds: payloads.map((row) => row.thread_id),
+            }).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
             const byIdentity = new Map(
-              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+              hydratedPayloads.map((row) => [
+                `${row.thread_id}:${row.turn_item_id}`,
+                row.payload_json,
+              ]),
             );
             const items = yield* Effect.forEach(page, (row) =>
               Effect.gen(function* () {
@@ -11768,10 +12075,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
-            const pendingCards = (yield* decodeRows(
-              decodeTurnItemPayload,
-              threadId,
-            )(
+            const pendingCards = (yield* hydrateAndDecodeTurnItemRows(threadId)(
               yield* sql<PayloadRow>`
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_runtime_requests AS request
@@ -11946,6 +12250,87 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       }
       return undefined;
+    };
+
+    const SHELL_TURN_ITEM_PAYLOAD_FIELDS = [
+      "terminal_failure_payload_json",
+      "blocking_failure_payload_json",
+      "pending_secret_request_payload_json",
+      "pending_link_request_payload_json",
+    ] as const;
+
+    const hydrateShellThreadRows = (
+      rows: ReadonlyArray<ShellThreadRow>,
+    ): Effect.Effect<ReadonlyArray<ShellThreadRow>, SqlError.SqlError> => {
+      let coldRefs:
+        | Array<{
+            readonly rowIndex: number;
+            readonly threadId: string;
+            readonly field: (typeof SHELL_TURN_ITEM_PAYLOAD_FIELDS)[number];
+            readonly raw: string;
+          }>
+        | undefined;
+      for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+        const row = rows[rowIndex]!;
+        for (const field of SHELL_TURN_ITEM_PAYLOAD_FIELDS) {
+          const value = row[field];
+          if (value !== null && isColdStubJson(value)) {
+            coldRefs ??= [];
+            coldRefs.push({ rowIndex, threadId: row.thread_id, field, raw: value });
+          }
+        }
+      }
+      if (coldRefs === undefined) return Effect.succeed(rows);
+      const refs = coldRefs;
+      return Effect.gen(function* () {
+        const hydrated = yield* hydrateColdPayloadsPerRow(
+          sql,
+          refs.map((ref) => ref.raw),
+          { threadIds: refs.map((ref) => ref.threadId) },
+        );
+        const updated = rows.map((row) => ({ ...row }));
+        for (let i = 0; i < refs.length; i++) {
+          const ref = refs[i]!;
+          const result = hydrated[i]!;
+          const current = updated[ref.rowIndex]!;
+          let nextValue: string | null;
+          if (!result.ok) {
+            yield* Effect.logWarning(
+              "Degrading unreadable cold payload field in shell thread row",
+              {
+                threadId: ref.threadId,
+                field: ref.field,
+                reason: result.error.reason,
+                chunkId: result.error.chunkId,
+              },
+            );
+            nextValue = null;
+          } else {
+            nextValue = result.payload;
+          }
+          switch (ref.field) {
+            case "terminal_failure_payload_json":
+              updated[ref.rowIndex] = { ...current, terminal_failure_payload_json: nextValue };
+              break;
+            case "blocking_failure_payload_json":
+              updated[ref.rowIndex] = { ...current, blocking_failure_payload_json: nextValue };
+              break;
+            case "pending_secret_request_payload_json":
+              updated[ref.rowIndex] = {
+                ...current,
+                pending_secret_request_payload_json: nextValue,
+              };
+              break;
+            case "pending_link_request_payload_json":
+              updated[ref.rowIndex] = {
+                ...current,
+                pending_link_request_payload_json: nextValue,
+              };
+              break;
+          }
+        }
+        return updated;
+      });
     };
 
     // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
@@ -12245,7 +12630,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql` AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.group.id') END = ${groupId}`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
-          `;
+          `.pipe(Effect.flatMap(hydrateShellThreadRows));
     };
 
     const selectShellRunRows = (threadIds?: ReadonlyArray<ThreadId>) =>
@@ -12357,10 +12742,57 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
           `;
 
+    const withWaitingStatusPayloadJson = (payloadJson: string): string => {
+      const parsed = parseEncodedPayload(payloadJson);
+      return JSON.stringify({ ...parsed, status: "waiting" });
+    };
+
+    const hydrateShellPendingTurnItemRows = (
+      rows: ReadonlyArray<ShellPendingTurnItemRow>,
+      unreadableThreadIds?: Set<ThreadId>,
+    ): Effect.Effect<ReadonlyArray<ShellPendingTurnItemRow>, SqlError.SqlError> => {
+      if (rows.length === 0 || !rows.some((row) => isColdStubJson(row.payload_json))) {
+        return Effect.succeed(rows);
+      }
+      return Effect.gen(function* () {
+        const hydrated = yield* hydrateColdPayloadsPerRow(
+          sql,
+          rows.map((row) => row.payload_json),
+          { threadIds: rows.map((row) => row.thread_id) },
+        );
+        const result: Array<ShellPendingTurnItemRow> = [];
+        for (let index = 0; index < rows.length; index++) {
+          const original = rows[index]!;
+          const entry = hydrated[index]!;
+          if (!entry.ok) {
+            unreadableThreadIds?.add(ThreadId.make(original.thread_id));
+            yield* Effect.logWarning("Skipping unreadable cold pending turn item in shell query", {
+              threadId: original.thread_id,
+              reason: entry.error.reason,
+              chunkId: entry.error.chunkId,
+            });
+            continue;
+          }
+          const payloadJson =
+            original.owed_delivery === 1 && isColdStubJson(original.payload_json)
+              ? withWaitingStatusPayloadJson(entry.payload)
+              : entry.payload;
+          result.push(
+            payloadJson === original.payload_json
+              ? original
+              : { ...original, payload_json: payloadJson },
+          );
+        }
+        return result;
+      });
+    };
+
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
       activeRunIds: ReadonlyArray<string> = [],
-    ) => sql<ShellPendingTurnItemRow>`
+      unreadableThreadIds?: Set<ThreadId>,
+    ) =>
+      sql<ShellPendingTurnItemRow>`
       SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id,
         0 AS owed_delivery
       FROM orchestration_v2_projection_turn_items i
@@ -12416,7 +12848,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND i.status IN ('running', 'waiting')
       `
       }
-    `;
+    `.pipe(Effect.flatMap((rows) => hydrateShellPendingTurnItemRows(rows, unreadableThreadIds)));
 
     const runMapsByThreadId = (input: {
       readonly runRows: ReadonlyArray<ShellRunRow>;
@@ -12615,13 +13047,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `;
             if (rows.length === 0) return [];
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
+            const unreadablePendingThreadIds = new Set<ThreadId>();
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
-                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
+                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(
+                  threadIds,
+                  [],
+                  unreadablePendingThreadIds,
+                ),
               });
             const candidates = yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
+                // Exclude threads whose pending/owed cold item failed to hydrate so they cannot auto-settle.
+                if (unreadablePendingThreadIds.has(ThreadId.make(row.thread_id))) return [];
                 const decoded = yield* decodeListedThreadRow(row);
                 if (Option.isNone(decoded)) return [];
                 const thread = decoded.value;

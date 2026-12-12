@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   EventId,
   CommandId,
+  ChatAttachmentId,
   CheckpointId,
   ContextTransferId,
   CheckpointRef,
@@ -13,6 +14,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   OrchestrationV2ThreadHistoryPage,
@@ -22,6 +24,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -37,6 +40,7 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -52,6 +56,7 @@ import { findLatestTaskList } from "@onicode/shared/orchestrationV2TaskList";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -19268,3 +19273,1315 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect(
+  "returns identical results across every read API before and after cold payload compaction",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:cold-equiv");
+      const projectId = ProjectId.make("project:cold-equiv");
+      const runId = RunId.make("run:cold-equiv:1");
+      const rootNodeId = NodeId.make("node:cold-equiv:root");
+      const cmdNodeId = NodeId.make("node:cold-equiv:cmd");
+      const toolNodeId = NodeId.make("node:cold-equiv:tool");
+      const userMessageId = MessageId.make("msg:cold-equiv:user-1");
+      const attachMessageId = MessageId.make("msg:cold-equiv:user-2");
+      const assistantMessageId = MessageId.make("msg:cold-equiv:asst-1");
+      const htmlAttachmentId = "thread-cold-equiv-11111111-1111-4111-8111-111111111111-html";
+      const imageAttachmentId = ChatAttachmentId.make(
+        "thread-cold-equiv-22222222-2222-4222-8222-222222222222-png",
+      );
+
+      const makeNode = (
+        id: NodeId,
+        kind: OrchestrationV2ExecutionNode["kind"],
+        parentNodeId: NodeId | null,
+        fingerprintChar: string,
+      ): OrchestrationV2ExecutionNode => ({
+        id,
+        threadId,
+        runId,
+        parentNodeId,
+        rootNodeId,
+        kind,
+        status: "completed",
+        countsForRun: true,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver,
+          nativeId: `native:${id}`,
+          strength: "strong",
+          fingerprint: fingerprintChar.repeat(640),
+        },
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: t0,
+        completedAt: t0,
+      });
+
+      const rootNode = makeNode(rootNodeId, "root_turn", null, "r");
+      const cmdNode = makeNode(cmdNodeId, "tool_call", rootNodeId, "c");
+      const toolNode = makeNode(toolNodeId, "tool_call", rootNodeId, "t");
+
+      const cmdItemId = TurnItemId.make("item:cold-equiv:cmd");
+      const failedCmdItemId = TurnItemId.make("item:cold-equiv:cmd-failed");
+      const toolItemId = TurnItemId.make("item:cold-equiv:tool");
+      const htmlToolItemId = TurnItemId.make("item:cold-equiv:html");
+      const reasoningItemId = TurnItemId.make("item:cold-equiv:reasoning");
+      const attachUserItemId = TurnItemId.make("item:cold-equiv:user-attach");
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("evt:cold-equiv:thread"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Cold equivalence thread",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:run"),
+          type: "run.created",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-root"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: rootNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-cmd"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: cmdNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:node-tool"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: toolNode,
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-user-1"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: userMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Investigate cold payload storage. ".repeat(30),
+            attachments: [],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-user-1"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:cold-equiv:user-1"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "User",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: userMessageId,
+            inputIntent: "turn_start",
+            text: "Investigate cold payload storage. ".repeat(30),
+            attachments: [],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-reasoning"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: reasoningItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: "Reasoning",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "reasoning",
+            text: "Deep reasoning trace line. ".repeat(100),
+            streaming: false,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-cmd"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: {
+            id: cmdItemId,
+            threadId,
+            runId,
+            nodeId: cmdNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 3,
+            status: "completed",
+            title: "Command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "vp test run apps/server/src/orchestration-v2/ColdPayloadStore.test.ts",
+            output: "PASS cold-payload-line\n".repeat(250),
+            exitCode: 0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-cmd-failed"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: cmdNodeId,
+          occurredAt: t0,
+          payload: {
+            id: failedCmdItemId,
+            threadId,
+            runId,
+            nodeId: cmdNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            status: "completed",
+            title: "Failed command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "cat nonexistent.txt",
+            output: "cat: nonexistent.txt: No such file or directory\n".repeat(40),
+            exitCode: 1,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-tool"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: {
+            id: toolItemId,
+            threadId,
+            runId,
+            nodeId: toolNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 5,
+            status: "completed",
+            title: "Read",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "dynamic_tool",
+            toolName: "Read",
+            input: { file_path: "/repo/foo.ts" },
+            output: { lines: ["export const ok = true;\n".repeat(160)] },
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-html"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: toolNodeId,
+          occurredAt: t0,
+          payload: {
+            id: htmlToolItemId,
+            threadId,
+            runId,
+            nodeId: toolNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 6,
+            status: "completed",
+            title: "HTML Render",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "dynamic_tool",
+            toolName: "mcp__onicode__html_render",
+            input: { title: "Chart" },
+            output: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  htmlRender: { attachmentId: htmlAttachmentId, title: "Chart", height: 300 },
+                  pad: "h".repeat(800),
+                }),
+              },
+            ],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-user-attach"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: attachMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "user",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Attached screenshot context. ".repeat(30),
+            attachments: [
+              {
+                type: "image",
+                id: imageAttachmentId,
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: 2048,
+              },
+            ],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-user-attach"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: attachUserItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 7,
+            status: "completed",
+            title: "User with image",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: attachMessageId,
+            inputIntent: "steer",
+            text: "Attached screenshot context. ".repeat(30),
+            attachments: [
+              {
+                type: "image",
+                id: imageAttachmentId,
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: 2048,
+              },
+            ],
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:msg-asst"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: t0,
+          payload: {
+            id: assistantMessageId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role: "assistant",
+            createdBy: "agent",
+            creationSource: "provider",
+            text: "Detailed final assistant answer explaining all storage findings. ".repeat(40),
+            attachments: [],
+            streaming: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-equiv:item-asst"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make("item:cold-equiv:asst-1"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 8,
+            status: "completed",
+            title: "Assistant",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "assistant_message",
+            messageId: assistantMessageId,
+            text: "Detailed final assistant answer explaining all storage findings. ".repeat(40),
+            streaming: false,
+          },
+        },
+      ];
+
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const historyCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: 99,
+      });
+
+      const exactOutputBytes = yield* store.getTranscriptByteFloor(threadId, 100);
+      assert.isAbove(exactOutputBytes, 5000);
+
+      const readAll = () =>
+        Effect.all({
+          thread: store.getThread(threadId),
+          projection: store.getThreadProjection(threadId),
+          snapshot: store.getThreadSnapshot(threadId),
+          windowGroups: store.getThreadSnapshotWindow(threadId, {
+            rowLimit: 50,
+            userTurnLimit: 10,
+            deferWork: "groups",
+          }),
+          windowTurn: store.getThreadSnapshotWindow(threadId, {
+            rowLimit: 50,
+            userTurnLimit: 10,
+            deferWork: "turn",
+          }),
+          timeline: store.getTimelinePage(threadId, { view: "activity", limit: 100 }),
+          timelineByAttachment: store.getTimelinePage(threadId, {
+            view: "activity",
+            limit: 100,
+            attachmentId: imageAttachmentId,
+          }),
+          historyPage: store.getThreadHistoryPage(
+            threadId,
+            historyCursor,
+            undefined,
+            false,
+            "deferred-groups",
+          ),
+          cmdItem: store.getTurnItem({ threadId, itemId: cmdItemId }),
+          failedCmdItem: store.getTurnItem({ threadId, itemId: failedCmdItemId }),
+          toolItem: store.getTurnItem({ threadId, itemId: toolItemId }),
+          reasoningItem: store.getTurnItem({ threadId, itemId: reasoningItemId }),
+          records: store.getThreadRecords(threadId, ["nodes", "turnItems"]),
+          nodeStoredMatch: store.isNodeStored(cmdNode),
+          nodeStoredMismatch: store.isNodeStored({ ...cmdNode, status: "failed" }),
+          unreadable: store.getUnreadableThreadIds(),
+          byteFloorAtLimit: store.getTranscriptByteFloor(threadId, exactOutputBytes),
+          byteFloorBelow: store.getTranscriptByteFloor(threadId, 10_000_000),
+          attachments: store.getThreadAttachmentIds(threadId),
+          shell: store.getThreadShell(threadId),
+        });
+
+      const before = yield* readAll();
+      assert.deepStrictEqual(before.unreadable, []);
+      assert.strictEqual(before.byteFloorAtLimit, exactOutputBytes);
+      assert.strictEqual(before.byteFloorBelow, 0);
+      assert.include(before.attachments, htmlAttachmentId);
+      assert.include(before.attachments, imageAttachmentId);
+      assert.isTrue(before.nodeStoredMatch);
+      assert.isFalse(before.nodeStoredMismatch);
+
+      // Compact the thread once it is >7 days idle.
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.isAbove(compacted.compactedTurnItems, 0);
+      assert.strictEqual(compacted.compactedNodes, 3);
+      assert.isAbove(compacted.chunksWritten, 0);
+      assert.strictEqual(compacted.verifyFailedCount, 0);
+
+      // Verify eligible rows became stubs while inline htmlRender and attachment-bearing items stayed hot.
+      const rawItems = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
+        SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+      `;
+      const rawById = new Map(rawItems.map((row) => [row.turn_item_id, row.payload_json]));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(cmdItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(failedCmdItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(toolItemId)!));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(rawById.get(reasoningItemId)!));
+      assert.isFalse(ColdPayloadStore.isColdStubJson(rawById.get(htmlToolItemId)!));
+      assert.isFalse(ColdPayloadStore.isColdStubJson(rawById.get(attachUserItemId)!));
+
+      const after = yield* readAll();
+      assert.deepStrictEqual(after, before);
+      assert.isAbove(yield* store.getTranscriptByteFloor(threadId, 100), 100);
+      assert.isAbove(yield* store.getTranscriptByteFloor(threadId, 5000), 5000);
+
+      // Corrupting a cold chunk causes getUnreadableThreadIds to flag ONLY that thread.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8) WHERE thread_id = ${threadId}
+      `;
+      assert.deepStrictEqual(yield* store.getUnreadableThreadIds(), [threadId]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "degrades a corrupt cold shell payload field without failing other threads and rejects cross-thread chunk spoofing",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-shell-degrade");
+      const corruptThreadId = ThreadId.make("thread:cold-shell-corrupt");
+      const healthyThreadId = ThreadId.make("thread:cold-shell-healthy");
+      const corruptRunId = RunId.make("run:cold-shell-corrupt:1");
+      const healthyRunId = RunId.make("run:cold-shell-healthy:1");
+      const corruptRootNodeId = NodeId.make("node:cold-shell-corrupt:root");
+      const healthyRootNodeId = NodeId.make("node:cold-shell-healthy:root");
+      const errorItemId = TurnItemId.make("item:cold-shell-corrupt:error");
+      const healthyItemId = TurnItemId.make("item:cold-shell-healthy:cmd");
+
+      const makeThreadEvent = (
+        id: ThreadId,
+        title: string,
+        eventId: string,
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(eventId),
+        type: "thread.created",
+        threadId: id,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id,
+          projectId,
+          title,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        makeThreadEvent(corruptThreadId, "Corrupt shell thread", "evt:cold-shell:t1"),
+        makeThreadEvent(healthyThreadId, "Healthy shell thread", "evt:cold-shell:t2"),
+        {
+          id: EventId.make("evt:cold-shell:r1"),
+          type: "run.created",
+          threadId: corruptThreadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: corruptRunId,
+            threadId: corruptThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:cold-shell:u1"),
+            rootNodeId: corruptRootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:err1"),
+          type: "turn-item.updated",
+          threadId: corruptThreadId,
+          runId: corruptRunId,
+          nodeId: corruptRootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: errorItemId,
+            threadId: corruptThreadId,
+            runId: corruptRunId,
+            nodeId: corruptRootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: `Plan limit reached: ${"detail-".repeat(120)}`,
+              resetAt: "2099-01-01T00:00:00.000Z",
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:r2"),
+          type: "run.created",
+          threadId: healthyThreadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: healthyRunId,
+            threadId: healthyThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:cold-shell:u2"),
+            rootNodeId: healthyRootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-shell:cmd2"),
+          type: "turn-item.updated",
+          threadId: healthyThreadId,
+          runId: healthyRunId,
+          nodeId: healthyRootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: healthyItemId,
+            threadId: healthyThreadId,
+            runId: healthyRunId,
+            nodeId: healthyRootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Healthy command",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: "echo healthy",
+            output: "healthy-output-".repeat(80),
+            exitCode: 0,
+          },
+        },
+      ];
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 2);
+
+      const beforeSnapshot = yield* store.getShellSnapshot();
+      const beforeCorrupt = beforeSnapshot.threads.find((t) => t.id === corruptThreadId);
+      assert.isDefined(beforeCorrupt);
+      assert.strictEqual(beforeCorrupt?.lastErrorClass, "usage_limit");
+
+      // Corrupt ONLY corruptThreadId's cold chunk.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${corruptThreadId}
+      `;
+
+      // Shell snapshot must degrade ONLY the unreadable field on corruptThreadId and keep returning
+      // both threads without failing.
+      const degradedSnapshot = yield* store.getShellSnapshot();
+      const degradedCorrupt = degradedSnapshot.threads.find((t) => t.id === corruptThreadId);
+      const degradedHealthy = degradedSnapshot.threads.find((t) => t.id === healthyThreadId);
+      assert.isDefined(degradedCorrupt);
+      assert.isDefined(degradedHealthy);
+      assert.strictEqual(degradedHealthy?.title, "Healthy shell thread");
+      assert.strictEqual(degradedCorrupt?.status, "failed");
+      assert.isNull(degradedCorrupt?.lastErrorClass);
+
+      const degradedSingle = yield* store.getThreadShell(corruptThreadId);
+      assert.isNotNull(degradedSingle);
+      assert.isNull(degradedSingle?.lastErrorClass);
+
+      // Spoofing corruptThreadId's turn item to point at healthyThreadId's cold chunk must be
+      // rejected on read and flagged by getUnreadableThreadIds (affecting ONLY corruptThreadId).
+      const [healthyRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${healthyItemId}
+      `;
+      assert.isTrue(ColdPayloadStore.isColdStubJson(healthyRow!.payload_json));
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${healthyRow!.payload_json}
+        WHERE turn_item_id = ${errorItemId}
+      `;
+
+      const spoofedExit = yield* Effect.exit(
+        store.getTurnItem({ threadId: corruptThreadId, itemId: errorItemId }),
+      );
+      assert.isTrue(Exit.isFailure(spoofedExit));
+      assert.deepStrictEqual(yield* store.getUnreadableThreadIds(), [corruptThreadId]);
+      const healthyItem = yield* store.getTurnItem({
+        threadId: healthyThreadId,
+        itemId: healthyItemId,
+      });
+      assert.isNotNull(healthyItem);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "isolates corrupt cold payloads in failover, limit-recovery, and pending shell item sweeps",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const tOld = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const tFresh = DateTime.makeUnsafe("2026-10-03T00:00:00.000Z");
+      const tQuery = DateTime.makeUnsafe("2026-10-03T06:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-sweep-degrade");
+      const poolId = ProviderPoolId.make("pool-cold-sweep");
+
+      const staleCorruptThreadId = ThreadId.make("thread:cold-sweep:stale-corrupt");
+      const freshCorruptThreadId = ThreadId.make("thread:cold-sweep:fresh-corrupt");
+      const freshHealthyThreadId = ThreadId.make("thread:cold-sweep:fresh-healthy");
+      const corruptPendingThreadId = ThreadId.make("thread:cold-sweep:pending-corrupt");
+      const healthyPendingThreadId = ThreadId.make("thread:cold-sweep:pending-healthy");
+
+      const makeQuotaFailedEvents = (
+        id: ThreadId,
+        tag: string,
+        at: DateTime.Utc,
+      ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+        const runId = RunId.make(`run:cold-sweep:${tag}`);
+        const rootNodeId = NodeId.make(`node:cold-sweep:${tag}:root`);
+        return [
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:thread`),
+            type: "thread.created",
+            threadId: id,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id,
+              projectId,
+              title: `Quota thread ${tag}`,
+              providerInstanceId,
+              modelSelection,
+              accountRouting: { mode: "auto", poolId },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: at,
+              updatedAt: at,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:run`),
+            type: "run.created",
+            threadId: id,
+            driver,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id: runId,
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`msg:cold-sweep:${tag}`),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "failed",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: at,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:err`),
+            type: "turn-item.updated",
+            threadId: id,
+            runId,
+            nodeId: rootNodeId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:cold-sweep:${tag}:err`),
+              threadId: id,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: "Quota exceeded",
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                limitKind: "quota",
+                message: `Quota reached (${tag}): ${"detail-".repeat(120)}`,
+                resetAt: "2099-01-01T00:00:00.000Z",
+                code: "usageLimitExceeded",
+                retryable: null,
+              },
+            },
+          },
+        ];
+      };
+
+      const makeOwedSubagentEvents = (
+        id: ThreadId,
+        tag: string,
+        at: DateTime.Utc,
+      ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+        const runId = RunId.make(`run:cold-sweep:${tag}`);
+        const rootNodeId = NodeId.make(`node:cold-sweep:${tag}:root`);
+        const owedNodeId = NodeId.make(`node:cold-sweep:${tag}:owed`);
+        const childThreadId = ThreadId.make(`thread:cold-sweep:${tag}:child`);
+        const largeBody = `Subagent delivery payload (${tag}): ${"summary-".repeat(100)}`;
+        return [
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:thread`),
+            type: "thread.created",
+            threadId: id,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id,
+              projectId,
+              title: `Pending subagent thread ${tag}`,
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: at,
+              updatedAt: at,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:run`),
+            type: "run.created",
+            threadId: id,
+            driver,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id: runId,
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`msg:cold-sweep:${tag}`),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: at,
+              checkpointId: null,
+              contextHandoffId: null,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: {
+                  generation: 1,
+                  messageId: MessageId.make(`msg:cold-sweep:${tag}:delivery`),
+                  taskIds: [owedNodeId],
+                },
+              },
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:sub`),
+            type: "subagent.updated",
+            threadId: id,
+            runId,
+            occurredAt: at,
+            payload: {
+              id: owedNodeId,
+              threadId: id,
+              runId,
+              parentNodeId: rootNodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: largeBody,
+              title: "Finished task",
+              model: null,
+              completionDelivery: { state: "claimed", observedByRunId: null },
+              status: "completed",
+              result: largeBody,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:item`),
+            type: "turn-item.updated",
+            threadId: id,
+            runId,
+            nodeId: owedNodeId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:cold-sweep:${tag}:owed`),
+              threadId: id,
+              runId,
+              nodeId: owedNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Finished task",
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              type: "subagent",
+              subagentId: owedNodeId,
+              origin: "app_owned",
+              driver,
+              providerInstanceId,
+              childThreadId,
+              prompt: largeBody,
+              result: largeBody,
+            },
+          },
+        ];
+      };
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        ...makeQuotaFailedEvents(staleCorruptThreadId, "stale-corrupt", tOld),
+        ...makeQuotaFailedEvents(freshCorruptThreadId, "fresh-corrupt", tFresh),
+        ...makeQuotaFailedEvents(freshHealthyThreadId, "fresh-healthy", tFresh),
+        ...makeOwedSubagentEvents(corruptPendingThreadId, "pending-corrupt", tOld),
+        ...makeOwedSubagentEvents(healthyPendingThreadId, "pending-healthy", tOld),
+      ];
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 5);
+      assert.strictEqual(compacted.verifyFailedCount, 0);
+
+      // Baseline before corruption: both fresh failover rows and both pending subagent rows load.
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshCorruptThreadId, freshHealthyThreadId],
+      );
+      const baselineShell = yield* store.getShellSnapshot();
+      for (const pendingId of [corruptPendingThreadId, healthyPendingThreadId]) {
+        const shell = baselineShell.threads.find((t) => t.id === pendingId);
+        assert.isTrue(shell?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true);
+      }
+
+      // Corrupt ONLY the >24h-old failure row; age filtering skips it before any cold hydration.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${staleCorruptThreadId}
+      `;
+      let staleOnlyHydrateCalls = 0;
+      const allStaleCandidates = yield* store
+        .getFailoverCandidates({ now: DateTime.makeUnsafe("2026-10-06T00:00:00.000Z") })
+        .pipe(
+          Effect.provideService(ColdPayloadStore.ColdPayloadMetricsRef, {
+            onColdHydrateMs: () => {
+              staleOnlyHydrateCalls++;
+            },
+          }),
+        );
+      assert.deepStrictEqual(allStaleCandidates, []);
+      assert.strictEqual(staleOnlyHydrateCalls, 0);
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshCorruptThreadId, freshHealthyThreadId],
+      );
+
+      // Corrupting a fresh failure row isolates it in both failover and limit-recovery sweeps.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${freshCorruptThreadId}
+      `;
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshHealthyThreadId],
+      );
+      assert.deepStrictEqual(
+        (yield* store.getLimitRecoveryCandidates({
+          now: tQuery,
+          autoResume: true,
+          snooze: true,
+        })).map((c) => c.id),
+        [freshHealthyThreadId],
+      );
+
+      // Corrupting one owed subagent item skips it in shell/awareness, but excludes that thread
+      // from automatic settlement eligibility while readable owed items continue to hold completion.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${corruptPendingThreadId}
+      `;
+      const degradedShell = yield* store.getShellSnapshot();
+      const degradedCorruptPending = degradedShell.threads.find(
+        (t) => t.id === corruptPendingThreadId,
+      );
+      const degradedHealthyPending = degradedShell.threads.find(
+        (t) => t.id === healthyPendingThreadId,
+      );
+      assert.isDefined(degradedCorruptPending);
+      assert.isDefined(degradedHealthyPending);
+      assert.strictEqual((degradedCorruptPending?.pendingBackgroundTasks ?? []).length, 0);
+      assert.isTrue(
+        degradedHealthyPending?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true,
+      );
+      assert.isAbove((yield* store.getAgentAwarenessSnapshot()).threads.length, 0);
+
+      const settlementCandidates = yield* store.getSettlementCandidates();
+      assert.isUndefined(settlementCandidates.find((c) => c.id === corruptPendingThreadId));
+      assert.deepStrictEqual(yield* store.getSettlementCandidates(corruptPendingThreadId), []);
+      const healthySettlementCandidate = settlementCandidates.find(
+        (c) => c.id === healthyPendingThreadId,
+      );
+      assert.isDefined(healthySettlementCandidate);
+      assert.isTrue(
+        healthySettlementCandidate?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") ===
+          true,
+      );
+      assert.isDefined(settlementCandidates.find((c) => c.id === freshHealthyThreadId));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "bounds cold hydration batches and stops early once getTranscriptByteFloor exceeds limit",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-floor-bound");
+      const threadId = ThreadId.make("thread:cold-floor-bound");
+      const runId = RunId.make("run:cold-floor-bound:1");
+      const rootNodeId = NodeId.make("node:cold-floor-bound:root");
+      const rowCount = 70;
+      const outputBytesPerRow = 2000;
+      const totalExpectedOutputBytes = rowCount * outputBytesPerRow;
+
+      yield* store.apply({
+        id: EventId.make("evt:cold-floor:thread"),
+        type: "thread.created",
+        threadId,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id: threadId,
+          projectId,
+          title: "Bounded transcript floor",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("evt:cold-floor:run"),
+        type: "run.created",
+        threadId,
+        driver,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:cold-floor:u1"),
+          rootNodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: t0,
+          startedAt: t0,
+          completedAt: t0,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      for (let i = 1; i <= rowCount; i++) {
+        yield* store.apply({
+          id: EventId.make(`evt:cold-floor:cmd:${i}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make(`item:cold-floor:${i}`),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: i,
+            status: "completed",
+            title: `Command ${i}`,
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: `echo ${i}`,
+            output: "x".repeat(outputBytesPerRow),
+            exitCode: 0,
+          },
+        });
+      }
+
+      // Pack with a 4 KiB chunk cap so the 70 items span many chunks across 3 hydration batches.
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+        maxRawChunkBytes: 4096,
+      });
+      assert.strictEqual(compacted.compactedTurnItems, rowCount);
+      assert.isAtLeast(compacted.chunksWritten, 35);
+
+      const measureFloor = (limit: number) =>
+        Effect.gen(function* () {
+          let hydrateCalls = 0;
+          const bytes = yield* store.getTranscriptByteFloor(threadId, limit).pipe(
+            Effect.provideService(ColdPayloadStore.ColdPayloadMetricsRef, {
+              onColdHydrateMs: () => {
+                hydrateCalls++;
+              },
+            }),
+          );
+          return { bytes, hydrateCalls };
+        });
+
+      // Fast path when total stored bytes fit within limit: zero cold hydration.
+      assert.deepStrictEqual(yield* measureFloor(10_000_000), { bytes: 0, hydrateCalls: 0 });
+
+      // Exact-fit boundary must finish all 3 batches (32 + 32 + 6) without stopping early.
+      assert.deepStrictEqual(yield* measureFloor(totalExpectedOutputBytes), {
+        bytes: totalExpectedOutputBytes,
+        hydrateCalls: 3,
+      });
+      assert.deepStrictEqual(yield* measureFloor(totalExpectedOutputBytes - 1), {
+        bytes: totalExpectedOutputBytes,
+        hydrateCalls: 3,
+      });
+
+      // Exceeding the limit within batch 1 stops immediately without hydrating later batches.
+      assert.deepStrictEqual(yield* measureFloor(10_000), {
+        bytes: 12_000,
+        hydrateCalls: 1,
+      });
+
+      // Corrupting a chunk in batch 3 proves early stop never reads later cold chunks.
+      const [lastRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${TurnItemId.make(`item:cold-floor:${rowCount}`)}
+      `;
+      const lastPointer = ColdPayloadStore.parseColdStub(lastRow!.payload_json);
+      assert.isDefined(lastPointer);
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE chunk_id = ${lastPointer!.chunkId}
+      `;
+      assert.deepStrictEqual(yield* measureFloor(10_000), {
+        bytes: 12_000,
+        hydrateCalls: 1,
+      });
+    }).pipe(Effect.provide(layerTest)),
+);

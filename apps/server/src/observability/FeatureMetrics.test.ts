@@ -291,4 +291,106 @@ describe("FeatureMetrics", () => {
         );
       }),
   );
+
+  it.effect(
+    "records usage cache and cold storage telemetry with low-cardinality scrubber-safe enums",
+    () =>
+      Effect.gen(function* () {
+        const forbidden = /auth|secret|token|key|password/i;
+        const storageAndUsage = FeatureMetrics.FEATURE_METRICS.filter(
+          (metric) => metric.name.startsWith("usage.") || metric.name.startsWith("storage."),
+        );
+        assert.sameMembers(
+          storageAndUsage.map((metric) => metric.name),
+          [
+            "usage.cache_migration",
+            "usage.cache_bytes",
+            "usage.retired_files",
+            "storage.cold_bytes",
+            "storage.cold_batches",
+            "storage.cold_hydrate_ms",
+            "storage.reclaimed_bytes",
+          ],
+        );
+        const violations: Array<string> = [];
+        for (const metric of storageAndUsage) {
+          if (forbidden.test(metric.name)) violations.push(`metric:${metric.name}`);
+          for (const [attrName, domain] of Object.entries(metric.attributes)) {
+            if (forbidden.test(attrName)) violations.push(`${metric.name}.attr:${attrName}`);
+            if (Array.isArray(domain)) {
+              for (const literal of domain) {
+                if (forbidden.test(literal)) {
+                  violations.push(`${metric.name}.${attrName}=${literal}`);
+                }
+              }
+            }
+          }
+        }
+        assert.deepStrictEqual(violations, []);
+
+        const { api, sent } = fakeSentry();
+        yield* Effect.all([
+          FeatureMetrics.count(FeatureMetrics.usageCacheMigration, { outcome: "migrated" }),
+          FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, 8192, { kind: "sqlite" }),
+          FeatureMetrics.count(FeatureMetrics.usageRetiredFiles, { outcome: "retired" }, 3),
+          FeatureMetrics.sample(FeatureMetrics.storageColdBytes, 4096, {
+            table: "turn_items",
+            stage: "compressed",
+          }),
+          FeatureMetrics.count(FeatureMetrics.storageColdBatches, { outcome: "committed" }),
+          FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, 12, { table: "nodes" }),
+          FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, 65_536, {
+            trigger: "scheduled",
+          }),
+        ]).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, api));
+        assert.deepStrictEqual(sent, [
+          {
+            type: "count",
+            name: "usage.cache_migration",
+            value: 1,
+            attributes: { outcome: "migrated" },
+          },
+          {
+            type: "distribution",
+            name: "usage.cache_bytes",
+            value: 8192,
+            unit: "byte",
+            attributes: { kind: "sqlite" },
+          },
+          {
+            type: "count",
+            name: "usage.retired_files",
+            value: 3,
+            attributes: { outcome: "retired" },
+          },
+          {
+            type: "distribution",
+            name: "storage.cold_bytes",
+            value: 4096,
+            unit: "byte",
+            attributes: { table: "turn_items", stage: "compressed" },
+          },
+          {
+            type: "count",
+            name: "storage.cold_batches",
+            value: 1,
+            attributes: { outcome: "committed" },
+          },
+          {
+            type: "distribution",
+            name: "storage.cold_hydrate_ms",
+            value: 12,
+            unit: "millisecond",
+            attributes: { table: "nodes" },
+          },
+          {
+            type: "distribution",
+            name: "storage.reclaimed_bytes",
+            value: 65_536,
+            unit: "byte",
+            attributes: { trigger: "scheduled" },
+          },
+        ]);
+      }),
+  );
 });

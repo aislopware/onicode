@@ -6,11 +6,14 @@ import {
   PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
@@ -24,6 +27,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -589,4 +593,568 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
     assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "compacts idle threads, skips active or concurrently changed rows, thaws on upsert, sweeps orphans, and purges chunks on thread delete",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+
+      const idleThreadId = ThreadId.make("thread:cold-maint-idle");
+      const activeRunThreadId = ThreadId.make("thread:cold-maint-active-run");
+      const pendingReqThreadId = ThreadId.make("thread:cold-maint-pending-req");
+      const bgTaskThreadId = ThreadId.make("thread:cold-maint-bg-task");
+      const deleteThreadId = ThreadId.make("thread:cold-maint-z-delete");
+
+      const writeCompletedItem = (
+        threadId: ThreadId,
+        id: string,
+        ordinal: number,
+        outputChar: string,
+      ) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`evt:cold-maint:${id}`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(id),
+                threadId,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal,
+                status: "completed",
+                title: id,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: `run ${id}`,
+                output: outputChar.repeat(1200),
+                exitCode: 0,
+              },
+            },
+          ],
+        });
+
+      const writeNode = (threadId: ThreadId, id: string) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`evt:cold-maint:node:${id}`),
+              type: "node.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: NodeId.make(id),
+                threadId,
+                runId: null,
+                parentNodeId: null,
+                rootNodeId: NodeId.make(id),
+                kind: "root_turn",
+                status: "completed",
+                countsForRun: true,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: {
+                  driver: providerDriver,
+                  nativeId: id,
+                  strength: "strong",
+                  fingerprint: "n".repeat(700),
+                },
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: now,
+              } satisfies OrchestrationV2ExecutionNode,
+            },
+          ],
+        });
+
+      // Seed idle thread with 2 items + 1 node, plus 3 ineligible threads and 1 thread to delete.
+      for (const id of [
+        idleThreadId,
+        activeRunThreadId,
+        pendingReqThreadId,
+        bgTaskThreadId,
+        deleteThreadId,
+      ]) {
+        yield* sink.write({
+          events: [
+            {
+              ...threadCreated(makeThread(id, now), now),
+              id: EventId.make(`evt:cold-maint:create:${id}`),
+            },
+          ],
+        });
+      }
+      yield* writeCompletedItem(idleThreadId, "item:idle:1", 1, "a");
+      yield* writeCompletedItem(idleThreadId, "item:idle:2", 2, "b");
+      yield* writeNode(idleThreadId, "node:idle:1");
+
+      yield* writeCompletedItem(activeRunThreadId, "item:active-run:1", 1, "c");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:cold-maint:running-run"),
+            type: "run.created",
+            threadId: activeRunThreadId,
+            driver: providerDriver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: RunId.make("run:cold-maint:active"),
+              threadId: activeRunThreadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("msg:cold-maint:active"),
+              rootNodeId: NodeId.make("node:cold-maint:active-root"),
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+
+      yield* writeCompletedItem(pendingReqThreadId, "item:pending-req:1", 1, "d");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:cold-maint:pending-req"),
+            type: "runtime-request.updated",
+            threadId: pendingReqThreadId,
+            nodeId: NodeId.make("node:cold-maint:req"),
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make("req:cold-maint:pending"),
+              nodeId: NodeId.make("node:cold-maint:req"),
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+
+      yield* writeCompletedItem(bgTaskThreadId, "item:bg-task:1", 1, "e");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:cold-maint:bg-pt"),
+            type: "provider-thread.updated",
+            threadId: bgTaskThreadId,
+            driver: providerDriver,
+            occurredAt: now,
+            payload: {
+              id: ProviderThreadId.make("pt:cold-maint:bg"),
+              driver: providerDriver,
+              providerInstanceId,
+              providerSessionId: null,
+              appThreadId: bgTaskThreadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [{ taskId: "bg-1", kind: "command" }],
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      yield* writeCompletedItem(deleteThreadId, "item:delete:1", 1, "f");
+
+      // Before 7 days have passed, nothing compacts.
+      const tooFresh = yield* maintenance.compactColdPayloads({ coldPayloadsAfterDays: 7 });
+      assert.strictEqual(tooFresh.compactedTurnItems, 0);
+      assert.strictEqual(tooFresh.compactedNodes, 0);
+
+      // Advance clock past 7 days.
+      yield* TestClock.adjust("8 days");
+
+      // Disabled when coldPayloadsAfterDays is null.
+      const disabled = yield* maintenance.compactColdPayloads({ coldPayloadsAfterDays: null });
+      assert.strictEqual(disabled.compactedTurnItems, 0);
+
+      // Simulate a concurrent update to item:idle:2 between candidate scan and transaction re-check.
+      const updatedPayload = JSON.stringify({
+        id: "item:idle:2",
+        threadId: idleThreadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "item:idle:2",
+        startedAt: DateTime.formatIso(now),
+        completedAt: DateTime.formatIso(now),
+        updatedAt: DateTime.formatIso(now),
+        type: "command_execution",
+        input: "run item:idle:2",
+        output: "UPDATED-CONCURRENTLY".repeat(80),
+        exitCode: 0,
+      });
+      let injectedChange = false;
+      const injectConcurrentUpdate = Effect.gen(function* () {
+        if (injectedChange) return;
+        const [item1] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          WHERE turn_item_id = 'item:idle:1'
+        `;
+        if (item1 === undefined || !ColdPayloadStore.isColdStubJson(item1.payload_json)) return;
+        injectedChange = true;
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = ${updatedPayload}
+          WHERE turn_item_id = 'item:idle:2'
+        `;
+      }).pipe(Effect.orDie);
+
+      const firstPass = yield* maintenance.compactColdPayloads({
+        coldPayloadsAfterDays: 7,
+        maxRawChunkBytes: 2000,
+        betweenPages: injectConcurrentUpdate,
+      });
+      assert.isTrue(injectedChange);
+      assert.strictEqual(firstPass.skippedChangedCount, 1);
+      // item:idle:1, node:idle:1, and item:delete:1 compacted; ineligible threads & item:idle:2 stayed hot.
+      assert.strictEqual(firstPass.compactedTurnItems, 2);
+      assert.strictEqual(firstPass.compactedNodes, 1);
+
+      const checkStub = (itemId: string) =>
+        sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          WHERE turn_item_id = ${itemId}
+        `.pipe(Effect.map((rows) => ColdPayloadStore.isColdStubJson(rows[0]!.payload_json)));
+
+      assert.isTrue(yield* checkStub("item:idle:1"));
+      assert.isFalse(yield* checkStub("item:idle:2"));
+      assert.isFalse(yield* checkStub("item:active-run:1"));
+      assert.isFalse(yield* checkStub("item:pending-req:1"));
+      assert.isFalse(yield* checkStub("item:bg-task:1"));
+      assert.isTrue(yield* checkStub("item:delete:1"));
+
+      // Upserting item:idle:1 thaws it; orphan sweep deletes ONLY its unreferenced chunk and keeps node:idle:1's chunk.
+      const later = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:cold-maint:thaw-item"),
+            type: "turn-item.updated",
+            threadId: idleThreadId,
+            occurredAt: later,
+            payload: {
+              id: TurnItemId.make("item:idle:1"),
+              threadId: idleThreadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "thawed",
+              startedAt: now,
+              completedAt: later,
+              updatedAt: later,
+              type: "command_execution",
+              input: "run item:idle:1",
+              output: "thawed output",
+              exitCode: 0,
+            },
+          },
+        ],
+      });
+      assert.isFalse(yield* checkStub("item:idle:1"));
+      const thawedProjection = yield* projections.getThreadProjection(idleThreadId);
+      assert.strictEqual(
+        thawedProjection.turnItems.find((item) => item.id === "item:idle:1")?.title,
+        "thawed",
+      );
+
+      const firstSweep = yield* maintenance.sweepOrphanColdChunks();
+      assert.strictEqual(firstSweep.deletedChunkCount, 1);
+      const idleChunksAfterItemThaw = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${idleThreadId}
+      `;
+      assert.strictEqual(idleChunksAfterItemThaw[0]?.count, 1);
+
+      // Now thaw node:idle:1; orphan sweep removes the remaining chunk for idleThreadId.
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:cold-maint:thaw-node"),
+            type: "node.updated",
+            threadId: idleThreadId,
+            occurredAt: later,
+            payload: {
+              id: NodeId.make("node:idle:1"),
+              threadId: idleThreadId,
+              runId: null,
+              parentNodeId: null,
+              rootNodeId: NodeId.make("node:idle:1"),
+              kind: "root_turn",
+              status: "completed",
+              countsForRun: true,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: later,
+            },
+          },
+        ],
+      });
+      const secondSweep = yield* maintenance.sweepOrphanColdChunks();
+      assert.strictEqual(secondSweep.deletedChunkCount, 1);
+      const idleChunksLeft = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${idleThreadId}
+      `;
+      assert.strictEqual(idleChunksLeft[0]?.count, 0);
+
+      // Deleting deleteThreadId and purging wipes its orchestration_v2_cold_payloads rows.
+      const deleteChunksBefore = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${deleteThreadId}
+      `;
+      assert.strictEqual(deleteChunksBefore[0]?.count, 1);
+
+      yield* deleteThread(makeThread(deleteThreadId, now), later);
+      const purged = yield* maintenance.purgeDeletedThread(deleteThreadId);
+      assert.isTrue(purged.purged);
+      const deleteChunksAfter = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${deleteThreadId}
+      `;
+      assert.strictEqual(deleteChunksAfter[0]?.count, 0);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "rolls back cold payload compaction transaction cleanly when read-back verification fails",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:cold-maint-corrupt");
+
+      yield* sink.write({
+        events: [
+          {
+            ...threadCreated(makeThread(threadId, now), now),
+            id: EventId.make("evt:cold-corrupt:thread"),
+          },
+          {
+            id: EventId.make("evt:cold-corrupt:item"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:cold-corrupt:1"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Corrupt test",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo test",
+              output: "verify-me-".repeat(200),
+              exitCode: 0,
+            },
+          },
+        ],
+      });
+
+      const [beforeRow] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_turn_items
+      WHERE turn_item_id = 'item:cold-corrupt:1'
+    `;
+
+      yield* sql`
+      CREATE TRIGGER corrupt_cold_chunk_maint_test
+      AFTER INSERT ON orchestration_v2_cold_payloads
+      BEGIN
+        UPDATE orchestration_v2_cold_payloads
+        SET data = zeroblob(length(new.data))
+        WHERE chunk_id = new.chunk_id;
+      END
+    `;
+
+      yield* TestClock.adjust("8 days");
+      const result = yield* maintenance.compactColdPayloads({ coldPayloadsAfterDays: 7 });
+      assert.strictEqual(result.verifyFailedCount, 1);
+      assert.strictEqual(result.compactedTurnItems, 0);
+      assert.strictEqual(result.chunksWritten, 0);
+
+      const [afterRow] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_turn_items
+      WHERE turn_item_id = 'item:cold-corrupt:1'
+    `;
+      assert.strictEqual(afterRow?.payload_json, beforeRow?.payload_json);
+
+      const [chunkCount] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads
+    `;
+      assert.strictEqual(chunkCount?.count, 0);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "isolates per-thread compaction SQL failures and keeps orphan sweep running if compaction fails during pruneEventStore",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const badThreadId = ThreadId.make("thread:cold-isolate:1-bad");
+      const goodThreadId = ThreadId.make("thread:cold-isolate:2-good");
+      const orphanThreadId = ThreadId.make("thread:cold-isolate:3-orphan");
+
+      for (const [tid, itemId] of [
+        [badThreadId, "item:isolate:bad"],
+        [goodThreadId, "item:isolate:good"],
+      ] as const) {
+        yield* sink.write({
+          events: [
+            {
+              ...threadCreated(makeThread(tid, now), now),
+              id: EventId.make(`evt:isolate:create:${tid}`),
+            },
+            {
+              id: EventId.make(`evt:isolate:item:${itemId}`),
+              type: "turn-item.updated",
+              threadId: tid,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(itemId),
+                threadId: tid,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: itemId,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: `echo ${itemId}`,
+                output: "isolate-payload-".repeat(100),
+                exitCode: 0,
+              },
+            },
+          ],
+        });
+      }
+
+      yield* TestClock.adjust("8 days");
+
+      // Part 1: Failing a single thread's scan inside compactColdPayloads must not stop the next thread.
+      const failBadThreadScan: Statement.Transformer = (statement, ctor) => {
+        const [query, params] = statement.compile();
+        if (query.includes("SELECT rowid AS row_id") && params.includes(badThreadId)) {
+          return Effect.succeed(ctor.unsafe("SELECT * FROM __missing_table_bad_thread__"));
+        }
+        return Effect.succeed(statement);
+      };
+      const partial = yield* maintenance
+        .compactColdPayloads({ coldPayloadsAfterDays: 7 })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, failBadThreadScan));
+      assert.strictEqual(partial.compactedTurnItems, 1);
+      assert.strictEqual(partial.chunksWritten, 1);
+
+      const [badRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item:isolate:bad'
+      `;
+      const [goodRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = 'item:isolate:good'
+      `;
+      assert.isFalse(ColdPayloadStore.isColdStubJson(badRow!.payload_json));
+      assert.isTrue(ColdPayloadStore.isColdStubJson(goodRow!.payload_json));
+
+      // Part 2: Failing compactColdPayloads's outer thread scan during pruneEventStore must still
+      // run sweepOrphanColdChunks and return reclaimableBytes.
+      const encodedOrphan = ColdPayloadStore.encodeColdChunk(['{"orphan":true}']);
+      yield* sql`
+        INSERT INTO orchestration_v2_cold_payloads (thread_id, codec, raw_bytes, sha256, data)
+        VALUES (
+          ${orphanThreadId},
+          ${ColdPayloadStore.COLD_PAYLOAD_CODEC},
+          ${encodedOrphan.rawBytes},
+          ${encodedOrphan.sha256},
+          ${encodedOrphan.data}
+        )
+      `;
+
+      const failOuterCompactionScan: Statement.Transformer = (statement, ctor) => {
+        const [query] = statement.compile();
+        if (
+          query.includes("FROM orchestration_v2_projection_threads AS t") &&
+          query.includes("orchestration_v2_projection_turn_items AS item")
+        ) {
+          return Effect.succeed(ctor.unsafe("SELECT * FROM __missing_table_outer_compaction__"));
+        }
+        return Effect.succeed(statement);
+      };
+
+      const pruned = yield* maintenance
+        .pruneEventStore(Effect.void, { coldPayloadsAfterDays: 7 })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, failOuterCompactionScan));
+      assert.strictEqual(pruned.compactedColdTurnItemCount, 0);
+      assert.strictEqual(pruned.compactedColdNodeCount, 0);
+      assert.strictEqual(pruned.deletedOrphanColdChunkCount, 1);
+      assert.isAtLeast(pruned.reclaimableBytes, 0);
+
+      const [orphanRemaining] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_cold_payloads WHERE thread_id = ${orphanThreadId}
+      `;
+      assert.strictEqual(orphanRemaining?.count, 0);
+    }).pipe(Effect.provide(layerTest)),
 );

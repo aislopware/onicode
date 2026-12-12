@@ -6,6 +6,10 @@ import {
   lookupRate,
   parseRateTable,
   priceUsage,
+  priceUsageWithCacheSavings,
+  PROMPT_BAND_THRESHOLDS,
+  promptBandFor,
+  representativePromptTokensForBand,
 } from "./usagePricing.ts";
 
 const rate = (input: number, cacheRead?: number) => ({
@@ -212,6 +216,101 @@ describe("usage pricing", () => {
       expect(lookupRate(table, "gemini-4-argon")).toEqual(
         lookupRate(table, "gemini/gemini-4-argon"),
       );
+    }
+  });
+
+  it("maps every prompt-size price tier to a band that prices identically to raw prompt tokens", () => {
+    expect(PROMPT_BAND_THRESHOLDS).toEqual([
+      32_000, 100_000, 128_000, 200_000, 256_000, 272_000, 512_000,
+    ]);
+    const tieredSpec: Record<string, unknown> = {
+      input_cost_per_token: 1e-6,
+      output_cost_per_token: 5e-6,
+      cache_read_input_token_cost: 1e-7,
+      cache_creation_input_token_cost: 1.25e-6,
+      cache_creation_input_token_cost_above_1hr: 2e-6,
+      input_cost_per_token_priority: 2e-6,
+      output_cost_per_token_priority: 1e-5,
+      cache_read_input_token_cost_priority: 2e-7,
+      input_cost_per_token_ultrafast: 4e-6,
+      output_cost_per_token_ultrafast: 2e-5,
+      cache_read_input_token_cost_ultrafast: 4e-7,
+    };
+    for (const [index, threshold] of PROMPT_BAND_THRESHOLDS.entries()) {
+      const k = threshold / 1_000;
+      const mult = index + 2;
+      tieredSpec[`input_cost_per_token_above_${k}k_tokens`] = mult * 1e-6;
+      tieredSpec[`output_cost_per_token_above_${k}k_tokens`] = mult * 5e-6;
+      tieredSpec[`cache_read_input_token_cost_above_${k}k_tokens`] = mult * 1e-7;
+      tieredSpec[`cache_creation_input_token_cost_above_${k}k_tokens`] = mult * 1.25e-6;
+      tieredSpec[`cache_creation_input_token_cost_above_1hr_above_${k}k_tokens`] = mult * 2e-6;
+      tieredSpec[`input_cost_per_token_above_${k}k_tokens_priority`] = mult * 2e-6;
+      tieredSpec[`output_cost_per_token_above_${k}k_tokens_priority`] = mult * 1e-5;
+      tieredSpec[`cache_read_input_token_cost_above_${k}k_tokens_priority`] = mult * 2e-7;
+      tieredSpec[`input_cost_per_token_above_${k}k_tokens_ultrafast`] = mult * 4e-6;
+      tieredSpec[`output_cost_per_token_above_${k}k_tokens_ultrafast`] = mult * 2e-5;
+      tieredSpec[`cache_read_input_token_cost_above_${k}k_tokens_ultrafast`] = mult * 4e-7;
+    }
+    const table = parseRateTable({ "tiered-model": tieredSpec });
+
+    const samplePrompts = [
+      0,
+      10_000,
+      ...PROMPT_BAND_THRESHOLDS.flatMap((threshold) => [threshold, threshold + 1]),
+      1_000_000,
+    ];
+    for (const prompt of samplePrompts) {
+      for (const modelCalls of [1, 3]) {
+        const recordTotals = {
+          uncachedInputTokens: Math.floor((prompt * modelCalls) / 2),
+          cachedInputTokens: Math.floor((prompt * modelCalls) / 4),
+          cacheCreationTokens:
+            prompt * modelCalls -
+            Math.floor((prompt * modelCalls) / 2) -
+            Math.floor((prompt * modelCalls) / 4),
+          outputTokens: 2_000,
+          reasoningTokens: 500,
+        };
+        const band = promptBandFor(recordTotals, modelCalls);
+        const rep = representativePromptTokensForBand(band);
+        if (band === 0) {
+          expect(rep).toBeLessThanOrEqual(PROMPT_BAND_THRESHOLDS[0]);
+        } else {
+          expect(rep).toBeGreaterThan(PROMPT_BAND_THRESHOLDS[band - 1]!);
+          if (band < PROMPT_BAND_THRESHOLDS.length) {
+            expect(rep).toBeLessThanOrEqual(PROMPT_BAND_THRESHOLDS[band]!);
+          }
+        }
+        for (const speed of ["standard", "fast", "ultrafast"] as const) {
+          const raw = {
+            model: "tiered-model",
+            totals: recordTotals,
+            cacheCreation1hTokens: Math.min(1_000, recordTotals.cacheCreationTokens),
+            reportedCostUsd: null,
+            speed,
+            modelCalls,
+          };
+          const fromRaw = priceUsageWithCacheSavings(table, raw);
+          const fromBand = priceUsageWithCacheSavings(table, {
+            ...raw,
+            // Deliberately pass scaled multi-record totals to ensure promptBand dictates the tier.
+            totals: {
+              uncachedInputTokens: recordTotals.uncachedInputTokens * 5,
+              cachedInputTokens: recordTotals.cachedInputTokens * 5,
+              cacheCreationTokens: recordTotals.cacheCreationTokens * 5,
+              outputTokens: recordTotals.outputTokens * 5,
+              reasoningTokens: recordTotals.reasoningTokens * 5,
+            },
+            cacheCreation1hTokens: Math.min(1_000, recordTotals.cacheCreationTokens) * 5,
+            modelCalls: 1,
+            promptBand: band,
+          });
+          expect(fromBand.costUsd).toBeCloseTo(fromRaw.costUsd * 5, 10);
+          expect(fromBand.cacheSavingsUsd).toBeCloseTo(fromRaw.cacheSavingsUsd * 5, 10);
+          expect(fromBand.speedPremiumUsd).toBeCloseTo(fromRaw.speedPremiumUsd * 5, 10);
+          expect(fromBand.costSource).toBe(fromRaw.costSource);
+        }
+      }
     }
   });
 });
