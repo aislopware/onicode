@@ -10339,6 +10339,9 @@
   "392f151cfaf9c7cc": "Enter로 인용 댓글 저장, Command/Ctrl+Enter로 저장 후 보내기, Shift+Enter로 줄 바꿈.",
   "fc064ca26ee7531b": "댓글 추가(선택 사항)…",
   "5faaba2f94d48413": "댓글 줄이기",
+  "49e356fb6a8bc6f1": ["입력창에 저장 (", ["shortcut"], ")"],
+  "b667ece21d884a48": ["저장 후 전송 (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "전송",
   "55ea4384a5bea291": "저장",
   "f4238bce6dd83f34": [
     "댓글은 최대",
