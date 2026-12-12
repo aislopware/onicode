@@ -137,6 +137,7 @@ import {
   ProjectWriteFileError,
   ProjectMutationError,
   ProviderUploadFeedbackError,
+  ProviderInstanceId,
   ProviderSetupError,
   type CompactServerConfig,
   type ResolvedKeybindingsConfig,
@@ -266,6 +267,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import { ProviderPoolRouter } from "./provider/ProviderPoolRouter.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2370,6 +2372,7 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const providerPoolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -4335,6 +4338,28 @@ export const layerWsRpc = (
             );
             return { outcome };
           }),
+        [WS_METHODS.providerSyncManagedClaudePools]: Effect.fn("ws.providerSyncManagedClaudePools")(
+          function* () {
+            if (Option.isNone(providerPoolRouterOption)) {
+              return yield* new ProviderSetupError({
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                operation: "sync-managed-claude-pools",
+                detail: "Provider pool router is not available on this server.",
+              });
+            }
+            return yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProviderSetupError({
+                    instanceId: ProviderInstanceId.make("claudeAgent"),
+                    operation: "sync-managed-claude-pools",
+                    detail: error.message,
+                    cause: error,
+                  }),
+              ),
+            );
+          },
+        ),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
         [WS_METHODS.providerAuthRespond]: (input) =>
           Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(

@@ -205,6 +205,7 @@ describe("profileSync contracts", () => {
       "offeredSourceControlProviders",
       "promptSuggestionsEnabled",
       "providerModelPreferences",
+      "providerPools",
       "pullRequestMergeMethod",
       "removeAgentCreditsOnMerge",
       "responseStreamingMode",

@@ -13,6 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type ThreadAccountRouting,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
@@ -21,6 +22,11 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import {
+  findPoolForInstance,
+  rankPoolMembers,
+  resolveEffectiveProviderPools,
+} from "./providerPools.ts";
 
 const MINUTE = 60_000;
 
@@ -81,6 +87,7 @@ export function exhaustedUsageWindow(
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
@@ -89,9 +96,45 @@ export function resolveNewThreadModelSelection(input: {
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  if (!selection) return unchanged;
+  const autoRouting = input.accountRouting?.mode === "auto";
+  if (input.explicitSelection && !autoRouting) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
+
+  // Check pool routing first so one unified router handles both Auto pools and exhausted defaults.
+  const pools = resolveEffectiveProviderPools({
+    settings: input.settings,
+    providers: input.providers,
+    projectId: input.projectId ?? null,
+  });
+  const pool =
+    (input.accountRouting
+      ? pools.find((entry) => entry.poolId === input.accountRouting?.poolId)
+      : undefined) ?? findPoolForInstance(pools, selection.instanceId);
+  if (pool && (autoRouting || (window !== undefined && pool.mode !== "manual"))) {
+    const ranked = rankPoolMembers({
+      pool,
+      model: selection.model,
+      nowMs: input.now,
+      currentInstanceId: selection.instanceId,
+      preferredEgressZone: provider?.managedPool?.egressZone,
+      purpose: "new_thread",
+    });
+    const best = ranked[0];
+    if (best && best.member.instanceId !== selection.instanceId) {
+      const nextSelection: ModelSelection = {
+        ...selection,
+        instanceId: best.member.instanceId,
+      };
+      return {
+        selection: nextSelection,
+        fallback: window && provider ? { provider, resetsAt: window.resetsAt ?? null } : null,
+      };
+    }
+  }
+
+  if (input.explicitSelection || !input.fallbackSelection) return unchanged;
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
   );
