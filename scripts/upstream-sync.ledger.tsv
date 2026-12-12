@@ -8541,3 +8541,4 @@ c9dfc7b486	skip	removed docs/user/telemetry.md surface; docs/operations/04_obser
 b3642f6597	take	ported quoteColonPlainScalars; preserved ANTIGRAVITY_PLUGIN_MARKER, fallbackName, openZipArchive, and FRONTMATTER_PATTERN
 b651e3cabf	skip	kept Onicode's GitHubCredentials.ts: already caches GitHubCliTimeoutError (15s) and macOS locked-keychain failures (2s) with tests
 41a7948b12	take	preserved Onicode Capy toggleVariants classes and appended forced-colors:data-pressed utilities
+f68849c4a4	take	fix(web): keep fenced math blocks as code blocks in the composer (#53304)
