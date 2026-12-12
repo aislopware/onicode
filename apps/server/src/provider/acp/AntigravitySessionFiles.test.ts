@@ -8,6 +8,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  antigravityManagedPath,
+  antigravityProfileRoot,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
@@ -186,5 +188,147 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
       yield* removeRetired;
       expect((yield* fs.readDirectory(parent)).toSorted()).toEqual(["other-instance"]);
     }),
+  );
+});
+
+it.layer(NodeServices.layer)("antigravityManagedPath", (it) => {
+  it.effect(
+    "accepts canonical managed profile paths and rejects symlinks, traversal, escapes, and ~/.gemini",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-managed-path-" });
+        const fakeHome = path.join(root, "home");
+        const geminiDir = path.join(fakeHome, ".gemini", "antigravity", "conversations");
+        const managedRoot = path.join(root, "state", "providers", "antigravity");
+        const profileDir = path.join(managedRoot, "profile-a");
+        const conversations = path.join(profileDir, "antigravity-acp", "conversations");
+        const outsideDir = path.join(root, "outside");
+        const outsideFile = path.join(outsideDir, "secret.db");
+        const validDb = path.join(conversations, "session-1.db");
+
+        yield* fs.makeDirectory(geminiDir, { recursive: true });
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        yield* fs.makeDirectory(outsideDir, { recursive: true });
+        yield* fs.writeFileString(validDb, "db-data");
+        yield* fs.writeFileString(outsideFile, "outside-data");
+        yield* fs.writeFileString(path.join(geminiDir, "user.db"), "gemini-data");
+
+        const canonicalProfile = yield* Effect.promise(() =>
+          antigravityProfileRoot(profileDir, {
+            managedProfilesRoot: managedRoot,
+            homeDirectory: fakeHome,
+          }),
+        );
+        expect(canonicalProfile).toBeDefined();
+
+        const resolved = yield* Effect.promise(() =>
+          antigravityManagedPath(
+            canonicalProfile!,
+            ["antigravity-acp", "conversations", "session-1.db"],
+            "file",
+            { managedProfilesRoot: managedRoot, homeDirectory: fakeHome },
+          ),
+        );
+        expect(resolved?.path).toBe(
+          path.join(canonicalProfile!, "antigravity-acp", "conversations", "session-1.db"),
+        );
+
+        // Rejects "..", ".", and embedded path separators.
+        for (const badSegments of [
+          [".."],
+          ["antigravity-acp", "..", "..", "outside", "secret.db"],
+          ["antigravity-acp/conversations", "session-1.db"],
+          ["antigravity-acp\\conversations", "session-1.db"],
+          ["."],
+          [""],
+          [],
+        ]) {
+          const bad = yield* Effect.promise(() =>
+            antigravityManagedPath(canonicalProfile!, badSegments, "file", {
+              managedProfilesRoot: managedRoot,
+              homeDirectory: fakeHome,
+            }),
+          );
+          expect(bad).toBeUndefined();
+        }
+
+        // Rejects symlinked file and symlinked intermediate directory inside profile.
+        const symlinkDb = path.join(conversations, "linked.db");
+        yield* fs.symlink(outsideFile, symlinkDb);
+        expect(
+          yield* Effect.promise(() =>
+            antigravityManagedPath(
+              canonicalProfile!,
+              ["antigravity-acp", "conversations", "linked.db"],
+              "file",
+              { managedProfilesRoot: managedRoot, homeDirectory: fakeHome },
+            ),
+          ),
+        ).toBeUndefined();
+
+        const linkedBrainDir = path.join(profileDir, "antigravity-acp", "brain");
+        yield* fs.symlink(outsideDir, linkedBrainDir);
+        expect(
+          yield* Effect.promise(() =>
+            antigravityManagedPath(
+              canonicalProfile!,
+              ["antigravity-acp", "brain", "secret.db"],
+              "file",
+              {
+                managedProfilesRoot: managedRoot,
+                homeDirectory: fakeHome,
+              },
+            ),
+          ),
+        ).toBeUndefined();
+
+        // Rejects symlinked profile directory under managedProfilesRoot.
+        const linkedProfile = path.join(managedRoot, "linked-profile");
+        yield* fs.symlink(outsideDir, linkedProfile);
+        expect(
+          yield* Effect.promise(() =>
+            antigravityProfileRoot(linkedProfile, {
+              managedProfilesRoot: managedRoot,
+              homeDirectory: fakeHome,
+            }),
+          ),
+        ).toBeUndefined();
+
+        // Rejects outside directory when managedProfilesRoot is enforced.
+        expect(
+          yield* Effect.promise(() =>
+            antigravityProfileRoot(outsideDir, {
+              managedProfilesRoot: managedRoot,
+              homeDirectory: fakeHome,
+            }),
+          ),
+        ).toBeUndefined();
+
+        // NEVER touches ~/.gemini, even without managedProfilesRoot.
+        expect(
+          yield* Effect.promise(() =>
+            antigravityProfileRoot(path.join(fakeHome, ".gemini"), {
+              homeDirectory: fakeHome,
+            }),
+          ),
+        ).toBeUndefined();
+        expect(
+          yield* Effect.promise(() =>
+            antigravityProfileRoot(path.join(fakeHome, ".gemini", "antigravity"), {
+              homeDirectory: fakeHome,
+            }),
+          ),
+        ).toBeUndefined();
+        const realGeminiProfile = yield* fs.realPath(path.join(fakeHome, ".gemini", "antigravity"));
+        expect(
+          yield* Effect.promise(() =>
+            antigravityManagedPath(realGeminiProfile, ["conversations", "user.db"], "file", {
+              homeDirectory: fakeHome,
+            }),
+          ),
+        ).toBeUndefined();
+      }),
   );
 });

@@ -722,4 +722,129 @@ describe("ColdPayloadStore", () => {
         assert.isAbove(nodeBPointer.chunkId, maxChunkIdBeforeDelete);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
+
+  it.effect(
+    "uses UTF-8 octet_length rather than character length for CJK payloads in outer and inner scans",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-10-20T00:00:00.000Z");
+        const oldIso = "2026-10-01T00:00:00.000Z";
+        const threadTurnItem = "thread:cold-cjk:item";
+        const threadNode = "thread:cold-cjk:node";
+
+        for (const tid of [threadTurnItem, threadNode]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json
+            )
+            VALUES (
+              ${tid}, 'proj:cjk', 'CJK thread', 'codex', 'full-access', 'default',
+              ${oldIso}, ${oldIso}, '{}'
+            )
+          `;
+        }
+
+        // 200 CJK chars = 600 UTF-8 bytes (>= 512) while total JS/SQLite char length stays < 512.
+        const cjkEligibleItem = JSON.stringify({
+          id: "item:cjk:eligible",
+          threadId: threadTurnItem,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo cjk",
+          output: "漢".repeat(200),
+        });
+        const cjkShortItem = JSON.stringify({
+          id: "item:cjk:short",
+          threadId: threadTurnItem,
+          type: "command_execution",
+          startedAt: oldIso,
+          input: "echo short",
+          output: "漢".repeat(80),
+        });
+        const cjkEligibleNode = JSON.stringify({
+          id: "node:cjk:eligible",
+          threadId: threadNode,
+          kind: "root_turn",
+          status: "completed",
+          summary: "語".repeat(200),
+        });
+        const cjkShortNode = JSON.stringify({
+          id: "node:cjk:short",
+          threadId: threadNode,
+          kind: "root_turn",
+          status: "completed",
+          summary: "語".repeat(80),
+        });
+
+        assert.isBelow(cjkEligibleItem.length, 512);
+        assert.isAtLeast(Buffer.byteLength(cjkEligibleItem, "utf8"), 512);
+        assert.isBelow(Buffer.byteLength(cjkShortItem, "utf8"), 512);
+        assert.isBelow(cjkEligibleNode.length, 512);
+        assert.isAtLeast(Buffer.byteLength(cjkEligibleNode, "utf8"), 512);
+        assert.isBelow(Buffer.byteLength(cjkShortNode, "utf8"), 512);
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          VALUES
+            ('item:cjk:eligible', ${threadTurnItem}, 1, 'command_execution', 'completed', ${oldIso}, ${cjkEligibleItem}, 0),
+            ('item:cjk:short', ${threadTurnItem}, 2, 'command_execution', 'completed', ${oldIso}, ${cjkShortItem}, 0)
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_nodes (
+            node_id, thread_id, root_node_id, kind, status, payload_json
+          )
+          VALUES
+            ('node:cjk:eligible', ${threadNode}, 'node:cjk:eligible', 'root_turn', 'completed', ${cjkEligibleNode}),
+            ('node:cjk:short', ${threadNode}, 'node:cjk:short', 'root_turn', 'completed', ${cjkShortNode})
+        `;
+
+        const compacted = yield* compactColdPayloads(sql, { coldPayloadsAfterDays: 7, now });
+        assert.strictEqual(compacted.compactedTurnItems, 1);
+        assert.strictEqual(compacted.compactedNodes, 1);
+        assert.strictEqual(compacted.chunksWritten, 2);
+
+        const itemRows = yield* sql<{
+          readonly turn_item_id: string;
+          readonly payload_json: string;
+        }>`
+          SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadTurnItem}
+        `;
+        const itemById = new Map(itemRows.map((row) => [row.turn_item_id, row.payload_json]));
+        assert.isTrue(isColdStubJson(itemById.get("item:cjk:eligible")!));
+        assert.strictEqual(
+          coldStubOriginalBytes(itemById.get("item:cjk:eligible")!),
+          Buffer.byteLength(cjkEligibleItem, "utf8"),
+        );
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, itemById.get("item:cjk:eligible")!, {
+            threadId: threadTurnItem,
+          }),
+          cjkEligibleItem,
+        );
+        assert.strictEqual(itemById.get("item:cjk:short"), cjkShortItem);
+
+        const nodeRows = yield* sql<{ readonly node_id: string; readonly payload_json: string }>`
+          SELECT node_id, payload_json FROM orchestration_v2_projection_nodes
+          WHERE thread_id = ${threadNode}
+        `;
+        const nodeById = new Map(nodeRows.map((row) => [row.node_id, row.payload_json]));
+        assert.isTrue(isColdStubJson(nodeById.get("node:cjk:eligible")!));
+        assert.strictEqual(
+          coldStubOriginalBytes(nodeById.get("node:cjk:eligible")!),
+          Buffer.byteLength(cjkEligibleNode, "utf8"),
+        );
+        assert.strictEqual(
+          yield* hydrateColdPayload(sql, nodeById.get("node:cjk:eligible")!, {
+            threadId: threadNode,
+          }),
+          cjkEligibleNode,
+        );
+        assert.strictEqual(nodeById.get("node:cjk:short"), cjkShortNode);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });

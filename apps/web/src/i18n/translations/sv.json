@@ -25581,5 +25581,45 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4b87f3dfbdd823de": "Ta bort gamla leverantörssessioner",
+  "559d091194a83a44": "Komprimera stora verktygsutdata i inaktiva trådar förlustfritt efter så här många dagar för att spara databasutrymme.",
+  "5dd7cd01819e5b11": "Ta bort gamla kodlägesartefakter",
+  "74d420cf8abd8734": "Ta bort inaktiva Antigravity-sessionsdatabaser efter så här många dagar samtidigt som användningshistorik och användarfiler bevaras.",
+  "876b3bbdc72e9cf7": [
+    "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Automatisk borttagning väntar till ",
+    ["date"],
+    " så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem."
+  ],
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": Rensade ", ["count"], " inaktiv tråd."],
+        "other": [["environment"], ": Rensade ", ["count"], " inaktiva trådar."]
+      }
+    ]
+  ],
+  "9b3527d7dc1891be": "Standardvärden för automatisk lagringsrensning",
+  "b1305b0b0f2f9483": "Kodlägesartefakter",
+  "bb9df222d9b6355a": "Ta bort skriptspill, media och anropsloggar från inaktiva trådar efter så här många dagar. Aktiva trådar behålls.",
+  "bc121133901385f2": "Automatisk rensning behåller nu som standard aktuella loggar, webbläsarbilder, kodlägesartefakter, komprimerad historik och leverantörssessioner. Befintliga installationer väntar 7 dagar före den första automatiska borttagningen så att du kan justera eller stänga av valfri regel. Worktrees förblir avstängda om du inte aktiverar dem.",
+  "c3ee5e5b9c9f4ce0": "Leverantörssessioner",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Automatisk borttagning är pausad under 7-dagarsperioden."
+  ],
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": ",
+    ["removed"],
+    " borttagna, ",
+    ["skipped"],
+    " behållna."
+  ],
+  "dcf10adbbd05b6be": "Komprimera nyttolaster i inaktiva trådar"
 }

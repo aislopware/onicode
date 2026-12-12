@@ -16,6 +16,7 @@ import {
 } from "../provider/Drivers/antigravityUsageReader.ts";
 import { QUARTER_HOUR_MS, UsageAggregator } from "./usageAggregation.ts";
 import {
+  canAntigravityOpenUsageCacheDb,
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
   isSqliteFullError,
@@ -3051,6 +3052,367 @@ describe("UsageCacheDb", () => {
         agyRecovered.db!.close();
       }
       expect(NodeFS.existsSync(dbPath)).toBe(true);
+    });
+  });
+
+  it("keeps verified SQLite history readable and leaves malformed leftover legacy JSON untouched when import_state is complete", () => {
+    withTempDir((stateDir) => {
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+      const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+      const slot = Math.floor(slotTs / QUARTER_HOUR_MS);
+
+      // Seed a complete SQLite DB with retired rollup history, active files, and Antigravity data.
+      const initial = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(initial.mode).toBe("sqlite");
+      const db = initial.db!;
+      try {
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/retired", volumeId: "dev-r:1" },
+            { provider: "claude", root: "/active", volumeId: "dev-a:1" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/retired/gone.jsonl",
+              root: "/retired",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-retired-keep",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 67,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 1,
+            },
+            {
+              path: "/active/live.jsonl",
+              root: "/active",
+              entry: makeCachedFile([
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-live-keep" }),
+              ]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/retired",
+              walkedVolumeId: "dev-r:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        expect(
+          db.commitBatch({
+            formats: TEST_FORMAT_MAP,
+            nowMs: tRetire,
+            walkObservations: [
+              {
+                provider: "claude",
+                root: "/retired",
+                walkedVolumeId: "dev-r:1",
+                presentPaths: new Set(),
+                fullWalk: true,
+                nowMs: tRetire,
+              },
+            ],
+          }).retiredPaths,
+        ).toEqual(["/retired/gone.jsonl"]);
+        db.upsertAntigravityDatabases(
+          new Map<string, CachedDatabase>([
+            [
+              "/agy/verified.db",
+              {
+                root: "/agy",
+                fingerprint: "100:200:300/-",
+                data: { models: new Map(), candidates: [] },
+                goneAt: null,
+              },
+            ],
+          ]),
+        );
+      } finally {
+        db.close();
+      }
+
+      const verifyHistoryReadable = (openedDb: UsageCacheDb) => {
+        expect(openedDb.getImportState()).toBe("complete");
+        expect(openedDb.loadActiveFiles(TEST_FORMAT_MAP).files.has("/active/live.jsonl")).toBe(
+          true,
+        );
+        expect(openedDb.loadAntigravityDatabases().has("/agy/verified.db")).toBe(true);
+        const snap = openedDb.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/retired" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-retired-keep"],
+        });
+        expect(snap.retiredKeys.has("k-retired-keep")).toBe(true);
+        expect(snap.rollupsByDir[0]?.[0]?.totals.outputTokens).toBe(67);
+      };
+
+      // Case 1: Syntactically unparseable leftover transcript JSON.
+      const brokenTranscript = "{not-valid-json";
+      NodeFS.writeFileSync(scanJsonPath, brokenTranscript);
+      const warnings1: string[] = [];
+      const res1 = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        onWarning: (msg) => warnings1.push(msg),
+      });
+      expect(res1.mode).toBe("sqlite");
+      expect(res1.outcome).toBeNull();
+      expect(warnings1.length).toBeGreaterThan(0);
+      expect(res1.mode === "sqlite" ? res1.warnings : []).toEqual(warnings1);
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(brokenTranscript);
+      try {
+        verifyHistoryReadable(res1.db!);
+      } finally {
+        res1.db!.close();
+      }
+
+      // Case 2: Structurally malformed leftover transcript JSON (incomplete entry decode).
+      const structuralBad = JSON.stringify({
+        version: 19,
+        models: [],
+        sessions: [],
+        files: { "/bad.jsonl": { s: "nope", p: "claude", r: [], t: [] } },
+      });
+      NodeFS.writeFileSync(scanJsonPath, structuralBad);
+      const warnings2: string[] = [];
+      const res2 = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        onWarning: (msg) => warnings2.push(msg),
+      });
+      expect(res2.mode).toBe("sqlite");
+      expect(res2.outcome).toBeNull();
+      expect(warnings2.length).toBeGreaterThan(0);
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(structuralBad);
+      try {
+        verifyHistoryReadable(res2.db!);
+      } finally {
+        res2.db!.close();
+      }
+      NodeFS.unlinkSync(scanJsonPath);
+
+      // Case 3: Syntactically unparseable leftover Antigravity JSON via openAntigravityUsageCacheDb.
+      const brokenAgy = "{broken-agy";
+      NodeFS.writeFileSync(agyJsonPath, brokenAgy);
+      const warnings3: string[] = [];
+      const res3 = openAntigravityUsageCacheDb({
+        stateDir,
+        onWarning: (msg) => warnings3.push(msg),
+      });
+      expect(res3.mode).toBe("sqlite");
+      expect(res3.outcome).toBeNull();
+      expect(warnings3.length).toBeGreaterThan(0);
+      expect(NodeFS.readFileSync(agyJsonPath, "utf8")).toBe(brokenAgy);
+      try {
+        verifyHistoryReadable(res3.db!);
+      } finally {
+        res3.db!.close();
+      }
+    });
+  });
+
+  it("opens SQLite directly via openAntigravityUsageCacheDb when import_state is complete and only a malformed transcript JSON remains", () => {
+    withTempDir((stateDir) => {
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+
+      const initial = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(initial.mode).toBe("sqlite");
+      try {
+        initial.db!.upsertAntigravityDatabases(
+          new Map<string, CachedDatabase>([
+            [
+              "/agy/existing.db",
+              {
+                root: "/agy",
+                fingerprint: "100:200:300/-",
+                data: { models: new Map(), candidates: [] },
+                goneAt: null,
+              },
+            ],
+          ]),
+        );
+      } finally {
+        initial.db!.close();
+      }
+
+      const brokenTranscript = "{not-valid-json";
+      NodeFS.writeFileSync(scanJsonPath, brokenTranscript);
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(false);
+      expect(canAntigravityOpenUsageCacheDb(stateDir)).toBe(true);
+
+      const opened = openAntigravityUsageCacheDb({ stateDir });
+      expect(opened.mode).toBe("sqlite");
+      expect(opened.outcome).toBeNull();
+      expect(opened.db).not.toBeNull();
+      try {
+        expect(opened.db!.loadAntigravityDatabases().has("/agy/existing.db")).toBe(true);
+        opened.db!.upsertAntigravityDatabases(
+          new Map<string, CachedDatabase>([
+            [
+              "/agy/new-after-malformed.db",
+              {
+                root: "/agy",
+                fingerprint: "101:201:301/-",
+                data: { models: new Map(), candidates: [] },
+                goneAt: null,
+              },
+            ],
+          ]),
+        );
+      } finally {
+        opened.db!.close();
+      }
+
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(brokenTranscript);
+      const reopened = openAntigravityUsageCacheDb({ stateDir });
+      expect(reopened.mode).toBe("sqlite");
+      try {
+        const dbs = reopened.db!.loadAntigravityDatabases();
+        expect(dbs.has("/agy/existing.db")).toBe(true);
+        expect(dbs.has("/agy/new-after-malformed.db")).toBe(true);
+      } finally {
+        reopened.db!.close();
+      }
+    });
+  });
+
+  it("reconciles a valid coexisting Antigravity JSON when transcript JSON is malformed under import_state complete", () => {
+    withTempDir((stateDir) => {
+      const scanJsonPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+      const agyJsonPath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+
+      const initial = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(initial.mode).toBe("sqlite");
+      try {
+        initial.db!.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/active", volumeId: "dev-a:1" }],
+          dirtyFiles: [
+            {
+              path: "/active/live.jsonl",
+              root: "/active",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-live-reconcile" })]),
+              seq: 1,
+            },
+          ],
+          runMaintenance: false,
+        });
+        initial.db!.upsertAntigravityDatabases(
+          new Map<string, CachedDatabase>([
+            [
+              "/agy/existing.db",
+              {
+                root: "/agy",
+                fingerprint: "100:200:300/-",
+                data: { models: new Map(), candidates: [] },
+                goneAt: null,
+              },
+            ],
+          ]),
+        );
+      } finally {
+        initial.db!.close();
+      }
+
+      // Case A: Syntactically unparseable transcript JSON + valid coexisting Antigravity JSON.
+      const brokenTranscript = "{not-valid-json";
+      NodeFS.writeFileSync(scanJsonPath, brokenTranscript);
+      const agyCacheSyntax = makeAntigravityUsageCache();
+      agyCacheSyntax.databases.set("/agy/reconciled-syntax.db", {
+        root: "/agy",
+        fingerprint: "200:500:600/-",
+        data: { models: new Map(), candidates: [] },
+      });
+      NodeFS.writeFileSync(agyJsonPath, encodeAntigravityUsageCache(agyCacheSyntax));
+
+      const warningsSyntax: string[] = [];
+      const resSyntax = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        onWarning: (msg) => warningsSyntax.push(msg),
+      });
+      expect(resSyntax.mode).toBe("sqlite");
+      expect(resSyntax.outcome).toBe("migrated");
+      expect(warningsSyntax.length).toBeGreaterThan(0);
+      expect(resSyntax.mode === "sqlite" ? resSyntax.warnings : []).toEqual(warningsSyntax);
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(brokenTranscript);
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(false);
+      try {
+        expect(resSyntax.db!.loadActiveFiles(TEST_FORMAT_MAP).files.has("/active/live.jsonl")).toBe(
+          true,
+        );
+        const agyDbs = resSyntax.db!.loadAntigravityDatabases();
+        expect(agyDbs.has("/agy/existing.db")).toBe(true);
+        expect(agyDbs.has("/agy/reconciled-syntax.db")).toBe(true);
+      } finally {
+        resSyntax.db!.close();
+      }
+
+      // Case B: Structurally malformed transcript JSON + valid coexisting Antigravity JSON.
+      const structuralBad = JSON.stringify({
+        version: 19,
+        models: [],
+        sessions: [],
+        files: { "/bad.jsonl": { s: "nope", p: "claude", r: [], t: [] } },
+      });
+      NodeFS.writeFileSync(scanJsonPath, structuralBad);
+      const agyCacheStructural = makeAntigravityUsageCache();
+      agyCacheStructural.databases.set("/agy/reconciled-structural.db", {
+        root: "/agy",
+        fingerprint: "201:501:601/-",
+        data: { models: new Map(), candidates: [] },
+      });
+      NodeFS.writeFileSync(agyJsonPath, encodeAntigravityUsageCache(agyCacheStructural));
+
+      const warningsStructural: string[] = [];
+      const resStructural = openUsageCacheWithMigration({
+        stateDir,
+        formats: TEST_FORMAT_MAP,
+        onWarning: (msg) => warningsStructural.push(msg),
+      });
+      expect(resStructural.mode).toBe("sqlite");
+      expect(resStructural.outcome).toBe("migrated");
+      expect(warningsStructural.length).toBeGreaterThan(0);
+      expect(resStructural.mode === "sqlite" ? resStructural.warnings : []).toEqual(
+        warningsStructural,
+      );
+      expect(NodeFS.readFileSync(scanJsonPath, "utf8")).toBe(structuralBad);
+      expect(NodeFS.existsSync(agyJsonPath)).toBe(false);
+      try {
+        expect(
+          resStructural.db!.loadActiveFiles(TEST_FORMAT_MAP).files.has("/active/live.jsonl"),
+        ).toBe(true);
+        const agyDbs = resStructural.db!.loadAntigravityDatabases();
+        expect(agyDbs.has("/agy/existing.db")).toBe(true);
+        expect(agyDbs.has("/agy/reconciled-syntax.db")).toBe(true);
+        expect(agyDbs.has("/agy/reconciled-structural.db")).toBe(true);
+      } finally {
+        resStructural.db!.close();
+      }
     });
   });
 });

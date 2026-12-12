@@ -1048,7 +1048,7 @@ const eligibleTurnItemPredicate = (
   const col = (name: string) => sql.literal(prefix === "" ? name : `${prefix}.${name}`);
   return sql`
     ${col("inline_work_output")} <> 1
-    AND length(${col("payload_json")}) >= ${minPayloadBytes}
+    AND octet_length(${col("payload_json")}) >= ${minPayloadBytes}
     AND substr(${col("payload_json")}, 1, 10) <> ${COLD_STUB_PREFIX}
     AND json_valid(${col("payload_json")})
     AND ${col("payload_json")} NOT LIKE '%htmlRender%'
@@ -1216,7 +1216,7 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
         FROM orchestration_v2_projection_nodes
         WHERE thread_id = ${threadId}
           AND rowid > ${afterNodeRowId}
-          AND length(payload_json) >= ${minPayloadBytes}
+          AND octet_length(payload_json) >= ${minPayloadBytes}
           AND substr(payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
           AND json_valid(payload_json)
         ORDER BY rowid ASC
@@ -1261,7 +1261,7 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
           OR EXISTS (
             SELECT 1 FROM orchestration_v2_projection_nodes AS node
             WHERE node.thread_id = t.thread_id
-              AND length(node.payload_json) >= ${minPayloadBytes}
+              AND octet_length(node.payload_json) >= ${minPayloadBytes}
               AND substr(node.payload_json, 1, 10) <> ${COLD_STUB_PREFIX}
               AND json_valid(node.payload_json)
           )

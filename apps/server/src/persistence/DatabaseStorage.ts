@@ -18,6 +18,7 @@ import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -78,6 +79,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
+  const settingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const restart = yield* ServerRestart;
   const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
   let reclaimFailure = Option.getOrUndefined(
@@ -252,7 +254,16 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
-    const result = yield* maintenance.pruneEventStore(betweenPages);
+    const coldPayloadsAfterDays = Option.isSome(settingsService)
+      ? yield* settingsService.value.getSettings.pipe(
+          Effect.map((settings) => settings.storageCleanup.coldPayloadsAfterDays),
+          Effect.orElseSucceed(() => null),
+        )
+      : undefined;
+    const result = yield* maintenance.pruneEventStore(
+      betweenPages,
+      coldPayloadsAfterDays === undefined ? undefined : { coldPayloadsAfterDays },
+    );
     if (
       result.compactedColdTurnItemCount > 0 ||
       result.compactedColdNodeCount > 0 ||
