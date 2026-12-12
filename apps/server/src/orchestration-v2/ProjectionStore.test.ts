@@ -20585,3 +20585,132 @@ it.effect(
       });
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "wraps readShellSnapshot row collection and cold-chunk hydration inside a single SQL transaction",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-read-shell-txn");
+      const threadId = ThreadId.make("thread:cold-read-shell-txn");
+      const runId = RunId.make("run:cold-read-shell-txn:1");
+      const rootNodeId = NodeId.make("node:cold-read-shell-txn:root");
+      const errorItemId = TurnItemId.make("item:cold-read-shell-txn:error");
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("evt:cold-read-shell-txn:thread"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Cold shell txn thread",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-read-shell-txn:run"),
+          type: "run.created",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:cold-read-shell-txn:u1"),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-read-shell-txn:error"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: errorItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: `Rate limit details: ${"detail-".repeat(120)}`,
+              resetAt: "2099-01-01T00:00:00.000Z",
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          },
+        },
+      ];
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 1);
+
+      const { statements, tracer, queryTransactions } = traceSqlStatements();
+      const decode = yield* store.readShellSnapshot().pipe(Effect.withTracer(tracer));
+      assert.isAbove(statements.length, 0);
+      assert.isTrue(statements.some((query) => query.includes("orchestration_v2_cold_payloads")));
+      assert.isNotNull(queryTransactions[0]);
+      assert.strictEqual(new Set(queryTransactions).size, 1);
+
+      const snapshot = yield* decode;
+      const shell = snapshot.threads.find((thread) => thread.id === threadId);
+      assert.strictEqual(shell?.lastErrorClass, "usage_limit");
+      assert.strictEqual(shell?.lastErrorCode, "usageLimitExceeded");
+
+      const nested = yield* sql.withTransaction(store.readShellSnapshot()).pipe(Effect.flatten);
+      assert.deepStrictEqual(nested, snapshot);
+    }).pipe(Effect.provide(layerTest)),
+);

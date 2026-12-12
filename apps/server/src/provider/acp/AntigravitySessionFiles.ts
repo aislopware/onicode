@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- lstat and realpath prove no managed component is a symlink or escapes the profile root.
+import type * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -7,7 +12,184 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { protoFields } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  antigravityManagedPath as baseAntigravityManagedPath,
+  antigravityProfileRoot as baseAntigravityProfileRoot,
+} from "./AntigravityProfilePaths.ts";
+
+export interface AntigravityManagedPathOptions {
+  /** When set, proves `profileRoot` stays strictly below Onicode's managed Antigravity profiles dir. */
+  readonly managedProfilesRoot?: string | undefined;
+  /** Optional home directory override used to reject `~/.gemini` paths (defaults to OS home dir). */
+  readonly homeDirectory?: string | undefined;
+}
+
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
+
+function normalizePathForComparison(target: string): string {
+  return NodePath.sep === "\\" ? target.toLowerCase() : target;
+}
+
+function isWithinOrEqual(candidate: string, parent: string): boolean {
+  const relative = NodePath.relative(
+    normalizePathForComparison(parent),
+    normalizePathForComparison(candidate),
+  );
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  );
+}
+
+function isStrictlyWithin(candidate: string, parent: string): boolean {
+  const relative = NodePath.relative(
+    normalizePathForComparison(parent),
+    normalizePathForComparison(candidate),
+  );
+  return (
+    relative.length > 0 &&
+    relative !== ".." &&
+    !relative.startsWith(`..${NodePath.sep}`) &&
+    !NodePath.isAbsolute(relative)
+  );
+}
+
+function isSafeManagedSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("/") &&
+    !segment.includes("\\") &&
+    !segment.includes("\0") &&
+    !WINDOWS_DRIVE_PREFIX.test(segment)
+  );
+}
+
+async function isUnderGeminiHome(targetPath: string, homeDirectory?: string): Promise<boolean> {
+  const homes = new Set<string>();
+  if (homeDirectory !== undefined && homeDirectory.length > 0) {
+    homes.add(NodePath.resolve(homeDirectory));
+  }
+  const osHome = NodeOS.homedir();
+  if (osHome.length > 0) {
+    homes.add(NodePath.resolve(osHome));
+  }
+  const resolvedTarget = NodePath.resolve(targetPath);
+  const realTarget = await NodeFSP.realpath(resolvedTarget).catch(() => resolvedTarget);
+
+  for (const home of homes) {
+    const candidates = new Set<string>([NodePath.join(home, ".gemini")]);
+    const realHome = await NodeFSP.realpath(home).catch(() => undefined);
+    if (realHome !== undefined) {
+      candidates.add(NodePath.join(realHome, ".gemini"));
+    }
+    const realGemini = await NodeFSP.realpath(NodePath.join(home, ".gemini")).catch(
+      () => undefined,
+    );
+    if (realGemini !== undefined) {
+      candidates.add(realGemini);
+    }
+    for (const geminiRoot of candidates) {
+      if (isWithinOrEqual(resolvedTarget, geminiRoot) || isWithinOrEqual(realTarget, geminiRoot)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function verifyUnderManagedProfilesRoot(
+  realProfileRoot: string,
+  managedProfilesRoot: string,
+): Promise<boolean> {
+  if (managedProfilesRoot.length === 0 || managedProfilesRoot.includes("\0")) return false;
+  const realManagedRoot = await NodeFSP.realpath(managedProfilesRoot).catch(() => undefined);
+  if (realManagedRoot === undefined) return false;
+  if (!isStrictlyWithin(realProfileRoot, realManagedRoot)) return false;
+
+  const relative = NodePath.relative(realManagedRoot, realProfileRoot);
+  let current = realManagedRoot;
+  for (const segment of relative.split(NodePath.sep)) {
+    if (!isSafeManagedSegment(segment)) return false;
+    current = NodePath.join(current, segment);
+    const stat = await NodeFSP.lstat(current).catch(() => undefined);
+    if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) {
+      return false;
+    }
+  }
+  return (await NodeFSP.realpath(current).catch(() => undefined)) === realProfileRoot;
+}
+
+/**
+ * Resolves a managed Antigravity profile directory to its canonical real path while rejecting
+ * symlinks, `~/.gemini`, and escapes outside `managedProfilesRoot` when supplied.
+ */
+export async function antigravityProfileRoot(
+  profileDirectory: string,
+  options?: AntigravityManagedPathOptions,
+): Promise<string | undefined> {
+  if (profileDirectory.length === 0 || profileDirectory.includes("\0")) return undefined;
+  const stat = await NodeFSP.lstat(profileDirectory).catch(() => undefined);
+  if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
+  const root = await baseAntigravityProfileRoot(profileDirectory);
+  if (root === undefined) return undefined;
+  if (
+    (await isUnderGeminiHome(profileDirectory, options?.homeDirectory)) ||
+    (await isUnderGeminiHome(root, options?.homeDirectory))
+  ) {
+    return undefined;
+  }
+  if (
+    options?.managedProfilesRoot !== undefined &&
+    !(await verifyUnderManagedProfilesRoot(root, options.managedProfilesRoot))
+  ) {
+    return undefined;
+  }
+  return root;
+}
+
+/**
+ * Proves a native runtime entry stays strictly inside a canonical Onicode-managed Antigravity
+ * profile: rejects `..`, path separators, symlinks, `~/.gemini`, and escapes outside the profile.
+ */
+export async function antigravityManagedPath(
+  profileRoot: string,
+  segments: ReadonlyArray<string>,
+  kind: "file" | "directory",
+  options?: AntigravityManagedPathOptions,
+): Promise<{ readonly path: string; readonly info: NodeFS.Stats } | undefined> {
+  if (profileRoot.length === 0 || profileRoot.includes("\0") || segments.length === 0) {
+    return undefined;
+  }
+  for (const segment of segments) {
+    if (!isSafeManagedSegment(segment)) return undefined;
+  }
+  const profileStat = await NodeFSP.lstat(profileRoot).catch(() => undefined);
+  if (profileStat === undefined || profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
+    return undefined;
+  }
+  const canonicalProfileRoot = await NodeFSP.realpath(profileRoot).catch(() => undefined);
+  if (canonicalProfileRoot === undefined || canonicalProfileRoot !== profileRoot) {
+    return undefined;
+  }
+  if (await isUnderGeminiHome(canonicalProfileRoot, options?.homeDirectory)) {
+    return undefined;
+  }
+  if (
+    options?.managedProfilesRoot !== undefined &&
+    !(await verifyUnderManagedProfilesRoot(canonicalProfileRoot, options.managedProfilesRoot))
+  ) {
+    return undefined;
+  }
+  const resolved = await baseAntigravityManagedPath(canonicalProfileRoot, segments, kind);
+  if (resolved === undefined) return undefined;
+  if (!isStrictlyWithin(resolved.path, canonicalProfileRoot)) return undefined;
+  if (await isUnderGeminiHome(resolved.path, options?.homeDirectory)) return undefined;
+  return resolved;
+}
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const decodeSessionMetadata = Schema.decodeEffect(
