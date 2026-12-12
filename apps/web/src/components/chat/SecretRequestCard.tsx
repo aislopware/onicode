@@ -53,7 +53,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
@@ -298,6 +297,9 @@ function DestinationName(props: { readonly name: string }) {
   return <span className="font-medium text-foreground">{props.name}</span>;
 }
 
+/** A label written as an environment variable name, the only kind worth repeating as a prefix. */
+const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
+
 /** The host as a text link inside the reason; the full address shows on hover and focus. */
 function HostLink(props: { readonly href: string; readonly host: string }) {
   return (
@@ -410,6 +412,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
+  const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
       key={input.key}
@@ -417,6 +420,7 @@ function PendingSecretRequestForm(props: {
       input={input}
       // A single input is labelled by the card title.
       label={multiple ? input.label : undefined}
+      prefix={prefix}
       value={secretRequestValue(values, input.key)}
       disabled={submitting}
       invalid={error !== null}
@@ -489,27 +493,30 @@ function PendingSecretRequestForm(props: {
             />
           ) : null}
           {multiple ? null : (
-            <div className="min-w-40 flex-1">
+            <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
               {source === null ? (
                 inputs.map(field)
               ) : (
-                <Input
-                  id={inputId(0)}
-                  font="mono"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  placeholder={source.referencePlaceholder}
-                  value={reference}
-                  disabled={submitting}
-                  aria-invalid={error !== null || undefined}
-                  aria-describedby={describedBy}
-                  onChange={(event) => {
-                    setReference(event.currentTarget.value);
-                    setError(null);
-                  }}
-                />
+                <InputGroup>
+                  {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
+                  <InputGroupInput
+                    id={inputId(0)}
+                    font="mono"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    placeholder={source.referencePlaceholder}
+                    value={reference}
+                    disabled={submitting}
+                    aria-invalid={error !== null || undefined}
+                    aria-describedby={describedBy}
+                    onChange={(event) => {
+                      setReference(event.currentTarget.value);
+                      setError(null);
+                    }}
+                  />
+                </InputGroup>
               )}
             </div>
           )}
@@ -578,10 +585,22 @@ function PendingSecretRequestForm(props: {
   );
 }
 
+/** The variable's name before the value; the title above shows it whole when this is cut. */
+function SecretVariablePrefix(props: { readonly prefix: string }) {
+  return (
+    <InputGroupAddon className="max-w-1/2 min-w-0 shrink-0">
+      <p className="min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground">
+        {props.prefix}
+      </p>
+    </InputGroupAddon>
+  );
+}
+
 function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
   readonly label: string | undefined;
+  readonly prefix: string | null;
   readonly value: string;
   readonly disabled: boolean;
   readonly invalid: boolean;
@@ -605,6 +624,7 @@ function SecretRequestField(props: {
   };
   const control = (
     <InputGroup>
+      {props.prefix !== null ? <SecretVariablePrefix prefix={props.prefix} /> : null}
       <InputGroupInput
         ref={inputRef}
         id={props.id}

@@ -8774,3 +8774,4 @@ d395837a10	take	fix(shared): SubRip subtitle attachments preview as text without
 d22f2ec1a2	skip	kept Onicode's O(n) backward-scanning detectComposerPathTrigger (90dffe118fd/5e45e75f32a) over upstream regex lookbehind+negative-lookahead: linear time, already covers and tests both full-width comma mention cases
 fd5a7849cb	take	SecretRequestCard single-line header + inner box; kept border-border, ~/icons KeyRoundIcon, and destination/phoneAlertedOnInput footer notes
 a2a50b2c48	take	secretRequestReasonParts + inline HostLink tooltip; preserved trimCitation, ~/icons ArrowUpRightIcon, and Onicode destination/phone notes
+bd020c4086	take	fix(web): a secret request named like an environment variable shows that name before the value (#53632)
