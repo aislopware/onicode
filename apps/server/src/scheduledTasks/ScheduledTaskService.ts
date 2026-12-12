@@ -298,6 +298,7 @@ export interface ScheduleReplica {
   readonly timeZone: string;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly hasBoundThread: boolean;
+  readonly hasGateScript?: boolean;
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
   readonly lastRunStatus: ScheduledTask["lastRunStatus"];
@@ -351,6 +352,7 @@ function exportOwnedScheduleReplica(input: {
     timeZone,
     threadMode: scheduledTaskThreadMode(task),
     hasBoundThread: task.threadId !== null,
+    ...(task.gateScript !== undefined ? { hasGateScript: true } : {}),
     nextRunAt: task.nextRunAt,
     lastRunAt: task.lastRunAt,
     lastRunStatus: task.lastRunStatus,

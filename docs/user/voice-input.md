@@ -13,10 +13,10 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 ## Choose where audio goes
 
 On desktop, you choose where transcription runs.
-When the desktop app runs on the computer you are using, the first microphone press picks
-this computer, downloads its speech model once, and keeps your audio here. Anywhere else,
-nothing is recorded or sent until you choose one: open **Settings → Voice** and set
-**Transcribe with** to the environment that should transcribe for you.
+On first microphone press, the desktop app picks your local computer, downloads its speech model
+once, and keeps your audio here. To transcribe on a different environment instead (or if local
+transcription is unavailable), open **Settings → Voice** and set **Transcribe with** to the
+environment that should transcribe for you.
 On a new device, the microphone or dictation shortcut opens that setting from the composer.
 Microphone audio recorded on this device is sent to that environment over your
 authenticated connection, transcribed there, and discarded. The choice is saved
@@ -62,7 +62,8 @@ until you choose another.
 The **Model** line in **Settings → Voice** downloads the selected model. To pick another,
 open **Settings → Voice → Advanced → Models**, download a model, and choose **Use model** if it
 isn’t already selected. **Test model** lets you try it without sending a message.
-If you use the composer microphone before a model is installed, it offers to download one.
+If you press the composer microphone on desktop before a model is installed, Onicode starts
+downloading the recommended model for you automatically.
 The recommendation uses your Voice language, or your system’s preferred languages with **Auto-detect**.
 
 If another app already downloaded one of these models, you don’t need a second copy.
@@ -176,10 +177,11 @@ the model hears the cue as a dictionary hint.
 
 ## Test and troubleshoot
 
-In **Settings → Voice → Advanced → Microphone** on desktop (or **Settings → Voice** on mobile),
-voice input uses the first connected microphone in the **Microphone** list. A microphone joins
-the list below System default the first time it is seen, so nothing changes until you move it up.
-If a preferred microphone is unplugged, the next connected one is used.
+In **Settings → Voice → Advanced → Microphone** on desktop (or **Settings → Voice → Advanced →
+Microphones** on mobile), voice input uses the first connected microphone in the **Microphone**
+list. A microphone joins the list below System default the first time it is seen, so nothing
+changes until you move it up. If a preferred microphone is unplugged, the next connected one is
+used.
 
 **Test microphone** records from that microphone for up to ten seconds and
 plays it back; the audio stays on this device and is never transcribed, so silent playback

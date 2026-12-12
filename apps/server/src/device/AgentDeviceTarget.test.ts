@@ -375,4 +375,75 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   );
+
+  it.effect(
+    "sets AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT only for bound plain-HTTP farm launchers without CLI URL/config overrides",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-farm-http-" });
+        const entryPath = path.join(dir, "cli.mjs");
+        yield* fs.writeFileString(
+          entryPath,
+          "console.log(JSON.stringify({ allow: process.env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT ?? null }));",
+        );
+        const httpConfig = path.join(dir, "farm-http.json");
+        const httpsConfig = path.join(dir, "farm-https.json");
+        const otherHttpConfig = path.join(dir, "other-http.json");
+        yield* writeAgentDeviceConfig(httpConfig, {
+          baseUrl: "http://100.64.0.1:8787/agent-device",
+          token: "farm-token",
+        });
+        yield* writeAgentDeviceConfig(httpsConfig, {
+          baseUrl: "https://farm.example.com/agent-device",
+          token: "farm-token",
+        });
+        yield* writeAgentDeviceConfig(otherHttpConfig, {
+          baseUrl: "http://100.64.0.2:8787/agent-device",
+          token: "other-token",
+        });
+
+        const farmHttp = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "farm-http",
+          targetArgs: ["--config", httpConfig, "--session", "farm-http"],
+          allowInsecureTransport: true,
+        });
+        const farmHttps = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "farm-https",
+          targetArgs: ["--config", httpsConfig, "--session", "farm-https"],
+          allowInsecureTransport: true,
+        });
+        const localHttp = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "local-http",
+          targetArgs: ["--config", httpConfig, "--session", "local-http"],
+        });
+
+        const run = (launcherCmd: string, args: ReadonlyArray<string>) =>
+          exec(
+            process.execPath,
+            [path.join(path.dirname(launcherCmd), "agent-device-launcher.mjs"), ...args],
+            { env: { PATH: process.env.PATH ?? "" } },
+          ).then((result) => JSON.parse(result.stdout) as { allow: string | null });
+
+        expect(yield* Effect.promise(() => run(farmHttp, ["snapshot"]))).toEqual({ allow: "1" });
+        expect(yield* Effect.promise(() => run(farmHttps, ["snapshot"]))).toEqual({ allow: null });
+        expect(yield* Effect.promise(() => run(localHttp, ["snapshot"]))).toEqual({ allow: null });
+        // Overriding --daemon-base-url or --config must not inherit insecure transport opt-in.
+        expect(
+          yield* Effect.promise(() =>
+            run(farmHttp, ["snapshot", "--daemon-base-url", "http://100.64.0.9:8787"]),
+          ),
+        ).toEqual({ allow: null });
+        expect(
+          yield* Effect.promise(() => run(farmHttp, ["snapshot", "--config", otherHttpConfig])),
+        ).toEqual({ allow: null });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

@@ -2561,7 +2561,10 @@ function RemoteScheduledTasksSection({
         {replicas.map((replica) => {
           const ownerEnv = memberToEnvironment.get(replica.ownerMemberId) ?? null;
           const ownerLabel = replica.ownerLabel ?? ownerEnv?.label ?? replica.ownerMemberId;
-          const cannotMove = replica.hasBoundThread || replica.schedule.type === "webhook";
+          const cannotMove =
+            replica.hasBoundThread ||
+            replica.schedule.type === "webhook" ||
+            replica.hasGateScript === true;
           const moveButton = (
             <Button
               size="sm"
@@ -2623,7 +2626,13 @@ function RemoteScheduledTasksSection({
                 cannotMove ? (
                   <SharedTooltipTrigger
                     render={<span className="inline-flex" />}
-                    label={gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`}
+                    label={
+                      replica.hasGateScript === true &&
+                      !replica.hasBoundThread &&
+                      replica.schedule.type !== "webhook"
+                        ? gt`Tasks with a gate script cannot be moved; create a new task here instead.`
+                        : gt`Thread-bound and webhook tasks cannot be moved; create a new task here instead.`
+                    }
                   >
                     {moveButton}
                   </SharedTooltipTrigger>

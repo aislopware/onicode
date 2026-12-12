@@ -406,6 +406,7 @@ export interface AgentDeviceLaunchers {
   readonly bind: (input: {
     readonly session: string;
     readonly targetArgs: ReadonlyArray<string>;
+    readonly allowInsecureTransport?: boolean;
   }) => Effect.Effect<string, DeviceError>;
   /** Removes every launcher whose session is not in `live`. */
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
@@ -2232,7 +2233,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               )
             )
               return Option.none();
-            const launcher = yield* launchers.bind({ session, targetArgs });
+            const allowInsecureTransport =
+              state.hosts.find((host) => host.id === target.hostId)?.kind === "farm";
+            const launcher = yield* launchers.bind({
+              session,
+              targetArgs,
+              ...(allowInsecureTransport ? { allowInsecureTransport: true } : {}),
+            });
             agentSessions.set(session, launcher);
             return Option.some(launcher);
           }),
