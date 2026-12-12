@@ -8,7 +8,15 @@ const files = new Map<
 >();
 
 const manipulator = vi.hoisted(() => {
-  const state = { sourceSize: { width: 0, height: 0 }, renderedBase64: "cmVuZGVyZWQ=" };
+  const state: {
+    sourceSize: { width: number; height: number };
+    renderedBase64: string;
+    renderedBase64ByFormat: Partial<Record<string, string>>;
+  } = {
+    sourceSize: { width: 0, height: 0 },
+    renderedBase64: "cmVuZGVyZWQ=",
+    renderedBase64ByFormat: {},
+  };
   const manipulate = vi.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
@@ -21,8 +29,9 @@ const manipulator = vi.hoisted(() => {
         release: vi.fn(),
         saveAsync: vi.fn(async (options: { format: string }) => {
           const uri = `file:///cache/rendered.${options.format}`;
-          files.set(uri, { base64: state.renderedBase64, deleted: false });
-          return { uri, base64: state.renderedBase64 };
+          const base64 = state.renderedBase64ByFormat[options.format] ?? state.renderedBase64;
+          files.set(uri, { base64, deleted: false });
+          return { uri, base64 };
         }),
       })),
     };
@@ -139,6 +148,7 @@ describe("native pasted image cleanup", () => {
   beforeEach(() => {
     files.clear();
     manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+    manipulator.state.renderedBase64ByFormat = {};
   });
 
   it("preserves the reported image type of extensionless Android content URIs", async () => {
@@ -211,18 +221,64 @@ describe("native pasted image cleanup", () => {
     expect(files.get(uri)?.deleted).toBe(true);
     expect(files.get(gif)?.deleted).toBe(true);
   });
+
+  it("preserves images over 2000px without resizing when resizeImages is false", async () => {
+    const header = new Uint8Array(24);
+    header.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    new DataView(header.buffer).setUint32(16, 1080);
+    new DataView(header.buffer).setUint32(20, 4000);
+    const pngBase64 = Buffer.from(header).toString("base64");
+    const uri = "content://media/external/images/media/44";
+    files.set(uri, { base64: pngBase64, deleted: false, mimeType: "image/png" });
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe(pngBase64);
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("converts HEIC without forcing a 2000px resize when resizeImages is false", async () => {
+    const uri = "content://media/external/images/media/45";
+    files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });
+    manipulator.state.sourceSize = { width: 3024, height: 4032 };
+    manipulator.manipulate.mockClear();
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
+    const context = manipulator.manipulate.mock.results[0]?.value as {
+      resize: ReturnType<typeof vi.fn>;
+    };
+    expect(context.resize).not.toHaveBeenCalled();
+  });
 });
 
 describe("createComposerImageAttachment", () => {
   beforeEach(() => {
     files.clear();
     manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+    manipulator.state.renderedBase64ByFormat = {};
   });
 
   it("stores an over-limit drawing as a JPEG that fits, as a paste does", async () => {
     const drawn = "file:///cache/oni-annotations/drawn.png";
-    files.set(drawn, { base64: oversizedPng(), deleted: false });
+    const overLimitPng = oversizedPng();
+    files.set(drawn, { base64: overLimitPng, deleted: false });
     manipulator.state.sourceSize = { width: 2000, height: 2000 };
+    manipulator.state.renderedBase64ByFormat = { png: overLimitPng, jpeg: "cmVuZGVyZWQ=" };
 
     const attachment = await createComposerImageAttachment({
       uri: drawn,
@@ -236,7 +292,36 @@ describe("createComposerImageAttachment", () => {
       fileUri: `${STORED}-photo.jpg`,
     });
     expect(files.get(`${STORED}-photo.jpg`)?.base64).toBe("cmVuZGVyZWQ=");
+    expect(files.get("file:///cache/rendered.png")?.deleted).toBe(true);
     expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+  });
+
+  it("preserves a drawing over 2000px without resizing when resizeImages is false", async () => {
+    const header = new Uint8Array(24);
+    header.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    new DataView(header.buffer).setUint32(16, 1080);
+    new DataView(header.buffer).setUint32(20, 4000);
+    const pngBase64 = Buffer.from(header).toString("base64");
+    const drawn = "file:///cache/oni-annotations/tall.png";
+    files.set(drawn, { base64: pngBase64, deleted: false });
+    manipulator.manipulate.mockClear();
+
+    const attachment = await createComposerImageAttachment({
+      uri: drawn,
+      name: "tall.png",
+      mimeType: "image/png",
+      resizeImages: false,
+    });
+
+    expect(attachment).toMatchObject({
+      name: "tall.png",
+      mimeType: "image/png",
+      fileUri: `${STORED}-tall.png`,
+    });
+    expect(files.get(`${STORED}-tall.png`)?.base64).toBe(pngBase64);
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
   });
 });
 

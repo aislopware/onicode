@@ -130,6 +130,8 @@ are down, and **Toggle** always needs a second press. Change the chord itself in
 
 ## Improve recognition
 
+To turn off dictation on this device, open **Settings → Voice**. On desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.
+
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use
 (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and
 **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition,

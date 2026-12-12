@@ -1032,7 +1032,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       if (!grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle") return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
-      prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech);
+      prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
     }),
     submitAfterDictation,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),

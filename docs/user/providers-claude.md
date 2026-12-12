@@ -102,7 +102,10 @@ same breakdown under it.
 
 Send `/mcp` to see the MCP servers the thread's Claude session loaded, their status and
 tools. Claude gets MCP servers from Onicode only: the servers in Claude Code's own settings,
-its claude.ai connectors and a repository's `.mcp.json` stay out of the session. See
+its claude.ai connectors and a repository's `.mcp.json` stay out of the session. When a
+Claude MCP server needs sign-in, open **Settings → Tools**, select **Sign in** next to the
+server, approve in your browser, and paste the final redirect URL into Onicode (**Finish
+sign-in**). Connectors added on `claude.ai` authenticate there instead. See
 [MCP servers](./tools.md) for how Onicode copies yours in.
 
 `/status`, `/agents`, `/skills`, `/memory`, `/output-style`, `/hooks`, `/permissions` and
@@ -183,16 +186,14 @@ written for `Bash` don't cover a script or the commands it runs.
 
 ## Claude in Chrome
 
-Claude threads can use the Claude in Chrome extension, which works in your own
-Chrome with its sign-ins. Onicode sessions load it only when asked: add `--chrome`
-to **Launch arguments** in the Claude instance's settings in **Settings > Providers**.
-It applies to sessions that start after you save. Set up the extension as you would
-for Claude Code first; see Claude Code's [Chrome guide](https://code.claude.com/docs/en/chrome).
+When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is installed in a common Chrome, Edge, Brave, or other Chromium browser profile on the machine that runs Claude, new Claude sessions start with Claude in Chrome on. Ask Claude to use your browser when a task needs your signed-in sites. Claude still uses Onicode's own browser for normal preview work.
 
-The instance must be signed in with `/login` on a direct Anthropic plan. Instances
-that use an API key or a `claude setup-token` token don't get it, even with
-`--chrome`, and neither do third-party providers such as Amazon Bedrock. Claude Code
-doesn't support it in WSL.
+- You need a direct Anthropic `/login` plan. The extension must be on and signed in to the same Claude account. Claude Code keeps Chrome off for API keys, `setup-token`, Bedrock/Vertex, WSL, and organizations that block it. The first connection can ask you to restart your browser.
+- Onicode looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
+- If Onicode does not find your browser profile, add `--chrome` to **Launch arguments**.
+- To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment → Variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
+- Turning off **Settings → Browser → Agent browser access** only stops Onicode from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
+- Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
 
 ## OpenRouter
 

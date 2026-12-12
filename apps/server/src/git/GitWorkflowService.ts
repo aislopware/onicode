@@ -38,6 +38,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import {
   withCheckoutSwitchReservation,
   withCheckoutSwitchReservationOrElse,
+  withGitActionLease,
   withGitCheckoutLease,
   withWorkspaceLeaseOrElse,
 } from "../workspace/workspaceLease.ts";
@@ -627,8 +628,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
         Effect.flatMap((handle) =>
           // A feature branch is refused before its name is generated, and again when it is made.
-          withCheckoutLease(
-            handle.repository.rootPath,
+          withGitActionLease(fileSystem, path, handle.repository.rootPath, (withLocalChanges) =>
             input.featureBranch
               ? checkoutGuard
                   .assertIdle({
@@ -640,6 +640,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                     Effect.andThen(
                       gitManager.runStackedAction(input, {
                         ...options,
+                        withLocalChanges,
                         guardCheckoutMove: guardCheckoutMove(
                           "GitWorkflowService.runStackedAction",
                           { leasedRoot: handle.repository.rootPath },
@@ -647,7 +648,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                       }),
                     ),
                   )
-              : gitManager.runStackedAction(input, options),
+              : gitManager.runStackedAction(input, { ...options, withLocalChanges }),
           ),
         ),
       );

@@ -31,6 +31,7 @@ vi.mock("./use-composer-drafts", () => ({
 }));
 
 vi.mock("../components/ui/Dialog", () => ({ alert: mocks.alert }));
+vi.mock("./preferences", () => ({ loadResizeImageAttachments: async () => true }));
 
 function setup() {
   const root = createRoot(document.createElement("div"));
@@ -67,6 +68,7 @@ it("holds a send while a picked photo lands, and drops it when the pick fails", 
   const pick = state.actions.onPickDraftMedia("library");
   // While the picker is open nothing is held yet.
   expect(nativeImagePastePending(key)).toBe(false);
+  await vi.waitFor(() => expect(mocks.pickComposerMedia).toHaveBeenCalledTimes(1));
   const { acceptSelection } = mocks.pickComposerMedia.mock.calls[0]![0];
   expect(acceptSelection()).toBe(true);
   // The picker has closed and is still copying the photo; Send must wait for it.

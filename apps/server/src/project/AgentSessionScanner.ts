@@ -568,11 +568,12 @@ function claudeTitle(title: string | undefined): string | undefined {
 // envelope; title them after the prompt inside it.
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
-// Claude records injected reminders and Claude Desktop project context as user
-// text ahead of the real request. Skip these leading blocks when deriving a
-// title; imported messages keep them, since a user can quote a reminder too.
+// Claude records injected reminders, IDE context (the open file or selection)
+// and Claude Desktop project context as user text ahead of the real request.
+// Skip these leading blocks when deriving a title; imported messages keep them,
+// since a user can quote a reminder too.
 const CLAUDE_TITLE_PREAMBLE =
-  /^(?:\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
+  /^(?:\s*(?:<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 
 const TITLE_MAX_LENGTH = 100;
 // Format characters and marks alone, such as U+0600, draw nothing a title could show.

@@ -420,6 +420,8 @@ const DEVICE_TYPINGS = `/**
  * Actions wait (default 10 s) for one visible, enabled match inside the screen; scrolls are not automatic: call
  * \`scrollUntilVisible()\` for content below the fold. \`hover\`, \`selectOption\` and \`setInputFiles\` do not exist on a
  * device, a CSS \`locator()\` is refused, and \`press\` takes only "Enter", "Return" and "Escape".
+ * On rejected or stale selectors/inputs, recheck and try another bound approach without asking; if two delivered
+ * inputs have no effect, report it and move on to other checks.
  */
 declare const device: {
   /** Hosts, their devices, and the devices this thread has open. */

@@ -79,6 +79,7 @@ import hugeiconsLeftToRightListNumber from "@hugeicons/core-free-icons/LeftToRig
 import hugeiconsLetterSpacing from "@hugeicons/core-free-icons/LetterSpacingIcon";
 import hugeiconsLink from "@hugeicons/core-free-icons/LinkIcon";
 import hugeiconsLinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
+import hugeiconsListTree from "@hugeicons/core-free-icons/ListTreeIcon";
 import hugeiconsLock from "@hugeicons/core-free-icons/LockIcon";
 import hugeiconsMail01 from "@hugeicons/core-free-icons/Mail01Icon";
 import hugeiconsMemoryStick from "@hugeicons/core-free-icons/MemoryStickIcon";
@@ -245,6 +246,7 @@ const IconLetterCase = createIcon(hugeiconsTextFont);
 const IconLetterSpacing = createIcon(hugeiconsLetterSpacing);
 const IconLink = createIcon(hugeiconsLink);
 const IconListNumbers = createIcon(hugeiconsLeftToRightListNumber);
+const IconListTree = createIcon(hugeiconsListTree);
 const IconLock = createIcon(hugeiconsLock);
 const IconMail = createIcon(hugeiconsMail01);
 const IconMemory = createIcon(hugeiconsMemoryStick);
@@ -408,6 +410,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
   "list.number": IconListNumbers,
+  "list.bullet.indent": IconListTree,
   "line.3.horizontal": IconMenu2,
   "line.3.horizontal.decrease": IconFilter,
   "line.3.horizontal.decrease.circle": IconFilter,

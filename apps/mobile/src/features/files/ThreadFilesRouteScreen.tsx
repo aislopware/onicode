@@ -84,7 +84,7 @@ import { useReviewCommentSelectionController } from "../review/useReviewCommentS
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
 import { Toast } from "../../components/ui/Toast";
-import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
 import { WorkspaceFileVideoPreview } from "./WorkspaceFileVideoPreview";
@@ -565,6 +565,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const gt = useGT();
   const { fileInspector } = useWorkspacePaneState();
   const [searchQuery, setSearchQuery] = useState("");
+  const bottomInset = useUnadjustedBottomInset();
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
   const { cwd, environmentId, projectName, selectedThread, threadId } = useThreadFilesWorkspace(
     props.route.params,
@@ -714,6 +715,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
             entriesQuery.selectPath(path);
             handleSelectFile(path);
           }}
+          bottomPadding={bottomInset}
         />
         <FilesToolbarBottomFade />
       </ScreenContent>
@@ -725,6 +727,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const bottomInset = useUnadjustedBottomInset();
   const { fileInspector } = useWorkspacePaneState();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
@@ -1315,6 +1318,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               entriesQuery.selectPath(path);
               handleSelectFile(path);
             }}
+            bottomPadding={bottomInset}
           />
           <FilesToolbarBottomFade />
         </ScreenContent>

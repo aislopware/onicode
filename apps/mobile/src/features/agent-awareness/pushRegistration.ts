@@ -463,6 +463,8 @@ export function makePushRegistrar(input: {
       // An environment too old to act on the report is told once it can.
       const liveActivityLost = cardGone && acceptsLiveActivityLost;
       if (liveActivityLost || registered.get(request.environmentId) !== signature) {
+        // The server can commit a send whose response is lost, so the cached signature may be stale.
+        registered.delete(request.environmentId);
         yield* request.server.register(
           config.deviceId,
           liveActivityLost ? { ...body, liveActivityLost } : body,

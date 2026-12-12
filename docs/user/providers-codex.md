@@ -99,7 +99,9 @@ for command and file approvals.
 
 Codex threads get MCP servers from Onicode only: Onicode copies the servers in Codex's
 `config.toml` into its own list and turns them off in the threads' sessions, without changing
-the file. See [MCP servers](./tools.md) for signing in to them.
+the file. When an MCP server needs sign-in, open **Settings → Tools**, select **Sign in**
+next to the server, approve in your browser, and paste the final redirect URL into **Finish
+sign-in** (requires provider management permission). See [MCP servers](./tools.md) for more.
 
 ## Use the OpenAI Chrome extension
 

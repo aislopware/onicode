@@ -2462,6 +2462,207 @@ describe("AcpRegistryAdapterV2", () => {
       assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
       assert.equal(cards.at(-1)?.subagent.status, "completed");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      assert.isFalse(
+        events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.toolName === "Unsupported ACP update: session_message",
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #54448 ACP v2 lists background work in the state_update `background` snapshot
+  it.effect("keeps a terminal the agent lists as background work pending after idle", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const gate = makeProviderReplayGate(["terminal-exit"]);
+      const listed = [{ type: "terminal", terminalId: "term-1" }];
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "running",
+            background: [],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            name: "Bash",
+            kind: "execute",
+            title: "Run sleep 60",
+            status: "in_progress",
+            rawInput: { command: "sleep 60", run_in_background: true },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            command: "sleep 60",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            status: "completed",
+            content: [{ type: "terminal", terminalId: "term-1" }],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "running",
+            background: listed,
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "reply-1",
+            content: { type: "text", text: "Launched." },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: listed,
+          }),
+          {
+            ...update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "terminal_update",
+              terminalId: "term-1",
+              exitStatus: { exitCode: 0 },
+            }),
+            label: "terminal-exit",
+          },
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: [],
+          }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      assert.equal(terminal.status, "completed");
+      const pending = events.flatMap((event) =>
+        event.type === "provider_thread.updated"
+          ? [event.providerThread.pendingBackgroundTasks ?? []]
+          : [],
+      );
+      assert.isTrue(
+        (pending.at(-1)?.length ?? 0) > 0,
+        "the listed terminal is still running, so the thread has a pending background task",
+      );
+      assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+      gate.release("terminal-exit");
+      const cleared = (yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      )).at(-1);
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      // The settled run stores the turn's closing roster, so the clear has to reach that run.
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("clears a listed terminal the agent drops right after the turn ends", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const idle = (background: ReadonlyArray<unknown>) =>
+        update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "end_turn",
+          background,
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            command: "sleep 60",
+          }),
+          idle([{ type: "terminal", terminalId: "term-1" }]),
+          idle([]),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const rosters = events.flatMap((event) =>
+        event.type === "provider_thread.updated" || event.type === "turn.terminal" ? [event] : [],
+      );
+      const [closing, terminal, cleared] = rosters.slice(-3);
+      if (closing?.type !== "provider_thread.updated") throw new Error("Missing closing roster");
+      assert.deepEqual(closing.providerThread.pendingBackgroundTasks, [
+        { taskId: "term-1", kind: "command", description: "sleep 60" },
+      ]);
+      assert.equal(terminal?.type, "turn.terminal");
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports lost background terminals when an idle ACP v2 agent exits", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-idle-1",
+            command: "sleep 60",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: [{ type: "terminal", terminalId: "term-idle-1" }],
+          }),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      assert.equal(terminal.status, "completed");
+      assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+      yield* session.terminate();
+      const afterExit = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const lostEvents = afterExit.filter((event) => event.type === "background_work.lost");
+      assert.lengthOf(lostEvents, 1);
+      assert.deepEqual(lostEvents[0]?.tasks, [
+        { taskId: "term-idle-1", kind: "command", description: "sleep 60" },
+      ]);
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3772,6 +3973,30 @@ describe("AcpRegistryAdapterV2", () => {
             event.turnItem.status === "interrupted",
         ),
       );
+      const lostEvents = exited.some((event) => event.type === "background_work.lost")
+        ? exited.filter((event) => event.type === "background_work.lost")
+        : (yield* settled.until((event) => event.type === "background_work.lost")).filter(
+            (event) => event.type === "background_work.lost",
+          );
+      assert.lengthOf(lostEvents, 1);
+      const failedSubagent = exited.find(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "failed",
+      );
+      if (failedSubagent?.type !== "subagent.updated") {
+        throw new Error("Missing failed subagent update");
+      }
+      assert.deepEqual(lostEvents[0]?.tasks, [
+        {
+          taskId:
+            failedSubagent.subagent.nativeTaskRef?.nativeId ?? String(failedSubagent.subagent.id),
+          kind: "subagent",
+          description: failedSubagent.subagent.title ?? failedSubagent.subagent.prompt ?? "",
+          providerInstanceId: failedSubagent.subagent.providerInstanceId,
+          ...(failedSubagent.subagent.childThreadId === null
+            ? {}
+            : { childThreadId: failedSubagent.subagent.childThreadId }),
+        },
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 

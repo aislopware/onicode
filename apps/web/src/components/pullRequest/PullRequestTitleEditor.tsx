@@ -115,6 +115,7 @@ export function PullRequestTitleEditor({
         size="sm"
         disabled={titleSaving}
         value={titleDraft}
+        dir={textDirection(titleDraft) ?? "auto"}
         aria-label={gt`${select({ term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`}
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {

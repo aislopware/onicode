@@ -9,7 +9,11 @@ import type {
 import { ProviderInstanceId, RuntimeRequestId } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { childThreadRequest, projectThreadAwarenessV2 } from "./agentAwareness.ts";
+import {
+  childThreadRequest,
+  childThreadRequestDetail,
+  projectThreadAwarenessV2,
+} from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -131,6 +135,31 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toBe("user_input");
+  });
+
+  it("keeps a subagent's link card waiting on the user after its run ends", () => {
+    const finishedChild = (userOnly: boolean) =>
+      childThreadRequestDetail({
+        creationSource: "mcp",
+        ...v2Thread({
+          status: "completed",
+          activityRunStatus: null,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-link-card"),
+            kind: "user_input",
+            createdAt: updatedAt,
+            userOnly,
+          },
+        }),
+      });
+    expect(finishedChild(true)).toEqual({ id: "request-link-card", request: "user_input" });
+    // An ordinary question from a finished subagent still does not reach the user.
+    expect(finishedChild(false)).toBeNull();
   });
 
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {

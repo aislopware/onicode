@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -16,7 +17,10 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
+import { v2Projection } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import { mergeOlderHistoryIntoProjection } from "@onicode/client-runtime/state/thread-history-merge";
 import { summarizeToolGroup } from "@onicode/client-runtime/work-log/presentation";
+import { getQuestionAnswerHistory } from "@onicode/client-runtime/work-log/user-input";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -648,12 +652,21 @@ describe("buildThreadFeed", () => {
 
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
+    const answer = { requestId, answers: { color: "", sizes: [] }, attachmentsByQuestionId: {} };
     const question: OrchestrationV2TurnItem = {
       ...base("question", "2026-06-20T00:00:01.000Z", 0),
       type: "user_input_request",
       requestId,
-      questions: [],
-      questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Which color?",
+          options: [{ label: "Submit empty value", description: "Use the default", value: "" }],
+        },
+        { id: "sizes", header: "Sizes", question: "Which sizes?", options: [], multiSelect: true },
+      ],
+      questionAnswer: answer,
     };
     const reply: OrchestrationV2TurnItem = {
       ...userMessage(),
@@ -666,6 +679,12 @@ describe("buildThreadFeed", () => {
       type: "activity-group",
       activities: [{ workEntry: { questionAnswer: question.questionAnswer } }],
     });
+    expect(getQuestionAnswerHistory(answer, question.questions).preview).toBe(
+      "Submit empty value · None selected",
+    );
+    const copied = "Which color?\nSubmit empty value\n\nWhich sizes?\nNone selected";
+    expect(formatItemCopyText(projected(question, 0), question)).toBe(copied);
+    expect(feed[0]?.type === "activity-group" && feed[0].activities[0]?.getCopyText()).toBe(copied);
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
   });
 
@@ -1443,7 +1462,7 @@ describe("buildThreadFeed", () => {
       updatedAt: string,
       ordinal: number,
       status: OrchestrationV2TurnItem["status"],
-    ): OrchestrationV2TurnItem => ({
+    ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
       ...base(id, updatedAt, ordinal),
       providerTurnId: ProviderTurnId.make("provider-turn-1"),
       status,
@@ -1502,6 +1521,44 @@ describe("buildThreadFeed", () => {
 
     const finished = present([subagent("item-done", "2026-06-20T00:00:03.000Z", 2, "completed")]);
     expect(finished.map((entry) => entry.type)).toEqual(["message", "run-fold", "message"]);
+
+    const here = EnvironmentId.make("here");
+    const there = EnvironmentId.make("there");
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(subagent("local", "2026-06-20T00:00:03.000Z", 1, "running"), 1),
+      projected(
+        {
+          ...subagent("remote", "2026-06-20T00:00:04.000Z", 2, "running"),
+          childThreadId: null,
+          remoteChild: { environmentId: there, threadId: sourceThreadId, label: "Remote" },
+        },
+        2,
+      ),
+      projected(assistantMessage("2026-06-20T00:00:05.000Z"), 3),
+    ]);
+    for (const [environmentId, expected] of [
+      [here, "local"],
+      [there, "remote"],
+    ] as const) {
+      const collapsed = deriveThreadFeedPresentation(
+        feed,
+        latestRun,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          environmentId: here,
+          childThreadInputs: [{ environmentId, id: sourceThreadId }],
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      );
+      expect(visibleSubagentIds(collapsed)).toEqual([expected]);
+    }
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
@@ -1696,6 +1753,47 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
+    const anchor = {
+      ...command(),
+      input: "Preparing workspace",
+      deferredWork: { cursor: "earlier", itemCount: 2, lastOrdinal: 3 },
+    };
+    const visibleTurnItems = [
+      projected(userMessage(), 0),
+      projected(anchor, 1),
+      projected(assistantMessage(), 2),
+      projected({ ...command(), id: TurnItemId.make("live"), ordinal: 4 }, 3),
+      projected(child("review", 5, "running"), 4),
+    ];
+    const earlier = deriveThreadFeedPresentation(
+      buildThreadFeed(visibleTurnItems),
+      latestRun,
+      new Set(),
+    ).find((entry) => entry.type === "run-fold");
+    const loaded = mergeOlderHistoryIntoProjection(
+      { ...v2Projection, visibleTurnItems },
+      [projected({ ...command(), id: TurnItemId.make("loaded"), ordinal: 3 }, 0)],
+      { anchorId: anchor.id, nextCursor: null },
+    );
+    const opened = deriveThreadFeedPresentation(
+      buildThreadFeed(loaded.visibleTurnItems),
+      latestRun,
+      new Set([earlier!.runId]),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(opened.filter((entry) => entry.type === "run-fold")).toMatchObject([
+      { runId, expanded: false, agents: { active: 1 } },
+      { runId: earlier!.runId, expanded: true },
+    ]);
+    expect(
+      opened.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
+      ),
+    ).toEqual(["loaded"]);
     const present = (tail: ReadonlyArray<OrchestrationV2TurnItem>, zen = false) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
@@ -1723,6 +1821,8 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("status"),
       text: "Subagents launched; waiting for them to report back.",
     };
+    expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
+    expect(thinkingLabel(present([], true))).toBe("Waiting on 2 subagents");
     expect(thinkingLabel(present([status]))).toBe("Waiting on 2 subagents");
     // Zen hides the status row and the children, so the live row carries the status.
     expect(thinkingLabel(present([status], true))).toBe(

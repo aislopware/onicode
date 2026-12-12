@@ -17,6 +17,19 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 12,
   overflow: "hidden",
 } satisfies ViewStyle;
+const THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
+  ...THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+  marginVertical: 0,
+} satisfies ViewStyle;
+
+export const THREAD_LIST_V2_GROUP_INSETS = {
+  headingClassName: "pl-5",
+  railClassName: "left-5",
+  marginLeft: 0,
+};
+
+/** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
+export const THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.2, active: 0.4 };
 
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
@@ -33,6 +46,7 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  grouped = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const style: ViewStyle | undefined = sidebarPane
@@ -42,7 +56,9 @@ export function getThreadListV2RowAppearance(
       }
     : undefined;
   const swipeContainerStyle: ViewStyle | undefined = sidebarPane
-    ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+    ? grouped
+      ? THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
+      : THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
     : undefined;
 
   return {

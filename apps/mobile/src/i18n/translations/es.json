@@ -7280,6 +7280,7 @@
       }
     ]
   ],
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "ad271893f311ae30": "Este archivo comprimido contiene más de 2048 entradas.",
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
@@ -7880,7 +7881,6 @@
   "272eb179bb3070e5": "La fototeca no está disponible en este momento.",
   "a8f24103897e078c": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "b3e9819921187846": "No se pudo abrir la cámara.",
-  "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
   "669bcd01847bdf30": "No se pudo abrir la fototeca.",
   "ae8491fba28c9fc7": "Los adjuntos de vídeo no están disponibles aquí.",
   "7e6a42242727cb0a": ["Tipo de archivo no compatible para «", ["name"], "»."],
@@ -7973,6 +7973,7 @@
   "dcfb78b72269e855": ["Continuó durante ", ["duration"]],
   "01d648b9b0fedad7": "Continuó",
   "5ede12d8455e7071": "Trabajo anterior",
+  "ee4d104c54e60bd3": "Agentes",
   "01a5a4203bb508e0": ["Ejecutando ", ["program"]],
   "d0afd5296ea5b685": ["Falló ", ["program"]],
   "fa8fc2599c4baea4": ["Se rechazó ", ["program"]],
@@ -8887,6 +8888,7 @@
   "c084c4ddc415080e": ["Copiar ID de traza ", ["traceId"]],
   "2ca15ba9ec14d00b": "Copiar ID de traza",
   "8250168b4848d840": "Se necesita acceso a la cámara",
+  "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
   "82d9625338708d43": "Abrir Ajustes",
   "01b45ad6a6f25940": "Código QR no válido",
   "67fd501fd7aa6a46": "No se reconoció el código QR escaneado.",
@@ -9799,7 +9801,6 @@
   "c994fd04f92ed6ed": "En esta máquina",
   "abd95723403df0ca": ["Nuevo hilo en ", ["project"]],
   "8253bf01dd74b3f5": "Ir al archivo",
-  "ee4d104c54e60bd3": "Agentes",
   "b0fa7077d63b1b71": "Abrir terminal",
   "e5303c69b96c06dc": "Revisar cambios",
   "d06b4f34bb41ab30": "Copiar enlace de la PR o hilo",
@@ -12185,6 +12186,9 @@
   "e36ec1053d6d6d48": "Redirigir",
   "4f45df35356752d3": "Tu mensaje llega al agente al instante y cambia aquello en lo que está trabajando.",
   "c6b68b5251170cac": "Mientras el agente trabaja",
+  "509a461bc24d0107": "Adjuntos",
+  "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
+  "602d54948e55dfc7": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos.",
   "5963543c7c6a2c47": "Respuesta háptica",
   "b5db608b982cf547": "Háptica al transmitir",
   "83b0225b2d79b155": "Vibrar mientras llegan las respuestas.",
@@ -13258,6 +13262,7 @@
   "245c4473a9c5c88f": "Modelos",
   "bc80ec6e30170e5f": "Transcripción en el dispositivo",
   "b4239818d2052662": "No disponible en este dispositivo",
+  "3d73d849ff490318": "Activar el dictado",
   "f524249a7d244eac": "Transcribir en",
   "b9ae8ebd3b9b0fa2": "El audio se queda en este dispositivo y se transcribe aquí.",
   "c632156df451dfc8": "Entorno seleccionado anteriormente",
@@ -13384,7 +13389,7 @@
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
-  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
+  "4ae50f4e814f3569": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mantén pulsado un hilo para añadirlo a un grupo, o el encabezado de un grupo para renombrarlo o desagruparlo.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "830cf538cac08412": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Onicode en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "bfe8496c33b2169d": "Compactación en segundo plano",
@@ -13780,6 +13785,13 @@
   "b20b211e83d282ce": "cola",
   "70e10e8240b25752": "redirigir",
   "29af836a9813fd87": "mientras el agente trabaja",
+  "4daec1de835dc173": "adjuntos",
+  "5af6e43fb2e80520": "redimensionar imágenes adjuntas",
+  "5875fe560386f2e8": "redimensionamiento de imágenes",
+  "dc0b6c3b3e9d9c2c": "reducir escala",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "resolución completa",
+  "d54b1c23533a3a4c": "tamaño original",
   "d10ff70f121a7296": "háptica",
   "b81bb062c27f461b": "háptica al transmitir",
   "a1c25237e923958d": "vibración",
@@ -14405,37 +14417,19 @@
       }
     ]
   ],
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pregunta"],
+        "other": [["count"], " preguntas"]
+      }
+    ]
+  ],
   "14e81fc5c0d311d9": "Contraer la entrada del usuario",
   "3e6dabf84db3ba18": "Enviar respuestas",
   "fab1b6c87b210073": "Descartar sin responder",
-  "4a498d0b15b91d52": "Se necesita una respuesta del usuario",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " pregunta"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " preguntas"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "870b48c4ace8376f": ["Se canceló la clonación de ", ["name"]],
@@ -14529,13 +14523,6 @@
   ],
   "5de8bd442d1af980": "Trabajo",
   "43d4ed1d0f0b2b36": "Abrir el principal",
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Funciona por su cuenta"
-  ],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
   "ae12c2b2be63ee1b": "O escribe una respuesta personalizada",
   "7a4c9e2e3767840d": "Approve with Face ID",
@@ -14708,6 +14695,18 @@
   "a4aa7fec361867cf": "Mueve los comandos y subagentes en ejecución a segundo plano, o detiene el paso actual, para que el agente lea esto ahora.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pendiente",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente activo"],
+        "other": [["count"], " agentes activos"]
+      }
+    ]
+  ],
+  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
+  "da53e8b2e6b0f117": "Abre los subagentes de este turno",
   "c2cd1abeed1da46d": "Compactación del contexto",
   "56a6db33626fd169": "Enviado por Onicode",
   "4a3828fdd250fdac": "Enviando ahora",
@@ -14948,7 +14947,6 @@
   "5d10a3131a8d5949": "Automatización",
   "9df6e76c54408bf3": "Reanudar la cola",
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
-  "509a461bc24d0107": "Adjuntos",
   "a4a5a4c55a65e00d": ["Acciones del mensaje en cola ", ["number"]],
   "ed7490d0951e5328": "Se envía tras compactar",
   "30acc752519ca54c": "Enviar ahora",
@@ -15120,8 +15118,6 @@
   "c09ec4b564598a2f": "Reiniciar",
   "1c536540feb64924": "Actualizar mensaje en cola",
   "3d99040e64e890ed": "Muestra el estado completo de Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre los subagentes de este turno",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -15253,6 +15249,31 @@
   "0b27c2ea7684e0ce": [["project"], ", con errores"],
   "14f5d6a341385b4b": [["project"], ", terminado"],
   "330909a8f9f827e3": [["project"], ", en curso"],
+  "e383e5fef833243b": "Cambiar nombre del grupo",
+  "016a8894ec3445da": "Desagrupar hilos",
+  "47cd1f3aafc890ef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Muestra los hilos del grupo.",
+  "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
+  "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -15282,6 +15303,11 @@
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "14d96e3d6fdce978": "Nunca",
+  "e94e473de6830d10": "Grupo",
+  "f5abe37d221769d7": "Nuevo grupo…",
+  "78b96e6088c4cb45": "Quitar del grupo",
+  "f5deed8066f7edd5": "Mover al grupo",
+  "56b266bf0bdd0a1c": "Añadir al grupo",
   "675a7f43fe2f3eea": "Renombrar",
   "be9c6f9e4e9bd781": "Convertir en proyecto",
   "646a8bc95b317f8c": "Copiar hilo",
@@ -15316,7 +15342,6 @@
   "bad8d825cfbc6c4c": "Automático",
   "9fcf43f2644e7fe9": "Los proveedores compatibles aprueban las acciones rutinarias; los demás siguen preguntando.",
   "6420d1b544e25bc0": "Permite comandos y ediciones sin preguntar.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
@@ -15403,6 +15428,23 @@
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
   "31bba4f1e8eedc76": "Sincronizando mensajes…",
   "df4264a13829e7f0": "Cargando mensajes…",
+  "a65290b28738cfdc": "No se pudo actualizar el grupo",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo actualizar"],
+        "other": [["count"], " hilos no se pudieron actualizar"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Nuevo grupo",
+  "1055bdbfa8f7525f": "Los hilos de un grupo aparecen juntos, también entre proyectos y máquinas.",
+  "1d712cbfb1c36bc6": "Nombre del grupo",
+  "2cec26b48868bb17": "Crear",
+  "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
+  "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "99176868269d7231": "Más",
@@ -15579,6 +15621,9 @@
   "552e139c0166cffe": "Al ritmo",
   "e9a32d3bc6c4b17d": "Por debajo del ritmo",
   "b6ce3d3b43671157": "Cuenta",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
+  "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",
   "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], " % usado"],
   "97ae0f5d60afd341": [
     "Segmento ",
@@ -15611,7 +15656,6 @@
     ["timeLeft"],
     "% de la ventana"
   ],
-  "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",
   "9bf9b364249a5911": [
     "Segmento ",
     ["index"],
@@ -15706,7 +15750,6 @@
   ],
   "748868c96e771b99": "Selecciona un entorno para ver los límites.",
   "51aa0219340d940c": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
-  "0f31682a17c49180": [["used"], "% usado"],
   "be6c0490c4588049": "Agrupado",
   "1d27750e85c2b8dc": "Cuenta",
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
@@ -15807,6 +15850,26 @@
   "64b1023f84cd0e93": "Últimos 30 días",
   "39c50a06a75ce971": "90 d",
   "1517292c613e1db1": "Últimos 90 días",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " sesión"],
+        "other": [["formatted"], " sesiones"]
+      }
+    ]
+  ],
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
   "987fe73f83ddde4a": [["error"], " Se muestran los totales guardados."],
   "8307e928c5f662f2": "Desconectado · se muestra el uso guardado",
   "9fbfd08266c021d7": "Esperando la conexión…",
@@ -15821,8 +15884,13 @@
   "68fe54fc4a6d82fb": "Tokens procesados por hora",
   "49d64133cd934a93": "Coste por día",
   "0c581a229e4b9f18": "Tokens procesados por día",
-  "1970dd579f8318a4": "Tokens procesados",
+  "6c9aa89730dc32f3": "Por modelo",
+  "d818fe0e2e529c56": "Estimación de API",
+  "2f3938b87c64406c": "Sin precio",
+  "b8edb943bfbbf168": [["share"], " del coste"],
+  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
   "9a72bddd0bfab649": "Totales",
+  "1970dd579f8318a4": "Tokens procesados",
   "09babaefe414c995": [["tokens"], " por hora activa"],
   "e21525aaf4d46f6c": [["tokens"], " por día activo"],
   "3871b65032981a52": "Ahorro por caché",
@@ -15856,8 +15924,6 @@
   "79eeb28b12199fd3": "Por tipo",
   "3c3cbf29e6cffcaa": "Por velocidad",
   "482bf515e244b65c": [["cost"], " de recargo"],
-  "6c9aa89730dc32f3": "Por modelo",
-  "2f3938b87c64406c": "Sin precio",
   "6ae2efb2b48d3ff6": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones:",
     " ",
@@ -15868,8 +15934,8 @@
   ],
   "d1c32e217a2344a5": "Escaneando las transcripciones de los proveedores…",
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
-  "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "e530f384a0d19632": "Cancelar dictado",
+  "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "27462e1470f4846e": "Preparando la entrada de voz",
   "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
@@ -15882,6 +15948,7 @@
   "a10ccb794f8ad2a5": "Instala un modelo de transcripción para este entorno en Ajustes → Voz e inténtalo de nuevo.",
   "cc61e38b6c24e852": "Actualiza Onicode para transcribir en un entorno.",
   "392ddd7038b5cc2b": "Preparando",
+  "b40f317a248dc666": "Grabando",
   "ab3942bf93ba68fc": "Transcribiendo",
   "d5c3087874b4aaba": "No se pudo enviar la respuesta",
   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
@@ -16520,30 +16587,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "b40f317a248dc666": "Grabando",
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " sesión"],
-        "other": [["formatted"], " sesiones"]
-      }
-    ]
-  ],
-  "b8edb943bfbbf168": [["share"], " del coste"],
-  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
-  "d818fe0e2e529c56": "Estimación de API",
-  "caba8b8c1ca63a47": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["tokens"], " token"],
-        "other": [["tokens"], " tokens"]
-      }
-    ]
-  ],
-  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"]
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

@@ -3108,6 +3108,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* serverSettings.updateProjectMcpServer(other, "docs", { enabled: false });
       const cleared = yield* serverSettings.updateProjectMcpServer(other, "docs", null);
       assert.isUndefined(cleared.projectSettingsOverrides[other]);
+
+      // removeProjectMcpServer removes a single project override under the settings write lock.
+      yield* serverSettings.updateProjectMcpServer(project, "linear", linear);
+      yield* serverSettings.updateProjectMcpServer(project, "docs", { enabled: false });
+      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
+      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
+      const removedByPatch = yield* serverSettings.updateSettings(removal);
+      assert.deepStrictEqual(removedByPatch.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {},
+      });
+
+      // Combining setDisabledAgentMcpServers and setAgentMcpServerOff applies both in order.
+      const combinedOff = yield* serverSettings.updateSettings({
+        setDisabledAgentMcpServers: [{ server: "alpha", disabled: true }],
+        setAgentMcpServerOff: { name: "beta", off: true },
+      });
+      assert.deepStrictEqual(combinedOff.disabledAgentMcpServers, ["alpha", "beta"]);
+      const combinedToggle = yield* serverSettings.updateSettings({
+        setDisabledAgentMcpServers: [{ server: "gamma", disabled: true }],
+        setAgentMcpServerOff: { name: "alpha", off: false },
+      });
+      assert.deepStrictEqual(combinedToggle.disabledAgentMcpServers, ["beta", "gamma"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

@@ -811,7 +811,6 @@ function wakeWorkStartedAt(
   return previous === undefined ? {} : { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
 }
 
-/** Undefined when no agent is named: two such messages may come from different agents. */
 function agentSenderKey(
   message: Pick<
     OrchestrationV2ConversationMessage,
@@ -819,10 +818,10 @@ function agentSenderKey(
   >,
 ): string | undefined {
   if (message.createdBy !== "agent") return undefined;
-  if (message.senderThreadId !== undefined) return `thread:${message.senderThreadId}`;
-  return message.linkedSender === undefined
-    ? undefined
-    : `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`;
+  if (message.linkedSender !== undefined) {
+    return `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`;
+  }
+  return message.senderThreadId !== undefined ? `thread:${message.senderThreadId}` : "unnamed";
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
@@ -13456,11 +13455,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const parentProjection = yield* projectionStore
-        .getThreadRecords(
-          command.parentThreadId,
-          ["runs", "nodes", "turnItems", "attempts", "providerTurns"],
-          { turnItemTypes: [], messageRoles: ["user"] },
-        )
+        .getRunProviderRecords(command.parentThreadId, command.parentRunId, command.parentNodeId)
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -13471,11 +13466,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
       const targetProjection = yield* projectionStore
-        .getThreadRecords(
-          command.targetThreadId,
-          ["runs", "nodes", "turnItems", "attempts", "providerTurns"],
-          { turnItemTypes: [], messageRoles: ["user"] },
-        )
+        .getThreadRecords(command.targetThreadId, ["runs"], {
+          runIds: command.targetRunId === null ? [] : [command.targetRunId],
+        })
         .pipe(
           Effect.mapError(
             (cause) =>

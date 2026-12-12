@@ -19,6 +19,20 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   marginHorizontal: 8,
   marginVertical: 2,
 } satisfies ViewStyle;
+const THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
+  ...THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+  marginVertical: 0,
+} satisfies ViewStyle;
+
+export const THREAD_LIST_V2_GROUP_INSETS = {
+  headingClassName: "pl-3",
+  railClassName: "left-3",
+  // Match the inset around each Android row so the chevron stays above the rail.
+  marginLeft: THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
+};
+
+/** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
+export const THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.3, active: 0.5 };
 
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
@@ -35,6 +49,7 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  grouped = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
@@ -42,7 +57,9 @@ export function getThreadListV2RowAppearance(
     backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
     borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
   };
-  const swipeContainerStyle = THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
+  const swipeContainerStyle = grouped
+    ? THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
+    : THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
 
   return {
     className: undefined,

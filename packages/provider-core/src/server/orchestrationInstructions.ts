@@ -30,7 +30,7 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 
 - ${
     nativeSubagents
-      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings (Claude `Agent` with `run_in_background:false`; Codex `spawn_agent`, then wait); otherwise `oni.tasks.delegate` (another provider or model, also as a native agent type, user-asked settings, `isolation:"worktree"`, or when the user names it). A background agent is `oni.tasks.delegate`, never a background `Agent`.'
+      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings (Claude `Agent` with `run_in_background:false`; Codex `spawn_agent`, then wait); otherwise `oni.tasks.delegate` (another provider or model, also as a native agent type, user-asked settings, children past native slots, `isolation:"worktree"`, or when the user names it). A background agent is `oni.tasks.delegate`, never a background `Agent`.'
       : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
   } Targets: \`oni.orchestrator.capabilities\`; say so when the one asked for is absent. Workflows only when asked.
 - A delegate wakes you when done: follow its \`next\`, no polling. \`oni.tasks.cancel\` stops one you no longer need and its later runs; never \`oni.threads.interrupt\` a \`childThreadId\`. Each review round is a new delegate given the brief and findings; fix small ones yourself.

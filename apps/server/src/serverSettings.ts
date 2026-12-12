@@ -51,7 +51,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import { redactConfiguredUrl } from "@onicode/shared/httpObservability";
 import { resolveSymlinkTarget } from "@onicode/shared/symlink";
-import { isAgentMcpServerOff } from "@onicode/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@onicode/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@onicode/shared/schemaJson";
@@ -317,7 +316,6 @@ function projectMcpServersWith(
   const next = server === null ? others : { ...others, [name]: server };
   return Object.keys(next).length === 0 ? null : next;
 }
-
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
     definition.kind as string,
@@ -476,6 +474,32 @@ function patchAsStoredForVetting(
       Array.from(new Set(base)),
     );
     next = { ...rest, disabledAgentMcpServers };
+  }
+  if (next.setAgentMcpServerOff !== undefined) {
+    const { setAgentMcpServerOff, ...rest } = next;
+    const base = next.disabledAgentMcpServers ?? effectiveCurrent.disabledAgentMcpServers;
+    const disabledAgentMcpServers = setAgentMcpServerOff.off
+      ? Array.from(new Set([...base, setAgentMcpServerOff.name]))
+      : base.filter((server) => server !== setAgentMcpServerOff.name);
+    next = { ...rest, disabledAgentMcpServers };
+  }
+  if (next.removeProjectMcpServer !== undefined) {
+    const { removeProjectMcpServer, ...rest } = next;
+    const { projectId, name } = removeProjectMcpServer;
+    const existingOverride =
+      rest.projectSettingsOverrides?.[projectId] ??
+      effectiveCurrent.projectSettingsOverrides[projectId];
+    const { [name]: _removed, ...others } = existingOverride?.mcpServers ?? {};
+    next = {
+      ...rest,
+      projectSettingsOverrides: {
+        ...rest.projectSettingsOverrides,
+        [projectId]: {
+          ...existingOverride,
+          mcpServers: others,
+        },
+      },
+    };
   }
   return next;
 }
@@ -2142,21 +2166,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
-
-/**
- * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
- * agent's own server of that name off.
- */
-export const mcpSignInNoticeDismissed = (
-  settings: Option.Option<ServerSettingsService["Service"]>,
-  server: string,
-) =>
-  Option.isNone(settings)
-    ? Effect.succeed(false)
-    : settings.value.getSettings.pipe(
-        Effect.map(
-          (current) =>
-            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
-        ),
-        Effect.orElseSucceed(() => false),
-      );

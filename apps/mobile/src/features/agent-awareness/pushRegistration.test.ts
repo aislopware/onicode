@@ -602,4 +602,48 @@ describe("makePushRegistrar", () => {
         expect(environment.calls.liveActivity).toEqual(["grant-4"]);
       }),
   );
+
+  it.effect(
+    "invalidates the cached registration signature before sending so a lost response cannot skip a later revert",
+    () =>
+      Effect.gen(function* () {
+        const { registrar } = yield* setup();
+        const environment = fakeEnvironment();
+        let dropSecondRegister = true;
+        const flakyClient: PushEnvironmentClient = {
+          ...environment.client,
+          register: (deviceId, body) =>
+            Effect.suspend(() => {
+              if (dropSecondRegister && body.preferences.notifyOnCompletion === false) {
+                dropSecondRegister = false;
+                return Effect.fail(new PushEnvironmentRequestError({ message: "response lost" }));
+              }
+              return environment.client.register(deviceId, body);
+            }),
+        };
+
+        yield* sync(registrar, flakyClient, undefined, ENV_A, {
+          ...PREFERENCES,
+          notifyOnCompletion: true,
+        });
+        expect(environment.calls.register).toHaveLength(1);
+
+        // Toggle off fails after reaching the server (simulated lost HTTP response).
+        const failed = yield* sync(registrar, flakyClient, undefined, ENV_A, {
+          ...PREFERENCES,
+          notifyOnCompletion: false,
+        });
+        expect(failed._tag).toBe("unreachable");
+        expect(environment.calls.register).toHaveLength(1);
+
+        // Toggling back on must re-register rather than matching the stale pre-failure signature.
+        const recovered = yield* sync(registrar, flakyClient, undefined, ENV_A, {
+          ...PREFERENCES,
+          notifyOnCompletion: true,
+        });
+        expect(recovered).toEqual({ _tag: "registered" });
+        expect(environment.calls.register).toHaveLength(2);
+        expect(environment.calls.register.at(-1)?.preferences.notifyOnCompletion).toBe(true);
+      }),
+  );
 });

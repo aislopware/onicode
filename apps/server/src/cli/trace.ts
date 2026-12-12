@@ -52,6 +52,9 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     window && Duration.isFinite(window.duration)
       ? BigInt(window.nowMs) * NS_PER_MS - Duration.toNanosUnsafe(window.duration)
       : undefined;
+  // The CLI clock has millisecond precision; keep the current millisecond intact.
+  const untilMs = window ? window.nowMs + 1 : Infinity;
+  const untilNs = window ? BigInt(untilMs) * NS_PER_MS : undefined;
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
   let spanCount = 0;
   let skippedLineCount = 0;
@@ -78,7 +81,9 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     }
     const endNs =
       typeof span.endTimeUnixNano === "bigint" ? span.endTimeUnixNano : msToUnixNano(printedMs);
-    if (sinceNs !== undefined ? endNs < sinceNs : printedMs < sinceMs) return;
+    const beforeWindow = sinceNs !== undefined ? endNs < sinceNs : printedMs < sinceMs;
+    const afterWindow = untilNs !== undefined ? endNs >= untilNs : printedMs >= untilMs;
+    if (beforeWindow || afterWindow) return;
 
     spanCount += 1;
     firstEndNs = firstEndNs === undefined || endNs < firstEndNs ? endNs : firstEndNs;

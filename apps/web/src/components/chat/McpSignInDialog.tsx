@@ -45,12 +45,13 @@ function relayable(url: string) {
  * when that fails, the user pastes the address the browser landed on. Callers decide who signs in,
  * the agent or Onicode.
  */
-export function useMcpSignInDialog(options: {
-  readonly server: string;
-  readonly start: () => Promise<McpSignInStep<string | null>>;
-  readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
-}) {
-  const { server } = options;
+export function useMcpSignInDialog(
+  options: {
+    readonly server: string;
+    readonly start: () => Promise<McpSignInStep<string | null>>;
+    readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+  } | null,
+) {
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -69,6 +70,8 @@ export function useMcpSignInDialog(options: {
     },
     [],
   );
+  // A second thread may report the same failure while the browser is open.
+  const [active, setActive] = useState<typeof options>(null);
 
   const close = () => {
     attempt.current += 1;
@@ -81,36 +84,40 @@ export function useMcpSignInDialog(options: {
       void window.desktopBridge?.cancelMcpOAuthCallback(signIn.url).catch(() => undefined);
     }
     setSignIn(null);
+    setActive(null);
   };
-  const done = () => {
+  const done = (server: string) => {
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
   const begin = async () => {
+    const flow = active ?? options;
+    if (!flow) return;
     const current = ++attempt.current;
+    setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
-    const result = await options.start();
+    const result = await flow.start();
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url: null, message: result.message });
     } else if (result.value === null) {
-      done();
+      done(flow.server);
     } else {
       setSignIn({ phase: "ready", url: result.value });
     }
   };
   const finish = async (url: string, received?: string) => {
     const callback = (received ?? callbackUrl).trim();
-    if (callback.length === 0) return;
+    if (!active || callback.length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callback);
+    const result = await active.complete(callback);
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
     } else {
-      done();
+      done(active.server);
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
@@ -145,7 +152,7 @@ export function useMcpSignInDialog(options: {
     if (relaying.current === page) relaying.current = null;
   };
 
-  const dialog = (
+  const dialog = active && (
     <Dialog
       open={signIn !== null}
       onOpenChange={(open) => {
@@ -154,7 +161,7 @@ export function useMcpSignInDialog(options: {
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
+          <DialogTitle>{gt`Sign in to ${{ server: active.server }}`}</DialogTitle>
           <DialogDescription>
             <T>
               Approve access in your browser. Onicode finishes on its own when the browser is on

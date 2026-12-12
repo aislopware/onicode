@@ -1460,7 +1460,12 @@ export function replaceComposerDraftAttachment(
 export async function storeDrawnComposerDraftImage(
   draftKey: string,
   originalId: string,
-  image: { readonly uri: string; readonly name: string; readonly mimeType: string },
+  image: {
+    readonly uri: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly resizeImages?: boolean;
+  },
   signal: AbortSignal,
 ): Promise<void> {
   const { createComposerImageAttachment, removePersistedComposerAttachmentFile } =

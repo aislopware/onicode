@@ -291,6 +291,11 @@ describe("question answer paths", () => {
     ],
     ["default ANSI code page", String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "Café"],
     [
+      "font code page before charset",
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\cpg1251\fcharset0 Arial;}}\f0 \'df}`,
+      "Я",
+    ],
+    [
       "UTF-8 U+FEFF in text, nested cells and notes",
       String.raw`{\rtf1\ansi\ansicpg65001 A\'ef\'bb\'bfB C\nestcell\'ef\'bb\'bfD E{\footnote \'ef\'bb\'bf}F{\footnote x\'ef\'bb\'bf }}`,
       "A\uFEFFB C \uFEFFD E[Note: \uFEFF]F[Note: x\uFEFF]",
@@ -3338,6 +3343,16 @@ describe("question answer paths", () => {
             Buffer.from("}"),
           ]),
           `你${gb18030Char.repeat(gb18030Repeat)}`,
+        ],
+        [
+          "koi8-r-escaped",
+          String.raw`{\rtf1\ansi\ansicpg20866 \'f0\'d2\'c9\'d7\'c5\'d4}`,
+          "Привет",
+        ],
+        [
+          "koi8-u-escaped",
+          String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}}\f0 \'a6\'a7}`,
+          "ії",
         ],
       ] as const) {
         const encodedPath = NodePath.join(config.attachmentsDir, `${name}.rtf`);

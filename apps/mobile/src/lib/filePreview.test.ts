@@ -359,6 +359,7 @@ vi.mock("../features/threads/thread-work-log", async () => {
     WorkspacePreparationRetryRunsContext: createContext(new Set()),
   };
 });
+vi.mock("../features/threads/thread-subagent-group", () => ({ ThreadSubagentGroup: () => null }));
 vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
 }));

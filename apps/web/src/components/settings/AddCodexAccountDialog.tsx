@@ -120,6 +120,7 @@ export function AddCodexAccountDialog({
                   <Input
                     size="sm"
                     aria-label={gt`Account name`}
+                    dir="auto"
                     value={name}
                     disabled={pending}
                     onChange={(event) => setName(event.target.value)}

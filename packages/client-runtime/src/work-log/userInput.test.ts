@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js";
+import {
+  getQuestionAnswerHistory,
+  getQuestionAnswerPreview,
+  getQuestionAnswerText,
+} from "./userInput.js";
 
 // agy's ask_question submits 1-based option values that differ from the labels shown.
 const numberedQuestion = {
@@ -30,5 +34,26 @@ describe("answers to questions whose option values differ from their labels", ()
         [numberedQuestion],
       ),
     ).toBe("Add focused tests");
+  });
+
+  it("ignores inherited Object prototype keys when presenting answers and attachments", () => {
+    const presented = getQuestionAnswerHistory(
+      {
+        requestId: "request-proto",
+        answers: { constructor: "keep going" },
+        attachmentsByQuestionId: {},
+        questionTextById: { constructor: "Which constructor?" },
+      },
+      undefined,
+    );
+    expect(presented.entries).toEqual([
+      {
+        id: "constructor",
+        question: "Which constructor?",
+        text: "keep going",
+        attachments: [],
+      },
+    ]);
+    expect(presented.preview).toBe("keep going");
   });
 });

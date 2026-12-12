@@ -64,7 +64,8 @@ export type ChildThreadRequest = "approval" | "user_input";
 /**
  * What a subagent or side chat asks that the listed thread above it shows, by the rule the thread
  * lists roll requests up with. The agent above answers a subagent's question itself, a provider's
- * own subagent asks on its parent, and once a subagent's run ends nothing waits on the answer.
+ * own subagent asks on its parent, and once a subagent's run ends only a user-only card (or a
+ * background user-action mark) still waits on the person.
  */
 export function childThreadRequestDetail(
   thread: Pick<
@@ -98,7 +99,8 @@ export function childThreadRequestDetail(
   if (
     asks !== null &&
     request !== null &&
-    (thread.activityRunStatus ?? null) !== null &&
+    // A link card still asks the user after the run that posted it ends.
+    ((thread.activityRunStatus ?? null) !== null || asks === "user_input") &&
     (asks !== "user_input" || request.userOnly === true)
   ) {
     return { request: asks, id: request.id };

@@ -372,6 +372,12 @@ parentPort.on("message", (request) => {
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
     if (statement.columns().length > 0) {
+      const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+      // A sort or aggregate can scan the entire table before yielding its first row.
+      if (canceled()) {
+        reply({ id, rows: [] });
+        return;
+      }
       statement.setReturnArrays(values);
       let rows = [];
       let bytes = 0;
@@ -387,6 +393,7 @@ parentPort.on("message", (request) => {
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
           if (pendingBatch) Atomics.wait(received, 0, 0);
+          if (canceled()) break;
           Atomics.store(received, 0, 0);
           reply({ id, rows, more: true });
           rows = [];
@@ -397,7 +404,7 @@ parentPort.on("message", (request) => {
         bytes += rowBytes;
       }
       if (pendingBatch) Atomics.wait(received, 0, 0);
-      reply({ id, rows });
+      reply({ id, rows: canceled() ? [] : rows });
     } else {
       // A discarded result is read as BigInt: see the same line in the in-process client.
       if (!raw) statement.setReadBigInts(true);
@@ -629,7 +636,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             return;
           }
           const id = nextRequestId++;
-          const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+          // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
+          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
           const cached = input.cached && !hasLargeBinding(input.params);
           // Every post carries the queue, COMMIT too, so no savepoint outlives the statements after it.
           const message = {
@@ -666,14 +674,19 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             },
           });
           if (pending.size === 1) worker.ref();
-          if (Atomics.wait(replied, 0, seen, replyWaitMs) === "timed-out") return;
-          for (
-            let next = NodeWorkerThreads.receiveMessageOnPort(replies);
-            next !== undefined;
-            next = NodeWorkerThreads.receiveMessageOnPort(replies)
-          ) {
-            receive(next.message);
+          if (Atomics.wait(replied, 0, seen, replyWaitMs) !== "timed-out") {
+            for (
+              let next = NodeWorkerThreads.receiveMessageOnPort(replies);
+              next !== undefined;
+              next = NodeWorkerThreads.receiveMessageOnPort(replies)
+            ) {
+              receive(next.message);
+            }
           }
+          if (options.role === "writer") return;
+          return Effect.sync(() => {
+            Atomics.store(received, 1, 1);
+          });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
         // must not move on while the worker is still applying it. Reads stay cancellable.

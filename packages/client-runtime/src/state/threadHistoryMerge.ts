@@ -11,6 +11,11 @@ import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
+  /** The disclosure still owns its loaded rows after the last page clears the cursor. */
+  readonly workAnchorId?: string;
+};
+
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
@@ -224,9 +229,16 @@ export function mergeOlderHistoryIntoProjection(
   );
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
-  const page: OrchestrationV2ProjectedTurnItem[] = [];
+  const page: ThreadHistoryRow[] = [];
   let newlyAdded = 0;
   const newlyAddedByType: Partial<Record<OrchestrationV2TurnItem["type"], number>> = {};
+  const earlierWork =
+    work &&
+    !work.deferredTurn &&
+    deferred?.group === undefined &&
+    !projection.runs.find((run) => run.id === anchor?.item.runId)?.completedAt
+      ? { workAnchorId: work.anchorId }
+      : undefined;
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -267,7 +279,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
-    page.push(row);
+    page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (!alreadyHeld) {
       newlyAdded += 1;
       newlyAddedByType[row.item.type] = (newlyAddedByType[row.item.type] ?? 0) + 1;
@@ -320,7 +332,7 @@ export function mergeOlderHistoryIntoProjection(
         ...(nextGroup === undefined ? {} : { group: nextGroup }),
       };
     }
-    const updated = { ...anchor, item };
+    const updated = { ...anchor, item, ...earlierWork };
     const pageMinOrdinal = page.reduce(
       (min, row) => Math.min(min, row.item.ordinal),
       Number.POSITIVE_INFINITY,
