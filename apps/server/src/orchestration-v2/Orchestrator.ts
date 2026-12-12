@@ -805,7 +805,6 @@ function wakeWorkStartedAt(
   return previous === undefined ? {} : { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
 }
 
-/** Undefined when no agent is named: two such messages may come from different agents. */
 function agentSenderKey(
   message: Pick<
     OrchestrationV2ConversationMessage,
@@ -813,10 +812,10 @@ function agentSenderKey(
   >,
 ): string | undefined {
   if (message.createdBy !== "agent") return undefined;
-  if (message.senderThreadId !== undefined) return `thread:${message.senderThreadId}`;
-  return message.linkedSender === undefined
-    ? undefined
-    : `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`;
+  if (message.linkedSender !== undefined) {
+    return `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`;
+  }
+  return message.senderThreadId !== undefined ? `thread:${message.senderThreadId}` : "unnamed";
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
