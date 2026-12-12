@@ -108,8 +108,10 @@ overrides:
   expo-paste-input: 0.2.2
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.24
+  expo-video: 58.0.14
   expo-widgets: 58.0.33
   "@expo/ui": 58.1.2
+  "@zip.js/zip.js": 2.25.1
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.3
@@ -339,93 +341,6 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@oxc-parser/binding-android-arm-eabi@0.162.0"
-  - "@oxc-parser/binding-android-arm64@0.162.0"
-  - "@oxc-parser/binding-darwin-arm64@0.162.0"
-  - "@oxc-parser/binding-darwin-x64@0.162.0"
-  - "@oxc-parser/binding-freebsd-x64@0.162.0"
-  - "@oxc-parser/binding-linux-arm-gnueabihf@0.162.0"
-  - "@oxc-parser/binding-linux-arm-musleabihf@0.162.0"
-  - "@oxc-parser/binding-linux-arm64-gnu@0.162.0"
-  - "@oxc-parser/binding-linux-arm64-musl@0.162.0"
-  - "@oxc-parser/binding-linux-ppc64-gnu@0.162.0"
-  - "@oxc-parser/binding-linux-riscv64-gnu@0.162.0"
-  - "@oxc-parser/binding-linux-riscv64-musl@0.162.0"
-  - "@oxc-parser/binding-linux-s390x-gnu@0.162.0"
-  - "@oxc-parser/binding-linux-x64-gnu@0.162.0"
-  - "@oxc-parser/binding-linux-x64-musl@0.162.0"
-  - "@oxc-parser/binding-openharmony-arm64@0.162.0"
-  - "@oxc-parser/binding-win32-arm64-msvc@0.162.0"
-  - "@oxc-parser/binding-win32-ia32-msvc@0.162.0"
-  - "@oxc-parser/binding-win32-x64-msvc@0.162.0"
-  - "@oxc-project/types@0.162.0"
-  - "@pierre/diffs@1.7.3"
-  - "@pierre/highlights@0.7.0"
-  - "@sentry/cli-darwin@3.8.4"
-  - "@sentry/cli-linux-arm64@3.8.4"
-  - "@sentry/cli-linux-arm@3.8.4"
-  - "@sentry/cli-linux-i686@3.8.4"
-  - "@sentry/cli-linux-x64@3.8.4"
-  - "@sentry/cli-win32-arm64@3.8.4"
-  - "@sentry/cli-win32-i686@3.8.4"
-  - "@sentry/cli-win32-x64@3.8.4"
-  - "@sentry/cli@3.8.4"
-  - oxc-parser@0.162.0
-  - "@handy-computer/models@0.5.0"
-  - "@tiptap/core@3.35.2"
-  - "@tiptap/extension-blockquote@3.35.2"
-  - "@tiptap/extension-bold@3.35.2"
-  - "@tiptap/extension-bubble-menu@3.35.2"
-  - "@tiptap/extension-bullet-list@3.35.2"
-  - "@tiptap/extension-code-block@3.35.2"
-  - "@tiptap/extension-code@3.35.2"
-  - "@tiptap/extension-document@3.35.2"
-  - "@tiptap/extension-dropcursor@3.35.2"
-  - "@tiptap/extension-floating-menu@3.35.2"
-  - "@tiptap/extension-gapcursor@3.35.2"
-  - "@tiptap/extension-hard-break@3.35.2"
-  - "@tiptap/extension-heading@3.35.2"
-  - "@tiptap/extension-horizontal-rule@3.35.2"
-  - "@tiptap/extension-italic@3.35.2"
-  - "@tiptap/extension-link@3.35.2"
-  - "@tiptap/extension-list-item@3.35.2"
-  - "@tiptap/extension-list-keymap@3.35.2"
-  - "@tiptap/extension-list@3.35.2"
-  - "@tiptap/extension-ordered-list@3.35.2"
-  - "@tiptap/extension-paragraph@3.35.2"
-  - "@tiptap/extension-strike@3.35.2"
-  - "@tiptap/extension-task-item@3.35.2"
-  - "@tiptap/extension-task-list@3.35.2"
-  - "@tiptap/extension-text@3.35.2"
-  - "@tiptap/extension-underline@3.35.2"
-  - "@tiptap/extensions@3.35.2"
-  - "@tiptap/pm@3.35.2"
-  - "@tiptap/react@3.35.2"
-  - "@tiptap/starter-kit@3.35.2"
-  - "@transcribe-cpp/darwin-arm64-metal@0.6.0"
-  - "@transcribe-cpp/darwin-x64-cpu@0.6.0"
-  - "@transcribe-cpp/linux-arm64-cpu-vulkan@0.6.0"
-  - "@transcribe-cpp/linux-x64-cpu-vulkan@0.6.0"
-  - "@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0"
-  - fflate@0.8.4
-  - transcribe-cpp@0.6.0
-  - "@react-native/asset-utils@0.88.2"
-  - "@react-native/babel-plugin-codegen@0.88.2"
-  - "@react-native/babel-preset@0.88.2"
-  - "@react-native/codegen@0.88.2"
-  - "@react-native/community-cli-plugin@0.88.2"
-  - "@react-native/debugger-frontend@0.88.2"
-  - "@react-native/debugger-shell@0.88.2"
-  - "@react-native/dev-middleware@0.88.2"
-  - "@react-native/gradle-plugin@0.88.2"
-  - "@react-native/js-polyfills@0.88.2"
-  - "@react-native/metro-babel-transformer@0.88.2"
-  - "@react-native/metro-config@0.88.2"
-  - "@react-native/normalize-colors@0.88.2"
-  - "@react-native/virtualized-lists@0.88.2"
-  - react-native-image-viewing@0.3.0
-  - react-native@0.88.2
-  - uniwind@1.14.1
   - "@tanstack/oracles@0.0.7"
   - "@types/node@26.6.12"
   - jsdom@31.2.0
