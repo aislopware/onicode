@@ -11754,6 +11754,7 @@
   "01d648b9b0fedad7": "Continuou",
   "571efb12978c1c17": ["Contexto compactado após ", ["age"], " ocioso"],
   "42b5d2e261922d73": "Tentativa substituída",
+  "cd25d2883864d845": ["Pensou por ", ["duration"]],
   "c2cd1abeed1da46d": "Compactação do contexto",
   "96596a9c1cf43dcc": "Não foi possível ler em voz alta",
   "b155a9a21242207e": "Contexto de",
@@ -12690,6 +12691,8 @@
   "31c5a7eb89641aba": "Editar a partir daqui",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "b11d48e47593e6a3": ["Entrada da ferramenta\n", ["input"]],
+  "6b9fcbb764cf7f64": "Raciocínio copiado",
+  "9fe5d463353fda2c": "Copiar raciocínio",
   "6c7a46304d5a10a9": ["Limite de uso atingido. Tente novamente após ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite de uso atingido.",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
@@ -12799,6 +12802,16 @@
     "A configuração em segundo plano ainda está em execução: ",
     ["scriptName"],
     ". Mostrar o progresso."
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etapa anterior"],
+        "other": [["count"], " etapas anteriores"]
+      }
+    ]
   ],
   "ff6edf13509031be": "Configurando o worktree…",
   "eb06160a98c4dd18": [

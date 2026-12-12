@@ -7783,6 +7783,7 @@
   "73155b553496a866": "The video is no longer available.",
   "42cf32f7bd7d6027": "The image could not be saved to Pictures.",
   "a4c85958aeddf08c": "The video could not be saved to Movies.",
+  "cd25d2883864d845": ["Thought for ", ["duration"]],
   "946012c2d263ccd3": "Thinking",
   "e9425ec49c42b470": "Thought",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " more"],
@@ -12970,7 +12971,6 @@
   "245c4473a9c5c88f": "Models",
   "bc80ec6e30170e5f": "On-device transcription",
   "b4239818d2052662": "Not available on this device",
-  "5d91deb6e6c5cb88": "Ready",
   "f524249a7d244eac": "Transcribe on",
   "b9ae8ebd3b9b0fa2": "Audio stays on this device and is transcribed here.",
   "c632156df451dfc8": "Previously selected environment",
@@ -15010,6 +15010,16 @@
       {
         "one": ["Double tap to show ", ["count"], " tool call."],
         "other": ["Double tap to show ", ["count"], " tool calls."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " earlier step"],
+        "other": [["count"], " earlier steps"]
       }
     ]
   ],

@@ -7906,6 +7906,7 @@
   "73155b553496a866": "O vídeo não está mais disponível.",
   "42cf32f7bd7d6027": "Não foi possível salvar a imagem em Imagens.",
   "a4c85958aeddf08c": "Não foi possível salvar o vídeo em Filmes.",
+  "cd25d2883864d845": ["Pensou por ", ["duration"]],
   "946012c2d263ccd3": "Pensando",
   "e9425ec49c42b470": "Raciocínio",
   "7e2c9d593ebbeb07": [["path"], " e mais ", ["count"]],
@@ -13153,7 +13154,6 @@
   "245c4473a9c5c88f": "Modelos",
   "bc80ec6e30170e5f": "Transcrição no dispositivo",
   "b4239818d2052662": "Indisponível neste dispositivo",
-  "5d91deb6e6c5cb88": "Pronto",
   "f524249a7d244eac": "Transcrever em",
   "b9ae8ebd3b9b0fa2": "O áudio fica neste dispositivo e é transcrito aqui.",
   "c632156df451dfc8": "Ambiente selecionado anteriormente",
@@ -15216,6 +15216,16 @@
       {
         "one": ["Toque duas vezes para mostrar ", ["count"], " chamada de ferramenta."],
         "other": ["Toque duas vezes para mostrar ", ["count"], " chamadas de ferramentas."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etapa anterior"],
+        "other": [["count"], " etapas anteriores"]
       }
     ]
   ],

@@ -7866,6 +7866,7 @@
   "73155b553496a866": "Videon är inte längre tillgänglig.",
   "42cf32f7bd7d6027": "Bilden kunde inte sparas i Bilder.",
   "a4c85958aeddf08c": "Videon kunde inte sparas i Filmer.",
+  "cd25d2883864d845": ["Tänkte i ", ["duration"]],
   "946012c2d263ccd3": "Tänker",
   "e9425ec49c42b470": "Tanke",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " till"],
@@ -13050,7 +13051,6 @@
   "245c4473a9c5c88f": "Modeller",
   "bc80ec6e30170e5f": "Transkribering på enheten",
   "b4239818d2052662": "Inte tillgängligt på den här enheten",
-  "5d91deb6e6c5cb88": "Redo",
   "f524249a7d244eac": "Transkribera på",
   "b9ae8ebd3b9b0fa2": "Ljudet stannar på den här enheten och transkriberas här.",
   "c632156df451dfc8": "Tidigare vald miljö",
@@ -15096,6 +15096,16 @@
       {
         "one": ["Dubbeltryck för att visa ", ["count"], " verktygsanrop."],
         "other": ["Dubbeltryck för att visa ", ["count"], " verktygsanrop."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tidigare steg"],
+        "other": [["count"], " tidigare steg"]
       }
     ]
   ],
