@@ -5309,6 +5309,76 @@
   "ed67efb7cc0af069": ["Ошибка: ", ["title"]],
   "8226e8394f398d85": ["Отклонено: ", ["title"]],
   "9f4f42fc1d557b51": ["Остановлено: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Чтение ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Прочитан ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Не удалось прочитать ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Чтение отклонено: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Чтение остановлено: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Чтение ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Обновление ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Обновлён ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Не удалось обновить ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Обновление отклонено: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Обновление остановлено: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Обновление ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Ревью ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Проверено ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Не удалось проверить ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Ревью отклонено: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Ревью остановлено: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Ревью ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Слияние ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Выполнено слияние ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Не удалось слить ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Слияние отклонено: ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Слияние остановлено: ", ["changeRequest"], " #", ["number"]],
+        "other": ["Слияние ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Ответ в ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Дан ответ в ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Не удалось ответить в ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Ответ отклонён в ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Ответ остановлен в ", ["changeRequest"], " #", ["number"]],
+        "other": ["Ответ в ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

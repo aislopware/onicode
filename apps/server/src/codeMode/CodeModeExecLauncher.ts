@@ -29,6 +29,7 @@ export interface LaunchExecInput<A, R> {
   /** The same cells `ctx`'s readers close over. */
   readonly cells: ExecCells;
   readonly code: string;
+  readonly title?: string | undefined;
   /** When the `run_code` request arrived; a background exec ends 6 h after it. */
   readonly arrivedAt: number;
   /** A foreground exec's wall deadline: the watchdog detaches it 30 s before. */
@@ -192,6 +193,7 @@ const make = Effect.gen(function* () {
         runId: ctx.runId,
         execId: ctx.execId,
         code: input.code,
+        ...(input.title === undefined ? {} : { title: input.title }),
         queued,
       })
       .pipe(
@@ -253,6 +255,11 @@ const make = Effect.gen(function* () {
           .extendDeadline(ctx.execId, input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS)
           .pipe(
             Effect.andThen(adopt(input, join, false)),
+            Effect.andThen(
+              Option.isSome(liveProgress)
+                ? liveProgress.value.retarget(ctx.threadId, ctx.execId, `exec:${ctx.execId}`)
+                : Effect.void,
+            ),
             Effect.ensuring(hub.completeDetach(ctx.execId)),
           );
         const raced = yield* restore(Effect.raceAll([joined, detachRequested, watchdog])).pipe(

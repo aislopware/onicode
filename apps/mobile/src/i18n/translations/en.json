@@ -4392,6 +4392,76 @@
   "ed67efb7cc0af069": ["Failed: ", ["title"]],
   "8226e8394f398d85": ["Declined: ", ["title"]],
   "9f4f42fc1d557b51": ["Stopped: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Read ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to read ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to read ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Reading ", ["changeRequest"], " #", ["number"]],
+        "other": ["Reading ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped reading ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Updated ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to update ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to update ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Updating ", ["changeRequest"], " #", ["number"]],
+        "other": ["Updating ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped updating ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Reviewed ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to review ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to review ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Reviewing ", ["changeRequest"], " #", ["number"]],
+        "other": ["Reviewing ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped reviewing ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Merged ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to merge ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to merge ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Merging ", ["changeRequest"], " #", ["number"]],
+        "other": ["Merging ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped merging ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Responded on ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to respond on ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to respond on ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Responding on ", ["changeRequest"], " #", ["number"]],
+        "other": ["Responding on ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped responding on ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

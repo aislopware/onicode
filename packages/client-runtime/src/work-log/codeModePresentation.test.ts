@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   applyOrchestrationV2CodeModeProgress,
   applyOrchestrationV2ProjectionEvent,
+  stripOrchestrationV2CodeModeProgress,
 } from "../state/orchestrationV2Projection.ts";
 import {
   resolveWorkEntryToolPresentation,
@@ -81,7 +82,7 @@ function makeWorkEntry(
 }
 
 describe("codeModePresentation", () => {
-  it("renders single oni.* op scripts with their native localized label and icon", () => {
+  it("renders single oni.* op scripts with localized PR/MR labels and domain icon", () => {
     const item = makeRunCodeTurnItem({
       codeModeSummary: {
         actions: [
@@ -95,46 +96,75 @@ describe("codeModePresentation", () => {
         totalActions: 1,
       },
     });
-    const running = resolveWorkEntryToolPresentation(makeWorkEntry(item, "inProgress"));
-    expect(running).toEqual({
+    expect(resolveWorkEntryToolPresentation(makeWorkEntry(item, "inProgress"))).toEqual({
       displayName: "Reading PR #42",
       icon: "pull-request",
     });
-
-    const completed = resolveWorkEntryToolPresentation(makeWorkEntry(item, "completed"));
-    expect(completed).toEqual({
+    expect(resolveWorkEntryToolPresentation(makeWorkEntry(item, "completed"))).toEqual({
       displayName: "Read PR #42",
       icon: "pull-request",
     });
+
+    const gitlabMr = makeRunCodeTurnItem({
+      codeModeSummary: {
+        actions: [
+          {
+            kind: "oni_op",
+            op: "oni.pullRequests.read",
+            tool: "pull_request_read",
+            pullRequestNumber: 77,
+            changeRequestKind: "MR",
+          },
+        ],
+        totalActions: 1,
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(makeWorkEntry(gitlabMr, "inProgress"))?.displayName,
+    ).toBe("Reading MR #77");
   });
 
-  it("layers live runtime gate progress over static AST while running", () => {
+  it("layers live runtime gate progress over static AST while running and yields when idle", () => {
+    const summary: CodeModeScriptSummary = {
+      title: "Verify checkout flow",
+      explicitTitle: true,
+      actions: [
+        { kind: "browser", op: "browser.page.goto", verb: "navigate", target: "localhost:3000" },
+        { kind: "browser", op: "browser.locator.click", verb: "click", target: "Submit" },
+      ],
+      totalActions: 2,
+    };
     const item = makeRunCodeTurnItem({
-      codeModeSummary: {
-        title: "Verify checkout flow",
-        explicitTitle: true,
-        actions: [
-          { kind: "browser", op: "browser.goto", verb: "navigate", target: "localhost:3000" },
-          { kind: "browser", op: "browser.click", verb: "click", target: "Submit" },
-        ],
-        totalActions: 2,
-      },
+      codeModeSummary: summary,
       codeModeProgress: {
         execId: ExecId.make("exec-1"),
         runId: RunId.make("run-1"),
         seq: 2,
-        action: { kind: "browser", op: "browser.click", verb: "click", target: "Submit" },
+        action: { kind: "browser", op: "browser.locator.click", verb: "click", target: "Submit" },
         phase: "running",
       },
     });
-
-    const live = resolveWorkEntryToolPresentation(makeWorkEntry(item, "inProgress"));
-    expect(live).toEqual({
+    expect(resolveWorkEntryToolPresentation(makeWorkEntry(item, "inProgress"))).toEqual({
       displayName: "Verify checkout flow · Clicking “Submit”",
       icon: "browser",
     });
 
-    // Once completed, live progress no longer applies and explicit title + domain icon win.
+    // When gate goes idle between ops (e.g. during a long Bun.$ step), fall back cleanly to explicit title.
+    const idleItem = makeRunCodeTurnItem({
+      codeModeSummary: summary,
+      codeModeProgress: {
+        execId: ExecId.make("exec-1"),
+        runId: RunId.make("run-1"),
+        seq: 2,
+        action: { kind: "browser", op: "browser.locator.click", verb: "click", target: "Submit" },
+        phase: "idle",
+      },
+    });
+    expect(resolveWorkEntryToolPresentation(makeWorkEntry(idleItem, "inProgress"))).toEqual({
+      displayName: "Verify checkout flow",
+      icon: "browser",
+    });
+
     const done = resolveWorkEntryToolPresentation(makeWorkEntry(item, "completed"));
     expect(done).toEqual({
       displayName: "Verify checkout flow",
@@ -142,7 +172,7 @@ describe("codeModePresentation", () => {
     });
   });
 
-  it("formats waiting live progress, MCP server icon keys, shell, fetch, and multi-op summaries", () => {
+  it("formats waiting live progress without doubling, MCP server icon keys, and accurate (+N) counts", () => {
     const mcpItem = makeRunCodeTurnItem({
       codeModeSummary: {
         actions: [
@@ -176,6 +206,36 @@ describe("codeModePresentation", () => {
       resolveWorkEntryToolPresentation(makeWorkEntry(waitingItem, "inProgress"))?.displayName,
     ).toBe("Waiting · Reading CI logs");
 
+    // Already-waiting ops must not get a doubled "Waiting · " prefix in any locale.
+    const threadWaitItem = makeRunCodeTurnItem({
+      codeModeProgress: {
+        execId: ExecId.make("exec-3"),
+        runId: RunId.make("run-1"),
+        seq: 1,
+        action: { kind: "oni_op", op: "oni.threads.wait", tool: "oni_thread_wait" },
+        waiting: true,
+        phase: "running",
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(makeWorkEntry(threadWaitItem, "inProgress"))?.displayName,
+    ).toBe("Waiting for an Onicode thread");
+
+    // Duplicate formatted displayNames (pin + archive both format identically) must not produce phantom (+1).
+    const dedupedMulti = makeRunCodeTurnItem({
+      codeModeSummary: {
+        actions: [
+          { kind: "oni_op", op: "oni.threads.organize.pin", tool: "oni_thread_organize" },
+          { kind: "oni_op", op: "oni.threads.organize.archive", tool: "oni_thread_organize" },
+          { kind: "oni_op", op: "oni.ci.logs", tool: "ci_logs" },
+        ],
+        totalActions: 3,
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(makeWorkEntry(dedupedMulti, "inProgress"))?.displayName,
+    ).toBe("Organizing a thread · Reading CI logs");
+
     const multiItem = makeRunCodeTurnItem({
       codeModeSummary: {
         actions: [
@@ -198,7 +258,7 @@ describe("codeModePresentation", () => {
     );
   });
 
-  it("summarizes single-op and titled run_code entries meaningfully in collapsed tool groups", () => {
+  it("summarizes single-op and explicitly titled run_code entries meaningfully in collapsed tool groups", () => {
     const prEntry = makeWorkEntry(
       makeRunCodeTurnItem({
         status: "completed",
@@ -218,12 +278,38 @@ describe("codeModePresentation", () => {
     );
     expect(summarizeToolGroup([prEntry]).summary).toBe("Read 1 pull request");
 
+    const titledSingleOp = makeWorkEntry(
+      makeRunCodeTurnItem({
+        status: "completed",
+        codeModeSummary: {
+          title: "Inspect PR #12 checks",
+          explicitTitle: true,
+          actions: [
+            {
+              kind: "oni_op",
+              op: "oni.pullRequests.read",
+              tool: "pull_request_read",
+              pullRequestNumber: 12,
+            },
+          ],
+          totalActions: 1,
+        },
+      }),
+      "completed",
+    );
+    expect(summarizeToolGroup([titledSingleOp]).summary).toBe("Inspect PR #12 checks");
+
     const browserEntry = makeWorkEntry(
       makeRunCodeTurnItem({
         status: "completed",
         codeModeSummary: {
           actions: [
-            { kind: "browser", op: "browser.goto", verb: "navigate", target: "localhost:3000" },
+            {
+              kind: "browser",
+              op: "browser.page.goto",
+              verb: "navigate",
+              target: "localhost:3000",
+            },
           ],
           totalActions: 1,
         },
@@ -233,43 +319,73 @@ describe("codeModePresentation", () => {
     expect(summarizeToolGroup([browserEntry]).summary).toBe("Opened localhost:3000");
   });
 
-  it("applies, preserves, and clears live codeModeProgress on thread projections", () => {
-    const runningItem = makeRunCodeTurnItem({ nativeId: "toolu_abc", status: "running" });
+  it("supports waiting background items, parallel codeHash disambiguation, and persistence stripping", () => {
+    const bgWaiting = makeRunCodeTurnItem({
+      id: "exec-item:exec-bg-1",
+      status: "waiting",
+      nativeId: "exec:exec-bg-1",
+    });
+    const parallelA = makeRunCodeTurnItem({
+      id: "item-a",
+      status: "running",
+      codeModeSummary: { codeHash: "aaaaaaaaaaaa", actions: [], totalActions: 0 },
+    });
+    const parallelB = makeRunCodeTurnItem({
+      id: "item-b",
+      status: "running",
+      codeModeSummary: { codeHash: "bbbbbbbbbbbb", actions: [], totalActions: 0 },
+    });
     const projection = {
-      turnItems: [runningItem],
-      visibleTurnItems: [
-        {
-          position: 0,
-          visibility: "local",
-          sourceThreadId: runningItem.threadId,
-          sourceItemId: runningItem.id,
-          item: runningItem,
-        },
-      ],
+      turnItems: [bgWaiting, parallelA, parallelB],
+      visibleTurnItems: [bgWaiting, parallelA, parallelB].map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: item.threadId,
+        sourceItemId: item.id,
+        item,
+      })),
     } as unknown as OrchestrationV2ThreadProjection;
 
-    const progress: CodeModeLiveProgress = {
-      execId: ExecId.make("exec-9"),
+    // Background item in "waiting" status matches and preserves live progress.
+    const bgProgress: CodeModeLiveProgress = {
+      execId: ExecId.make("exec-bg-1"),
       runId: RunId.make("run-1"),
-      toolUseId: "toolu_abc",
+      toolUseId: "exec:exec-bg-1",
+      seq: 1,
+      action: { kind: "oni_op", op: "oni.threads.wait", tool: "oni_thread_wait" },
+      waiting: true,
+      phase: "running",
+    };
+    const withBg = applyOrchestrationV2CodeModeProgress(projection, bgProgress)!;
+    expect(
+      withBg.turnItems[0]!.type === "dynamic_tool" &&
+        withBg.turnItems[0]!.codeModeProgress?.waiting,
+    ).toBe(true);
+
+    // Parallel non-Claude script without toolUseId matches item-a by codeHash (not newest item-b).
+    const parallelProgress: CodeModeLiveProgress = {
+      execId: ExecId.make("exec-par-a"),
+      runId: RunId.make("run-1"),
+      codeHash: "aaaaaaaaaaaa",
       seq: 1,
       action: { kind: "oni_op", op: "oni.memory.read", tool: "oni_memory_read" },
       phase: "running",
     };
-
-    const withProgress = applyOrchestrationV2CodeModeProgress(projection, progress)!;
-    const updatedItem = withProgress.turnItems[0]!;
-    expect(updatedItem.type === "dynamic_tool" && updatedItem.codeModeProgress?.seq).toBe(1);
+    const withParallel = applyOrchestrationV2CodeModeProgress(withBg, parallelProgress)!;
     expect(
-      withProgress.visibleTurnItems[0]!.item.type === "dynamic_tool" &&
-        withProgress.visibleTurnItems[0]!.item.codeModeProgress?.seq,
-    ).toBe(1);
+      withParallel.turnItems[1]!.type === "dynamic_tool" &&
+        withParallel.turnItems[1]!.codeModeProgress?.execId,
+    ).toBe("exec-par-a");
+    expect(
+      withParallel.turnItems[2]!.type === "dynamic_tool" &&
+        withParallel.turnItems[2]!.codeModeProgress,
+    ).toBeUndefined();
 
-    // Running turn-item.updated preserves ephemeral codeModeProgress; completed clears it.
+    // Waiting turn-item.updated preserves ephemeral codeModeProgress.
     const preserved = applyOrchestrationV2ProjectionEvent(
       {
-        ...withProgress,
-        thread: { id: runningItem.threadId } as never,
+        ...withParallel,
+        thread: { id: bgWaiting.threadId } as never,
         runs: [],
         nodes: [],
         messages: [],
@@ -286,26 +402,47 @@ describe("codeModePresentation", () => {
       } as unknown as OrchestrationV2ThreadProjection,
       {
         id: "evt-1" as never,
-        threadId: runningItem.threadId,
+        threadId: bgWaiting.threadId,
         runId: RunId.make("run-1"),
         nodeId: NodeId.make("node-1"),
         providerInstanceId: "inst-1" as never,
         occurredAt: NOW,
         type: "turn-item.updated",
-        payload: { ...runningItem, status: "running" },
+        payload: { ...bgWaiting, status: "waiting" },
       },
     )!;
     expect(
       preserved.turnItems[0]!.type === "dynamic_tool" &&
-        preserved.turnItems[0]!.codeModeProgress?.seq,
-    ).toBe(1);
+        preserved.turnItems[0]!.codeModeProgress?.waiting,
+    ).toBe(true);
 
-    const cleared = applyOrchestrationV2CodeModeProgress(withProgress, {
-      ...progress,
-      phase: "cleared",
-    })!;
+    // Persistence stripping removes ephemeral codeModeProgress from all items.
+    const stripped = stripOrchestrationV2CodeModeProgress(withParallel);
+    for (const item of stripped.turnItems) {
+      expect(item.type === "dynamic_tool" && item.codeModeProgress).toBeUndefined();
+    }
+    expect(stripOrchestrationV2CodeModeProgress(stripped)).toBe(stripped);
+
+    // Outcome-dependent ops like merge-pr must not delegate to native oniToolSummary
+    // because run_code wraps native output in plain text.
+    const mergePrItem = makeRunCodeTurnItem({
+      codeModeSummary: {
+        actions: [
+          {
+            kind: "oni_op",
+            op: "oni.pullRequests.merge",
+            tool: "pull_request_merge",
+            pullRequestNumber: 42,
+          },
+        ],
+        totalActions: 1,
+      },
+    });
     expect(
-      cleared.turnItems[0]!.type === "dynamic_tool" && cleared.turnItems[0]!.codeModeProgress,
-    ).toBeUndefined();
+      summarizeToolGroup([
+        makeWorkEntry(mergePrItem, "completed"),
+        makeWorkEntry(mergePrItem, "completed"),
+      ]).summary,
+    ).toBe("Ran 2 scripts");
   });
 });

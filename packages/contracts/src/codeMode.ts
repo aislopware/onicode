@@ -296,6 +296,8 @@ export const CodeModeScriptAction = Schema.Struct({
   target: Schema.optional(Schema.String),
   /** Pull request / MR number when kind === "oni_op" targets a specific PR/MR */
   pullRequestNumber: Schema.optional(PositiveInt),
+  /** Change request short label when known from URL (e.g. "MR" for GitLab merge requests). */
+  changeRequestKind: Schema.optional(Schema.Literals(["PR", "MR"])),
   /** Sub-action verb for UI surfaces, fs, or media: e.g. "navigate", "click", "fill", "screenshot", "read", "write" */
   verb: Schema.optional(Schema.String),
 });
@@ -307,6 +309,8 @@ export const CodeModeScriptSummary = Schema.Struct({
   title: Schema.optional(Schema.String),
   /** True when `title` came from explicit input (`title` / `toolSummary`), false when from a comment. */
   explicitTitle: Schema.optional(Schema.Boolean),
+  /** Short hash of `code` used to correlate parallel `run_code` calls on providers without `toolUseId`. */
+  codeHash: Schema.optional(Schema.String),
   /** Ordered deduplicated notable actions extracted from AST (capped). */
   actions: Schema.Array(CodeModeScriptAction),
   /** Total matched call sites before deduplication/capping. */
@@ -320,14 +324,16 @@ export const CodeModeLiveProgress = Schema.Struct({
   runId: RunId,
   /** Provider native toolUseId when known (e.g. Claude `_meta["claudecode/toolUseId"]`), or `exec:<execId>`. */
   toolUseId: Schema.optional(Schema.String),
+  /** Short hash of the script source for disambiguating parallel calls when `toolUseId` is absent. */
+  codeHash: Schema.optional(Schema.String),
   /** 1-based gate call sequence inside this script. */
   seq: NonNegativeInt,
   /** Currently executing (or last executed) structured action. */
   action: CodeModeScriptAction,
   /** True while waiting on an async wait op (`oni.threads.wait`, `oni.exec.wait`, etc.) or user input. */
   waiting: Schema.optional(Schema.Boolean),
-  /** "running" while executing an op, "cleared" once the exec ends. */
-  phase: Schema.Literals(["running", "cleared"]),
+  /** "running" while executing an op, "idle" between gate calls, "cleared" once the exec ends. */
+  phase: Schema.Literals(["running", "idle", "cleared"]),
 });
 export type CodeModeLiveProgress = typeof CodeModeLiveProgress.Type;
 

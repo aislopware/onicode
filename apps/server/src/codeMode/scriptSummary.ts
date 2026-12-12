@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - sha256 keys keep the AST summary cache bounded in memory.
+import * as NodeCrypto from "node:crypto";
+
 import type { CodeModeScriptAction, CodeModeScriptSummary } from "@onicode/contracts";
 import { graphemeFloor } from "@onicode/shared/String";
 
@@ -10,11 +13,13 @@ const MAX_TARGET_CHARS = 48;
 const MAX_AST_DEPTH = 64;
 const MAX_AST_NODES = 8_000;
 const MAX_CACHE_ENTRIES = 512;
-/** Scripts above this size skip full AST walk and still preserve explicit title / comment. */
+/** Scripts above this size skip full AST walk and still preserve explicit title / leading comment. */
 const MAX_AST_SOURCE_CHARS = 128 * 1024;
+const OVERSIZED_COMMENT_PREFIX_CHARS = 4 * 1024;
 
 /** Split ops whose presentation tool id in `ONICODE_MCP_TOOLS` is more specific than the handler tool. */
-const OP_PRESENTATION_TOOL_OVERRIDES: Readonly<Record<string, string>> = {
+export const OP_PRESENTATION_TOOL_OVERRIDES: Readonly<Record<string, string>> = {
+  "oni.schedules.update": "update_scheduled_task",
   "oni.queue.list": "oni_queue_list",
   "oni.queue.read": "oni_queue_read",
   "oni.queue.edit": "oni_queue_edit",
@@ -74,7 +79,7 @@ export const ONI_OP_PRESENTATION_TOOLS: Readonly<Record<string, string>> = {
   "oni.workflows.stop": "oni_workflow_stop",
   "oni.workflows.submitOutput": "oni_submit_output",
   "oni.schedules.create": "schedule_task",
-  "oni.schedules.update": "schedule_task",
+  "oni.schedules.update": "update_scheduled_task",
   "oni.schedules.list": "list_scheduled_tasks",
   "oni.schedules.delete": "delete_scheduled_task",
   "oni.schedules.runNow": "run_scheduled_task_now",
@@ -188,10 +193,21 @@ export const ONI_OP_PRESENTATION_TOOLS: Readonly<Record<string, string>> = {
   "oni.messages.sendToUser": "send_to_user",
 };
 
+const KNOWN_NAMESPACE_ROOTS = new Set([
+  "oni",
+  "mcp",
+  "browser",
+  "device",
+  "computer",
+  "Bun",
+  "fs",
+  "child_process",
+]);
+
 const COMMENT_DIRECTIVE =
   /^(?:@ts-|eslint-|biome-|oxlint-|prettier-|istanbul\b|v8\b|c8\b|region\b|endregion\b|sourceMappingURL=|!)/i;
 
-const PR_URL_NUMBER = /\/(?:pull|pulls|merge_requests)\/(\d+)(?:[/?#]|$)/i;
+const PR_URL_NUMBER = /\/(pull|pulls|merge_requests)\/(\d+)(?:[/?#]|$)/i;
 
 const BROWSER_NAVIGATE_METHODS = new Set(["goto", "newPage", "reload", "goBack", "goForward"]);
 const BROWSER_CLICK_METHODS = new Set(["click", "dblclick", "check", "uncheck", "hover"]);
@@ -288,6 +304,12 @@ const SHELL_DIRECT_CALLEES = new Set([
 
 const SHELL_ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELL_WRAPPERS = new Set(["env", "sudo", "command", "nohup", "time", "exec"]);
+/** Wrapper flags that consume the immediately following argument token. */
+const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  env: new Set(["-u", "-C", "-S", "--unset", "--chdir"]),
+  sudo: new Set(["-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "--user", "--group"]),
+  exec: new Set(["-a"]),
+};
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -307,18 +329,32 @@ function nonEmptyTrimmed(value: unknown, maxChars: number): string | undefined {
   return clamped.length > 0 ? clamped : undefined;
 }
 
-function safeHostFromUrl(raw: string): string | undefined {
+export function shortCodeHash(code: string): string {
+  return NodeCrypto.createHash("sha256").update(code).digest("hex").slice(0, 12);
+}
+
+/**
+ * Extracts `hostname[:port]` from an HTTP(S) URL while stripping credentials/paths/queries.
+ * When `isTemplatePrefix` is true, requires a `/`, `?`, or `#` delimiter after `://` so partial
+ * authorities (such as `https://api_key:${secret}@host`) never leak userinfo or incomplete hosts.
+ */
+function safeHostFromUrl(raw: string, isTemplatePrefix = false): string | undefined {
   const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  // Handle template literal prefixes like "https://api.github.com/repos/" cleanly.
-  const match = /^https?:\/\/([^/\s?#]+)/i.exec(trimmed);
-  const authority = match?.[1];
-  if (!authority) return undefined;
-  // Strip any userinfo (`user:pass@host`) so credentials never surface in UI labels.
-  const atIndex = authority.lastIndexOf("@");
-  const hostPort = (atIndex === -1 ? authority : authority.slice(atIndex + 1)).trim();
-  if (!hostPort || hostPort.includes("${")) return undefined;
-  return clampText(hostPort, MAX_TARGET_CHARS);
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  const afterScheme = trimmed.indexOf("://") + 3;
+  if (isTemplatePrefix) {
+    const rest = trimmed.slice(afterScheme);
+    if (!/[/?#]/.test(rest)) return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    const host = parsed.host.trim();
+    if (!host || host.includes("${")) return undefined;
+    return clampText(host, MAX_TARGET_CHARS);
+  } catch {
+    return undefined;
+  }
 }
 
 function safeFileBasename(raw: string): string | undefined {
@@ -337,19 +373,28 @@ function safeShellProgram(raw: string): string | undefined {
   for (let index = 0; index < tokens.length; index += 1) {
     let token = tokens[index]!;
     if (!token) continue;
-    // Stop at shell control operators before finding a program.
     if (/^(?:&&|\|\||[|;&<>()]+)$/u.test(token)) break;
     token = token.replace(/^['"]|['"]$/g, "");
     if (!token) continue;
     if (SHELL_ENV_ASSIGNMENT.test(token)) continue;
     const base = safeFileBasename(token) ?? token;
     if (SHELL_WRAPPERS.has(base)) {
-      if (base === "env") {
-        while (index + 1 < tokens.length && tokens[index + 1]!.startsWith("-")) index += 1;
+      const valueFlags = WRAPPER_VALUE_FLAGS[base];
+      while (index + 1 < tokens.length) {
+        const next = tokens[index + 1]!;
+        if (next === "--") {
+          index += 1;
+          break;
+        }
+        if (!next.startsWith("-")) break;
+        index += 1;
+        if (valueFlags?.has(next) && index + 1 < tokens.length) {
+          index += 1;
+        }
       }
       continue;
     }
-    if (!/^[A-Za-z0-9._@+-]+$/u.test(base)) return undefined;
+    if (!/^[A-Za-z0-9._@+][A-Za-z0-9._@+-]*$/u.test(base)) return undefined;
     return clampText(base, MAX_TARGET_CHARS);
   }
   return undefined;
@@ -359,18 +404,27 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function extractPrNumberFromRecord(
+function parseChangeRequestFromUrl(
+  url: string,
+): { readonly number: number; readonly kind: "PR" | "MR" } | undefined {
+  const match = PR_URL_NUMBER.exec(url);
+  if (!match?.[1] || !match[2]) return undefined;
+  const parsed = Number(match[2]);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return undefined;
+  return {
+    number: parsed,
+    kind: match[1].toLowerCase() === "merge_requests" ? "MR" : "PR",
+  };
+}
+
+function extractPrRefFromRecord(
   record: Record<string, unknown> | undefined,
-): number | undefined {
+): { readonly number: number; readonly kind?: "PR" | "MR" } | undefined {
   if (!record) return undefined;
   const direct = positiveInt(record.number);
-  if (direct !== undefined) return direct;
+  if (direct !== undefined) return { number: direct };
   if (typeof record.url === "string") {
-    const match = PR_URL_NUMBER.exec(record.url);
-    if (match?.[1]) {
-      const parsed = Number(match[1]);
-      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-    }
+    return parseChangeRequestFromUrl(record.url);
   }
   return undefined;
 }
@@ -408,9 +462,27 @@ function resolveOniOpToolId(op: string): string | undefined {
   return ONI_OP_PRESENTATION_TOOLS[op];
 }
 
+function locatorTargetFromExpr(exprValue: unknown): string | undefined {
+  const expr = asRecord(exprValue);
+  const steps = Array.isArray(expr?.steps) ? expr.steps : undefined;
+  if (!steps) return undefined;
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = asRecord(steps[index]);
+    if (!step) continue;
+    const matcher = asRecord(step.name) ?? asRecord(step.m);
+    const label = nonEmptyTrimmed(matcher?.s, MAX_TARGET_CHARS);
+    if (label !== undefined) return label;
+    if (step.k === "role") {
+      const role = nonEmptyTrimmed(step.role, MAX_TARGET_CHARS);
+      if (role !== undefined) return role;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Classifies a live runtime `CodeModeInterpreter.gate()` call (`op` + evaluated `args`) into a
- * structured `CodeModeScriptAction`, sharing the exact same presentation format as static AST.
+ * Classifies a live runtime `CodeModeInterpreter.gate()` call (`op` + real evaluated `args`) into
+ * a structured `CodeModeScriptAction`, sharing the exact same presentation format as static AST.
  */
 export function classifyRuntimeCodeModeOp(
   op: string,
@@ -435,70 +507,88 @@ export function classifyRuntimeCodeModeOp(
     };
   }
   const record = asRecord(args);
+  const argList = Array.isArray(record?.args) ? record.args : undefined;
+
   if (op.startsWith("browser.")) {
     const method = op.slice(op.lastIndexOf(".") + 1);
-    const target =
-      typeof record?.url === "string"
-        ? safeHostFromUrl(record.url)
-        : typeof record?.text === "string"
-          ? nonEmptyTrimmed(record.text, MAX_TARGET_CHARS)
-          : undefined;
+    const verb = browserVerbForMethod(method);
+    let target: string | undefined;
+    if (op === "browser.page.goto" || op === "browser.newPage") {
+      const rawUrl = typeof argList?.[0] === "string" ? argList[0] : undefined;
+      target = rawUrl ? safeHostFromUrl(rawUrl) : undefined;
+    } else if (op.startsWith("browser.locator.") && verb !== "fill") {
+      target = locatorTargetFromExpr(record?.expr);
+    }
     return {
       kind: "browser",
       op,
-      verb: browserVerbForMethod(method),
+      verb,
       ...(target === undefined ? {} : { target }),
     };
   }
+
   if (op.startsWith("device.")) {
     const method = op.slice(op.lastIndexOf(".") + 1);
-    const target =
-      typeof record?.appId === "string"
-        ? nonEmptyTrimmed(record.appId, MAX_TARGET_CHARS)
-        : typeof record?.device === "string"
-          ? nonEmptyTrimmed(record.device, MAX_TARGET_CHARS)
-          : undefined;
+    const verb = deviceVerbForMethod(method);
+    let target: string | undefined;
+    if (op === "device.launch" && typeof argList?.[0] === "string") {
+      target = nonEmptyTrimmed(argList[0], MAX_TARGET_CHARS);
+    } else if (op === "device.install" && typeof argList?.[0] === "string") {
+      target = safeFileBasename(argList[0]);
+    } else if (op === "device.open") {
+      const openOpts = asRecord(argList?.[0]);
+      target =
+        nonEmptyTrimmed(openOpts?.model, MAX_TARGET_CHARS) ??
+        nonEmptyTrimmed(openOpts?.deviceId, MAX_TARGET_CHARS) ??
+        nonEmptyTrimmed(openOpts?.platform, MAX_TARGET_CHARS);
+    } else if (op.startsWith("device.locator.") && verb !== "interact") {
+      target = locatorTargetFromExpr(record?.expr);
+    }
     return {
       kind: "device",
       op,
-      verb: deviceVerbForMethod(method),
+      verb,
       ...(target === undefined ? {} : { target }),
     };
   }
+
   if (op.startsWith("computer.")) {
     const method = op.slice(op.lastIndexOf(".") + 1);
+    const verb = computerVerbForMethod(method);
+    const root = asRecord(record?.root) ?? asRecord(asRecord(record?.expr)?.root);
     const target =
-      typeof record?.app === "string"
-        ? nonEmptyTrimmed(record.app, MAX_TARGET_CHARS)
-        : typeof record?.name === "string"
-          ? nonEmptyTrimmed(record.name, MAX_TARGET_CHARS)
-          : undefined;
+      nonEmptyTrimmed(root?.app, MAX_TARGET_CHARS) ??
+      nonEmptyTrimmed(record?.app_name, MAX_TARGET_CHARS) ??
+      (op === "computer.tools.launch_app" ||
+      op === "computer.tools.bring_to_front" ||
+      op === "computer.tools.kill_app"
+        ? nonEmptyTrimmed(record?.name, MAX_TARGET_CHARS)
+        : undefined);
     return {
       kind: "computer",
       op,
-      verb: computerVerbForMethod(method),
+      verb,
       ...(target === undefined ? {} : { target }),
     };
   }
-  const tool = resolvedTool
-    ? (OP_PRESENTATION_TOOL_OVERRIDES[op] ?? resolvedTool)
-    : resolveOniOpToolId(op);
-  const prNumber =
+
+  const tool =
+    resolvedTool !== undefined && resolvedTool !== op
+      ? (OP_PRESENTATION_TOOL_OVERRIDES[op] ?? resolvedTool)
+      : resolveOniOpToolId(op);
+  const prRef =
     op.startsWith("oni.pullRequests.") || op.startsWith("oni.ci.")
-      ? extractPrNumberFromRecord(record)
+      ? extractPrRefFromRecord(record)
       : undefined;
-  const target =
-    op === "oni.pullRequests.list" || op === "oni.memory.search" || op === "oni.threads.search"
-      ? nonEmptyTrimmed(record?.query, MAX_TARGET_CHARS)
-      : op === "oni.issues.read" || op === "oni.issues.comment" || op === "oni.issues.setState"
-        ? nonEmptyTrimmed(record?.key, MAX_TARGET_CHARS)
-        : undefined;
+  const queryTarget =
+    op === "oni.pullRequests.list" ? nonEmptyTrimmed(record?.query, MAX_TARGET_CHARS) : undefined;
   return {
     kind: "oni_op",
     op,
     ...(tool === undefined ? {} : { tool }),
-    ...(prNumber === undefined ? {} : { pullRequestNumber: prNumber }),
-    ...(target === undefined ? {} : { target }),
+    ...(prRef === undefined ? {} : { pullRequestNumber: prRef.number }),
+    ...(prRef?.kind === undefined ? {} : { changeRequestKind: prRef.kind }),
+    ...(queryTarget === undefined ? {} : { target: queryTarget }),
   };
 }
 
@@ -521,7 +611,8 @@ type Binding =
   | { readonly kind: "fs_fn"; readonly verb: "read" | "write" }
   | { readonly kind: "shell_tag" }
   | { readonly kind: "shell_fn" }
-  | { readonly kind: "child_process" };
+  | { readonly kind: "child_process" }
+  | { readonly kind: "shadowed" };
 
 function isAstNode(value: unknown): value is AstNode {
   return value !== null && typeof value === "object" && typeof (value as AstNode).type === "string";
@@ -549,11 +640,12 @@ function unwrapExpression(node: unknown): AstNode | undefined {
   return isAstNode(current) ? current : undefined;
 }
 
-function stringLiteralValue(node: unknown): string | undefined {
+/** Exact static string (`"foo"` or uninterpolated `` `foo` ``). Never returns partial template prefixes. */
+function exactStringLiteral(node: unknown): string | undefined {
   const expr = unwrapExpression(node);
   if (!expr) return undefined;
   if (expr.type === "Literal" && typeof expr.value === "string") return expr.value;
-  if (expr.type === "TemplateLiteral" && Array.isArray(expr.quasis) && expr.quasis.length > 0) {
+  if (expr.type === "TemplateLiteral" && Array.isArray(expr.quasis) && expr.quasis.length === 1) {
     const first = expr.quasis[0] as {
       readonly value?: { readonly cooked?: unknown; readonly raw?: unknown };
     };
@@ -563,6 +655,33 @@ function stringLiteralValue(node: unknown): string | undefined {
     if (typeof raw === "string") return raw;
   }
   return undefined;
+}
+
+/** Returns exact string or the leading quasi of an interpolated template literal (marked `isPrefix: true`). */
+function stringOrTemplatePrefix(
+  node: unknown,
+): { readonly value: string; readonly isPrefix: boolean } | undefined {
+  const exact = exactStringLiteral(node);
+  if (exact !== undefined) return { value: exact, isPrefix: false };
+  const expr = unwrapExpression(node);
+  if (expr?.type === "TemplateLiteral" && Array.isArray(expr.quasis) && expr.quasis.length > 1) {
+    const first = expr.quasis[0] as {
+      readonly value?: { readonly cooked?: unknown; readonly raw?: unknown };
+    };
+    const value =
+      typeof first?.value?.cooked === "string"
+        ? first.value.cooked
+        : typeof first?.value?.raw === "string"
+          ? first.value.raw
+          : undefined;
+    if (value !== undefined) return { value, isPrefix: true };
+  }
+  return undefined;
+}
+
+function safeHostFromAstArg(arg: unknown): string | undefined {
+  const raw = stringOrTemplatePrefix(arg);
+  return raw === undefined ? undefined : safeHostFromUrl(raw.value, raw.isPrefix);
 }
 
 function numberLiteralValue(node: unknown): number | undefined {
@@ -592,23 +711,19 @@ function objectLiteralProperty(node: unknown, key: string): AstNode | undefined 
   return undefined;
 }
 
-function extractPrNumberFromAstArg(arg: unknown): number | undefined {
+function extractPrRefFromAstArg(
+  arg: unknown,
+): { readonly number: number; readonly kind?: "PR" | "MR" } | undefined {
   const num = numberLiteralValue(objectLiteralProperty(arg, "number"));
-  if (num !== undefined && Number.isSafeInteger(num) && num > 0) return num;
-  const url = stringLiteralValue(objectLiteralProperty(arg, "url"));
-  if (url !== undefined) {
-    const match = PR_URL_NUMBER.exec(url);
-    if (match?.[1]) {
-      const parsed = Number(match[1]);
-      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
-    }
-  }
+  if (num !== undefined && Number.isSafeInteger(num) && num > 0) return { number: num };
+  const url = exactStringLiteral(objectLiteralProperty(arg, "url"));
+  if (url !== undefined) return parseChangeRequestFromUrl(url);
   return undefined;
 }
 
 function memberPropertyName(node: AstNode): string | undefined {
   if (node.computed === true) {
-    return stringLiteralValue(node.property);
+    return exactStringLiteral(node.property);
   }
   const prop = node.property;
   return isAstNode(prop) && prop.type === "Identifier" && typeof prop.name === "string"
@@ -623,10 +738,6 @@ interface ResolvedChain {
   readonly rootMcpServer?: string | undefined;
 }
 
-/**
- * Resolves a member/call chain into segments (e.g. `oni.pullRequests.read` -> `["oni","pullRequests","read"]`)
- * and carries surface handle context through chained calls like `browser.page().getByRole("button").click()`.
- */
 function resolveCalleeChain(
   node: unknown,
   bindings: ReadonlyMap<string, Binding>,
@@ -638,6 +749,7 @@ function resolveCalleeChain(
 
   if (expr.type === "Identifier" && typeof expr.name === "string") {
     const bound = bindings.get(expr.name);
+    if (bound?.kind === "shadowed") return undefined;
     if (bound?.kind === "path") return { segments: bound.segments };
     if (bound?.kind === "surface") {
       return {
@@ -672,12 +784,12 @@ function resolveCalleeChain(
     if (head === "browser" || inner.rootSurface === "browser") {
       const locatorTarget =
         last === "getByText" || last === "getByLabel" || last === "getByPlaceholder"
-          ? nonEmptyTrimmed(stringLiteralValue(args[0]), MAX_TARGET_CHARS)
+          ? nonEmptyTrimmed(exactStringLiteral(args[0]), MAX_TARGET_CHARS)
           : last === "getByRole"
             ? (nonEmptyTrimmed(
-                stringLiteralValue(objectLiteralProperty(args[1], "name")),
+                exactStringLiteral(objectLiteralProperty(args[1], "name")),
                 MAX_TARGET_CHARS,
-              ) ?? nonEmptyTrimmed(stringLiteralValue(args[0]), MAX_TARGET_CHARS))
+              ) ?? nonEmptyTrimmed(exactStringLiteral(args[0]), MAX_TARGET_CHARS))
             : undefined;
       return {
         segments: ["browser"],
@@ -694,7 +806,7 @@ function resolveCalleeChain(
     }
     if (head === "computer" || inner.rootSurface === "computer") {
       const appTarget =
-        last === "app" ? nonEmptyTrimmed(stringLiteralValue(args[0]), MAX_TARGET_CHARS) : undefined;
+        last === "app" ? nonEmptyTrimmed(exactStringLiteral(args[0]), MAX_TARGET_CHARS) : undefined;
       return {
         segments: ["computer"],
         rootSurface: "computer",
@@ -702,7 +814,7 @@ function resolveCalleeChain(
       };
     }
     if (head === "Bun" && last === "file") {
-      const fileTarget = stringLiteralValue(args[0]);
+      const fileTarget = exactStringLiteral(args[0]);
       return {
         segments: ["Bun", "file"],
         rootTarget: fileTarget ? safeFileBasename(fileTarget) : undefined,
@@ -742,13 +854,7 @@ function bindingFromInit(
         last === "filter" ||
         last === "contentFrame"
       ) {
-        const urlHost =
-          last === "newPage"
-            ? (() => {
-                const raw = stringLiteralValue(args[0]);
-                return raw ? safeHostFromUrl(raw) : undefined;
-              })()
-            : undefined;
+        const urlHost = last === "newPage" ? safeHostFromAstArg(args[0]) : undefined;
         return { kind: "surface", surface: "browser", target: urlHost ?? resolved.rootTarget };
       }
     }
@@ -769,7 +875,7 @@ function bindingFromInit(
       if (last === "app" || last === "window" || last === "modal" || last === "menuBar") {
         const appTarget =
           last === "app"
-            ? nonEmptyTrimmed(stringLiteralValue(args[0]), MAX_TARGET_CHARS)
+            ? nonEmptyTrimmed(exactStringLiteral(args[0]), MAX_TARGET_CHARS)
             : resolved.rootTarget;
         return { kind: "surface", surface: "computer", target: appTarget };
       }
@@ -791,6 +897,37 @@ function bindingFromInit(
   return undefined;
 }
 
+function collectPatternNames(pattern: unknown, out: Array<string>): void {
+  if (!isAstNode(pattern)) return;
+  switch (pattern.type) {
+    case "Identifier":
+      if (typeof pattern.name === "string") out.push(pattern.name);
+      return;
+    case "AssignmentPattern":
+      collectPatternNames(pattern.left, out);
+      return;
+    case "RestElement":
+      collectPatternNames(pattern.argument, out);
+      return;
+    case "ArrayPattern":
+      if (Array.isArray(pattern.elements)) {
+        for (const el of pattern.elements) collectPatternNames(el, out);
+      }
+      return;
+    case "ObjectPattern":
+      if (Array.isArray(pattern.properties)) {
+        for (const prop of pattern.properties) {
+          if (!isAstNode(prop)) continue;
+          if (prop.type === "RestElement") collectPatternNames(prop.argument, out);
+          else if (prop.type === "Property") collectPatternNames(prop.value, out);
+        }
+      }
+      return;
+    default:
+      return;
+  }
+}
+
 function extractLeadingCommentTitle(
   comments: ReadonlyArray<{ readonly value: string; readonly start: number }>,
   firstCodeStart: number | undefined,
@@ -803,13 +940,30 @@ function extractLeadingCommentTitle(
       .filter((line) => line.length > 0);
     for (const line of lines) {
       if (COMMENT_DIRECTIVE.test(line)) continue;
-      // Ignore commented-out code snippets (ending with `;` or `{` or starting with `import `).
       if (/[;{}]$/u.test(line) || /^(?:import|export|const|let|var|return|await)\b/u.test(line)) {
         continue;
       }
       const clamped = clampText(line, MAX_TITLE_CHARS);
       if (clamped.length >= 3) return clamped;
     }
+  }
+  return undefined;
+}
+
+function extractCommentFromRawPrefix(code: string): string | undefined {
+  const lines = code.slice(0, OVERSIZED_COMMENT_PREFIX_CHARS).split("\n");
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const match = /^(?:\/\/+|\/\*+|\*)\s*(.*?)\s*(?:\*\/)?$/u.exec(trimmed);
+    if (!match) break;
+    const text = match[1]?.trim() ?? "";
+    if (!text || COMMENT_DIRECTIVE.test(text)) continue;
+    if (/[;{}]$/u.test(text) || /^(?:import|export|const|let|var|return|await)\b/u.test(text)) {
+      continue;
+    }
+    const clamped = clampText(text, MAX_TITLE_CHARS);
+    if (clamped.length >= 3) return clamped;
   }
   return undefined;
 }
@@ -822,6 +976,7 @@ function actionKey(action: CodeModeScriptAction): string {
     action.server ?? "",
     action.target ?? "",
     action.pullRequestNumber ?? "",
+    action.changeRequestKind ?? "",
     action.verb ?? "",
   ].join("\u0000");
 }
@@ -834,20 +989,19 @@ function classifyCallExpression(
   const callee = unwrapExpression(node.callee);
   if (!callee) return undefined;
 
-  // Direct global or imported function call: fetch(...), image(...), readFile(...), execSync(...)
   if (callee.type === "Identifier" && typeof callee.name === "string") {
     const name = callee.name;
-    if (name === "image") {
+    const bound = bindings.get(name);
+    if (bound?.kind === "shadowed") return undefined;
+    if (bound === undefined && name === "image") {
       return { kind: "image", op: "image", verb: "attach" };
     }
-    if (name === "fetch") {
-      const rawUrl = stringLiteralValue(args[0]);
-      const host = rawUrl ? safeHostFromUrl(rawUrl) : undefined;
+    if (bound === undefined && name === "fetch") {
+      const host = safeHostFromAstArg(args[0]);
       return { kind: "fetch", op: "fetch", verb: "fetch", ...(host ? { target: host } : {}) };
     }
-    const bound = bindings.get(name);
     if (bound?.kind === "fs_fn") {
-      const rawPath = stringLiteralValue(args[0]);
+      const rawPath = exactStringLiteral(args[0]);
       const base = rawPath ? safeFileBasename(rawPath) : undefined;
       return {
         kind: "fs",
@@ -857,11 +1011,12 @@ function classifyCallExpression(
       };
     }
     if (bound?.kind === "shell_fn") {
-      const rawCmd = stringLiteralValue(args[0]);
-      const prog = rawCmd ? safeShellProgram(rawCmd) : undefined;
+      const rawCmd = stringOrTemplatePrefix(args[0]);
+      const prog = rawCmd ? safeShellProgram(rawCmd.value) : undefined;
       return { kind: "shell", op: name, verb: "run", ...(prog ? { target: prog } : {}) };
     }
-    return undefined;
+    // Fall through for destructured `oni.*` / `mcp.*` / surface path bindings (e.g. `const { read } = oni.pullRequests; read(...)`).
+    if (bound?.kind !== "path") return undefined;
   }
 
   const chain = resolveCalleeChain(callee, bindings);
@@ -874,31 +1029,23 @@ function classifyCallExpression(
   // 1. oni.* built-in ops
   if (head === "oni") {
     const tool = resolveOniOpToolId(fullPath);
-    const prNumber =
+    const prRef =
       fullPath.startsWith("oni.pullRequests.") || fullPath.startsWith("oni.ci.")
-        ? extractPrNumberFromAstArg(args[0])
+        ? extractPrRefFromAstArg(args[0])
         : undefined;
     const queryTarget =
-      fullPath === "oni.pullRequests.list" ||
-      fullPath === "oni.memory.search" ||
-      fullPath === "oni.threads.search"
+      fullPath === "oni.pullRequests.list"
         ? nonEmptyTrimmed(
-            stringLiteralValue(objectLiteralProperty(args[0], "query")),
+            exactStringLiteral(objectLiteralProperty(args[0], "query")),
             MAX_TARGET_CHARS,
           )
-        : fullPath === "oni.issues.read" ||
-            fullPath === "oni.issues.comment" ||
-            fullPath === "oni.issues.setState"
-          ? nonEmptyTrimmed(
-              stringLiteralValue(objectLiteralProperty(args[0], "key")),
-              MAX_TARGET_CHARS,
-            )
-          : undefined;
+        : undefined;
     return {
       kind: "oni_op",
       op: fullPath,
       ...(tool === undefined ? {} : { tool }),
-      ...(prNumber === undefined ? {} : { pullRequestNumber: prNumber }),
+      ...(prRef === undefined ? {} : { pullRequestNumber: prRef.number }),
+      ...(prRef?.kind === undefined ? {} : { changeRequestKind: prRef.kind }),
       ...(queryTarget === undefined ? {} : { target: queryTarget }),
     };
   }
@@ -910,13 +1057,21 @@ function classifyCallExpression(
     const delegatedName =
       mcpTool === "call"
         ? nonEmptyTrimmed(
-            stringLiteralValue(objectLiteralProperty(args[0], "name")),
+            exactStringLiteral(objectLiteralProperty(args[0], "name")),
             MAX_TARGET_CHARS,
           )
         : undefined;
+    if (server.length > 128) {
+      return {
+        kind: "mcp",
+        op: "mcp",
+        ...(delegatedName === undefined ? {} : { target: delegatedName }),
+      };
+    }
+    const safeOp = mcpTool.length <= 128 ? `mcp.${server}.${mcpTool}` : `mcp.${server}`;
     return {
       kind: "mcp",
-      op: `mcp.${server}.${mcpTool}`,
+      op: safeOp,
       server,
       target: delegatedName ?? nonEmptyTrimmed(mcpTool, MAX_TARGET_CHARS),
     };
@@ -945,12 +1100,7 @@ function classifyCallExpression(
       return undefined;
     }
     const urlTarget =
-      last === "goto" || last === "newPage"
-        ? (() => {
-            const raw = stringLiteralValue(args[0]);
-            return raw ? safeHostFromUrl(raw) : undefined;
-          })()
-        : undefined;
+      last === "goto" || last === "newPage" ? safeHostFromAstArg(args[0]) : undefined;
     const target = urlTarget ?? chain.rootTarget;
     return {
       kind: "browser",
@@ -974,9 +1124,14 @@ function classifyCallExpression(
       return undefined;
     }
     const argTarget =
-      last === "launch" || last === "install"
-        ? nonEmptyTrimmed(stringLiteralValue(args[0]), MAX_TARGET_CHARS)
-        : undefined;
+      last === "launch"
+        ? nonEmptyTrimmed(exactStringLiteral(args[0]), MAX_TARGET_CHARS)
+        : last === "install"
+          ? (() => {
+              const raw = exactStringLiteral(args[0]);
+              return raw ? safeFileBasename(raw) : undefined;
+            })()
+          : undefined;
     const target = argTarget ?? chain.rootTarget;
     return {
       kind: "device",
@@ -994,9 +1149,9 @@ function classifyCallExpression(
     const argTarget =
       last === "launch_app" || last === "bring_to_front" || last === "kill_app"
         ? nonEmptyTrimmed(
-            stringLiteralValue(objectLiteralProperty(args[0], "app_name")) ??
-              stringLiteralValue(objectLiteralProperty(args[0], "name")) ??
-              stringLiteralValue(args[0]),
+            exactStringLiteral(objectLiteralProperty(args[0], "app_name")) ??
+              exactStringLiteral(objectLiteralProperty(args[0], "name")) ??
+              exactStringLiteral(args[0]),
             MAX_TARGET_CHARS,
           )
         : undefined;
@@ -1015,12 +1170,12 @@ function classifyCallExpression(
       const firstArg = unwrapExpression(args[0]);
       let program: string | undefined;
       if (firstArg?.type === "ArrayExpression" && Array.isArray(firstArg.elements)) {
-        const firstElem = stringLiteralValue(firstArg.elements[0]);
+        const firstElem = exactStringLiteral(firstArg.elements[0]);
         if (firstElem) program = safeShellProgram(firstElem);
       } else if (firstArg?.type === "ObjectExpression") {
         const cmdProp = unwrapExpression(objectLiteralProperty(firstArg, "cmd"));
         if (cmdProp?.type === "ArrayExpression" && Array.isArray(cmdProp.elements)) {
-          const firstElem = stringLiteralValue(cmdProp.elements[0]);
+          const firstElem = exactStringLiteral(cmdProp.elements[0]);
           if (firstElem) program = safeShellProgram(firstElem);
         }
       }
@@ -1032,7 +1187,7 @@ function classifyCallExpression(
       };
     }
     if (last === "write") {
-      const rawPath = stringLiteralValue(args[0]);
+      const rawPath = exactStringLiteral(args[0]);
       const base = rawPath ? safeFileBasename(rawPath) : undefined;
       return { kind: "fs", op: "Bun.write", verb: "write", ...(base ? { target: base } : {}) };
     }
@@ -1058,14 +1213,14 @@ function classifyCallExpression(
         ? "write"
         : undefined;
     if (verb !== undefined) {
-      const rawPath = stringLiteralValue(args[0]);
+      const rawPath = exactStringLiteral(args[0]);
       const base = rawPath ? safeFileBasename(rawPath) : undefined;
       return { kind: "fs", op: `fs.${last}`, verb, ...(base ? { target: base } : {}) };
     }
   }
   if (headBinding?.kind === "child_process" && SHELL_DIRECT_CALLEES.has(last)) {
-    const rawCmd = stringLiteralValue(args[0]);
-    const prog = rawCmd ? safeShellProgram(rawCmd) : undefined;
+    const rawCmd = stringOrTemplatePrefix(args[0]);
+    const prog = rawCmd ? safeShellProgram(rawCmd.value) : undefined;
     return {
       kind: "shell",
       op: `child_process.${last}`,
@@ -1086,7 +1241,15 @@ function classifyTaggedTemplate(
   let isBunShell = false;
   if (tag.type === "Identifier" && typeof tag.name === "string") {
     const bound = bindings.get(tag.name);
-    if (bound?.kind === "shell_tag" || tag.name === "$") isBunShell = true;
+    if (
+      bound?.kind === "shell_tag" ||
+      (bound?.kind === "path" &&
+        bound.segments.length === 2 &&
+        bound.segments[0] === "Bun" &&
+        bound.segments[1] === "$")
+    ) {
+      isBunShell = true;
+    }
   } else {
     const chain = resolveCalleeChain(tag, bindings);
     if (
@@ -1099,8 +1262,8 @@ function classifyTaggedTemplate(
     }
   }
   if (!isBunShell) return undefined;
-  const rawTemplate = stringLiteralValue(node.quasi);
-  const program = rawTemplate ? safeShellProgram(rawTemplate) : undefined;
+  const rawTemplate = stringOrTemplatePrefix(node.quasi);
+  const program = rawTemplate ? safeShellProgram(rawTemplate.value) : undefined;
   return {
     kind: "shell",
     op: "Bun.$",
@@ -1114,8 +1277,15 @@ function extractAstSummary(code: string): {
   readonly totalActions: number;
   readonly commentTitle: string | undefined;
 } {
-  if (code.length === 0 || code.length > MAX_AST_SOURCE_CHARS) {
+  if (code.length === 0) {
     return { actions: [], totalActions: 0, commentTitle: undefined };
+  }
+  if (code.length > MAX_AST_SOURCE_CHARS) {
+    return {
+      actions: [],
+      totalActions: 0,
+      commentTitle: extractCommentFromRawPrefix(code),
+    };
   }
   let parsed: ReturnType<typeof parseScriptSource>;
   try {
@@ -1134,7 +1304,6 @@ function extractAstSummary(code: string): {
     typeof firstNonImport?.start === "number" ? firstNonImport.start : undefined,
   );
 
-  const bindings = new Map<string, Binding>();
   const actions: CodeModeScriptAction[] = [];
   const seenKeys = new Set<string>();
   let totalActions = 0;
@@ -1151,7 +1320,7 @@ function extractAstSummary(code: string): {
     }
   };
 
-  const recordImport = (stmt: AstNode) => {
+  const recordImport = (stmt: AstNode, bindings: Map<string, Binding>) => {
     const source =
       isAstNode(stmt.source) && typeof stmt.source.value === "string" ? stmt.source.value : "";
     const specifiers = Array.isArray(stmt.specifiers) ? stmt.specifiers : [];
@@ -1180,8 +1349,9 @@ function extractAstSummary(code: string): {
           const imported = spec.imported.name;
           if (FS_READ_METHODS.has(imported))
             bindings.set(localName, { kind: "fs_fn", verb: "read" });
-          else if (FS_WRITE_METHODS.has(imported))
+          else if (FS_WRITE_METHODS.has(imported)) {
             bindings.set(localName, { kind: "fs_fn", verb: "write" });
+          }
         }
       } else if (normalized === "child_process") {
         if (spec.type === "ImportNamespaceSpecifier" || spec.type === "ImportDefaultSpecifier") {
@@ -1195,56 +1365,114 @@ function extractAstSummary(code: string): {
             bindings.set(localName, { kind: "shell_fn" });
           }
         }
+      } else if (
+        KNOWN_NAMESPACE_ROOTS.has(localName) ||
+        localName === "fetch" ||
+        localName === "image"
+      ) {
+        bindings.set(localName, { kind: "shadowed" });
       }
     }
   };
 
-  const recordDeclarator = (decl: AstNode) => {
+  const recordDeclarator = (decl: AstNode, bindings: Map<string, Binding>) => {
     const id = decl.id;
     const init = decl.init;
-    if (!isAstNode(id) || !init) return;
+    if (!isAstNode(id)) return;
     if (id.type === "Identifier" && typeof id.name === "string") {
-      const binding = bindingFromInit(init, bindings);
+      const binding = init ? bindingFromInit(init, bindings) : undefined;
       if (binding) bindings.set(id.name, binding);
+      else bindings.set(id.name, { kind: "shadowed" });
       return;
     }
     if (id.type === "ObjectPattern" && Array.isArray(id.properties)) {
-      const chain = resolveCalleeChain(init, bindings);
-      if (!chain) return;
+      const chain = init ? resolveCalleeChain(init, bindings) : undefined;
+      const isKnownRoot =
+        chain !== undefined &&
+        chain.segments[0] !== undefined &&
+        KNOWN_NAMESPACE_ROOTS.has(chain.segments[0]);
       for (const prop of id.properties) {
-        if (!isAstNode(prop) || prop.type !== "Property") continue;
+        if (!isAstNode(prop)) continue;
+        if (prop.type === "RestElement") {
+          const names: string[] = [];
+          collectPatternNames(prop.argument, names);
+          for (const n of names) bindings.set(n, { kind: "shadowed" });
+          continue;
+        }
+        if (prop.type !== "Property") continue;
         const propName =
           isAstNode(prop.key) && prop.key.type === "Identifier" && typeof prop.key.name === "string"
             ? prop.key.name
-            : undefined;
+            : isAstNode(prop.key) &&
+                prop.key.type === "Literal" &&
+                typeof prop.key.value === "string"
+              ? prop.key.value
+              : undefined;
+        const valueTarget =
+          isAstNode(prop.value) && prop.value.type === "AssignmentPattern"
+            ? prop.value.left
+            : prop.value;
         const localName =
-          isAstNode(prop.value) &&
-          prop.value.type === "Identifier" &&
-          typeof prop.value.name === "string"
-            ? prop.value.name
-            : propName;
-        if (propName && localName) {
+          isAstNode(valueTarget) &&
+          valueTarget.type === "Identifier" &&
+          typeof valueTarget.name === "string"
+            ? valueTarget.name
+            : undefined;
+        if (isKnownRoot && propName && localName) {
           bindings.set(localName, { kind: "path", segments: [...chain.segments, propName] });
+        } else {
+          const shadowed: string[] = [];
+          collectPatternNames(prop.value, shadowed);
+          for (const n of shadowed) bindings.set(n, { kind: "shadowed" });
         }
       }
+      return;
     }
+    const shadowed: string[] = [];
+    collectPatternNames(id, shadowed);
+    for (const n of shadowed) bindings.set(n, { kind: "shadowed" });
   };
 
-  const walk = (node: unknown, depth: number) => {
+  const walk = (node: unknown, depth: number, bindings: Map<string, Binding>) => {
     if (depth > MAX_AST_DEPTH || visited >= MAX_AST_NODES) return;
     if (Array.isArray(node)) {
-      for (const child of node) walk(child, depth + 1);
+      for (const child of node) walk(child, depth + 1, bindings);
       return;
     }
     if (!isAstNode(node)) return;
     visited += 1;
 
+    let childBindings = bindings;
     switch (node.type) {
       case "ImportDeclaration":
-        recordImport(node);
+        recordImport(node, bindings);
         return;
+      case "BlockStatement":
+      case "ForStatement":
+      case "ForInStatement":
+      case "ForOfStatement":
+        childBindings = new Map(bindings);
+        break;
+      case "FunctionDeclaration":
+      case "FunctionExpression":
+      case "ArrowFunctionExpression": {
+        childBindings = new Map(bindings);
+        if (Array.isArray(node.params)) {
+          const names: string[] = [];
+          for (const param of node.params) collectPatternNames(param, names);
+          for (const name of names) childBindings.set(name, { kind: "shadowed" });
+        }
+        break;
+      }
+      case "CatchClause": {
+        childBindings = new Map(bindings);
+        const names: string[] = [];
+        collectPatternNames(node.param, names);
+        for (const name of names) childBindings.set(name, { kind: "shadowed" });
+        break;
+      }
       case "VariableDeclarator":
-        recordDeclarator(node);
+        recordDeclarator(node, bindings);
         break;
       case "CallExpression":
         pushAction(classifyCallExpression(node, bindings));
@@ -1271,16 +1499,16 @@ function extractAstSummary(code: string): {
       }
       const value = node[key];
       if (value !== null && typeof value === "object") {
-        walk(value, depth + 1);
+        walk(value, depth + 1, childBindings);
       }
     }
   };
 
-  walk(body, 0);
+  walk(body, 0, new Map<string, Binding>());
   return { actions, totalActions, commentTitle };
 }
 
-// Bounded LRU cache keyed by exact script source.
+// Bounded LRU cache keyed by SHA-256 hash so large script strings are never retained on the heap.
 const astSummaryCache = new Map<
   string,
   {
@@ -1290,12 +1518,14 @@ const astSummaryCache = new Map<
   }
 >();
 
-function cachedAstSummary(code: string) {
-  const existing = astSummaryCache.get(code);
+function cachedAstSummary(code: string, cacheKey: string) {
+  if (code.length > MAX_AST_SOURCE_CHARS) {
+    return extractAstSummary(code);
+  }
+  const existing = astSummaryCache.get(cacheKey);
   if (existing !== undefined) {
-    // Refresh recency for LRU eviction.
-    astSummaryCache.delete(code);
-    astSummaryCache.set(code, existing);
+    astSummaryCache.delete(cacheKey);
+    astSummaryCache.set(cacheKey, existing);
     return existing;
   }
   const computed = extractAstSummary(code);
@@ -1303,7 +1533,7 @@ function cachedAstSummary(code: string) {
     const oldest = astSummaryCache.keys().next();
     if (oldest.done !== true) astSummaryCache.delete(oldest.value);
   }
-  astSummaryCache.set(code, computed);
+  astSummaryCache.set(cacheKey, computed);
   return computed;
 }
 
@@ -1337,12 +1567,15 @@ export function summarizeRunCodeInput(input: unknown): CodeModeScriptSummary | u
   if (explicit === undefined && (code === undefined || code.trim().length === 0)) {
     return undefined;
   }
+  const fullHash =
+    code !== undefined ? NodeCrypto.createHash("sha256").update(code).digest("hex") : undefined;
   const ast =
-    code !== undefined
-      ? cachedAstSummary(code)
+    code !== undefined && fullHash !== undefined
+      ? cachedAstSummary(code, fullHash)
       : { actions: [], totalActions: 0, commentTitle: undefined };
   const title = explicit ?? ast.commentTitle;
-  if (title === undefined && ast.actions.length === 0) return undefined;
+  const codeHash = fullHash?.slice(0, 12);
+  if (title === undefined && ast.actions.length === 0 && codeHash === undefined) return undefined;
   return {
     ...(title === undefined ? {} : { title }),
     ...(explicit !== undefined
@@ -1350,6 +1583,7 @@ export function summarizeRunCodeInput(input: unknown): CodeModeScriptSummary | u
       : title !== undefined
         ? { explicitTitle: false }
         : {}),
+    ...(codeHash === undefined ? {} : { codeHash }),
     actions: ast.actions,
     totalActions: ast.totalActions,
   };

@@ -4098,6 +4098,76 @@
   "ed67efb7cc0af069": ["失敗: ", ["title"]],
   "8226e8394f398d85": ["拒否: ", ["title"]],
   "9f4f42fc1d557b51": ["停止: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " を読み込み中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " を読み込みました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " の読み込みに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " の読み込みを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " の読み込みを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " を読み込み中"]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " を更新中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " を更新しました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " の更新に失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " の更新を拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " の更新を停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " を更新中"]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " をレビュー中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " をレビューしました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " のレビューに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " のレビューを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " のレビューを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " をレビュー中"]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " をマージ中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " をマージしました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " のマージに失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " のマージを拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " のマージを停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " をマージ中"]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " に返信中"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " に返信しました"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " への返信に失敗しました"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " への返信を拒否しました"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " への返信を停止しました"],
+        "other": ["", ["changeRequest"], " #", ["number"], " に返信中"]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

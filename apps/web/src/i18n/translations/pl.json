@@ -5391,6 +5391,76 @@
   "ed67efb7cc0af069": ["Błąd: ", ["title"]],
   "8226e8394f398d85": ["Odrzucono: ", ["title"]],
   "9f4f42fc1d557b51": ["Zatrzymano: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Odczytywanie ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Odczytano ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się odczytać ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono odczyt ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano odczyt ", ["changeRequest"], " #", ["number"]],
+        "other": ["Odczytywanie ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Aktualizowanie ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Zaktualizowano ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się zaktualizować ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono aktualizację ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano aktualizację ", ["changeRequest"], " #", ["number"]],
+        "other": ["Aktualizowanie ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Przeglądanie ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Przejrzano ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się przejrzeć ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono przegląd ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano przegląd ", ["changeRequest"], " #", ["number"]],
+        "other": ["Przeglądanie ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Scalanie ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Scalono ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się scalić ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono scalenie ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano scalanie ", ["changeRequest"], " #", ["number"]],
+        "other": ["Scalanie ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Odpowiadanie w ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Odpowiedziano w ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się odpowiedzieć w ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono odpowiedź w ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano odpowiedź w ", ["changeRequest"], " #", ["number"]],
+        "other": ["Odpowiadanie w ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

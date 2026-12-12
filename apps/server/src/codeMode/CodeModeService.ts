@@ -66,7 +66,11 @@ import { isUpstreamName } from "./upstream/upstreamOps.ts";
 import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
-import { codeModeSummarySourceKind, summarizeRunCodeInput } from "./scriptSummary.ts";
+import {
+  codeModeSummarySourceKind,
+  shortCodeHash,
+  summarizeRunCodeInput,
+} from "./scriptSummary.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 /**
@@ -490,6 +494,7 @@ const make = Effect.gen(function* () {
     const ctx: ExecContext = {
       ...entry.ctx,
       ...(meta.toolUseId === undefined ? {} : { toolUseId: meta.toolUseId }),
+      codeHash: shortCodeHash(input.code),
       ...cellReaders(cells),
     };
     let startedAt: number | undefined;
@@ -497,6 +502,7 @@ const make = Effect.gen(function* () {
       ctx,
       cells,
       code: input.code,
+      ...(input.title === undefined ? {} : { title: input.title }),
       arrivedAt,
       // The runner's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: arrivedAt + FOREGROUND_WALL_MS,

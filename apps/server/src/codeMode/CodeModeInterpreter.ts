@@ -54,6 +54,7 @@ const enabledWhenClient = {
 
 interface ExecState {
   count: number;
+  inFlight: number;
   readonly rows: Array<ExecJournalRow>;
   dropped: number;
   readonly calls: Array<RecordedCall>;
@@ -168,7 +169,7 @@ const make = Effect.gen(function* () {
   const stateOf = (ctx: ExecContext) => {
     let state = states.get(ctx);
     if (state === undefined) {
-      state = { count: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
+      state = { count: 0, inFlight: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
       states.set(ctx, state);
     }
     return state;
@@ -284,6 +285,7 @@ const make = Effect.gen(function* () {
       execId: ctx.execId,
       runId: ctx.runId,
       ...(toolUseId === undefined ? {} : { toolUseId }),
+      ...(ctx.codeHash === undefined ? {} : { codeHash: ctx.codeHash }),
       seq: call.seq,
       action,
       ...(waiting ? { waiting: true } : {}),
@@ -350,7 +352,18 @@ const make = Effect.gen(function* () {
   const gate = Effect.fn("CodeMode.gate")(function* (ctx: ExecContext, call: GateMessage) {
     const state = stateOf(ctx);
     const started = yield* Clock.currentTimeMillis;
-    const exit = yield* dispatch(ctx, call, state).pipe(Effect.exit);
+    state.inFlight += 1;
+    const exit = yield* dispatch(ctx, call, state).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          state.inFlight = Math.max(0, state.inFlight - 1);
+          return state.inFlight === 0 && Option.isSome(liveProgress)
+            ? liveProgress.value.scheduleIdle(ctx.threadId, ctx.execId)
+            : Effect.void;
+        }),
+      ),
+      Effect.exit,
+    );
     const ended = yield* Clock.currentTimeMillis;
     let result: Uint8Array | undefined;
     // Skip raw binary replies (e.g. oni.images.bytes already backed by code-mode-media on disk).

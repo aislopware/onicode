@@ -4517,6 +4517,76 @@
   "ed67efb7cc0af069": ["Échec : ", ["title"]],
   "8226e8394f398d85": ["Refusé : ", ["title"]],
   "9f4f42fc1d557b51": ["Arrêté : ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Lecture de ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Lu : ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Échec de lecture de ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Lecture refusée : ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Lecture arrêtée : ", ["changeRequest"], " #", ["number"]],
+        "other": ["Lecture de ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Mise à jour de ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Mis à jour : ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Échec de mise à jour de ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Mise à jour refusée : ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Mise à jour arrêtée : ", ["changeRequest"], " #", ["number"]],
+        "other": ["Mise à jour de ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Revue de ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Revu : ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Échec de revue de ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Revue refusée : ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Revue arrêtée : ", ["changeRequest"], " #", ["number"]],
+        "other": ["Revue de ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Fusion de ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Fusionné : ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Échec de fusion de ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Fusion refusée : ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Fusion arrêtée : ", ["changeRequest"], " #", ["number"]],
+        "other": ["Fusion de ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Réponse sur ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Répondu sur ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Échec de réponse sur ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Réponse refusée sur ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Réponse arrêtée sur ", ["changeRequest"], " #", ["number"]],
+        "other": ["Réponse sur ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

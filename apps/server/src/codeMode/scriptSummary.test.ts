@@ -1,3 +1,4 @@
+import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectTurnItemForWire } from "../orchestration-v2/WireProjection.ts";
@@ -6,25 +7,25 @@ import {
   classifyRuntimeCodeModeOp,
   codeModeSummarySourceKind,
   ONI_OP_PRESENTATION_TOOLS,
+  OP_PRESENTATION_TOOL_OVERRIDES,
   summarizeRunCodeInput,
 } from "./scriptSummary.ts";
 
 describe("scriptSummary", () => {
-  it("extracts oni.* ops with PR numbers, destructuring, and specialized presentation tool ids", () => {
+  it("extracts oni.* ops with PR/MR numbers, destructuring, and specialized presentation tool ids", () => {
     const singlePr = summarizeRunCodeInput({
       code: `const pr = await oni.pullRequests.read({ number: 42, include: ["checks"] });\nreturn pr;`,
     });
-    expect(singlePr).toEqual({
-      actions: [
-        {
-          kind: "oni_op",
-          op: "oni.pullRequests.read",
-          tool: "pull_request_read",
-          pullRequestNumber: 42,
-        },
-      ],
-      totalActions: 1,
-    });
+    expect(singlePr?.actions).toEqual([
+      {
+        kind: "oni_op",
+        op: "oni.pullRequests.read",
+        tool: "pull_request_read",
+        pullRequestNumber: 42,
+      },
+    ]);
+    expect(singlePr?.totalActions).toBe(1);
+    expect(singlePr?.codeHash).toMatch(/^[0-9a-f]{12}$/);
     expect(codeModeSummarySourceKind(singlePr)).toBe("ast");
 
     const prByUrl = summarizeRunCodeInput({
@@ -36,24 +37,43 @@ describe("scriptSummary", () => {
         op: "oni.pullRequests.review",
         tool: "pull_request_review",
         pullRequestNumber: 1088,
+        changeRequestKind: "PR",
+      },
+    ]);
+
+    const destructuredLeaf = summarizeRunCodeInput({
+      code: `const { read } = oni.pullRequests;\nreturn await read({ url: "https://gitlab.com/org/repo/-/merge_requests/77" });`,
+    });
+    expect(destructuredLeaf?.actions).toEqual([
+      {
+        kind: "oni_op",
+        op: "oni.pullRequests.read",
+        tool: "pull_request_read",
+        pullRequestNumber: 77,
+        changeRequestKind: "MR",
       },
     ]);
 
     const splitOps = summarizeRunCodeInput({
-      code: `await oni.queue.list({});\nawait oni.threads.transfer.fork({});`,
+      code: `await oni.queue.list({});\nawait oni.threads.transfer.fork({});\nawait oni.schedules.update({});`,
     });
     expect(splitOps?.actions.map((action) => action.tool)).toEqual([
       "oni_queue_list",
       "oni_thread_fork",
+      "update_scheduled_task",
     ]);
   });
 
-  it("tracks surface variable bindings for browser, device, computer, and mcp", () => {
+  it("tracks surface variable bindings and respects lexical shadowing", () => {
     const browserSummary = summarizeRunCodeInput({
       code: `
         const page = await browser.newPage("http://localhost:3000/settings?secret=123");
         await page.getByRole("button", { name: "Save" }).click();
         image(await page.screenshot());
+        {
+          const page = otherThing();
+          page.click();
+        }
       `,
     });
     expect(browserSummary?.actions).toEqual([
@@ -89,63 +109,72 @@ describe("scriptSummary", () => {
     ]);
   });
 
-  it("extracts Bun shell programs, fetch hosts without credentials, and fs basenames", () => {
+  it("extracts Bun shell programs across wrappers, safely strips URL credentials/prefixes, and reads fs basenames", () => {
     const summary = summarizeRunCodeInput({
       code: `
         import { $ } from "bun";
         import { readFile } from "node:fs/promises";
-        const status = await $\`FOO=1 env -i /usr/bin/git status -s\`.text();
+        const status = await $\`FOO=1 sudo -u root env -u BAR /usr/bin/git status -s\`.text();
         const resp = await fetch("https://user:pass@api.github.com/repos/a/b?token=abc");
+        const resp2 = await fetch(\`https://docs.example.com/v1/\${id}\`);
         const pkg = await Bun.file("/Users/dev/project/package.json").json();
         const cfg = await readFile("./config/settings.json", "utf8");
-        return { status, ok: resp.ok, pkg, cfg };
+        return { status, ok: resp.ok, ok2: resp2.ok, pkg, cfg };
       `,
     });
     expect(summary?.actions).toEqual([
       { kind: "shell", op: "Bun.$", verb: "run", target: "git" },
       { kind: "fetch", op: "fetch", verb: "fetch", target: "api.github.com" },
+      { kind: "fetch", op: "fetch", verb: "fetch", target: "docs.example.com" },
       { kind: "fs", op: "Bun.file", verb: "read", target: "package.json" },
       { kind: "fs", op: "fs.readFile", verb: "read", target: "settings.json" },
     ]);
   });
 
-  it("prefers explicit title or toolSummary and falls back to clean leading comments", () => {
+  it("never leaks interpolated template credentials or treats unimported $ as Bun shell", () => {
+    const leaky = summarizeRunCodeInput({
+      code: `
+        const $ = (s: TemplateStringsArray) => s[0];
+        const tag = $\`echo hi\`;
+        await fetch(\`https://api_key:\${secret}@api.example.com/v1\`);
+        await fetch(\`https://api.\${domain}/v1\`);
+        return tag;
+      `,
+    });
+    expect(leaky?.actions).toEqual([{ kind: "fetch", op: "fetch", verb: "fetch" }]);
+  });
+
+  it("prefers explicit title or toolSummary and falls back to clean leading comments (including >128KB scripts)", () => {
     const explicit = summarizeRunCodeInput({
       code: `// Comment that should not win\nconst x = 1 + 2;\nreturn x;`,
       title: "Compute release checksums",
     });
-    expect(explicit).toEqual({
-      title: "Compute release checksums",
-      explicitTitle: true,
-      actions: [],
-      totalActions: 0,
-    });
+    expect(explicit?.title).toBe("Compute release checksums");
+    expect(explicit?.explicitTitle).toBe(true);
     expect(codeModeSummarySourceKind(explicit)).toBe("title");
 
     const agySummary = summarizeRunCodeInput({
       code: `return 1 + 1;`,
       toolSummary: "Quick math check",
     });
-    expect(agySummary).toEqual({
-      title: "Quick math check",
-      explicitTitle: true,
-      actions: [],
-      totalActions: 0,
-    });
+    expect(agySummary?.title).toBe("Quick math check");
+    expect(agySummary?.explicitTitle).toBe(true);
 
     const commentOnly = summarizeRunCodeInput({
       code: `// @ts-ignore\n// Compare lockfile dependencies across apps\nconst a = 1;\nreturn a;`,
     });
-    expect(commentOnly).toEqual({
-      title: "Compare lockfile dependencies across apps",
-      explicitTitle: false,
-      actions: [],
-      totalActions: 0,
-    });
+    expect(commentOnly?.title).toBe("Compare lockfile dependencies across apps");
+    expect(commentOnly?.explicitTitle).toBe(false);
     expect(codeModeSummarySourceKind(commentOnly)).toBe("comment");
+
+    const oversized = summarizeRunCodeInput({
+      code: `// Parse huge fixture payload\nconst big = "${"a".repeat(140_000)}";\nreturn big.length;`,
+    });
+    expect(oversized?.title).toBe("Parse huge fixture payload");
+    expect(oversized?.actions).toEqual([]);
   });
 
-  it("deduplicates repeated actions, caps at 6, and handles syntax errors safely", () => {
+  it("deduplicates repeated actions and handles syntax errors safely", () => {
     const repeated = summarizeRunCodeInput({
       code: `
         await oni.memory.read({ names: ["a"] });
@@ -160,15 +189,12 @@ describe("scriptSummary", () => {
       code: `const x = (((;`,
       title: "Broken draft",
     });
-    expect(broken).toEqual({
-      title: "Broken draft",
-      explicitTitle: true,
-      actions: [],
-      totalActions: 0,
-    });
+    expect(broken?.title).toBe("Broken draft");
+    expect(broken?.explicitTitle).toBe(true);
+    expect(broken?.actions).toEqual([]);
   });
 
-  it("classifies live runtime gate ops with evaluated dynamic arguments", () => {
+  it("classifies live runtime gate ops using real UI surface payload shapes without leaking typed text", () => {
     expect(
       classifyRuntimeCodeModeOp(
         "oni.pullRequests.read",
@@ -180,6 +206,7 @@ describe("scriptSummary", () => {
       op: "oni.pullRequests.read",
       tool: "pull_request_read",
       pullRequestNumber: 77,
+      changeRequestKind: "MR",
     });
 
     expect(classifyRuntimeCodeModeOp("mcp.jm360-mcp.call", { name: "cf_workers_list" })).toEqual({
@@ -190,16 +217,79 @@ describe("scriptSummary", () => {
     });
 
     expect(
-      classifyRuntimeCodeModeOp("browser.goto", { url: "https://docs.example.com/guide" }),
+      classifyRuntimeCodeModeOp("browser.page.goto", {
+        root: { kind: "tab", tab: "tab-1" },
+        args: ["https://docs.example.com/guide?token=secret"],
+      }),
     ).toEqual({
       kind: "browser",
-      op: "browser.goto",
+      op: "browser.page.goto",
       verb: "navigate",
       target: "docs.example.com",
     });
+
+    expect(
+      classifyRuntimeCodeModeOp("browser.locator.click", {
+        expr: {
+          surface: "browser",
+          root: { kind: "tab", tab: "tab-1" },
+          steps: [{ k: "role", role: "button", name: { s: "Submit" } }],
+        },
+        args: [],
+      }),
+    ).toEqual({
+      kind: "browser",
+      op: "browser.locator.click",
+      verb: "click",
+      target: "Submit",
+    });
+
+    // Never leak typed secrets from fill/type ops.
+    expect(
+      classifyRuntimeCodeModeOp("browser.locator.fill", {
+        expr: {
+          surface: "browser",
+          root: { kind: "tab", tab: "tab-1" },
+          steps: [{ k: "label", m: { s: "Password" } }],
+        },
+        args: ["super-secret-password"],
+      }),
+    ).toEqual({
+      kind: "browser",
+      op: "browser.locator.fill",
+      verb: "fill",
+    });
+
+    expect(
+      classifyRuntimeCodeModeOp("device.launch", { args: ["com.onicode.app", { relaunch: true }] }),
+    ).toEqual({
+      kind: "device",
+      op: "device.launch",
+      verb: "launch",
+      target: "com.onicode.app",
+    });
+
+    expect(
+      classifyRuntimeCodeModeOp("computer.app.press", {
+        root: { kind: "app", app: "Slack" },
+        args: ["Enter"],
+      }),
+    ).toEqual({
+      kind: "computer",
+      op: "computer.app.press",
+      verb: "interact",
+      target: "Slack",
+    });
+
+    expect(classifyRuntimeCodeModeOp("computer.tools.launch_app", { app_name: "Safari" })).toEqual({
+      kind: "computer",
+      op: "computer.tools.launch_app",
+      verb: "launch",
+      target: "Safari",
+    });
   });
 
-  it("keeps ONI_OP_PRESENTATION_TOOLS in sync with every oni.* built-in op in CODE_MODE_OP_CATALOGUE", () => {
+  it("keeps ONI_OP_PRESENTATION_TOOLS in sync with CODE_MODE_OP_CATALOGUE and ONICODE_MCP_TOOL_NAMES", () => {
     const missing = CODE_MODE_OP_CATALOGUE.filter(
       (entry) =>
         entry.op.startsWith("oni.") &&
@@ -209,6 +299,18 @@ describe("scriptSummary", () => {
         !(entry.op in ONI_OP_PRESENTATION_TOOLS),
     ).map((entry) => entry.op);
     expect(missing).toEqual([]);
+
+    const unknownTools = Object.entries(ONI_OP_PRESENTATION_TOOLS)
+      .filter(([, tool]) => !ONICODE_MCP_TOOL_NAMES.has(tool))
+      .map(([op, tool]) => `${op} -> ${tool}`);
+    expect(unknownTools).toEqual([]);
+
+    const mismatchedOverrides = CODE_MODE_OP_CATALOGUE.filter((entry) => {
+      const mapped = ONI_OP_PRESENTATION_TOOLS[entry.op];
+      if (mapped === undefined || mapped === entry.tool) return false;
+      return OP_PRESENTATION_TOOL_OVERRIDES[entry.op] !== mapped;
+    }).map((entry) => entry.op);
+    expect(mismatchedOverrides).toEqual([]);
   });
 
   it("attaches codeModeSummary in WireProjection even when script input exceeds 16KB truncation", () => {
@@ -235,7 +337,6 @@ describe("scriptSummary", () => {
     });
     expect(projected.type).toBe("dynamic_tool");
     if (projected.type === "dynamic_tool") {
-      // Input was truncated by summarizeDynamicValue (> 16KB), yet codeModeSummary survived!
       expect((projected.input as { truncated?: boolean }).truncated).toBe(true);
       expect(projected.codeModeSummary?.actions).toEqual([
         {
@@ -246,5 +347,24 @@ describe("scriptSummary", () => {
         },
       ]);
     }
+  });
+
+  it("bounds oversized MCP server and tool identifiers in compact AST summaries", () => {
+    const hugeServer = "s".repeat(5_000);
+    const hugeTool = "t".repeat(5_000);
+    const hugeServerSummary = summarizeRunCodeInput({
+      code: `await mcp["${hugeServer}"].search({ query: "x" });`,
+    });
+    expect(hugeServerSummary?.actions[0]).toEqual({
+      kind: "mcp",
+      op: "mcp",
+    });
+
+    const hugeToolSummary = summarizeRunCodeInput({
+      code: `await mcp.linear["${hugeTool}"]({});`,
+    });
+    expect(hugeToolSummary?.actions[0]?.op).toBe("mcp.linear");
+    expect(hugeToolSummary?.actions[0]?.server).toBe("linear");
+    expect((hugeToolSummary?.actions[0]?.target?.length ?? 0) <= 48).toBe(true);
   });
 });

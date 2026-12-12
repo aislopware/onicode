@@ -9,6 +9,7 @@ import {
   type OniMcpToolDefinition,
   type OniMcpToolSummaryAction,
 } from "@onicode/shared/oniMcpToolPresentation";
+import { graphemeFloor } from "@onicode/shared/String";
 import { mFallback, msg, part, select, type M } from "gt-i18n";
 
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
@@ -49,7 +50,7 @@ function trimmedText(value: unknown, maxLength = 72): string | undefined {
   if (!collapsed) return undefined;
   return collapsed.length <= maxLength
     ? collapsed
-    : `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+    : `${collapsed.slice(0, graphemeFloor(collapsed, maxLength - 1)).trimEnd()}…`;
 }
 
 function explicitInputTitle(input: unknown): string | undefined {
@@ -110,6 +111,116 @@ function resolveOniActionDefinition(action: CodeModeScriptAction): OniMcpToolDef
   );
 }
 
+function formatNumberedChangeRequest(
+  summaryAction: OniMcpToolSummaryAction,
+  status: CodeModeStatusKey,
+  changeRequest: string,
+  number: string,
+  resolve: M,
+): string | undefined {
+  switch (summaryAction) {
+    case "read-pr":
+      return resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Reading ${{ changeRequest }} #${{ number }}`,
+            completed: part`Read ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to read ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to read ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped reading ${{ changeRequest }} #${{ number }}`,
+            other: part`Reading ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+      );
+    case "update-pr":
+      return resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Updating ${{ changeRequest }} #${{ number }}`,
+            completed: part`Updated ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to update ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to update ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped updating ${{ changeRequest }} #${{ number }}`,
+            other: part`Updating ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+      );
+    case "review-pr":
+      return resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Reviewing ${{ changeRequest }} #${{ number }}`,
+            completed: part`Reviewed ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to review ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to review ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped reviewing ${{ changeRequest }} #${{ number }}`,
+            other: part`Reviewing ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+      );
+    case "merge-pr":
+      return resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Merging ${{ changeRequest }} #${{ number }}`,
+            completed: part`Merged ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to merge ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to merge ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped merging ${{ changeRequest }} #${{ number }}`,
+            other: part`Merging ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+      );
+    case "respond-pr":
+      return resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Responding on ${{ changeRequest }} #${{ number }}`,
+            completed: part`Responded on ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to respond on ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to respond on ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped responding on ${{ changeRequest }} #${{ number }}`,
+            other: part`Responding on ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+      );
+    default:
+      return undefined;
+  }
+}
+
+function isAlreadyWaitingAction(action: CodeModeScriptAction): boolean {
+  return (
+    action.verb === "wait" ||
+    action.op === "oni.threads.wait" ||
+    action.op === "oni.exec.wait" ||
+    action.op === "oni.preview.waitFor" ||
+    action.op === "oni.tasks.backgroundWait"
+  );
+}
+
+/** Ops whose native `summarizeOniToolCalls` inspects native input/output fields absent in `run_code`. */
+const NON_DELEGABLE_SUMMARY_ACTIONS: ReadonlySet<OniMcpToolSummaryAction> = new Set([
+  "attachment-send",
+  "ci-rerun",
+  "create-pr",
+  "link-pr",
+  "merge-pr",
+  "plugin-install",
+  "plugin-uninstall",
+  "plugin-update",
+  "skill-install",
+  "skill-update",
+  "thread-create",
+  "unlink-pr",
+  "write-pr-guides",
+]);
+
 function formatCodeModeAction(
   action: CodeModeScriptAction,
   status: CodeModeStatusKey,
@@ -122,39 +233,31 @@ function formatCodeModeAction(
         const sentence = oniToolSentence(definition.labels);
         const actionKind = prActionKind(definition.summaryAction);
         const prNumber = action.pullRequestNumber;
-        const { shortLabel } = sourceControlClients.get(undefined).changeRequest;
+        const shortLabel =
+          action.changeRequestKind ?? sourceControlClients.get(undefined).changeRequest.shortLabel;
         let displayName: string;
         if (sentence !== undefined) {
-          displayName =
-            prNumber !== undefined && sentence.changeRequest !== undefined
-              ? resolve(
-                  sentence.changeRequest({
-                    status,
-                    changeRequest: shortLabel,
-                    number: String(prNumber),
-                  }),
-                )
-              : prNumber !== undefined && definition.icon === "pull-request"
-                ? (() => {
-                    const [verb, running, completed, detail] = definition.labels;
-                    const ref = `${shortLabel} #${prNumber}`;
-                    const base = resolve(sentence.detail({ status }));
-                    if (detail === "a pull request") {
-                      const prefix =
-                        status === "completed"
-                          ? completed
-                          : status === "failed"
-                            ? `Failed to ${verb.toLowerCase()}`
-                            : status === "declined"
-                              ? `Declined to ${verb.toLowerCase()}`
-                              : status === "stopped"
-                                ? `Stopped ${running.toLowerCase()}`
-                                : running;
-                      return `${prefix} ${ref}`;
-                    }
-                    return `${base} · ${ref}`;
-                  })()
-                : resolve(sentence.detail({ status }));
+          if (prNumber !== undefined && sentence.changeRequest !== undefined) {
+            displayName = resolve(
+              sentence.changeRequest({
+                status,
+                changeRequest: shortLabel,
+                number: String(prNumber),
+              }),
+            );
+          } else if (prNumber !== undefined && definition.icon === "pull-request") {
+            const numbered = formatNumberedChangeRequest(
+              definition.summaryAction,
+              status,
+              shortLabel,
+              String(prNumber),
+              resolve,
+            );
+            displayName =
+              numbered ?? `${resolve(sentence.detail({ status }))} · ${shortLabel} #${prNumber}`;
+          } else {
+            displayName = resolve(sentence.detail({ status }));
+          }
         } else {
           const [verb, running, completed, detail] = definition.labels;
           const prefix =
@@ -719,20 +822,19 @@ function summarizeStaticActions(
     if (formatted !== null) return formatted;
   }
 
-  // Multiple distinct actions across ops/domains: join top 2 concisely (+N if more).
-  const formatted: CodeModePresentation[] = [];
+  // Deduplicate all formatted labels first so `(+N)` reflects distinct remaining steps accurately.
+  const distinct: CodeModePresentation[] = [];
   for (const action of actions) {
     const item = formatCodeModeAction(action, status, resolve);
-    if (item !== null && !formatted.some((seen) => seen.displayName === item.displayName)) {
-      formatted.push(item);
+    if (item !== null && !distinct.some((seen) => seen.displayName === item.displayName)) {
+      distinct.push(item);
     }
-    if (formatted.length === 2) break;
   }
-  if (formatted.length === 0) return null;
-  if (formatted.length === 1) return formatted[0]!;
-  const extra = Math.max(0, actions.length - 2);
-  const first = formatted[0]!;
-  const second = formatted[1]!;
+  if (distinct.length === 0) return null;
+  if (distinct.length === 1) return distinct[0]!;
+  const extra = Math.max(0, distinct.length - 2);
+  const first = distinct[0]!;
+  const second = distinct[1]!;
   const displayName =
     extra > 0
       ? `${first.displayName} · ${second.displayName} (+${extra})`
@@ -764,12 +866,12 @@ export function resolveCodeModeWorkPresentation(
   const explicitTitle =
     summary?.explicitTitle === true && summary.title ? summary.title : explicitInputTitle(input);
 
-  // Layer 1: Live runtime gate op while actively running.
+  // Layer 1: Live runtime gate op while actively running (yields to title/AST when phase === "idle").
   if (progress !== undefined) {
     const live = formatCodeModeAction(progress.action, "inProgress", resolve);
     if (live !== null) {
       const liveText =
-        progress.waiting === true && !/^wait/i.test(live.displayName)
+        progress.waiting === true && !isAlreadyWaitingAction(progress.action)
           ? resolve(msg`Waiting · ${{ step: live.displayName }}`)
           : live.displayName;
       const multiStep = progress.seq > 1 || (summary?.totalActions ?? 0) > 1;
@@ -823,8 +925,17 @@ export function resolveCodeModeDelegateSummaryAction(
 ): OniMcpToolSummaryAction | null {
   if (item?.type !== "dynamic_tool") return null;
   const summary = item.codeModeSummary;
-  if (!summary || summary.actions.length !== 1) return null;
+  if (
+    !summary ||
+    summary.explicitTitle === true ||
+    summary.totalActions !== 1 ||
+    summary.actions.length !== 1
+  ) {
+    return null;
+  }
   const only = summary.actions[0]!;
   if (only.kind !== "oni_op") return null;
-  return resolveOniActionDefinition(only)?.summaryAction ?? null;
+  const summaryAction = resolveOniActionDefinition(only)?.summaryAction ?? null;
+  if (summaryAction === null || NON_DELEGABLE_SUMMARY_ACTIONS.has(summaryAction)) return null;
+  return summaryAction;
 }

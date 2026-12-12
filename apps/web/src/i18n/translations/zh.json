@@ -3899,6 +3899,76 @@
   "ed67efb7cc0af069": ["失败：", ["title"]],
   "8226e8394f398d85": ["已拒绝：", ["title"]],
   "9f4f42fc1d557b51": ["已停止：", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在读取 ", ["changeRequest"], " #", ["number"]],
+        "completed": ["已读取 ", ["changeRequest"], " #", ["number"]],
+        "failed": ["读取失败：", ["changeRequest"], " #", ["number"]],
+        "declined": ["已拒绝读取 ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["已停止读取 ", ["changeRequest"], " #", ["number"]],
+        "other": ["正在读取 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在更新 ", ["changeRequest"], " #", ["number"]],
+        "completed": ["已更新 ", ["changeRequest"], " #", ["number"]],
+        "failed": ["更新失败：", ["changeRequest"], " #", ["number"]],
+        "declined": ["已拒绝更新 ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["已停止更新 ", ["changeRequest"], " #", ["number"]],
+        "other": ["正在更新 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在审查 ", ["changeRequest"], " #", ["number"]],
+        "completed": ["已审查 ", ["changeRequest"], " #", ["number"]],
+        "failed": ["审查失败：", ["changeRequest"], " #", ["number"]],
+        "declined": ["已拒绝审查 ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["已停止审查 ", ["changeRequest"], " #", ["number"]],
+        "other": ["正在审查 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在合并 ", ["changeRequest"], " #", ["number"]],
+        "completed": ["已合并 ", ["changeRequest"], " #", ["number"]],
+        "failed": ["合并失败：", ["changeRequest"], " #", ["number"]],
+        "declined": ["已拒绝合并 ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["已停止合并 ", ["changeRequest"], " #", ["number"]],
+        "other": ["正在合并 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["正在回复 ", ["changeRequest"], " #", ["number"]],
+        "completed": ["已回复 ", ["changeRequest"], " #", ["number"]],
+        "failed": ["回复失败：", ["changeRequest"], " #", ["number"]],
+        "declined": ["已拒绝回复 ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["已停止回复 ", ["changeRequest"], " #", ["number"]],
+        "other": ["正在回复 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

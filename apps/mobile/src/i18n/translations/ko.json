@@ -4012,6 +4012,76 @@
   "ed67efb7cc0af069": ["실패: ", ["title"]],
   "8226e8394f398d85": ["거부됨: ", ["title"]],
   "9f4f42fc1d557b51": ["중지됨: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 읽는 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 읽음"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 읽기 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 읽기 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 읽기 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 읽는 중"]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 업데이트 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 업데이트함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 업데이트 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 업데이트 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 업데이트 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 업데이트 중"]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 리뷰 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 리뷰함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 리뷰 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 리뷰 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 리뷰 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 리뷰 중"]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], " 병합 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], " 병합함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 병합 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 병합 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 병합 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], " 병합 중"]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["", ["changeRequest"], " #", ["number"], "에 답변 중"],
+        "completed": ["", ["changeRequest"], " #", ["number"], "에 답변함"],
+        "failed": ["", ["changeRequest"], " #", ["number"], " 답변 실패"],
+        "declined": ["", ["changeRequest"], " #", ["number"], " 답변 거부됨"],
+        "stopped": ["", ["changeRequest"], " #", ["number"], " 답변 중지됨"],
+        "other": ["", ["changeRequest"], " #", ["number"], "에 답변 중"]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",

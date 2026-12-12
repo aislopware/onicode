@@ -2823,7 +2823,7 @@ function appendToolGroupRows(
     activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
       .toolIcon;
   const liveToolPresentation = live
-    ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)
+    ? resolveWorkEntryToolPresentation(latestActivity.workEntry, "inProgress", resolve)
     : null;
   const summaryToolIcon = liveToolPresentation?.icon;
   const resolvedSourceKey = primarySourceKey ?? liveToolPresentation?.mcpServerKey;

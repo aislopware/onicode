@@ -53,6 +53,7 @@ import {
   applyOrchestrationV2ThreadTextDelta,
   keepSubagentModelCopy,
   restoreCachedProjectionVisibility,
+  stripOrchestrationV2CodeModeProgress,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -143,10 +144,11 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
 
 function snapshotToPersist(
   snapshotSequence: number,
-  projection: OrchestrationV2ThreadProjection,
+  rawProjection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
 ): OrchestrationV2ThreadDetailSnapshot {
+  const projection = stripOrchestrationV2CodeModeProgress(rawProjection);
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
@@ -863,23 +865,51 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     return false;
   });
 
+  // Hold live progress that arrives before its background `exec-item:` row lands on the stream.
+  const pendingCodeModeProgress = new Map<
+    string,
+    Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "code-mode-progress" }>["progress"]
+  >();
+  const MAX_PENDING_CODE_MODE_PROGRESS = 16;
+
+  const flushPendingCodeModeProgress = (
+    projection: OrchestrationV2ThreadProjection,
+  ): OrchestrationV2ThreadProjection => {
+    if (pendingCodeModeProgress.size === 0) return projection;
+    let next = projection;
+    for (const [execId, progress] of pendingCodeModeProgress) {
+      const updated = applyOrchestrationV2CodeModeProgress(next, progress);
+      if (updated !== null && updated !== next) {
+        next = updated;
+        pendingCodeModeProgress.delete(execId);
+      }
+    }
+    return next;
+  };
+
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
     item: OrchestrationV2ThreadStreamItem,
   ) {
     if (item.kind === "synchronized") {
+      pendingCodeModeProgress.clear();
       yield* Ref.set(awaitingCompletion, false);
-      yield* SubscriptionRef.updateSome(state, (current) =>
-        Option.isSome(current.data) &&
-        current.status !== "deleted" &&
-        current.status !== "live" &&
-        Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
-          : Option.none(),
-      );
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        if (Option.isNone(current.data)) return Option.none();
+        const cleaned = stripOrchestrationV2CodeModeProgress(current.data.value);
+        const becomesLive =
+          current.status !== "deleted" && current.status !== "live" && Option.isNone(current.error);
+        if (!becomesLive && cleaned === current.data.value) return Option.none();
+        return Option.some({
+          ...current,
+          data: cleaned === current.data.value ? current.data : Option.some(cleaned),
+          ...(becomesLive ? { status: "live" as const } : {}),
+        });
+      });
       return;
     }
 
     if (item.kind === "snapshot") {
+      pendingCodeModeProgress.clear();
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -897,20 +927,47 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "code-mode-progress") {
+      if (item.progress.phase === "cleared") {
+        pendingCodeModeProgress.delete(item.progress.execId);
+      }
+      let matched = false;
       yield* SubscriptionRef.updateSome(state, (current) => {
         if (Option.isNone(current.data)) return Option.none();
         const nextProjection = applyOrchestrationV2CodeModeProgress(
           current.data.value,
           item.progress,
         );
-        return nextProjection === null || nextProjection === current.data.value
-          ? Option.none()
-          : Option.some({ ...current, data: Option.some(nextProjection) });
+        if (nextProjection === null || nextProjection === current.data.value) {
+          return Option.none();
+        }
+        matched = true;
+        return Option.some({ ...current, data: Option.some(nextProjection) });
       });
+      if (matched) {
+        pendingCodeModeProgress.delete(item.progress.execId);
+      } else if (item.progress.phase !== "cleared") {
+        if (
+          !pendingCodeModeProgress.has(item.progress.execId) &&
+          pendingCodeModeProgress.size >= MAX_PENDING_CODE_MODE_PROGRESS
+        ) {
+          const oldest = pendingCodeModeProgress.keys().next().value;
+          if (oldest !== undefined) pendingCodeModeProgress.delete(oldest);
+        }
+        pendingCodeModeProgress.set(item.progress.execId, item.progress);
+      }
       return;
     }
 
     yield* applyEventsLocked([item], false);
+    if (pendingCodeModeProgress.size > 0) {
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        if (Option.isNone(current.data)) return Option.none();
+        const flushed = flushPendingCodeModeProgress(current.data.value);
+        return flushed === current.data.value
+          ? Option.none()
+          : Option.some({ ...current, data: Option.some(flushed) });
+      });
+    }
   });
 
   // Items held until the completion marker apply together, so a replay-only resume renders once.
@@ -927,6 +984,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       attempt = undefined;
       catchUp = [];
       attemptSynchronized = false;
+      pendingCodeModeProgress.clear();
     }),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.

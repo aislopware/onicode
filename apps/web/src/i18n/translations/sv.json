@@ -4458,6 +4458,76 @@
   "ed67efb7cc0af069": ["Misslyckades: ", ["title"]],
   "8226e8394f398d85": ["Avvisades: ", ["title"]],
   "9f4f42fc1d557b51": ["Stoppades: ", ["title"]],
+  "87e50fca78d38f8d": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Läser ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Läste ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte läsa ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avvisade läsning av ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stoppade läsning av ", ["changeRequest"], " #", ["number"]],
+        "other": ["Läser ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "65ac5312887904bd": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Uppdaterar ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Uppdaterade ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte uppdatera ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avvisade uppdatering av ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stoppade uppdatering av ", ["changeRequest"], " #", ["number"]],
+        "other": ["Uppdaterar ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "54f2735d9ded65b7": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Granskar ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Granskade ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte granska ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avvisade granskning av ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stoppade granskning av ", ["changeRequest"], " #", ["number"]],
+        "other": ["Granskar ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "60428638cd1fc63b": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Slår samman ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Slog samman ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte slå samman ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avvisade sammanslagning av ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stoppade sammanslagning av ", ["changeRequest"], " #", ["number"]],
+        "other": ["Slår samman ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "9b82a9bb0d0040f9": [
+    [
+      "status",
+      "select",
+      {
+        "inProgress": ["Svarar på ", ["changeRequest"], " #", ["number"]],
+        "completed": ["Svarade på ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte svara på ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avvisade svar på ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stoppade svar på ", ["changeRequest"], " #", ["number"]],
+        "other": ["Svarar på ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "297d615c072300dc": [
     [
       "status",
