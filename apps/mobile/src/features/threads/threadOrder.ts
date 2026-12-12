@@ -197,6 +197,7 @@ export function createThreadMovePlanner(input: {
     if (row.group != null) groupedIds.add(rowId(row));
     else groupedIds.delete(rowId(row));
   }
+  const orderedIdSet = new Set(orderedIds);
   const groupsFirst = input.section !== "pinned";
   return (movedId: string, direction: ThreadMoveDestination) => {
     if (!writableIds.has(movedId)) return null;
@@ -206,6 +207,20 @@ export function createThreadMovePlanner(input: {
     if (nextIds === null) return null;
     // Active lists groups before ungrouped rows, so each band bounds only by its own kind.
     const movedIsGrouped = groupedIds.has(step.movedId);
+    // Reject cross-section row drops into the opposite band (allowing section-header null targets
+    // and exact boundary slots where the visual insertion matches the rendered band order).
+    if (
+      groupsFirst &&
+      !orderedIdSet.has(movedId) &&
+      typeof direction !== "string" &&
+      direction.targetId !== null
+    ) {
+      const to = nextIds.indexOf(step.movedId);
+      const crossesBand = movedIsGrouped
+        ? nextIds.slice(0, to).some((id) => !groupedIds.has(id))
+        : nextIds.slice(to + 1).some((id) => groupedIds.has(id));
+      if (crossesBand) return null;
+    }
     const planIds = groupsFirst
       ? nextIds.filter((id) => groupedIds.has(id) === movedIsGrouped)
       : nextIds;
