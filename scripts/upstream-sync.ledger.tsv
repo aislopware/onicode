@@ -8770,3 +8770,4 @@ a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill includ
 d395837a10	take	fix(shared): SubRip subtitle attachments preview as text without a file type (#53866)
 77dc5b42bc	take	fix(web): Cite Selection shortcut works while the selection toolbar has focus (#53864)
 4dc9050a32	take	fix(server): thread search handles nested parentheses and escaped titles in Markdown link destinations (#53871)
+7724a70e53	take	fix(web): long right-to-left titles in pull request and issue lists keep their opening words (#53882)
