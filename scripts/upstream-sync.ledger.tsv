@@ -8479,3 +8479,4 @@ d98975fba0	skip	removed apps/mobile-nitro surface; classic RN apps/mobile thread
 9b4f3fb3c6	take	preserved REJECTED_TOOL_DECLARATION check alongside mid-turn network transport recovery
 8afa46bc3a	take	preserved Onicode Capy appearance tile classes and added forced-colors:bg-[Highlight]
 9c6d6f124d	take	fix(shared): Read Aloud reads Codex citations and follow-ups as the chip and label they show (#53171)
+d93ad2704d	take	fix(shared): extract JSON after a quoted brace in prose (#53152)
