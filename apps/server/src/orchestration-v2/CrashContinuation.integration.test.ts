@@ -1,4 +1,6 @@
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
+import { acpProcessExitFailureCode } from "@onicode/provider-acp/server/adapter";
+import * as EffectAcpErrors from "effect-acp/errors";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -8,6 +10,8 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
+  RunId,
   ThreadId,
   type OrchestrationV2Run,
 } from "@onicode/contracts";
@@ -24,6 +28,10 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import {
+  continuationStartRetryDelayMs,
+  isProviderExitContinuationSource,
+} from "./RestartBackgroundNote.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -879,3 +887,107 @@ it.live(
       }).pipe(Effect.provide(harness.layer));
     }),
 );
+
+it("evaluates crash-continuation eligibility, ACP exit codes, and start-retry suppression", () => {
+  const attemptId = RunAttemptId.make("attempt:1");
+  const now = DateTime.makeUnsafe("2026-12-12T00:00:00.000Z");
+  const baseRun = {
+    id: RunId.make("run:1"),
+    status: "failed" as const,
+    activeAttemptId: attemptId,
+  };
+  const deliveredTurn = {
+    runAttemptId: attemptId,
+    ordinal: 1,
+    status: "failed" as const,
+  };
+  const crashFailure = {
+    class: "transport_error" as const,
+    code: "process_exited_nonzero",
+    message: "Process exited with code 1.",
+    retryable: true,
+  };
+
+  assert.isTrue(isProviderExitContinuationSource(baseRun, [deliveredTurn], crashFailure));
+  assert.isFalse(
+    isProviderExitContinuationSource(
+      baseRun,
+      [{ ...deliveredTurn, promptDropped: true }],
+      crashFailure,
+    ),
+  );
+  assert.isFalse(
+    isProviderExitContinuationSource(baseRun, [deliveredTurn], {
+      ...crashFailure,
+      code: "NETWORK_ERROR",
+    }),
+  );
+  assert.isFalse(
+    isProviderExitContinuationSource(
+      { ...baseRun, restartContinuationOfRunId: RunId.make("run:0") },
+      [deliveredTurn],
+      crashFailure,
+    ),
+  );
+
+  assert.equal(
+    acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ signal: "SIGKILL" })),
+    "process_killed_by_signal",
+  );
+  assert.equal(
+    acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 137 })),
+    "process_exited_nonzero",
+  );
+  assert.isUndefined(
+    acpProcessExitFailureCode(new EffectAcpErrors.AcpProcessExitedError({ code: 0 })),
+  );
+  assert.equal(
+    acpProcessExitFailureCode({
+      cause: new EffectAcpErrors.AcpProcessExitedError({ code: 1 }),
+    }),
+    "process_exited_nonzero",
+  );
+
+  const makeRun = (
+    overrides: Partial<OrchestrationV2Run> & Pick<OrchestrationV2Run, "id" | "status">,
+  ): OrchestrationV2Run => ({
+    threadId: ThreadId.make("thread:unit"),
+    ordinal: 1,
+    providerInstanceId: instanceId,
+    modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("msg:unit"),
+    rootNodeId: null,
+    activeAttemptId: attemptId,
+    requestedAt: now,
+    startedAt: now,
+    completedAt: now,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...overrides,
+  });
+  const crashRoot = makeRun({ id: RunId.make("run:crash-root"), status: "failed" });
+  const failedCrashCont = makeRun({
+    id: RunId.make("run:crash-cont"),
+    ordinal: 2,
+    status: "failed",
+    restartContinuationOfRunId: crashRoot.id,
+    activeAttemptId: RunAttemptId.make("attempt:crash-cont"),
+  });
+  assert.isUndefined(
+    continuationStartRetryDelayMs(failedCrashCont, {
+      runs: [crashRoot, failedCrashCont],
+      providerTurns: [],
+      turnItems: [],
+    }),
+  );
+  const restartRoot = { ...crashRoot, status: "cancelled" as const };
+  assert.equal(
+    continuationStartRetryDelayMs(failedCrashCont, {
+      runs: [restartRoot, failedCrashCont],
+      providerTurns: [],
+      turnItems: [],
+    }),
+    60_000,
+  );
+});

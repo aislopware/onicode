@@ -2162,7 +2162,12 @@ it.effect(
             Layer.mergeAll(
               Layer.mock(CodeModeDocs.CodeModeDocs)({
                 ensure: () =>
-                  Effect.succeed({ dir: "/docs", index: "Run TypeScript.", signatures: "" }),
+                  Effect.succeed({
+                    dir: "/docs",
+                    index: "Run TypeScript.",
+                    signatures: "",
+                    coreSignatures: "",
+                  }),
               }),
               Layer.mock(CodeModeService.CodeModeService)({
                 run: (input, _scope, meta) =>

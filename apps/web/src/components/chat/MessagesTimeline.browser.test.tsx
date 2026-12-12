@@ -2687,3 +2687,263 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row?.textContent).toContain("git status");
   });
 });
+
+it("shows rolling recent thinking steps live and clean left-railed trace when expanded", async () => {
+  setup();
+  const threadId = ThreadId.make("thinking-rail-thread");
+  const runId = RunId.make("thinking-rail-run");
+  const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 12, 0, 0, seconds));
+  const reasoningText = [
+    "**Inspecting sidebar layout**",
+    "Checking header geometry.",
+    "",
+    "**Auditing liveThoughtLine**",
+    "Found it locks on the first sentence.",
+    "",
+    "**Checking WireProjection**",
+    "Live streaming keeps full reasoning text.",
+    "",
+    "**Designing recent steps rail**",
+    "Showing last 3 milestones while live.",
+    "",
+    "**Verifying dark mode contrast**",
+    "Keeping native Onicode semantic tokens.",
+  ].join("\n");
+
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      {
+        item: {
+          id: TurnItemId.make("user-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: at(0),
+          completedAt: at(0),
+          updatedAt: at(0),
+          type: "user_message",
+          messageId: MessageId.make("user-1"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: "Improve thinking UX",
+          attachments: [],
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("user-1"),
+        position: 0,
+        visibility: "local",
+      },
+      {
+        item: {
+          id: TurnItemId.make("reasoning-live"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          startedAt: at(1),
+          completedAt: null,
+          updatedAt: at(25),
+          type: "reasoning",
+          text: reasoningText,
+          streaming: true,
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("reasoning-live"),
+        position: 1,
+        visibility: "local",
+      },
+    ],
+    optimisticMessages: [],
+  });
+
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      routeThreadKey="thinking-rail-test"
+      timelineEntries={entries}
+      latestRun={{
+        runId,
+        status: "running",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      }}
+      runningRunId={runId}
+      activeTurnStartedAt={DateTime.formatIso(at(0))}
+      isWorking
+    />,
+  );
+
+  await vi.waitFor(() => {
+    const rail = screen.container.querySelector("[data-live-thinking-rail]");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).toContain("7 earlier steps");
+    expect(rail?.textContent).toContain("Showing last 3 milestones while live.");
+    expect(rail?.textContent).toContain("Verifying dark mode contrast");
+    expect(rail?.textContent).toContain("Keeping native Onicode semantic tokens.");
+    expect(rail?.textContent).not.toContain("Inspecting sidebar layout");
+  });
+
+  // Clicking expands the live thinking header into the left-railed reasoning trace with Copy button.
+  const toggleButton = screen.container.querySelector<HTMLButtonElement>(
+    '[data-timeline-row-kind="work-live"] button',
+  );
+  expect(toggleButton).not.toBeNull();
+  await click(toggleButton!);
+
+  await vi.waitFor(() => {
+    const trace = screen.container.querySelector("[data-reasoning-trace]");
+    expect(trace).not.toBeNull();
+    expect(trace?.textContent).toContain("Inspecting sidebar layout");
+    expect(trace?.querySelector('button[aria-label="Copy thought"]')).not.toBeNull();
+  });
+});
+
+it("copies the full fetched reasoning text when a settled thought has textOmitted set", async () => {
+  const threadId = ThreadId.make("thread-omitted-copy");
+  const runId = RunId.make("run-omitted-copy");
+  const itemId = TurnItemId.make("reasoning-omitted-1");
+  const at = (seconds: number) =>
+    DateTime.makeUnsafe(new Date(Date.parse("2026-12-12T00:00:00.000Z") + seconds * 1000));
+  const fullReasoningText =
+    "**Full fetched trace**\nThis complete reasoning body was omitted on the wire summary and fetched on demand.";
+  const fetchedItem = {
+    id: itemId,
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: at(1),
+    completedAt: at(14),
+    updatedAt: at(14),
+    type: "reasoning" as const,
+    text: fullReasoningText,
+    streaming: false,
+  };
+  const prevQueryError = environmentQuery.error;
+  const prevQueryData = environmentQuery.data;
+  environmentQuery.error = null;
+  publishEnvironmentQueryData({ item: fetchedItem });
+  onTestFinished(() => {
+    environmentQuery.error = prevQueryError;
+    publishEnvironmentQueryData(prevQueryData);
+  });
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      {
+        item: {
+          ...fetchedItem,
+          text: "**Full fetched trace**\nTruncated…",
+          textOmitted: true,
+        },
+        sourceThreadId: threadId,
+        sourceItemId: itemId,
+        position: 1,
+        visibility: "local",
+      },
+      {
+        item: {
+          id: TurnItemId.make("assistant-after-omitted-reasoning"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: at(14),
+          completedAt: at(15),
+          updatedAt: at(15),
+          type: "assistant_message",
+          messageId: MessageId.make("msg-after-omitted-reasoning"),
+          text: "Here is the final answer.",
+          streaming: false,
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("assistant-after-omitted-reasoning"),
+        position: 2,
+        visibility: "local",
+      },
+    ],
+    optimisticMessages: [],
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  onTestFinished(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+  });
+
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      routeThreadKey="thinking-omitted-copy-test"
+      timelineEntries={entries}
+      latestRun={{
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(15)),
+      }}
+    />,
+  );
+
+  const runFoldButton = await vi.waitFor(() => {
+    const btn = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('button, [role="button"]'),
+    ).find((el) => el.textContent?.includes("Worked for"));
+    expect(btn).toBeDefined();
+    return btn!;
+  });
+  await click(runFoldButton);
+
+  const toggleButton = await vi.waitFor(() => {
+    const btn = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('button, [role="button"]'),
+    ).find((el) => el.textContent?.includes("Full fetched trace"));
+    expect(btn).toBeDefined();
+    return btn!;
+  });
+  await click(toggleButton);
+
+  const copyButton = await vi.waitFor(() => {
+    const trace = screen.container.querySelector("[data-reasoning-trace]");
+    expect(trace?.textContent).toContain("fetched on demand");
+    const btn = trace?.querySelector<HTMLButtonElement>('button[aria-label="Copy thought"]');
+    expect(btn).not.toBeNull();
+    return btn!;
+  });
+  await click(copyButton);
+
+  await vi.waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(fullReasoningText);
+  });
+});

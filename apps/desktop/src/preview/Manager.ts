@@ -30,7 +30,7 @@ import type {
   PreviewAutomationLoadError,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { matchesKeybindingShortcut } from "@onicode/shared/keybindings";
+import { matchesKeybindingShortcut, shortcutKeyMatchRank } from "@onicode/shared/keybindings";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import {
   BrowserWindow,
@@ -1802,22 +1802,38 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const matchForwardedShortcut = (
       keys: Parameters<typeof matchesKeybindingShortcut>[0],
       allowDottedIFallback: boolean,
-    ) =>
-      !(
+    ): PreviewForwardedShortcut | undefined => {
+      if (
         hostPlatform !== "darwin" &&
         keys.ctrlKey &&
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
-      ) &&
-      forwardedShortcuts.find(({ shortcut }) =>
-        matchesKeybindingShortcut(
-          keys,
-          shortcut,
-          hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
-          forwardedKeyboardLayout,
-          allowDottedIFallback,
-        ),
-      );
+      ) {
+        return undefined;
+      }
+      const platform = hostPlatform === "darwin" ? "MacIntel" : hostPlatform;
+      let best: PreviewForwardedShortcut | undefined;
+      let bestRank = -1;
+      for (const candidate of forwardedShortcuts) {
+        if (
+          !matchesKeybindingShortcut(
+            keys,
+            candidate.shortcut,
+            platform,
+            forwardedKeyboardLayout,
+            allowDottedIFallback,
+          )
+        ) {
+          continue;
+        }
+        const rank = shortcutKeyMatchRank(keys, candidate.shortcut.key);
+        if (rank > bestRank) {
+          best = candidate;
+          bestRank = rank;
+        }
+      }
+      return best;
+    };
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);

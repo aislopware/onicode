@@ -2947,7 +2947,11 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     const projection = yield* projections.getThreadProjection(threadId);
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/oni-send-before-bind");
     assert.lengthOf(projection.runs, 1);
-  }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(layerTest, WorktreeSetupTracker.layer.pipe(Layer.provide(layerDatabase))),
+    ),
+  ),
 );
 
 it.effect("refuses a live question answer keyed by an unknown question id", () =>

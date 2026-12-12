@@ -1309,14 +1309,21 @@ export function extractMcpToolCallIdentity(
   }
   // pi-acp titles a shell call with its command line.
   const shellCall = toolCall.command !== undefined || toolCall.kind === "execute";
-  const candidates = [
-    meta?.toolName,
-    claudeCode?.toolName,
-    gooseToolCall?.toolName,
-    ...(commandFallbacks || !shellCall ? [toolCall.data.title] : []),
-  ].filter((value): value is string => typeof value === "string");
+  const candidates: ReadonlyArray<{ readonly value: string; readonly allowBare: boolean }> = [
+    ...(typeof toolCall.data.name === "string"
+      ? [{ value: toolCall.data.name, allowBare: false }]
+      : []),
+    ...[
+      meta?.toolName,
+      claudeCode?.toolName,
+      gooseToolCall?.toolName,
+      ...(commandFallbacks || !shellCall ? [toolCall.data.title] : []),
+    ]
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => ({ value, allowBare: !strict })),
+  ];
   for (const candidate of candidates) {
-    const trimmed = candidate.trim();
+    const trimmed = candidate.value.trim();
     const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
     // Hermes renames client MCP servers to editor_<sanitized name>_<8 hex of a per-session hash>.
     if (
@@ -1333,7 +1340,8 @@ export function extractMcpToolCallIdentity(
     const qualifiedMatch =
       ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
     // A bare name may be another server's tool of the same name.
-    const match = qualifiedMatch ?? (strict ? null : ONICODE_MCP_BARE_TITLE_CALL.exec(name));
+    const match =
+      qualifiedMatch ?? (candidate.allowBare ? ONICODE_MCP_BARE_TITLE_CALL.exec(name) : null);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "onicode", tool: candidateTool };

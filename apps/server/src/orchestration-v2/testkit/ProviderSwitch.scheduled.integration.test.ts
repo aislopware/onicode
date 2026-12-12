@@ -382,6 +382,12 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
           const wakeEnded = yield* Deferred.make<void>();
           if (!sharedHistory) {
             const wakeMessageId = MessageId.make("message:handoff-releases-session:queued-wake");
+            const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
+            const wakeStored = yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(({ commandId }) => commandId === wakeCommandId),
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
             yield* (yield* Deferred.await(offerContinuation))({
               threadId: handoffThreadId,
               providerThreadId: beforeRelease.thread.activeProviderThreadId!,
@@ -395,11 +401,7 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
               },
               onRunEndedWithoutStarting: () => Deferred.succeed(wakeEnded, undefined),
             });
-            const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
-            yield* orchestrator.streamStoredEvents.pipe(
-              Stream.filter(({ commandId }) => commandId === wakeCommandId),
-              Stream.runHead,
-            );
+            yield* Fiber.join(wakeStored);
           }
           yield* Deferred.succeed(releaseFirst, undefined);
           yield* orchestrator.streamStoredEvents.pipe(
@@ -449,6 +451,12 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
           assert.lengthOf(yield* Ref.get(capturedTurns), 1);
           // Nothing runs while the switch is held, so a wake from the old session starts there.
           const heldWakeMessageId = MessageId.make("message:handoff-releases-session:held-wake");
+          const heldWakeCommandId = CommandId.make(`provider-continuation:${heldWakeMessageId}`);
+          const heldWakeStored = yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(({ commandId }) => commandId === heldWakeCommandId),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
           yield* (yield* Deferred.await(offerContinuation))({
             threadId: handoffThreadId,
             providerThreadId: afterQueue.thread.activeProviderThreadId!,
@@ -461,11 +469,7 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
               summary: "Background task completed",
             },
           });
-          const heldWakeCommandId = CommandId.make(`provider-continuation:${heldWakeMessageId}`);
-          yield* orchestrator.streamStoredEvents.pipe(
-            Stream.filter(({ commandId }) => commandId === heldWakeCommandId),
-            Stream.runHead,
-          );
+          yield* Fiber.join(heldWakeStored);
           assert.isTrue(
             (yield* orchestrator.getThreadProjection(handoffThreadId)).runs.some(
               (run) => run.userMessageId === heldWakeMessageId,
@@ -550,6 +554,12 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
           const clears = yield* Ref.make(0);
           const cleared = yield* Deferred.make<void>();
           const wakeMessageId = MessageId.make("message:handoff-releases-session:stale-wake");
+          const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
+          const wakeStored = yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(({ commandId }) => commandId === wakeCommandId),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
           yield* (yield* Deferred.await(offerContinuation))({
             threadId: handoffThreadId,
             providerThreadId: afterFirst.thread.activeProviderThreadId!,
@@ -567,11 +577,7 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
                 Effect.asVoid,
               ),
           });
-          const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
-          yield* orchestrator.streamStoredEvents.pipe(
-            Stream.filter(({ commandId }) => commandId === wakeCommandId),
-            Stream.runHead,
-          );
+          yield* Fiber.join(wakeStored);
           assert.lengthOf((yield* orchestrator.getThreadProjection(handoffThreadId)).runs, 2);
           yield* Deferred.await(cleared);
           yield* worker.drain();
@@ -634,7 +640,13 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
               },
             },
             layerRegistry,
-            { runContinuationWorker: true },
+            {
+              settings: {
+                providerInstances: {
+                  [secondSelection.instanceId]: { driver: CLAUDE_DRIVER, enabled: true },
+                },
+              },
+            },
           ),
         ),
       );
@@ -2129,6 +2141,12 @@ describe("orchestration v2 provider switching (scheduled, delegated & recovery)"
                 },
               },
               layerRegistry,
+              {
+                continuationRequests: Layer.succeed(
+                  ProviderContinuationRequests.ProviderContinuationRequests,
+                  { offer: () => Effect.void, take: Effect.never },
+                ),
+              },
             ),
           ),
         );

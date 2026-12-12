@@ -267,6 +267,33 @@ layer("McpAppModelContext", (it) => {
         assert.deepEqual(yield* keys, ["code_mode_mcp_docs"]);
       }).pipe(Effect.provide(HubExecControl.layer)),
   );
+
+  it.effect("sends a provider each note under a key free of the server's free-text name", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const store = yield* McpAppModelContext.McpAppModelContext;
+      const itemId = "turn-item:provider:codex:native-item:call-1";
+      yield* insertAppItem(itemId, "run-key", "completed");
+      yield* store.set({
+        threadId,
+        itemId: TurnItemId.make(itemId),
+        server: "my tools>",
+        tool: "list",
+        text: "2 overdue",
+      });
+
+      const sent = yield* McpAppModelContext.forProvider(
+        store,
+        threadId,
+        RunId.make("run-key"),
+        undefined,
+      );
+      assert.deepEqual(
+        sent.map(({ key, text }) => ({ key, text })),
+        [{ key: "mcp_app_turn-item_provider_codex_native-item_call-1", text: "2 overdue" }],
+      );
+    }),
+  );
 });
 
 it.effect(

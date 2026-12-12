@@ -170,7 +170,6 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      typecheck: affected.size > 0,
       build: has("@onicode/desktop") || has("onicode") || has("@onicode/web"),
       test: tested.length > 0,
       // Empty means every package the Test job covers.

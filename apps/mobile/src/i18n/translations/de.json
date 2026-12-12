@@ -7945,6 +7945,7 @@
   "73155b553496a866": "Das Video ist nicht mehr verfügbar.",
   "42cf32f7bd7d6027": "Das Bild konnte nicht in „Pictures“ gespeichert werden.",
   "a4c85958aeddf08c": "Das Video konnte nicht in „Movies“ gespeichert werden.",
+  "cd25d2883864d845": ["Hat ", ["duration"], " nachgedacht"],
   "946012c2d263ccd3": "Denkt nach",
   "e9425ec49c42b470": "Gedanke",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " weitere"],
@@ -13138,7 +13139,6 @@
   "245c4473a9c5c88f": "Modelle",
   "bc80ec6e30170e5f": "Transkription auf dem Gerät",
   "b4239818d2052662": "Auf diesem Gerät nicht verfügbar",
-  "5d91deb6e6c5cb88": "Bereit",
   "f524249a7d244eac": "Transkribieren auf",
   "b9ae8ebd3b9b0fa2": "Audio bleibt auf diesem Gerät und wird hier transkribiert.",
   "c632156df451dfc8": "Zuvor ausgewählte Umgebung",
@@ -15236,6 +15236,16 @@
       {
         "one": ["Doppeltippen, um ", ["count"], " Tool-Aufruf anzuzeigen."],
         "other": ["Doppeltippen, um ", ["count"], " Tool-Aufrufe anzuzeigen."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " früherer Schritt"],
+        "other": [["count"], " frühere Schritte"]
       }
     ]
   ],

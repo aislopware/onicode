@@ -1,8 +1,11 @@
 import { oniError, type OniError } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
@@ -310,11 +313,7 @@ const SURFACE_CAPABILITY: Readonly<Record<(typeof UI_SURFACES)[number]["root"], 
   computer: "computer",
 };
 
-/**
- * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
- * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
- */
-export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
+const buildOpLines = (capabilities?: ReadonlySet<string>): Array<string> => {
   const lines: Array<string> = [];
   for (const allOps of typingOps().values()) {
     const ops =
@@ -345,10 +344,13 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
       lines.push(`  ${name}(${compactInput(op.input, omit)}) → ${output}`);
     }
   }
-  const surfaces =
-    capabilities === undefined
-      ? UI_SURFACES
-      : UI_SURFACES.filter((surface) => capabilities.has(SURFACE_CAPABILITY[surface.root]));
+  return lines;
+};
+
+const buildSurfaceLines = (
+  surfaces: ReadonlyArray<(typeof UI_SURFACES)[number]>,
+): Array<string> => {
+  const lines: Array<string> = [];
   for (const surface of surfaces) lines.push(...surfaceSignatures(surface));
   const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
     new Set(
@@ -376,7 +378,61 @@ export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
       `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
     );
   }
+  return lines;
+};
+
+/**
+ * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
+ * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
+ */
+export const buildSignatures = (capabilities?: ReadonlySet<string>): string => {
+  const surfaces =
+    capabilities === undefined
+      ? UI_SURFACES
+      : UI_SURFACES.filter((surface) => capabilities.has(SURFACE_CAPABILITY[surface.root]));
+  return [...buildOpLines(capabilities), ...buildSurfaceLines(surfaces)].join("\n");
+};
+
+/**
+ * All always-on `oni.*` signatures without capability-dependent UI surfaces or `preview-driver`
+ * omissions. Session-invariant per build so Claude's snapshotted system prompt stays static across
+ * threads, worktrees, and capability toggles.
+ */
+export const buildCoreSignatures = (): string => buildOpLines(undefined).join("\n");
+
+/**
+ * Capability-dependent UI surfaces (`browser`, `device`, `computer`) plus shared Locator/expect
+ * lines and the `preview-driver` precedence note. Delivered in turn context so mid-conversation
+ * toggles reach resumed threads even when the system prompt is snapshotted.
+ */
+export const buildSurfaceSignatures = (capabilities: ReadonlySet<string>): string => {
+  const surfaces = UI_SURFACES.filter((surface) =>
+    capabilities.has(SURFACE_CAPABILITY[surface.root]),
+  );
+  const lines = buildSurfaceLines(surfaces);
+  if (capabilities.has("preview-driver")) {
+    lines.push(
+      "Browser panel page driving: use `browser.*` (`browser.page()`, `browser.obu`) instead of `oni.preview.{navigate,snapshot,saveSnapshot,act,evaluate,waitFor}`.",
+    );
+  }
   return lines.join("\n");
+};
+
+const surfaceSignaturesCache = new Map<string, string>();
+
+/** Memoized wrapper around `buildSurfaceSignatures` keyed by sorted UI capability flags. */
+export const cachedSurfaceSignatures = (capabilities: ReadonlySet<string>): string => {
+  const relevant = ["browser-use", "computer", "device", "preview-driver"].filter((cap) =>
+    capabilities.has(cap),
+  );
+  if (relevant.length === 0) return "";
+  const key = relevant.join("\0");
+  let cached = surfaceSignaturesCache.get(key);
+  if (cached === undefined) {
+    cached = buildSurfaceSignatures(capabilities);
+    surfaceSignaturesCache.set(key, cached);
+  }
+  return cached;
 };
 
 /**
@@ -425,17 +481,24 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
   ];
 };
 
+const formatSignatureSection = (dir: string, body: string) =>
+  [
+    "# Onicode script functions",
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    "",
+    body,
+  ].join("\n");
+
 /**
  * The system-prompt section listing every script function: a model writes most calls from it
  * without opening the typings. `dir` is where the typings are.
  */
 export const buildSignatureSection = (dir: string, capabilities?: ReadonlySet<string>) =>
-  [
-    "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Namespaces or functions marked \`environmentId?\` also target another linked environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
-    "",
-    buildSignatures(capabilities),
-  ].join("\n");
+  formatSignatureSection(dir, buildSignatures(capabilities));
+
+/** Build-static signature section without capability-dependent UI surfaces. */
+export const buildCoreSignatureSection = (dir: string) =>
+  formatSignatureSection(dir, buildCoreSignatures());
 
 export interface CodeModeDocFiles {
   readonly files: Readonly<Record<string, string>>;
@@ -579,14 +642,23 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     : `${index.slice(0, CODE_MODE_INDEX_MAX_CHARS - 1)}…`;
 };
 
+/** Resumed conversations whose system prompt was snapshotted still read older builds' typings. */
+export const STALE_DOCS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const STALE_DOCS_KEEP_MAX = 20;
+export const STALE_STAGING_MAX_AGE_MS = 60 * 60 * 1000;
+
 export class CodeModeDocs extends Context.Service<
   CodeModeDocs,
   {
     /** Writes the typings once per build, read-only; idempotent. */
-    readonly ensure: (
-      capabilities?: ReadonlySet<string>,
-    ) => Effect.Effect<
-      { readonly dir: string; readonly index: string; readonly signatures: string },
+    readonly ensure: (capabilities?: ReadonlySet<string>) => Effect.Effect<
+      {
+        readonly dir: string;
+        readonly index: string;
+        readonly signatures: string;
+        /** Build-static core `oni.*` signatures (no capability-dependent UI surfaces). */
+        readonly coreSignatures: string;
+      },
       OniError
     >;
   }
@@ -601,6 +673,7 @@ const make = Effect.gen(function* () {
   const dir = path.join(roots.docs, buildHash);
   const index = buildIndex(dir, files);
   const fullSignatures = buildSignatureSection(dir);
+  const coreSignatures = buildCoreSignatureSection(dir);
   const signaturesCache = new Map<string, string>();
   const signaturesFor = (capabilities?: ReadonlySet<string>) => {
     if (capabilities === undefined) return fullSignatures;
@@ -621,17 +694,75 @@ const make = Effect.gen(function* () {
       data: { message: String(error) },
     });
 
-  /** Removes other builds' trees and crashed staging; releases before this one made those dirs 0555. */
+  /** Windows refuses to delete 0444 files; walk real subdirectories (never symlinks) before removing. */
+  const makeTreeWritable = Effect.fnUntraced(function* (root: string): Effect.fn.Return<void> {
+    const linkTarget = yield* fs.readLink(root).pipe(Effect.option);
+    if (Option.isSome(linkTarget)) return;
+    const info = yield* fs.stat(root).pipe(Effect.option);
+    if (Option.isNone(info)) return;
+    if (info.value.type === "Directory") {
+      yield* fs.chmod(root, 0o755).pipe(Effect.ignore);
+      const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
+      for (const entry of entries) {
+        yield* makeTreeWritable(path.join(root, entry));
+      }
+    } else if (info.value.type === "File") {
+      yield* fs.chmod(root, 0o644).pipe(Effect.ignore);
+    }
+  });
+
+  const directoryMtimeMs = (entryPath: string) =>
+    fs.stat(entryPath).pipe(
+      Effect.map((info) =>
+        info.type === "Directory"
+          ? Option.map(info.mtime, (date) => date.getTime())
+          : Option.none<number>(),
+      ),
+      Effect.orElseSucceed(() => Option.none<number>()),
+    );
+
+  const removeStaleTree = (targetPath: string) =>
+    makeTreeWritable(targetPath).pipe(
+      Effect.andThen(fs.remove(targetPath, { recursive: true, force: true })),
+      Effect.catch((error) =>
+        Effect.logWarning("Old code mode typings directory was not removed.", {
+          path: targetPath,
+          error,
+        }),
+      ),
+    );
+
+  /**
+   * Prunes orphaned staging dirs (>1 h) and old build trees untouched for >=30 d (keeping at most
+   * the 20 newest including `keep`), so snapshotted transcripts and concurrent servers keep their
+   * typings intact across daily upgrades.
+   */
   const sweepStale = Effect.fn("CodeModeDocs.sweepStale")(
     function* (target: string) {
       const parent = path.dirname(target);
       const keep = path.basename(target);
       if (!(yield* fs.exists(parent))) return;
+      const now = yield* Clock.currentTimeMillis;
+      const buildEntries: Array<{ readonly fullPath: string; readonly mtimeMs: number }> = [];
       for (const entry of yield* fs.readDirectory(parent)) {
-        if (entry === keep || entry.startsWith(`${keep}.staging-`)) continue;
-        const stale = path.join(parent, entry);
-        yield* fs.chmod(stale, 0o755).pipe(Effect.ignore);
-        yield* fs.remove(stale, { recursive: true, force: true });
+        if (entry === keep || entry === `${keep}.staging-${process.pid}`) continue;
+        const fullPath = path.join(parent, entry);
+        const mtime = yield* directoryMtimeMs(fullPath);
+        if (Option.isNone(mtime)) continue;
+        if (entry.includes(".staging-")) {
+          if (now - mtime.value >= STALE_STAGING_MAX_AGE_MS) {
+            yield* removeStaleTree(fullPath);
+          }
+          continue;
+        }
+        buildEntries.push({ fullPath, mtimeMs: mtime.value });
+      }
+      buildEntries.sort((left, right) => right.mtimeMs - left.mtimeMs);
+      const keepOthers = Math.max(0, STALE_DOCS_KEEP_MAX - 1);
+      for (let i = 0; i < buildEntries.length; i++) {
+        const candidate = buildEntries[i]!;
+        if (i < keepOthers && now - candidate.mtimeMs < STALE_DOCS_MAX_AGE_MS) continue;
+        yield* removeStaleTree(candidate.fullPath);
       }
     },
     Effect.catch((error) => Effect.logWarning("Old code mode typings were not removed.", error)),
@@ -640,8 +771,13 @@ const make = Effect.gen(function* () {
   /** Writes every file into a fresh directory beside `target`, then renames it into place. */
   const writeTree = Effect.fn("CodeModeDocs.writeTree")(function* (target: string) {
     yield* sweepStale(target);
-    if (yield* fs.exists(target)) return;
+    if (yield* fs.exists(target)) {
+      const now = DateTime.toDateUtc(yield* DateTime.now);
+      yield* fs.utimes(target, now, now).pipe(Effect.ignore);
+      return;
+    }
     const staging = `${target}.staging-${process.pid}`;
+    yield* makeTreeWritable(staging);
     yield* fs.remove(staging, { recursive: true, force: true });
     yield* fs.makeDirectory(staging, { recursive: true });
     for (const [file, text] of Object.entries(files)) {
@@ -670,7 +806,12 @@ const make = Effect.gen(function* () {
             : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
-      return { dir, index, signatures: signaturesFor(capabilities) };
+      return {
+        dir,
+        index,
+        signatures: signaturesFor(capabilities),
+        coreSignatures,
+      };
     }),
   });
 });

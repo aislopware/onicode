@@ -2408,6 +2408,18 @@ export function deriveMessagesTimelineRows(
             primarySourceIcon ??
             visibleGroupedEntries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon;
           const latestToolEntry = visibleGroupedEntries.findLast(workLogEntryIsToolLike);
+          const reasoningDurationMs =
+            summaryKind === "reasoning"
+              ? visibleGroupedEntries.reduce<number | null>((total, entry) => {
+                  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+                  if (!item?.startedAt || !item.completedAt) return total;
+                  const delta =
+                    DateTime.toEpochMillis(item.completedAt) -
+                    DateTime.toEpochMillis(item.startedAt);
+                  if (!Number.isFinite(delta) || delta <= 0) return total;
+                  return (total ?? 0) + delta;
+                }, null)
+              : null;
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,
@@ -2418,9 +2430,15 @@ export function deriveMessagesTimelineRows(
             hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
-              singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
-                ? singleEntry.label
-                : summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary,
+              summaryKind === "reasoning" &&
+              reasoningDurationMs !== null &&
+              reasoningDurationMs >= 1_000
+                ? resolve(
+                    msg`Thought for ${{ duration: formatDuration(reasoningDurationMs, resolve) }}`,
+                  )
+                : singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
+                  ? singleEntry.label
+                  : summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary,
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),

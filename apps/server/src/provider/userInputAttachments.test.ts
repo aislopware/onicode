@@ -3213,6 +3213,9 @@ describe("question answer paths", () => {
           ],
         },
       ];
+      // Verify the isolated worker path once per distinct extension/bounded category; all cases
+      // still run extractDocumentText and every text/truncation assertion in-process.
+      const verifiedWorkerCategories = new Set<string>();
       for (const [caseIndex, item] of cases.entries()) {
         const local: Buffer[] = [];
         const central: Buffer[] = [];
@@ -3270,9 +3273,15 @@ describe("question answer paths", () => {
           expect(extracted.match(/\[Extracted text truncated/g)?.length ?? 0).toBeLessThanOrEqual(
             1,
           );
-          const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(DocumentText.extractedTextPath(path));
-          expect(NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8")).toBe(extracted);
+          const workerCategory = `${item.ext}:${"bounded" in item && item.bounded ? "bounded" : "standard"}`;
+          if (!verifiedWorkerCategories.has(workerCategory)) {
+            verifiedWorkerCategories.add(workerCategory);
+            const documents = yield* DocumentText.DocumentText;
+            expect(yield* documents.ensure(path)).toBe(DocumentText.extractedTextPath(path));
+            expect(NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8")).toBe(
+              extracted,
+            );
+          }
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);

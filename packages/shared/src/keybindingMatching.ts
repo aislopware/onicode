@@ -121,6 +121,28 @@ export function duplicateSymbolLetterKey(
   return event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
 }
 
+// Shift+"[" types "{" (US, JIS, ABNT2); AltGr and unshifted (Programmer Dvorak) braces stay braces.
+function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
+  if (!event.shiftKey || event.altKey) return undefined;
+  return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
+}
+
+const SHORTCUT_SYMBOL_KEYS: ReadonlySet<string> = new Set(Object.values(EVENT_CODE_SHORTCUT_KEYS));
+
+/**
+ * Ranks a matched shortcut key for an event: a typed symbol ranks first (2),
+ * then the bracket a Shift-typed brace stands for (1), then positional fallbacks (0).
+ */
+export function shortcutKeyMatchRank(
+  event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">,
+  shortcutKey: string,
+): 0 | 1 | 2 {
+  const typedKey = normalizeEventKey(event.key);
+  const bracketKey = shiftedBracketKey(event);
+  const typedSymbol = SHORTCUT_SYMBOL_KEYS.has(typedKey) || bracketKey ? typedKey : undefined;
+  return shortcutKey === typedSymbol ? 2 : shortcutKey === bracketKey ? 1 : 0;
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
@@ -129,6 +151,8 @@ export function resolveEventKeys(
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
+  const bracketKey = shiftedBracketKey(event);
+  if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
   const typesCharacter = event.key.length === 1 || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;

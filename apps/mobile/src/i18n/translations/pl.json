@@ -8787,6 +8787,7 @@
   "73155b553496a866": "Film nie jest już dostępny.",
   "42cf32f7bd7d6027": "Nie udało się zapisać obrazu w Obrazach.",
   "a4c85958aeddf08c": "Nie udało się zapisać filmu w Filmach.",
+  "cd25d2883864d845": ["Myślał przez ", ["duration"]],
   "946012c2d263ccd3": "Myślenie",
   "e9425ec49c42b470": "Myśl",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],
@@ -14411,7 +14412,6 @@
   "245c4473a9c5c88f": "Modele",
   "bc80ec6e30170e5f": "Transkrypcja na urządzeniu",
   "b4239818d2052662": "Niedostępne na tym urządzeniu",
-  "5d91deb6e6c5cb88": "Gotowe",
   "f524249a7d244eac": "Transkrybuj na",
   "b9ae8ebd3b9b0fa2": "Audio zostaje na tym urządzeniu i jest tu transkrybowane.",
   "c632156df451dfc8": "Wcześniej wybrane środowisko",
@@ -16554,6 +16554,18 @@
         "many": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " wywołań narzędzi."],
         "one": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " wywołanie narzędzia."],
         "other": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " wywołań narzędzi."]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wcześniejszy krok"],
+        "few": [["count"], " wcześniejsze kroki"],
+        "many": [["count"], " wcześniejszych kroków"],
+        "other": [["count"], " wcześniejszych kroków"]
       }
     ]
   ],
