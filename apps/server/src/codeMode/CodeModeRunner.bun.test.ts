@@ -108,7 +108,7 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         const bytes = await mcp.t.bytes();
         const fromModule = (await import("onicode")).mcp === mcp;
         const execs = [await oni.exec.status("exec-1"), await oni.exec.status({ execId: "exec-1" })];
-        const hidden = [typeof oni.secrets, typeof oni.messages];
+        const hidden = [typeof oni.secrets?.request, typeof oni.messages];
         const listed = [Object.keys(mcp), Object.keys(mcp.t), typeof process.env.ONICODE_MCP_TOOLS];
         return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs, hidden, listed };
         `,
