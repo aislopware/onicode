@@ -21,11 +21,11 @@ import {
   ProviderInstanceId,
   SecretProviderId,
   ServerFeatureFlags,
+  ServerSettings,
   TrimmedNonEmptyString,
   type EnvironmentTheme,
   type PluginList,
   type SecretReference,
-  type ServerSettings,
 } from "@onicode/contracts";
 import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
@@ -238,6 +238,8 @@ const makeMemoryCrypto = () =>
       deleteMemberKeys: () => Ref.set(keysRef, Option.none()),
     });
   });
+
+const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 
 const makeProfileSyncNode = (input: {
   readonly environmentId: string;
@@ -980,5 +982,44 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         );
         assert.isTrue(tailnetSubjectCtx.isTailscale);
       }),
+  );
+
+  it.effect(
+    "11. keeps ServerSettings.providerPools wire-compatible across legacy payloads and shared sync",
+    () =>
+      Effect.gen(function* () {
+        // Legacy settings JSON without `providerPools` decodes cleanly with default `{}`.
+        const decodedLegacy = decodeServerSettings({});
+        assert.deepStrictEqual(decodedLegacy.providerPools, {});
+
+        // Profile sync Class A round-trip preserves `providerPools` without requiring approvals.
+        const poolId = "claude-managed" as keyof ServerSettings["providerPools"];
+        const pooledSettings = settingsWith({
+          providerPools: {
+            [poolId]: {
+              driver: "claudeAgent" as never,
+              mode: "priority_drain",
+              autoFailover: false,
+              preferSameEgressZone: true,
+              members: [
+                { instanceId: "claudeAgent" as never, role: "primary" },
+                { instanceId: "claude-au" as never, role: "spillover" },
+              ],
+            },
+          },
+        });
+        const nodeA = yield* makeProfileSyncNode({
+          environmentId: "env-pool-a",
+          label: "Node A",
+          initialSettings: pooledSettings,
+        });
+        yield* nodeA.sync.createProfile({ profileName: "Pool Fleet" });
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: pooledSettings,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        const poolEntry = yield* nodeA.ledger.getEntry("settings", "providerPools");
+        assert.isNotNull(poolEntry);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

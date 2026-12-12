@@ -240,6 +240,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["provider", "outcome"],
     "categorical_bar",
   ),
+  widget(
+    "Provider pool routing & failover",
+    FeatureMetrics.providerPoolActions,
+    ["action", "outcome"],
+    "bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */

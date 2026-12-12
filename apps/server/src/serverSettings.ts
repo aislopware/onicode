@@ -272,14 +272,37 @@ export function applyProviderInstanceMutation(
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
     return { ...settings, providerInstances };
   }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
+  // A new instance given the same id must not inherit the removed one's per-project switch
+  // or stale pool membership.
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
     if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
     const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
     projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const providerPools = { ...settings.providerPools };
+  let poolsChanged = false;
+  for (const [poolId, pool] of Object.entries(settings.providerPools)) {
+    if (!pool.members.some((member) => member.instanceId === mutation.instanceId)) continue;
+    poolsChanged = true;
+    const remainingMembers = pool.members.filter(
+      (member) => member.instanceId !== mutation.instanceId,
+    );
+    if (remainingMembers.length === 0) {
+      delete providerPools[poolId as keyof typeof providerPools];
+    } else {
+      providerPools[poolId as keyof typeof providerPools] = {
+        ...pool,
+        members: remainingMembers,
+      };
+    }
+  }
+  return {
+    ...settings,
+    providerInstances,
+    projectSettingsOverrides,
+    ...(poolsChanged ? { providerPools } : {}),
+  };
 }
 
 /** A project's MCP servers with one set, or removed with `null`; `null` once none are left. */
