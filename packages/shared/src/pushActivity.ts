@@ -25,7 +25,6 @@ export const PUSH_ACTIVITY_KEEPALIVE_MS = 8 * 60_000;
 export const PUSH_ANDROID_ACTIVITY_KEEPALIVE_MS = 50 * 60_000;
 export const PUSH_ACTIVITY_KEEPALIVE_RETRY_MS = 60_000;
 /** A run that ended longer ago than this is history, not news. */
-/** How recently a run must have ended to trigger a completion/failure push alert. */
 export const PUSH_TERMINAL_ALERT_FRESH_MS = 2 * 60_000;
 const TEXT_MAX_LENGTH = 120;
 const BODY_MAX_LENGTH = 240;

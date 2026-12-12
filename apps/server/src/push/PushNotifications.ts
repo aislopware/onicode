@@ -497,10 +497,18 @@ const make = Effect.gen(function* () {
   const project = Effect.fn("PushNotifications.project")(function* (
     thread: AgentAwarenessThread,
     now: number,
+    activeChildRequests: ReadonlyMap<
+      ThreadId,
+      {
+        readonly listed: ThreadId;
+        readonly request: ChildThreadRequest;
+        readonly requestId: string;
+      }
+    > = childRequests,
   ) {
     const owner = yield* projects.getById(thread.projectId);
     if (Option.isNone(owner)) return null;
-    const asked = [...childRequests.values()]
+    const asked = [...activeChildRequests.values()]
       .filter((child) => child.listed === thread.id)
       .sort(
         (a, b) =>
@@ -529,14 +537,15 @@ const make = Effect.gen(function* () {
   const noteChildRequest = Effect.fn("PushNotifications.noteChildRequest")(function* (
     threadId: ThreadId,
     thread: AgentAwarenessThread | undefined,
+    targetChildRequests: typeof childRequests = childRequests,
   ) {
-    const before = childRequests.get(threadId);
+    const before = targetChildRequests.get(threadId);
     const detail =
       thread === undefined || thread.archivedAt !== null ? null : childThreadRequestDetail(thread);
     const request = detail?.request ?? null;
     const requestId = detail === null ? null : `${threadId}:${detail.id}`;
     if (thread === undefined || request === null || requestId === null) {
-      childRequests.delete(threadId);
+      targetChildRequests.delete(threadId);
       return before?.listed ?? null;
     }
     if (before?.request === request && before?.requestId === requestId) return null;
@@ -551,7 +560,7 @@ const make = Effect.gen(function* () {
       parentId = parent.lineage.parentThreadId;
     }
     if (listed === null) return null;
-    childRequests.set(threadId, { listed, request, requestId });
+    targetChildRequests.set(threadId, { listed, request, requestId });
     return listed;
   });
 
@@ -576,24 +585,31 @@ const make = Effect.gen(function* () {
     tracking = true;
     const now = yield* Clock.currentTimeMillis;
     const snapshot = yield* threads.getAgentAwarenessSnapshot();
-    states.clear();
-    threadProjects.clear();
-    yield* clearAllConfirmTimers;
-    childRequests.clear();
-    lastReconciledAt = now;
+    const nextChildRequests: typeof childRequests = new Map();
+    const nextStates: typeof states = new Map();
+    const nextThreadProjects: typeof threadProjects = new Map();
     // The snapshot holds listed threads only, and their rows show what the others ask.
     for (const entry of yield* threads.listActiveShellIndex()) {
       if (!entry.mayBeLive || isListedThreadLineage(entry.lineage)) continue;
-      yield* noteChildRequest(entry.id, yield* readThread(entry.id));
+      yield* noteChildRequest(entry.id, yield* readThread(entry.id), nextChildRequests);
     }
     for (const thread of snapshot.threads) {
       if (thread.archivedAt !== null) continue;
-      const state = yield* project(thread, now);
+      const state = yield* project(thread, now, nextChildRequests);
       if (state !== null && !isStaleTerminal(thread, state, now)) {
-        states.set(thread.id, state);
-        threadProjects.set(thread.id, thread.projectId);
+        nextStates.set(thread.id, state);
+        nextThreadProjects.set(thread.id, thread.projectId);
       }
     }
+    // Commit atomically after every read succeeds so a mid-seed DB error never wipes live state.
+    states.clear();
+    for (const [threadId, state] of nextStates) states.set(threadId, state);
+    threadProjects.clear();
+    for (const [threadId, projectId] of nextThreadProjects) threadProjects.set(threadId, projectId);
+    childRequests.clear();
+    for (const [threadId, child] of nextChildRequests) childRequests.set(threadId, child);
+    yield* clearAllConfirmTimers;
+    lastReconciledAt = now;
   });
 
   const stopTracking = Effect.gen(function* () {
@@ -1461,6 +1477,11 @@ const make = Effect.gen(function* () {
             ),
           );
           if (!seeded) {
+            // Deliver any alerts deferred while reseed was queued without publishing stale activity.
+            while (pendingAlerts.length > 0) {
+              const alert = pendingAlerts.shift()!;
+              yield* publish(alert, true);
+            }
             // Keep tracking enabled and retry instead of going permanently dark on transient DB errors.
             reseedRetry = yield* Effect.sleep(PUSH_ACTIVITY_KEEPALIVE_RETRY_MS).pipe(
               Effect.andThen(
@@ -1474,7 +1495,13 @@ const make = Effect.gen(function* () {
             return;
           }
           activityStale = true;
-          if (queuedThreads.size > 0 || queuedProjects.size > 0 || queuedRefreshProjects) return;
+          if (
+            queuedThreads.size > 0 ||
+            queuedProjects.size > 0 ||
+            queuedRefreshProjects ||
+            queuedReseed
+          )
+            return;
           return yield* flushPendingAlerts;
         }
         case "end":
@@ -1738,16 +1765,14 @@ const make = Effect.gen(function* () {
     }),
 
     start: Effect.fn("PushNotifications.start")(function* () {
-      let domainStreamAttempts = 0;
       yield* forkParked(
         Stream.runForEach(
           Stream.unwrap(
             Effect.gen(function* () {
-              domainStreamAttempts += 1;
               const afterSequence = yield* threads.getLatestEventSequence;
               const stream = threads.streamDomainEventsFrom(afterSequence);
               // Capture the stream cursor before queueing reseed so events committed during seed are never missed.
-              if (domainStreamAttempts > 1 && tracking) yield* enqueue({ _tag: "reseed" });
+              if (tracking) yield* enqueue({ _tag: "reseed" });
               return stream;
             }),
           ).pipe(
