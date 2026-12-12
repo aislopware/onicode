@@ -11,7 +11,6 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
 import * as AgentDevice from "agent-device";
-import type { AgentDeviceDaemonTransport } from "agent-device";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -28,6 +27,10 @@ import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import * as AgentDeviceClients from "./AgentDeviceClients.ts";
+
+type AgentDeviceDaemonTransport = NonNullable<
+  NonNullable<Parameters<typeof AgentDevice.createAgentDeviceClient>[1]>["transport"]
+>;
 import { AgentDeviceSdk, type AgentDeviceModule } from "./AgentDeviceSdk.ts";
 import * as DeviceDriver from "./DeviceDriver.ts";
 import * as DeviceRuns from "./deviceRuns.ts";

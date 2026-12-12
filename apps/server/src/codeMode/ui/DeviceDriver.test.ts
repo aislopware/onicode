@@ -10,7 +10,6 @@ import { FarmClient } from "@onicode/devicefarm-core/client";
 import { describe, expect, it } from "@effect/vitest";
 import type { LocatorExpr, Step } from "@onicode/locator-engine/expression";
 import * as AgentDevice from "agent-device";
-import type { AgentDeviceDaemonTransport } from "agent-device";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -25,6 +24,9 @@ import * as AgentDeviceClients from "./AgentDeviceClients.ts";
 import { AgentDeviceSdk, type AgentDeviceModule } from "./AgentDeviceSdk.ts";
 import * as DeviceDriver from "./DeviceDriver.ts";
 
+type AgentDeviceDaemonTransport = NonNullable<
+  NonNullable<Parameters<typeof AgentDevice.createAgentDeviceClient>[1]>["transport"]
+>;
 type DaemonRequest = Parameters<AgentDeviceDaemonTransport>[0];
 type DaemonResponse = Awaited<ReturnType<AgentDeviceDaemonTransport>>;
 

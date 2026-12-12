@@ -114,7 +114,7 @@
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",
     "@types/yauzl": "^3.4.0",
-    "agent-device": "0.21.48",
+    "agent-device": "0.22.0",
     "bun": "1.4.5",
     "effect-acp": "workspace:*",
     "effect-codex-app-server": "workspace:*",

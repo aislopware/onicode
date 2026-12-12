@@ -1111,8 +1111,8 @@ importers:
         specifier: ^3.4.0
         version: 3.4.0
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0
+        version: 0.22.0
       bun:
         specifier: 1.4.5
         version: 1.4.5
@@ -2871,8 +2871,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/shared
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0
+        version: 0.22.0
       e2e:
         specifier: 0.26.1
         version: 0.26.1
@@ -8352,8 +8352,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.21.48:
-    resolution: {integrity: sha512-hM0paIJT/IUSowk4NHlH7YuQsMqciwvMJn3oVw6UHxgP+vvyfEKHKh70emOmXmWPXssQvJotmG3/jxhe+LIAEQ==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -17758,7 +17758,7 @@ snapshots:
 
   agent-device@0.21.45: {}
 
-  agent-device@0.21.48: {}
+  agent-device@0.22.0: {}
 
   agent-install@0.0.6:
     dependencies:

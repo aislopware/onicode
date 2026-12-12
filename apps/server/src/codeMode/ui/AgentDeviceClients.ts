@@ -5,7 +5,7 @@ import {
   type OniError,
   type ThreadId,
 } from "@onicode/contracts";
-import type { AgentDeviceClient, NormalizedError } from "agent-device";
+import type { AgentDeviceClient } from "agent-device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -92,6 +92,8 @@ const refusedConnection = (value: unknown, depth = 0): boolean => {
     return value.errors.some((error) => refusedConnection(error, depth + 1));
   return "cause" in value && refusedConnection(value.cause, depth + 1);
 };
+
+type NormalizedError = ReturnType<AgentDeviceModule["normalizeAgentDeviceError"]>;
 
 // A 401 is a token the daemon no longer accepts: the local daemon restarted, or an SSH forward
 // now reaches another one.
