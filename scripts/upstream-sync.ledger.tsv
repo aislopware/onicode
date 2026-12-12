@@ -8985,3 +8985,4 @@ ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
 e7ea8e5e9c	take	fix(test): Mermaid attachment toggle no longer flakes when the first diagram lays out slowly (#54441)
 742d91b5aa	take	fix(web): a right-to-left environment name reads in order while renaming (#54434)
 e322372189	take	added 'children past native slots' to oni.tasks.delegate guidance, updated 6-key agentContextBudget.json (+28 B claude/codex), added gpt-6.3-astra & scrubbed orchestration eval case; omitted evals README
+4b1030cc8b	take	remapped missed-tap recovery rule to Code Mode deviceSurface.ts DEVICE_TYPINGS (0 B budget delta), ported device-grading input/screenshot checks preserving Code Mode grading, added scrubbed TAP-01/TAP-02 cases & unit test; omitted evals README
