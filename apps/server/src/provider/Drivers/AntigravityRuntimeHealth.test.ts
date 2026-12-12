@@ -118,11 +118,15 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       ...(source === "override" ? { binaryPath: executable } : {}),
     },
     environment: [
-      // Isolate PATH from any real host `agy` install so incompatible fake PATH tests stay hermetic.
+      // Isolate PATH and HOME from any real host `agy` install so incompatible fake PATH tests stay hermetic.
       { name: "PATH", value: `${root}:/bin:/usr/bin`, sensitive: false },
+      { name: "HOME", value: root, sensitive: false },
       { name: "ONICODE_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
-  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
+  }).pipe(
+    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
+    Effect.provideService(HostProcess.HomeDirectory, root),
+  );
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,
