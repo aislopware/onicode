@@ -42,6 +42,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
+  ProviderSessionId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
@@ -478,6 +479,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
 export interface ProjectionRecordFilter {
+  readonly providerSessionIds?: ReadonlyArray<ProviderSessionId>;
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
   readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
@@ -5442,10 +5444,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `,
-          fields !== undefined && !fields.includes("providerSessions")
+          (fields !== undefined && !fields.includes("providerSessions")) ||
+          (window === undefined && matchesNothing(filter?.providerSessionIds))
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
+              ? filter?.providerSessionIds !== undefined
+                ? sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_provider_sessions
+            WHERE provider_session_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerSessionIds)}))
+            ORDER BY updated_at ASC, provider_session_id ASC
+          `
+                : sql<PayloadRow>`
             SELECT sessions.payload_json
             FROM orchestration_v2_projection_provider_sessions AS sessions
             INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings
@@ -6692,6 +6702,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE CASE WHEN json_valid(payload_json)
                   THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
                   ELSE 0 END
+                UNION
+                SELECT sub.thread_id FROM orchestration_v2_projection_subagents AS sub
+                JOIN orchestration_v2_projection_threads AS thread
+                  ON thread.thread_id = sub.thread_id
+                JOIN orchestration_v2_projection_runs AS run
+                  ON run.run_id = sub.run_id
+                WHERE sub.completion_delivery_state = 'pending'
+                  AND sub.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                  AND sub.run_id IS NOT NULL
+                  AND thread.archived_at IS NULL
+                  AND thread.deleted_at IS NULL
+                  AND run.status <> 'rolled_back'
+                  AND CASE WHEN json_valid(sub.payload_json)
+                    THEN json_extract(sub.payload_json, '$.origin') = 'app_owned'
+                    ELSE 0 END
+                  AND CASE WHEN json_valid(run.payload_json)
+                    THEN json_extract(run.payload_json, '$.delegatedCompletion.disposition') IS NULL
+                      OR json_extract(run.payload_json, '$.delegatedCompletion.disposition') = 'open'
+                    ELSE 0 END
               `;
             case "subagent-results":
               return sql`
