@@ -183,9 +183,10 @@ function awaitCondition<A>(
   }) => A | undefined,
 ) {
   return Effect.gen(function* () {
-    const current = check(yield* orchestrator.getThreadProjection(threadId));
+    const initial = yield* orchestrator.getThreadSnapshot(threadId);
+    const current = check(initial.projection);
     if (current !== undefined) return current;
-    return yield* orchestrator.streamDomainEvents.pipe(
+    return yield* orchestrator.streamDomainEventsFrom(initial.snapshotSequence).pipe(
       Stream.filter((event) => event.threadId === threadId),
       Stream.mapEffect(() =>
         orchestrator

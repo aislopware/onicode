@@ -14469,10 +14469,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         });
                       const exitCode = acpProcessExitFailureCode(failure);
                       const promptError =
-                        rawPromptError.code == null &&
-                        rawPromptError.class === "transport_error" &&
-                        exitCode !== undefined
-                          ? { ...rawPromptError, code: exitCode }
+                        rawPromptError.code == null && exitCode !== undefined
+                          ? { ...rawPromptError, class: "transport_error" as const, code: exitCode }
                           : rawPromptError;
                       const promptDropped =
                         !interrupted && (yield* isInitialPromptDropped(context));
