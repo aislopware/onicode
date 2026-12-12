@@ -265,6 +265,167 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     expect(crossHeader![0]!.id).toBe("env-w:incoming");
     expect(crossHeader![0]!.orderKey < "c").toBe(true);
 
+    // Cross-section ungrouped drops into the grouped band (before/inside groups) are rejected,
+    // while the exact boundary slot after the last grouped row is accepted and lands above u1.
+    expect(
+      planner("env-w:incoming", {
+        section: "active",
+        targetId: "env-x:g1",
+        placement: "before",
+      }),
+    ).toBeNull();
+    expect(
+      planner("env-w:incoming", {
+        section: "active",
+        targetId: "env-x:g1",
+        placement: "after",
+      }),
+    ).toBeNull();
+    expect(
+      planner("env-w:incoming", {
+        section: "active",
+        targetId: "env-w:g2",
+        placement: "before",
+      }),
+    ).toBeNull();
+    const crossAfterLastGroup = planner("env-w:incoming", {
+      section: "active",
+      targetId: "env-w:g2",
+      placement: "after",
+    });
+    expect(crossAfterLastGroup).toHaveLength(1);
+    expect(crossAfterLastGroup![0]!.id).toBe("env-w:incoming");
+    expect(crossAfterLastGroup![0]!.orderKey < "c").toBe(true);
+    const savedCrossUngrouped = [
+      ...ordered,
+      { ...incoming, pinnedAt: null, activeOrderKey: crossAfterLastGroup![0]!.orderKey },
+    ];
+    expect(
+      adjacentGroupMembers(sortActiveThreadsByOrderKey(savedCrossUngrouped), true).map(
+        (row) => row.id,
+      ),
+    ).toEqual(["g1", "g2", "incoming", "u1", "u2", "u3"]);
+
+    // Cross-section ungrouped drop into an Active section that currently has only grouped rows.
+    const groupsOnlyPlanner = createThreadMovePlanner({
+      ordered: [g1, g2],
+      allThreads: [g1, g2, incoming],
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    expect(
+      groupsOnlyPlanner("env-w:incoming", {
+        section: "active",
+        targetId: "env-x:g1",
+        placement: "before",
+      }),
+    ).toBeNull();
+    const groupsOnlyAfterLast = groupsOnlyPlanner("env-w:incoming", {
+      section: "active",
+      targetId: "env-w:g2",
+      placement: "after",
+    });
+    expect(groupsOnlyAfterLast).toHaveLength(1);
+    expect(groupsOnlyAfterLast![0]!.id).toBe("env-w:incoming");
+    const groupsOnlyHeader = groupsOnlyPlanner("env-w:incoming", {
+      section: "active",
+      targetId: null,
+      placement: "before",
+    });
+    expect(groupsOnlyHeader).toHaveLength(1);
+    expect(groupsOnlyHeader![0]!.id).toBe("env-w:incoming");
+
+    // Cross-section grouped drops into the ungrouped band are rejected, while the exact boundary
+    // slot before the first ungrouped row (and Active header) are accepted and land after g2.
+    const groupB = {
+      id: "group-b",
+      name: "Group B",
+      color: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const incomingGrouped: OrderRow = {
+      ...makeRow("incoming-g", "env-w", null, true),
+      group: groupB,
+    };
+    const groupedCrossPlanner = createThreadMovePlanner({
+      ordered,
+      allThreads: [...ordered, incomingGrouped],
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    expect(
+      groupedCrossPlanner("env-w:incoming-g", {
+        section: "active",
+        targetId: "env-w:u1",
+        placement: "after",
+      }),
+    ).toBeNull();
+    expect(
+      groupedCrossPlanner("env-w:incoming-g", {
+        section: "active",
+        targetId: "env-w:u2",
+        placement: "before",
+      }),
+    ).toBeNull();
+    expect(
+      groupedCrossPlanner("env-w:incoming-g", {
+        section: "active",
+        targetId: "env-w:u3",
+        placement: "after",
+      }),
+    ).toBeNull();
+    const crossBeforeFirstUngrouped = groupedCrossPlanner("env-w:incoming-g", {
+      section: "active",
+      targetId: "env-w:u1",
+      placement: "before",
+    });
+    expect(crossBeforeFirstUngrouped).toHaveLength(1);
+    expect(crossBeforeFirstUngrouped![0]!.id).toBe("env-w:incoming-g");
+    expect(crossBeforeFirstUngrouped![0]!.orderKey > "zn").toBe(true);
+    const savedCrossGrouped = [
+      ...ordered,
+      {
+        ...incomingGrouped,
+        pinnedAt: null,
+        activeOrderKey: crossBeforeFirstUngrouped![0]!.orderKey,
+      },
+    ];
+    expect(
+      adjacentGroupMembers(sortActiveThreadsByOrderKey(savedCrossGrouped), true).map(
+        (row) => row.id,
+      ),
+    ).toEqual(["g1", "g2", "incoming-g", "u1", "u2", "u3"]);
+    const ungroupedOnlyPlanner = createThreadMovePlanner({
+      ordered: [u1, u2],
+      allThreads: [u1, u2, incomingGrouped],
+      section: "active",
+      reorderableEnvironmentIds: WRITABLE,
+    });
+    expect(
+      ungroupedOnlyPlanner("env-w:incoming-g", {
+        section: "active",
+        targetId: "env-w:u1",
+        placement: "after",
+      }),
+    ).toBeNull();
+    const ungroupedOnlyBeforeFirst = ungroupedOnlyPlanner("env-w:incoming-g", {
+      section: "active",
+      targetId: "env-w:u1",
+      placement: "before",
+    });
+    expect(ungroupedOnlyBeforeFirst).toHaveLength(1);
+    expect(ungroupedOnlyBeforeFirst![0]!.id).toBe("env-w:incoming-g");
+
+    // Non-partitioned input falls back cleanly to the planner and stays in parity with it.
+    const interleaved = [u1, g1, g2, u2];
+    expect(
+      computeThreadMoveAvailability({
+        ordered: interleaved,
+        section: "active",
+        reorderableEnvironmentIds: WRITABLE,
+      }),
+    ).toEqual(referenceAvailability(interleaved, interleaved, WRITABLE, "active"));
+
     // A forced rewrite in the ungrouped band (corrupt trailing-"a" key) rewrites only ungrouped rows
     // and is not blocked by a non-writable grouped row.
     const corruptRows = [

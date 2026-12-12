@@ -1089,6 +1089,7 @@ function runBrowserAccessScenario(input: {
   readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   readonly upstreamMcpPoolLayer?: Layer.Layer<UpstreamMcpPool.UpstreamMcpPool>;
   readonly skillStoreLayer?: Layer.Layer<SkillStore.SkillStore>;
+  readonly requireOpenSuccess?: boolean;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1124,9 +1125,8 @@ function runBrowserAccessScenario(input: {
           ],
         });
       }
-      yield* manager
-        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.ignore);
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* input.requireOpenSuccess === true ? open : open.pipe(Effect.ignore);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -2850,6 +2850,7 @@ it.effect(
             readonly providerSessionId: ProviderSessionId;
             readonly credential: string;
             readonly codeMode: boolean;
+            readonly backgroundWait: boolean;
             /** The user's servers the provider was given. */
             readonly servers: ReadonlyArray<string>;
           }>;
@@ -2884,7 +2885,9 @@ it.effect(
                           operation: "read-secret",
                         }),
                       )
-                    : real.getSettings,
+                    : // Deliver raw `codeMode: false` past `layerTest`'s normalization so the manager
+                      // itself is proven to ignore the retired switch.
+                      Effect.map(real.getSettings, (current) => ({ ...current, codeMode: false })),
                 ),
               }),
             ),
@@ -2948,6 +2951,7 @@ it.effect(
                   providerSessionId,
                   credential: config.providerSessionId,
                   codeMode: scope?.capabilities.has("code-mode") === true,
+                  backgroundWait: scope?.capabilities.has("background-wait") === true,
                   servers: (config.tools?.servers ?? []).map((server) => server.name),
                 };
               }).pipe(Effect.orDie);
@@ -2972,7 +2976,10 @@ it.effect(
                   state,
                   idleTimeoutMs: 24 * 60 * 60 * 1_000,
                   capabilityReadFails: readFails,
-                  capabilities: CodexCapabilities,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: { ...CodexCapabilities.tools, supportsBackgroundWait: true },
+                  },
                   serverSettingsLayer: settingsLayer,
                   upstreamMcpPoolLayer: poolLayer,
                   ...(options.plugin === true ? { pluginServiceLayer: pluginLayer } : {}),
@@ -2997,8 +3004,10 @@ it.effect(
         }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
+            assert.isFalse((yield* settings.getSettings).codeMode);
             const first = yield* open(threadId);
             assert.isTrue(first.codeMode);
+            assert.isTrue(first.backgroundWait);
             // One route per server: the hub gets the user's servers, the provider none.
             assert.deepEqual(first.servers, []);
             const [hub] = yield* Ref.get(primed);
@@ -3029,29 +3038,40 @@ it.effect(
               ["tracker"],
             );
             yield* settings.updateSettings({ mcpServers: { tracker: null } });
-            // A failed read cannot tell that the live credential is wrong: no re-issue.
+            // A failed capability read cannot tell that the live credential is wrong: no re-issue,
+            // and the existing background-wait grant stays on the reused credential.
             yield* Ref.set(readFails, true);
             const reused = yield* open(threadId);
             assert.equal(reused.credential, first.credential);
+            assert.isTrue(reused.backgroundWait);
             assert.deepEqual(reused.servers, []);
             assert.deepEqual((yield* Ref.get(primed)).at(-1)?.servers, ["notes"]);
-            // A re-issue for another reason keeps code mode, whatever the read says.
+            // A re-issue for another reason keeps code mode, while omitting background-wait until
+            // capabilities are readable again.
             yield* settings.updateSettings({ enableAgentBrowserAccess: false });
             const carried = yield* open(threadId);
             assert.notEqual(carried.credential, first.credential);
             assert.isTrue(carried.codeMode);
+            assert.isFalse(carried.backgroundWait);
             assert.deepEqual(carried.servers, []);
             // So does a new thread whose read fails: its servers go to the hub too.
             const freshThreadId = ThreadId.make("thread-provider-session-manager-code-mode-new");
             const fresh = yield* open(freshThreadId);
             assert.isTrue(fresh.codeMode);
+            assert.isFalse(fresh.backgroundWait);
             assert.deepEqual(fresh.servers, []);
-            // Writing the old switch changes nothing either.
+            // Once capability reads recover, background-wait is restored; writing the old switch
+            // changes nothing after that.
             yield* Ref.set(readFails, false);
+            const recovered = yield* open(threadId);
+            assert.notEqual(recovered.credential, carried.credential);
+            assert.isTrue(recovered.codeMode);
+            assert.isTrue(recovered.backgroundWait);
             yield* settings.updateSettings({ codeMode: false });
             const still = yield* open(threadId);
-            assert.equal(still.credential, carried.credential);
+            assert.equal(still.credential, recovered.credential);
             assert.isTrue(still.codeMode);
+            assert.isTrue(still.backgroundWait);
             assert.deepEqual(still.servers, []);
             assert.deepEqual(yield* Ref.get(forgotten), []);
             const hubs = yield* Ref.get(primed);
@@ -3284,6 +3304,7 @@ it.effect(
       const captured = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: true,
         projectOverride: true,
+        requireOpenSuccess: true,
         mcpServers: {
           linear: {
             enabled: true,
@@ -3546,26 +3567,28 @@ it.effect(
         assert.deepEqual(
           received.map((event) =>
             event.type === "node.updated"
-              ? ["node", event.node.status, event.sessionScoped === true]
+              ? ["node", event.node.id, event.node.status, event.sessionScoped === true]
               : event.type === "turn_item.updated"
-                ? ["item", event.turnItem.status, event.sessionScoped === true]
+                ? ["item", event.turnItem.id, event.turnItem.status, event.sessionScoped === true]
                 : [event.type],
           ),
           [
-            ["item", "running", false],
-            ["node", "running", false],
-            ["item", "running", false],
-            ["node", "cancelled", true],
-            ["item", "cancelled", true],
-            ["node", "completed", true],
-            ["item", "completed", true],
+            ["item", earlierItemEvent.turnItem.id, "running", false],
+            ["node", nodeId, "running", false],
+            ["item", turnItemId, "running", false],
+            ["node", nodeId, "cancelled", true],
+            ["item", turnItemId, "cancelled", true],
+            ["node", nodeId, "completed", true],
+            ["item", turnItemId, "completed", true],
           ],
         );
-        // Simulate a lagging subscriber flushing earlier running/cancelled updates after completed.
+        // Simulate a lagging subscriber flushing the unscoped events it actually received after
+        // completed, plus synthetic unscoped cancellations that must not overwrite completed state.
+        const receivedUnscoped = received.filter(
+          (event) => !("sessionScoped" in event && event.sessionScoped === true),
+        );
         for (const staleEvent of [
-          earlierItemEvent,
-          runningNodeEvent,
-          runningItemEvent,
+          ...receivedUnscoped,
           { type: "node.updated" as const, driver: CODEX_DRIVER, node: makeNode("cancelled") },
           {
             type: "turn_item.updated" as const,
