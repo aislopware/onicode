@@ -8868,3 +8868,4 @@ eecdc4ac0b	take	fix(web): the current Workflows inbox row shows in high contrast
 a76626422d	take	preserve SPEECH_ANSWER_TIMEOUT in stream.ts and replayable CPU-recovery cap in SpeechService.ts
 1e53a999a1	take	omit mobile-nitro; preserve moveQueuedRunFirst, sendQueuedRunNow/awaitsCompaction, and context breakdown
 6da40b3302	take	omit mobile-nitro files; keep firstLineTitle export
+c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and steer replaceAppNotes
