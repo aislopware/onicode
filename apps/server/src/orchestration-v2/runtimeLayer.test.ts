@@ -6919,6 +6919,125 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect(
+    "trackAgentClose handles unstarted reactor reads and releases suppression when interrupted",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-pull-request-watch-codemode-interrupt");
+        const projectId = ProjectId.make("pr-watch-codemode-interrupt-project");
+        yield* seedProject({
+          projectId,
+          title: "Watch interrupt",
+          workspaceRoot: "/workspace/watch-codemode-interrupt",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("pr-watch-codemode-interrupt-create"),
+          threadId,
+          projectId,
+          title: "Watch interrupt",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        for (const number of [21, 22]) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`pr-watch-codemode-interrupt-start-${number}`),
+            threadId,
+            host: "github.com",
+            repository: "aislopware/onicode",
+            number,
+            watching: true,
+            link: { url: `https://github.com/aislopware/onicode/pull/${number}`, source: "agent" },
+          });
+        }
+        const states = new Map<number, PullRequestDetail["state"]>([
+          [21, "open"],
+          [22, "open"],
+        ]);
+        let fingerprintVersion = 0;
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            detail: (input) =>
+              Effect.sync(() => ({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: input.number,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+                state: states.get(input.number)!,
+              })),
+            activity: () =>
+              Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+            watchFingerprint: () =>
+              Effect.sync(() => ({ status: `v${fingerprintVersion}`, remarks: "" })),
+            invalidate: () => Effect.void,
+            changes: () => Stream.never,
+          }),
+        );
+        // Reactor is intentionally NOT started (activeAgentReads === null).
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* reactor.sweep;
+
+        // 1. Unstarted reactor runs the inline read after success and ends #21 silently.
+        yield* reactor.trackAgentClose(
+          threadId,
+          [{ host: "github.com", repository: "aislopware/onicode", number: 21 }],
+          Effect.sync(() => {
+            states.set(21, "merged");
+          }),
+        );
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+            (link) => link.number === 21,
+          )?.watch,
+        );
+
+        // 2. An interrupted trackAgentClose releases suppression so a later merge of #22 wakes.
+        const started = yield* Deferred.make<void>();
+        const fiber = yield* reactor
+          .trackAgentClose(
+            threadId,
+            [{ host: "github.com", repository: "aislopware/onicode", number: 22 }],
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(fiber);
+
+        states.set(22, "merged");
+        fingerprintVersion += 1;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.find(
+            (link) => link.number === 22,
+          )?.watch,
+        );
+        const wakes = (yield* orchestrator.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.flatMap((message) => message.notification?.summary ?? []);
+        assert.deepEqual(wakes, ["#22: merged, stopped watching"]);
+      }),
+  );
+
   it.effect("a pull request closed, reopened, and then merged wakes once for each end", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

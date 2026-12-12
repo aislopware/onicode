@@ -102,10 +102,20 @@ describe("WorktreeSetupTracker", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
         const persistedId = ThreadId.make("thread-persisted");
         const clearedId = ThreadId.make("thread-cleared");
         const heldId = ThreadId.make("thread-held");
         const oversized = "x".repeat(WORKTREE_SETUP_ERROR_MAX_LENGTH + 50);
+        const now = "2026-12-12T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
+          VALUES
+            (${persistedId}, 'proj-1', 'Persisted', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+            (${clearedId}, 'proj-1', 'Cleared', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+            (${heldId}, 'proj-1', 'Held', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}')
+        `;
 
         const first = yield* WorktreeSetupTracker.make;
         yield* first.failWorkspace(persistedId, oversized);
@@ -132,19 +142,23 @@ describe("WorktreeSetupTracker", () => {
   );
 
   it.effect(
-    "prunes persisted workspace failures for deleted or already-bound threads on startup",
+    "prunes persisted workspace failures for deleted, bound, or orphan threads on startup even with malformed payload_json",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
         const activeId = ThreadId.make("thread-active");
+        const malformedId = ThreadId.make("thread-malformed");
         const deletedId = ThreadId.make("thread-deleted");
         const boundId = ThreadId.make("thread-bound");
+        const orphanId = ThreadId.make("thread-orphan");
 
         const first = yield* WorktreeSetupTracker.make;
         yield* first.failWorkspace(activeId, "still broken");
+        yield* first.failWorkspace(malformedId, "malformed json row");
         yield* first.failWorkspace(deletedId, "deleted later");
         yield* first.failWorkspace(boundId, "bound later");
+        yield* first.failWorkspace(orphanId, "no projection row");
 
         const now = "2026-12-12T00:00:00.000Z";
         yield* sql`
@@ -152,19 +166,22 @@ describe("WorktreeSetupTracker", () => {
           (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
         VALUES
           (${activeId}, 'proj-1', 'Active', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+          (${malformedId}, 'proj-1', 'Malformed', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{not-json'),
           (${deletedId}, 'proj-1', 'Deleted', 'claude', 'auto', 'default', ${now}, ${now}, ${now}, '{"worktreePath":null}'),
           (${boundId}, 'proj-1', 'Bound', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":"/wt/bound"}')
       `;
 
         const restarted = yield* WorktreeSetupTracker.make;
         expect(yield* restarted.workspaceFailure(activeId)).toBe("still broken");
+        expect(yield* restarted.workspaceFailure(malformedId)).toBe("malformed json row");
         expect(yield* restarted.workspaceFailure(deletedId)).toBeNull();
         expect(yield* restarted.workspaceFailure(boundId)).toBeNull();
+        expect(yield* restarted.workspaceFailure(orphanId)).toBeNull();
 
         const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM worktree_setup_failures
+        SELECT thread_id FROM worktree_setup_failures ORDER BY thread_id
       `;
-        expect(rows.map((row) => row.thread_id)).toEqual([activeId]);
+        expect(rows.map((row) => row.thread_id)).toEqual([activeId, malformedId]);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

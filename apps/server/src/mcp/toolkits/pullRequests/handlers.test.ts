@@ -2344,6 +2344,34 @@ describe("source control tools", () => {
           { threadId: THREAD_ID, numbers: [19] },
           { threadId: THREAD_ID, numbers: [20, 19] },
         ]);
+
+        // A failing runAction still propagates its forge error through trackAgentClose.
+        const failingHarness = yield* makeHarness({
+          thread: {
+            ...makeThread([]),
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "onicode/onicode",
+              number: 19,
+              url: "https://github.com/onicode/onicode/pull/19",
+            },
+          },
+          watchReactor,
+          pullRequests: {
+            runAction: () =>
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "runAction",
+                  detail: "merge conflict",
+                }),
+              ),
+          },
+        });
+        const error = yield* failingHarness
+          .call("pull_request_merge", { expectedHeadSha: "1111111" })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PullRequestForgeError");
+        expect(error.message).toContain("merge conflict");
       }),
   );
 });
