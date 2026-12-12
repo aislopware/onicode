@@ -8602,3 +8602,4 @@ a5840ea426	take	fix(web): the timeline minimap and turn announcements read Codex
 ad17ea38b9	take	fix(shared): command output keeps form feed and vertical tab line breaks (#53425)
 af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; verified onicode.extension_status_reset and brand-clean pi_transcript.ndjson; passed Pi adapter + PiReplayFixtures tests
 5f52c7b176	take	clean port preserving Onicode Capy combobox.tsx tokens
+3c25e61049	take	fix(desktop): drop Chromium-detached PreviewManager debugger sessions without reattaching (#53402)
