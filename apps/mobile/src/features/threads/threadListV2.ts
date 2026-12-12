@@ -204,42 +204,61 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-// Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll
-// cancels press-drag-release selection.
+function submenuOrSingle(
+  group: { readonly id: string; readonly title: string; readonly image: string },
+  children: readonly MenuAction[],
+): MenuAction[] {
+  return children.length <= 1 ? [...children] : [{ ...group, subactions: [...children] }];
+}
+
+// Keeps row menus short on both platforms; on iOS a taller menu scrolls and
+// cancels press-drag-release selection, and on Android it covers the screen.
 export function layoutThreadListV2RowMenuActions(
   input: {
-    readonly nested: boolean;
     readonly direct: readonly MenuAction[];
-    readonly reorder: readonly MenuAction[];
-    readonly pin: readonly MenuAction[];
-    readonly secondary: readonly MenuAction[];
+    readonly secondary?: readonly MenuAction[];
+    readonly organize?: readonly MenuAction[];
+    readonly handOff?: readonly MenuAction[];
+    readonly trailing?: readonly MenuAction[];
+    readonly destructive?: readonly MenuAction[];
   },
   resolve: MessageResolver = m,
 ): MenuAction[] {
-  if (!input.nested) {
-    return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
-  }
+  const moreSubactions: MenuAction[] = [
+    ...(input.secondary ?? []),
+    ...submenuOrSingle(
+      {
+        id: "organize-menu",
+        title: resolve(
+          msg({ context: "submenu of thread actions that move or arrange a thread" })`Organize`,
+        ),
+        image: "folder",
+      },
+      input.organize ?? [],
+    ),
+    ...submenuOrSingle(
+      {
+        id: "hand-off-menu",
+        title: resolve(
+          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
+        ),
+        image: "arrow.up.right",
+      },
+      input.handOff ?? [],
+    ),
+    ...(input.trailing ?? []),
+  ];
   return [
     ...input.direct,
-    ...input.pin,
-    {
-      id: "more",
-      title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-      image: "ellipsis.circle",
-      subactions: [
-        ...(input.reorder.length > 1
-          ? [
-              {
-                id: "arrange-menu",
-                title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
-                image: "arrow.up.arrow.down",
-                subactions: [...input.reorder],
-              },
-            ]
-          : input.reorder),
-        ...input.secondary,
-      ],
-    },
+    ...submenuOrSingle(
+      {
+        id: "more",
+        title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
+        image: "ellipsis.circle",
+      },
+      moreSubactions,
+    ),
+    ...(input.destructive ?? []),
   ];
 }
 
