@@ -8982,3 +8982,4 @@ bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the nav
 374996a84b	take	ported stalled 429 retry quota-check; preserved Onicode watchProviderRetry sleep-before-fork split
 ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
 5637ac704f	take	fix(web): the project name field shows a right-to-left name from its start (#54417)
+e7ea8e5e9c	take	fix(test): Mermaid attachment toggle no longer flakes when the first diagram lays out slowly (#54441)
