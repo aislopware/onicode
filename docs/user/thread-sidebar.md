@@ -214,7 +214,8 @@ open or close it. A closed folder shows how many threads it holds, and a dot whe
 needs you. Use the button on a folder, or right-click it on desktop, to start a thread in that
 project. Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this
 mode, active thread reordering and the Working section are off (dragging a thread onto the composer
-on desktop still works). Each device keeps its own choice.
+on desktop still works). On desktop, drop a thread on another project's folder to open **Move to
+project…** with that project chosen. Each device keeps its own choice.
 
 ## Settle finished work
 
