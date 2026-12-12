@@ -903,7 +903,7 @@ it.effect("unrefs and clears the checkpoint notify timer when the client scope c
       ms?: number,
       ...args: Array<unknown>
     ) => {
-      // @effect-diagnostics-next-line globalTimers:off -- spying on the timer scheduled by startCheckpointWorker.
+      // oxlint-disable-next-line effecttsgo/global-timers -- spying on the timer scheduled by startCheckpointWorker.
       const handle = realSetTimeout(callback, ms, ...args);
       if (ms === 50) {
         const originalUnref = handle.unref.bind(handle);
