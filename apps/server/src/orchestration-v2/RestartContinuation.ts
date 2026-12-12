@@ -284,7 +284,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const providerCrash =
       input.cause === "provider_exit" &&
       isProviderExitContinuationSource(source, projection.providerTurns, rootFailure);
-    const sourceProviderThread = projection.providerThreads.find(
+    const sourceProviderThread = projection.providerThreads?.find(
       (candidate) => candidate.id === source.providerThreadId,
     );
     const crashMetricProvider = FeatureMetrics.providerKind(
