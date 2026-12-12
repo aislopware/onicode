@@ -8644,3 +8644,4 @@ ef6c597456	skip	kept Onicode's toast.tsx motion-reduce:[transition:opacity_.2s]:
 30283a6791	take	Ported Antigravity post-reply background command detach, preserving Onicode endReleasedTools/background_work.lost, delivery metadata, and runtimeCallbackPermit wake drain
 cf112b9e9e	take	Ported trailing-slash /usage/ close fix
 6e58f91bce	take	Ported scheduled task destination picker trim across client-runtime, web, and classic RN mobile; updated rebase test after moveDraftToThread removal
+d1d555af3a	take	Ported Legal search term on open-source-licenses; dropped removed privacy-policy item
