@@ -8912,3 +8912,4 @@ dbc9b1ab4c	take	clean port
 4d4d537ecd	take	clean port, preserved ~/icons
 488df35bd9	take	adapted: preserved Capy non-reacted border-border token
 64fe9a63cd	skip	mobile-nitro removed; classic RN apps/mobile already preserves and merges composer context mentions on queued edit in resolveQueuedEditPayload
+bd8bcb17cf	skip	mobile-nitro removed; classic RN SettingsScheduledTasksRouteScreen already keeps Runs on menu enabled whenever availableTargets.length > 0 on a new task draft
