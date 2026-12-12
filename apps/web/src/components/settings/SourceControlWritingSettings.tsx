@@ -166,6 +166,10 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.model,
   );
   const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+  const canTurnOnMixedWriterModel =
+    canEnableDedicatedModel &&
+    writerModelDisabledReason(defaultModelSelection.instanceId, defaultModelSelection.model) ===
+      null;
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -621,8 +625,12 @@ export function SourceControlWritingSettingsSection() {
                 <Switch
                   mixed={mixedWriterModel}
                   checked={mixedWriterModel ? false : usesDedicatedModel}
-                  disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
+                  disabled={!mixedWriterModel && !usesDedicatedModel && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
+                    if (mixedWriterModel && !canTurnOnMixedWriterModel) {
+                      updateSettings({ sourceControlWriterModelSelection: null });
+                      return;
+                    }
                     if (checked) {
                       const reason = writerModelDisabledReason(
                         defaultModelSelection.instanceId,
