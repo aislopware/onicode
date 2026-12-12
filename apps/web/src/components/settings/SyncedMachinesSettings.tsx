@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import {
   managedCapabilityDenial,
@@ -333,9 +336,18 @@ function SyncedMachinesBody({
   );
   const syncHealth =
     status !== null ? deriveProfileSyncHealth(status, members, connectedEnvIds) : null;
-  const otherConnectedEnvs = allSyncEnvironments.filter(
-    (env) => env.environmentId !== environmentId,
+  const allProfileIds = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      allSyncEnvironments.map((env) => env.environmentId),
+    ),
   );
+  const otherConnectedEnvs = allSyncEnvironments.filter((env) => {
+    if (env.environmentId === environmentId) return false;
+    const pid = allProfileIds.has(env.environmentId)
+      ? (allProfileIds.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+    return pid === null;
+  });
   const unjoinedOtherEnvs = otherConnectedEnvs.filter(
     (env) => !activeMembers.some((member) => member.environmentId === env.environmentId),
   );
@@ -903,9 +915,6 @@ function SyncedMachinesBody({
                     connectedToApp={connectedEnvIds.has(member.environmentId)}
                     overrides={overridesByEnvironment.get(member.environmentId) ?? []}
                     resettingOverrides={resettingEnvIds.has(member.environmentId)}
-                    canResetOverrides={
-                      canResetAllToShared && connectedEnvIds.has(member.environmentId)
-                    }
                     onResetAllOverrides={() =>
                       void handleResetAllOverridesForMachine(member.environmentId, member.label)
                     }
@@ -943,7 +952,6 @@ function SyncedMachinesBody({
                           connectedToApp={false}
                           overrides={[]}
                           resettingOverrides={false}
-                          canResetOverrides={false}
                           onResetAllOverrides={() => undefined}
                           onResetSingleOverride={() => undefined}
                           canRemove={false}
@@ -1168,7 +1176,6 @@ function MemberRosterRow({
   connectedToApp,
   overrides,
   resettingOverrides,
-  canResetOverrides,
   onResetAllOverrides,
   onResetSingleOverride,
   canRemove,
@@ -1183,7 +1190,6 @@ function MemberRosterRow({
     readonly setAt: string;
   }>;
   readonly resettingOverrides: boolean;
-  readonly canResetOverrides: boolean;
   readonly onResetAllOverrides: () => void;
   readonly onResetSingleOverride: (ns: string, key: string) => void;
   readonly canRemove: boolean;
@@ -1191,6 +1197,12 @@ function MemberRosterRow({
 }) {
   const gt = useGT();
   const [expandedOverrides, setExpandedOverrides] = useState(false);
+  const canResetForMember = useAtomValue(
+    profileSyncEnvironment.resetAllToShared.permissionAtom(
+      connectedToApp ? member.environmentId : null,
+    ),
+  );
+  const canResetOverrides = connectedToApp && canResetForMember;
   const rawTransport = inferMemberTransport(member, relayEnabled);
   const transport: MemberTransportKind =
     !member.isSelf && member.status === "active" && rawTransport === "offline" && connectedToApp
@@ -1332,6 +1344,16 @@ function MemberRosterRow({
   );
 }
 
+const canPrepareJoinListAtom = environmentAtomList(
+  "synced-machines:can-prepare-join",
+  (environmentId) => profileSyncEnvironment.prepareJoin.permissionAtom(environmentId),
+);
+
+const canCompleteJoinListAtom = environmentAtomList(
+  "synced-machines:can-complete-join",
+  (environmentId) => profileSyncEnvironment.completeJoin.permissionAtom(environmentId),
+);
+
 function JoinProfileWizardDialog({
   environments,
   onClose,
@@ -1379,11 +1401,12 @@ function JoinProfileWizardDialog({
     reportFailure: false,
   });
 
-  const canPrepare = useAtomValue(profileSyncEnvironment.prepareJoin.permissionAtom(firstJoinerId));
+  const activeJoinerIdsKey = environmentIdsKey(activeJoinerIds);
+  const preparePermissions = useAtomValue(canPrepareJoinListAtom(activeJoinerIdsKey));
   const canAdmit = useAtomValue(profileSyncEnvironment.admit.permissionAtom(admitterId));
-  const canComplete = useAtomValue(
-    profileSyncEnvironment.completeJoin.permissionAtom(firstJoinerId),
-  );
+  const completePermissions = useAtomValue(canCompleteJoinListAtom(activeJoinerIdsKey));
+  const canPrepare = activeJoinerIds.length > 0 && preparePermissions.every(Boolean);
+  const canComplete = activeJoinerIds.length > 0 && completePermissions.every(Boolean);
 
   const runJoin = async () => {
     if (admitterId === null || activeJoinerIds.length === 0) return;

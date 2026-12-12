@@ -13,11 +13,7 @@ import {
   usePrimaryEnvironmentId,
   usePrimaryEnvironment,
 } from "../../state/environments";
-import {
-  offersProfileSync,
-  profileSyncMachineOverridesListAtom,
-  useHasJoinedSyncProfile,
-} from "../../state/profileSync";
+import { offersProfileSync, profileSyncMachineOverridesListAtom } from "../../state/profileSync";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { InfoIcon, Undo2Icon } from "~/icons";
@@ -537,13 +533,16 @@ export function SettingsRow({
           : customized
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
-  const hasJoinedSyncProfile = useHasJoinedSyncProfile();
   const syncEnvIds =
     context && serverScoped && settingKeys.length > 0
       ? context.connectedEnvironments
           .filter((env) => offersProfileSync(env.serverConfig))
           .map((env) => env.environmentId)
       : [];
+  const hasJoinedSyncProfile =
+    context?.connectedEnvironments.some(
+      (env) => offersProfileSync(env.serverConfig) && env.serverConfig?.profileId != null,
+    ) ?? false;
   const machineOverridesResults = useAtomValue(
     profileSyncMachineOverridesListAtom(environmentIdsKey(syncEnvIds)),
   );

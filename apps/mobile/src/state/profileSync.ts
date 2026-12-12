@@ -106,17 +106,15 @@ export function useProfileSyncFleetSummary(): ProfileSyncFleetSummary {
     }
     totalPendingApprovals += status.pendingApprovalCount;
     const attentionResult = attentionResults[index];
-    const attentionItems =
-      attentionResult !== undefined && AsyncResult.isSuccess(attentionResult)
-        ? attentionResult.value.items
-        : [];
+    const hasLoadedAttention =
+      attentionResult !== undefined && AsyncResult.isSuccess(attentionResult);
+    const attentionItems = hasLoadedAttention ? attentionResult.value.items : [];
     // Exclude approval-kind and provider_sign_in attention items so counts never double-count.
-    const nonDuplicateAttentionCount =
-      attentionItems.length > 0
-        ? attentionItems.filter(
-            (item) => item.kind !== "approval" && item.kind !== "provider_sign_in",
-          ).length
-        : Math.max(0, status.attentionCount - status.pendingApprovalCount);
+    const nonDuplicateAttentionCount = hasLoadedAttention
+      ? attentionItems.filter(
+          (item) => item.kind !== "approval" && item.kind !== "provider_sign_in",
+        ).length
+      : Math.max(0, status.attentionCount - status.pendingApprovalCount);
     totalAttention += status.pendingApprovalCount + nonDuplicateAttentionCount;
 
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];

@@ -4034,7 +4034,16 @@ export const layerWsRpc = (
                   : Effect.void,
               ),
             ),
-        [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
+        [WS_METHODS.mcpGatewaySignOut]: (input) =>
+          mcpSignIn
+            .gatewaySignOut(input)
+            .pipe(
+              Effect.tap(() =>
+                Option.isSome(profileSyncOpt)
+                  ? profileSyncOpt.value.publishLocalCredentialsNow().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.pluginsSubscribe]: () =>
           plugins.changes.pipe(
             Stream.map((list) =>

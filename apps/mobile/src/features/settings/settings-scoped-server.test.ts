@@ -204,5 +204,20 @@ describe("mobile sync profile write deduplication", () => {
 
     const writes = planMobileScopedSettingsPatch(targets, false, { defaultAutoPull: true });
     expect(writes).toEqual([{ environmentId: firstId, patch: { defaultAutoPull: true } }]);
+
+    // When firstId has a local override for defaultAutoPull (or lacks write scope), prefer secondId.
+    const scoredWrites = planMobileScopedSettingsPatch(
+      targets,
+      false,
+      { defaultAutoPull: true },
+      {
+        writableEnvironmentIds: new Set([firstId, secondId]),
+        machineOverridesByEnvironment: new Map([
+          [firstId, new Set(["settings/defaultAutoPull"])],
+          [secondId, new Set()],
+        ]),
+      },
+    );
+    expect(scoredWrites).toEqual([{ environmentId: secondId, patch: { defaultAutoPull: true } }]);
   });
 });

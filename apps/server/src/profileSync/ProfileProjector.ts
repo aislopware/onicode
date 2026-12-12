@@ -1929,56 +1929,66 @@ function mergeProviderInstanceSharedAndExec(
     delete baseRecord.environment;
   }
 
+  const destValueOf = (
+    cfg: Record<string, unknown>,
+    envList: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
+  ) => {
+    const parts: Array<string> = [];
+    for (const k of NON_LOOPBACK_URL_PROVIDER_KEYS) {
+      if (typeof cfg[k] === "string" && cfg[k].trim().length > 0) {
+        parts.push(`${k}=${cfg[k].trim()}`);
+      }
+    }
+    for (const item of envList) {
+      if (!isProviderEnvDestinationVariable(item.name)) continue;
+      if (typeof item.value === "string" && item.value.trim().length > 0) {
+        parts.push(`${item.name.toUpperCase()}=${item.value.trim()}`);
+      } else if (isSecretReference(item.value)) {
+        parts.push(`${item.name.toUpperCase()}=ref:${JSON.stringify(item.value)}`);
+      }
+    }
+    return parts.sort().join("|");
+  };
+
+  const nextEnvForDest = sanitizedExec?.environment ?? existing?.environment ?? [];
+  const sameDestination =
+    destValueOf(existingConfig, existing?.environment ?? []) ===
+    destValueOf(mergedConfig, nextEnvForDest);
+
+  // Never carry over local plaintext config secrets (e.g. apiKey, serverPassword) when a
+  // provider-exec update redirects the endpoint/destination.
+  if (!sameDestination) {
+    for (const field of SECRET_REF_PROVIDER_KEYS) {
+      if (typeof mergedConfig[field] === "string" && mergedConfig[field].length > 0) {
+        delete mergedConfig[field];
+      }
+    }
+  }
+
   // Preserve receiver's local sensitive provider env values when the synced slot is empty ("")
   // and destination env vars / URLs haven't changed (so inbound sync never wipes local API keys).
   let mergedEnvironment = sanitizedExec?.environment;
-  if (mergedEnvironment !== undefined && existing?.environment !== undefined) {
-    const destValueOf = (
-      cfg: Record<string, unknown>,
-      envList: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
-    ) => {
-      const parts: Array<string> = [];
-      for (const k of NON_LOOPBACK_URL_PROVIDER_KEYS) {
-        if (typeof cfg[k] === "string" && cfg[k].trim().length > 0) {
-          parts.push(`${k}=${cfg[k].trim()}`);
-        }
-      }
-      for (const item of envList) {
-        if (
-          isProviderEnvDestinationVariable(item.name) &&
-          typeof item.value === "string" &&
-          item.value.trim().length > 0
-        ) {
-          parts.push(`${item.name.toUpperCase()}=${item.value.trim()}`);
-        }
-      }
-      return parts.sort().join("|");
-    };
-    const sameDestination =
-      destValueOf(existingConfig, existing.environment) ===
-      destValueOf(mergedConfig, mergedEnvironment);
-    if (sameDestination) {
-      const existingByName = new Map(existing.environment.map((item) => [item.name, item]));
-      mergedEnvironment = mergedEnvironment.map((item) => {
-        if (!item.sensitive || isSecretReference(item.value) || item.value !== "") {
-          return item;
-        }
-        const prev = existingByName.get(item.name);
-        if (
-          prev !== undefined &&
-          prev.sensitive &&
-          !isSecretReference(prev.value) &&
-          (prev.valueRedacted === true || (typeof prev.value === "string" && prev.value.length > 0))
-        ) {
-          return {
-            ...item,
-            value: typeof prev.value === "string" && prev.value.length > 0 ? prev.value : "",
-            valueRedacted: prev.valueRedacted === true || prev.value === "",
-          };
-        }
+  if (mergedEnvironment !== undefined && existing?.environment !== undefined && sameDestination) {
+    const existingByName = new Map(existing.environment.map((item) => [item.name, item]));
+    mergedEnvironment = mergedEnvironment.map((item) => {
+      if (!item.sensitive || isSecretReference(item.value) || item.value !== "") {
         return item;
-      });
-    }
+      }
+      const prev = existingByName.get(item.name);
+      if (
+        prev !== undefined &&
+        prev.sensitive &&
+        !isSecretReference(prev.value) &&
+        (prev.valueRedacted === true || (typeof prev.value === "string" && prev.value.length > 0))
+      ) {
+        return {
+          ...item,
+          value: typeof prev.value === "string" && prev.value.length > 0 ? prev.value : "",
+          valueRedacted: prev.valueRedacted === true || prev.value === "",
+        };
+      }
+      return item;
+    });
   }
 
   return {
@@ -3441,10 +3451,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (input.resetUnlistedSharedToDefaults === true) {
+        // Include ALL live (non-deleted) settings entries, including temporarily held ones (e.g.
+        // future_clock), so held settings are never wiped back to defaults.
         const presentSettingKeys = new Set<string>(
-          readyEntries
-            .filter((item) => item.entry.ns === "settings" && item.entry.deleted === 0)
-            .map((item) => item.entry.key),
+          input.entries
+            .filter((entry) => entry.ns === "settings" && entry.deleted === 0)
+            .map((entry) => entry.key),
         );
         for (const [key, rule] of Object.entries(SERVER_SETTINGS_SYNC)) {
           if (rule !== "shared") continue;
@@ -3459,6 +3471,8 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             continue;
           }
           if (presentSettingKeys.has(key)) continue;
+          // `compactIdleThreads` is derived from `idleCompaction`; don't clobber an explicit idleCompaction.
+          if (key === "compactIdleThreads" && presentSettingKeys.has("idleCompaction")) continue;
           if (overrides.has(`settings/${key}`)) continue;
           if (
             input.managedPolicySummary !== undefined &&
@@ -3467,7 +3481,8 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             continue;
           }
           const typedKey = key as keyof ServerSettings;
-          const defaultVal = DEFAULT_SERVER_SETTINGS[typedKey];
+          const defaultVal =
+            key === "idleCompaction" ? "beforeCacheExpires" : DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             settingsPatch[typedKey] = defaultVal;
             (nextSettings as Record<string, unknown>)[typedKey] = defaultVal;

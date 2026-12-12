@@ -14428,8 +14428,6 @@
   "02256f26e92f2669": "El nombre de host del certificado no coincide",
   "2e5bc6ed57b6d15a": "El certificado caducó o aún no es válido",
   "b876ee71d05a685c": "Demasiadas redirecciones",
-  "b02cfdd191f790f6": ["Se aprobaron ", ["approved"], " elemento(s), ", ["failed"], " fallaron"],
-  "0e70c84229f302d5": "Se aprobaron todos los elementos sincronizados pendientes",
   "0d8575616776bfe0": ["Requiere atención en ", ["machine"]],
   "a49ecbc88f576902": "Error al aprobar",
   "c92065f33747a216": ["No se pudo aprobar en ", ["machines"], "."],
@@ -14491,14 +14489,6 @@
   "735542d8d73db394": "Todo está al día",
   "0a9cb552b65d8cda": "No hay elementos sincronizados esperando aprobación ni acción local en tus máquinas conectadas.",
   "a92923b576023ae3": "Aprobaciones pendientes",
-  "ea7ab7664e2ac38f": [
-    "Aprobar todo (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Actualizar",
   "2769ade1e5eccf30": "Nuevo",
   "ec08cb4df58d9df2": "Ocultar vista previa",

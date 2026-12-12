@@ -385,10 +385,14 @@ export const importProfileBackup = Effect.fn("ProfileSync.importProfileBackup")(
     readonly blobHashes: ReadonlyArray<string>;
   }> = [];
   for (const entry of document.entries) {
-    if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) {
+    if (
+      entry.ns === MEMBER_NAMESPACE ||
+      entry.ns === PROFILE_NAMESPACE ||
+      entry.ns === "credential"
+    ) {
       return yield* new ProfileBackupError({
         reason: "invalid_format",
-        detail: `Backup archive must not contain system namespace ${entry.ns}.`,
+        detail: `Backup archive must not contain restricted namespace ${entry.ns}.`,
       });
     }
     if (entry.schemaVer < 1) {

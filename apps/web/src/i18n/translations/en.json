@@ -14203,8 +14203,6 @@
   "02256f26e92f2669": "Certificate hostname mismatch",
   "2e5bc6ed57b6d15a": "Certificate is expired or not yet valid",
   "b876ee71d05a685c": "Too many redirects",
-  "b02cfdd191f790f6": ["Approved ", ["approved"], " item(s), ", ["failed"], " failed"],
-  "0e70c84229f302d5": "Approved all pending synced items",
   "0d8575616776bfe0": ["Needs attention on ", ["machine"]],
   "a49ecbc88f576902": "Approval failed",
   "c92065f33747a216": ["Could not approve on ", ["machines"], "."],
@@ -14253,14 +14251,6 @@
   "735542d8d73db394": "Everything is up to date",
   "0a9cb552b65d8cda": "No synced items are waiting for approval or local action on your connected machines.",
   "a92923b576023ae3": "Pending approvals",
-  "ea7ab7664e2ac38f": [
-    "Approve all (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Update",
   "2769ade1e5eccf30": "New",
   "ec08cb4df58d9df2": "Hide preview",

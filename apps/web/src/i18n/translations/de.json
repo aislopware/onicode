@@ -14506,8 +14506,6 @@
   "02256f26e92f2669": "Hostname des Zertifikats stimmt nicht überein",
   "2e5bc6ed57b6d15a": "Das Zertifikat ist abgelaufen oder noch nicht gültig",
   "b876ee71d05a685c": "Zu viele Weiterleitungen",
-  "b02cfdd191f790f6": ["", ["approved"], " Element(e) genehmigt, ", ["failed"], " fehlgeschlagen"],
-  "0e70c84229f302d5": "Alle ausstehenden synchronisierten Elemente genehmigt",
   "0d8575616776bfe0": ["Erfordert Aufmerksamkeit auf ", ["machine"]],
   "a49ecbc88f576902": "Genehmigung fehlgeschlagen",
   "c92065f33747a216": ["Konnte auf ", ["machines"], " nicht genehmigt werden."],
@@ -14569,14 +14567,6 @@
   "735542d8d73db394": "Alles ist auf dem neuesten Stand",
   "0a9cb552b65d8cda": "Auf deinen verbundenen Rechnern warten keine synchronisierten Elemente auf Genehmigung oder lokale Aktionen.",
   "a92923b576023ae3": "Ausstehende Genehmigungen",
-  "ea7ab7664e2ac38f": [
-    "Alle genehmigen (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Aktualisieren",
   "2769ade1e5eccf30": "Neu",
   "ec08cb4df58d9df2": "Vorschau ausblenden",

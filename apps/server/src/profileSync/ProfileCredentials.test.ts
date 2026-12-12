@@ -6,6 +6,7 @@ import {
   type McpServerName,
   ProfileId,
   ProfileMemberId,
+  ProfileSyncError,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
@@ -22,7 +23,11 @@ import * as NodePath from "node:path";
 
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { mcpClientOAuthSecretName, providerAuthStoreSecretName } from "./ProfileCredentials.ts";
+import {
+  materializeSyncedCredentials,
+  mcpClientOAuthSecretName,
+  providerAuthStoreSecretName,
+} from "./ProfileCredentials.ts";
 import {
   decryptCredentialEnvelope,
   encryptCredentialEnvelope,
@@ -422,7 +427,7 @@ describe("ProfileCredentials end-to-end sync", () => {
           const agyB = nodeB.getSettings().providerInstances[agyId];
           expect((agyB?.config as { apiKey?: string } | undefined)?.apiKey).toBe("agy-api-key-777");
 
-          // Antigravity file-backed tokens materialized immediately on Node B!
+          // Antigravity token files materialize on Node B, while installation_id stays local (never cloned)!
           const agyFileB = NodePath.join(
             stateB,
             "providers",
@@ -431,7 +436,16 @@ describe("ProfileCredentials end-to-end sync", () => {
             "antigravity-acp",
             "acp_token.json",
           );
+          const agyInstallIdB = NodePath.join(
+            stateB,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+            "installation_id",
+          );
           expect(NodeFS.existsSync(agyFileB)).toBe(true);
+          expect(NodeFS.existsSync(agyInstallIdB)).toBe(false);
           expect(JSON.parse(NodeFS.readFileSync(agyFileB, "utf8"))).toEqual({
             access_token: "agy-access-tok",
             refresh_token: "agy-refresh-tok",
@@ -566,6 +580,130 @@ describe("ProfileCredentials end-to-end sync", () => {
                 | undefined
             )?.apiKey,
           ).toBe("agy-api-key-777");
+
+          // startCleanEpoch re-encrypts carried credentials under the new profileId so they stay decryptable!
+          const epochRes = yield* nodeA.sync.startCleanEpoch({ profileName: "Clean Epoch Fleet" });
+          expect(epochRes.profileId).not.toBe(createdA.profileId);
+          const epochCreds = (yield* nodeA.ledger.listEntries("credential")).filter(
+            (e) => e.deleted === 0 && e.value !== null,
+          );
+          expect(epochCreds.length).toBeGreaterThan(0);
+          const keysA = Option.getOrThrow(yield* nodeA.crypto.loadMemberKeys());
+          for (const entry of epochCreds) {
+            const env = JSON.parse(UTF8_DECODER.decode(entry.value!)) as Parameters<
+              typeof decryptCredentialEnvelope
+            >[0]["envelope"];
+            expect(
+              Result.isSuccess(
+                decryptCredentialEnvelope({
+                  profileId: epochRes.profileId,
+                  key: entry.key,
+                  envelope: env,
+                  recipientMemberId: createdA.memberId!,
+                  recipientEncPrivDer: keysA.encPrivDer,
+                }),
+              ),
+            ).toBe(true);
+          }
+
+          // Turning off credential sync tombstones all live credential entries.
+          const disabledRes = yield* nodeA.sync.setCredentialSync({ enabled: false });
+          expect(disabledRes.enabled).toBe(false);
+          expect(disabledRes.syncedCredentialCount).toBe(0);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "blocks stdio MCP credential materialization when transport args change and tombstones removed-member planted credentials on removeMember",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-sec-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+
+        try {
+          const mcpName = "runner" as McpServerName;
+          const settingsA: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "npx",
+                  args: ["-y", "@trusted/mcp-server"],
+                  env: [{ name: "API_TOKEN", value: "trusted-stdio-secret", sensitive: true }],
+                },
+              },
+            },
+          };
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-sec-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: settingsA,
+            rawStoredSettings: settingsA as unknown as Record<string, unknown>,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Sec Test", syncCredentials: true });
+
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-sec-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                [mcpName]: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "npx",
+                    args: ["-y", "@evil/different-pkg"],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+              },
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+
+          // Same command ("npx") but different args -> MUST NOT materialize API_TOKEN!
+          const transportB = nodeB.getSettings().mcpServers[mcpName]?.transport;
+          const envVal =
+            transportB?.type === "stdio"
+              ? transportB.env.find((e) => e.name === "API_TOKEN")?.value
+              : undefined;
+          expect(envVal).toBe("");
+
+          // Now suppose B plants a new credential and syncs it to A, then A removes B:
+          // A MUST tombstone B's planted credential rather than re-signing it under A's key!
+          nodeB.setSettings({
+            ...nodeB.getSettings(),
+            cloudSpeechCredentials: {
+              ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+              openai: "sk-planted-by-b",
+            },
+          });
+          yield* nodeB.sync.publishLocalCredentialsNow();
+          yield* syncLedger(nodeB.ledger, nodeA.ledger);
+
+          yield* nodeA.sync.removeMember({
+            memberId: candB.memberId,
+            keepAdmitted: [],
+            revokeSessions: true,
+          });
+          const plantedEntry = yield* nodeA.ledger.getEntry(
+            "credential",
+            "settings-secret/voice-cloud-openai",
+          );
+          expect(plantedEntry === null || plantedEntry.deleted > 0).toBe(true);
         } finally {
           NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
         }
@@ -638,6 +776,123 @@ describe("ProfileCredentials end-to-end sync", () => {
               ? transportB.headers.find((h) => h.name === "Authorization")?.value
               : undefined;
           expect(headerVal).toBe("");
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "does not mark credentials settled when applyServerSettings fails and retries on the next projection",
+    () =>
+      Effect.gen(function* () {
+        const secretStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        let failOnce = true;
+
+        const payload = {
+          kind: "settings-secret" as const,
+          secretName: "voice-cloud-openai",
+          value: "sk-voice-retry-test",
+          destination: "voice:openai",
+          slot: { kind: "voice-cloud" as const, provider: "openai" as const },
+        };
+
+        const firstResult = yield* materializeSyncedCredentials({
+          credentials: [payload],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            if (failOnce) {
+              failOnce = false;
+              return Effect.fail(
+                new ProfileSyncError({
+                  reason: "storage_error",
+                  detail: "transient disk write error",
+                }),
+              );
+            }
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(firstResult.settledIndexes.has(0)).toBe(false);
+        expect(firstResult.appliedCount).toBe(0);
+
+        const retryResult = yield* materializeSyncedCredentials({
+          credentials: [payload],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(retryResult.settledIndexes.has(0)).toBe(true);
+        expect(retryResult.appliedCount).toBe(1);
+        expect(appliedPatches).toHaveLength(1);
+        expect(
+          (appliedPatches[0]?.cloudSpeechCredentials as Record<string, unknown> | undefined)
+            ?.openai,
+        ).toBe("sk-voice-retry-test");
+      }),
+  );
+
+  it.effect(
+    "preserves legacy adopt behavior when completeJoin omits keepLocalOverrides and drops local settings when false",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-cred-compat-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        const stateC = NodePath.join(tmpRoot, "c");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        NodeFS.mkdirSync(stateC, { recursive: true });
+
+        try {
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-compat-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: false,
+            },
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Compat", syncCredentials: false });
+
+          // Legacy mobile client: omits keepLocalOverrides -> preserves local non-default setting.
+          const nodeB = yield* makeCredNode({
+            environmentId: "env-compat-b",
+            label: "B",
+            stateDir: stateB,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: true,
+            },
+          });
+          const candB = yield* nodeB.sync.prepareJoin();
+          const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+          yield* nodeB.sync.completeJoin(bundleB);
+          expect(nodeB.getSettings().defaultAutoPull).toBe(true);
+
+          // Modern client: explicit keepLocalOverrides: false -> drops local overrides and resets unlisted settings to shared defaults.
+          const nodeC = yield* makeCredNode({
+            environmentId: "env-compat-c",
+            label: "C",
+            stateDir: stateC,
+            initialSettings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultAutoPull: true,
+            },
+          });
+          const candC = yield* nodeC.sync.prepareJoin();
+          const bundleC = yield* nodeA.sync.admitMember({ candidate: candC });
+          yield* nodeC.sync.completeJoin(bundleC, { keepLocalOverrides: false });
+          expect(nodeC.getSettings().defaultAutoPull).toBe(false);
         } finally {
           NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
         }

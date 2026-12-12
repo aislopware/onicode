@@ -77,6 +77,11 @@ export function planMobileScopedSettingsPatch(
   targets: readonly ScopedMobileSettingsTarget[],
   projectSelected: boolean,
   patch: ServerSettingsPatch,
+  options?: {
+    readonly profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>;
+    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
+  },
 ) {
   if (!projectSelected) {
     const patchKeys = Object.keys(patch);
@@ -91,20 +96,34 @@ export function planMobileScopedSettingsPatch(
       return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
     }
     // Deduplicate writes per Sync Profile so server-to-server sync propagates cleanly instead of
-    // fanning out simultaneous HLC-racing writes to every peer.
+    // fanning out simultaneous HLC-racing writes to every peer. Score candidates to prefer a
+    // writable member without machine overrides for the edited key(s).
     const profileIdByEnvironment = new Map<EnvironmentId, ProfileId | null>(
-      targets.map((target) => [
-        target.environment.environmentId,
-        target.environment.serverConfig.profileId ?? null,
-      ]),
+      targets.map((target) => {
+        const live = options?.profileIdByEnvironment?.get(target.environment.environmentId);
+        return [
+          target.environment.environmentId,
+          live !== undefined ? live : (target.environment.serverConfig.profileId ?? null),
+        ];
+      }),
     );
+    const writableIds = options?.writableEnvironmentIds;
+    const overridesByEnv = options?.machineOverridesByEnvironment;
+    const score = (envId: EnvironmentId) => {
+      const overrideSet = overridesByEnv?.get(envId);
+      const hasOverride =
+        overrideSet !== undefined && patchKeys.some((key) => overrideSet.has(`settings/${key}`));
+      return (writableIds === undefined || writableIds.has(envId) ? 0 : 2) + (hasOverride ? 1 : 0);
+    };
     const chosen: ScopedMobileSettingsTarget[] = [];
     const targetById = new Map(targets.map((target) => [target.environment.environmentId, target]));
-    let remaining = targets.map((target) => ({
-      environmentId: target.environment.environmentId,
-      connection: { phase: "connected" as const },
-      serverConfig: target.environment.serverConfig,
-    }));
+    let remaining = [...targets]
+      .sort((a, b) => score(a.environment.environmentId) - score(b.environment.environmentId))
+      .map((target) => ({
+        environmentId: target.environment.environmentId,
+        connection: { phase: "connected" as const },
+        serverConfig: target.environment.serverConfig,
+      }));
     while (remaining.length > 0) {
       const leader = remaining[0]!;
       const resolvedLeader = targetById.get(leader.environmentId);

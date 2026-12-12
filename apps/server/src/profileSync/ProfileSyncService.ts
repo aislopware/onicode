@@ -86,12 +86,16 @@ import {
 } from "./ProfileCrypto.ts";
 import {
   CREDENTIAL_NAMESPACE,
+  credentialOverrideKeys,
+  credentialOwningClassBTargets,
+  credentialPayloadDestination,
   encodeSyncedCredentialPayload,
   extractLocalSyncableCredentials,
   isEncryptedCredentialEnvelope,
   materializeSyncedCredentials,
   parseSyncedCredentialPayload,
   PROFILE_CREDENTIAL_SYNC_KEY,
+  type RelayS3TargetInfo,
   type SyncedCredentialPayload,
 } from "./ProfileCredentials.ts";
 import {
@@ -888,7 +892,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       : Effect.void;
 
   const assertPolicyAllows = (
-    capability: "profileSync" | "profileSyncRelay" | "profileSyncSkillAutoAccept",
+    capability:
+      | "profileSync"
+      | "profileSyncRelay"
+      | "profileSyncSkillAutoAccept"
+      | "profileSyncCredentials",
   ): Effect.Effect<void, ProfileSyncError> => {
     const denied = managedCapabilityDenial(policySummary, capability);
     return denied !== undefined
@@ -1420,7 +1428,27 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           },
           hooks,
         });
-        yield* projectSyncedCredentials(ctx, state);
+        const pendingClassBTargets = new Set<string>(
+          result.pendingApprovals.map((item) => `${item.ns}/${item.key}`),
+        );
+        for (const entry of state.entries) {
+          if (entry.deleted > 0 || !isClassBApprovalTarget(entry.ns, entry.key)) continue;
+          const ev = evaluateProjectionDetailed({
+            entry,
+            wallNowMs: state.wallNowMs,
+            roster: ctx.roster,
+            duplicateReplicaIds,
+            duplicateMemberIds,
+            availableBlobs: state.availableBlobs,
+            blobSizes: state.blobSizes,
+            managedPolicySummary: policySummary,
+            localClockState: ctx.profile.clockState,
+          });
+          if (ev.held !== null && ev.held !== "approval") {
+            pendingClassBTargets.add(`${entry.ns}/${entry.key}`);
+          }
+        }
+        yield* projectSyncedCredentials(ctx, state, pendingClassBTargets);
         yield* Ref.set(hasProjectedOnceRef, true);
         if (result.scheduleReplicasHydrated !== false) {
           yield* Ref.set(remoteSchedulesHydratedRef, true);
@@ -1433,13 +1461,44 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   });
 
   const isCredentialSyncEnabled = Effect.fn("ProfileSync.isCredentialSyncEnabled")(function* () {
+    if (managedCapabilityDenial(policySummary, "profileSyncCredentials") !== undefined) {
+      return false;
+    }
     const entry = yield* ledger
       .getEntry(PROFILE_NAMESPACE, PROFILE_CREDENTIAL_SYNC_KEY)
       .pipe(Effect.orElseSucceed(() => null));
-    if (entry === null || entry.deleted > 0) return true;
+    // Upgraded pre-existing profiles default to off until opted in; new profiles explicitly author { enabled: true }.
+    if (entry === null || entry.deleted > 0) return false;
     const payload = decodeEntryJsonPayload(entry.value);
-    return isRecord(payload) ? payload.enabled !== false : true;
+    return isRecord(payload) && payload.enabled === true;
   });
+
+  const readApprovedRelayS3Target = Effect.fn("ProfileSync.readApprovedRelayS3Target")(
+    function* () {
+      const s3Entry = yield* ledger.getEntry("relay", "s3").pipe(Effect.orElseSucceed(() => null));
+      const s3Config = parseS3RelayEntryPayload(s3Entry);
+      if (s3Config === null || !s3Config.enabled || s3Entry === null) {
+        return null as RelayS3TargetInfo | null;
+      }
+      const approval = yield* ledger
+        .getApproval("relay", "s3")
+        .pipe(Effect.orElseSucceed(() => null));
+      const execHash = computeExecHash("relay", "s3", s3Config, s3Entry.blobHashes);
+      if (approval === null || approval.execHash !== execHash) {
+        return null as RelayS3TargetInfo | null;
+      }
+      const target: RelayS3TargetInfo = {
+        endpoint: s3Config.endpoint,
+        bucket: s3Config.bucket,
+      };
+      return target;
+    },
+  );
+
+  const stripOriginTimestamp = (payload: SyncedCredentialPayload): unknown => {
+    const { originUpdatedAtMs: _omit, ...rest } = payload;
+    return rest;
+  };
 
   const buildCredentialRecipients = (
     roster: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>["roster"],
@@ -1502,31 +1561,49 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           (hooks.getServerSettings !== undefined ? yield* hooks.getServerSettings() : null);
         if (userSettings === null) return 0;
 
+        const wallNowMs = yield* Clock.currentTimeMillis;
+        const overrideRows = yield* ledger
+          .listMachineOverrideKeys()
+          .pipe(Effect.orElseSucceed(() => []));
+        const machineOverrideKeys = new Set(overrideRows.map((row) => `${row.ns}/${row.key}`));
+        const appliedRows = yield* ledger
+          .listAppliedProjectionHashes()
+          .pipe(Effect.orElseSucceed(() => []));
+        const appliedByKey = new Map(appliedRows.map((row) => [`${row.ns}/${row.key}`, row]));
         const relayS3Creds = yield* readLocalRelayS3Creds();
+        const relayS3Target = yield* readApprovedRelayS3Target();
+
         const extracted = yield* extractLocalSyncableCredentials({
           settings: userSettings,
           secretStore: Option.getOrUndefined(secretStoreOpt),
           stateDir: resolvedStateDir,
+          wallNowMs,
           relayS3Creds,
+          relayS3Target,
+          machineOverrideKeys,
         });
 
         const { recipients, rosterHash } = buildCredentialRecipients(ctx.roster);
         if (recipients.length === 0) return 0;
 
-        const wallNowMs = yield* Clock.currentTimeMillis;
+        const extractedKeys = new Set(extracted.map((item) => item.key));
         const batch: Array<AuthorBatchItem> = [];
 
         for (const item of extracted) {
-          const plaintext = encodeSyncedCredentialPayload(item.payload);
           const existing = yield* ledger
             .getEntry(CREDENTIAL_NAMESPACE, item.key)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingCredentialEntry")));
           if (existing !== null && existing.deleted === 0) {
-            const existingObj = decodeEntryJsonPayload(existing.value);
+            const applied = appliedByKey.get(`${CREDENTIAL_NAMESPACE}/${item.key}`);
+            // Never overwrite a winning remote credential that this machine hasn't projected yet.
             if (
-              isEncryptedCredentialEnvelope(existingObj) &&
-              existingObj.rosterHash === rosterHash
+              existing.originMemberId !== ctx.profile.memberId &&
+              (applied === undefined || applied.contentHash !== existing.contentHash)
             ) {
+              continue;
+            }
+            const existingObj = decodeEntryJsonPayload(existing.value);
+            if (isEncryptedCredentialEnvelope(existingObj)) {
               const dec = decryptCredentialEnvelope({
                 profileId: ctx.profile.profileId,
                 key: item.key,
@@ -1534,16 +1611,29 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 recipientMemberId: ctx.profile.memberId,
                 recipientEncPrivDer: ctx.keys.encPrivDer,
               });
-              if (
-                dec._tag === "Success" &&
-                dec.success.byteLength === plaintext.byteLength &&
-                Buffer.compare(dec.success, plaintext) === 0
-              ) {
-                continue;
+              if (dec._tag === "Success") {
+                const existingPayload = parseSyncedCredentialPayload(dec.success);
+                if (existingPayload !== null) {
+                  // Do not ping-pong overwrite a credential bound to a different fleet destination.
+                  if (
+                    credentialPayloadDestination(existingPayload) !==
+                    credentialPayloadDestination(item.payload)
+                  ) {
+                    continue;
+                  }
+                  if (
+                    existingObj.rosterHash === rosterHash &&
+                    canonicalizeJson(stripOriginTimestamp(existingPayload)) ===
+                      canonicalizeJson(stripOriginTimestamp(item.payload))
+                  ) {
+                    continue;
+                  }
+                }
               }
             }
           }
 
+          const plaintext = encodeSyncedCredentialPayload(item.payload);
           const encrypted = encryptCredentialEnvelope({
             profileId: ctx.profile.profileId,
             key: item.key,
@@ -1560,14 +1650,80 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           });
         }
 
+        // Tombstone live credentials originated by this machine that were explicitly cleared/signed out locally,
+        // without touching keys whose owning resource has a local override or pending Class B approval.
+        const existingCredEntries = yield* ledger
+          .listEntries(CREDENTIAL_NAMESPACE)
+          .pipe(Effect.orElseSucceed(() => []));
+        for (const existing of existingCredEntries) {
+          if (existing.deleted > 0 || extractedKeys.has(existing.key)) continue;
+          if (existing.originMemberId !== ctx.profile.memberId) continue;
+          const existingObj = decodeEntryJsonPayload(existing.value);
+          if (!isEncryptedCredentialEnvelope(existingObj)) continue;
+          const dec = decryptCredentialEnvelope({
+            profileId: ctx.profile.profileId,
+            key: existing.key,
+            envelope: existingObj,
+            recipientMemberId: ctx.profile.memberId,
+            recipientEncPrivDer: ctx.keys.encPrivDer,
+          });
+          if (dec._tag !== "Success") continue;
+          const parsed = parseSyncedCredentialPayload(dec.success);
+          if (parsed === null) continue;
+          if (credentialOverrideKeys(parsed).some((target) => machineOverrideKeys.has(target))) {
+            continue;
+          }
+          // Skip tombstoning if an owning Class B entry is still pending approval.
+          let blockedByPendingClassB = false;
+          for (const target of credentialOwningClassBTargets(parsed)) {
+            const slash = target.indexOf("/");
+            if (slash <= 0) continue;
+            const targetNs = target.slice(0, slash);
+            const targetKey = target.slice(slash + 1);
+            const targetEntry = yield* ledger
+              .getEntry(targetNs, targetKey)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (targetEntry !== null && targetEntry.deleted === 0) {
+              const appr = yield* ledger
+                .getApproval(targetNs, targetKey)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (appr === null) {
+                blockedByPendingClassB = true;
+                break;
+              }
+            }
+          }
+          if (blockedByPendingClassB) continue;
+          batch.push({
+            ns: CREDENTIAL_NAMESPACE,
+            key: existing.key,
+            value: null,
+            deleted: 1,
+          });
+        }
+
         if (batch.length === 0) return 0;
-        yield* ledger
+        const authored = yield* ledger
           .authorBatch({
             items: batch,
             wallNowMs,
             signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.mapError(mapCauseToProfileSyncError("authorCredentialBatch")));
+        for (const entry of authored) {
+          if (entry.deleted === 0) {
+            yield* ledger
+              .setAppliedProjectionHash({
+                ns: entry.ns,
+                key: entry.key,
+                entryId: entry.entryId,
+                contentHash: entry.contentHash,
+              })
+              .pipe(Effect.ignore);
+          } else {
+            yield* ledger.deleteAppliedProjectionHash(entry.ns, entry.key).pipe(Effect.ignore);
+          }
+        }
         yield* countAuthoredItems(batch);
         return batch.length;
       }),
@@ -1576,7 +1732,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const rewrapAllCredentialsForCurrentRoster = Effect.fn(
     "ProfileSync.rewrapAllCredentialsForCurrentRoster",
-  )(function* (ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>) {
+  )(function* (
+    ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
+    opts?: { readonly removedOriginIds?: ReadonlySet<ProfileMemberId> },
+  ) {
     const enabled = yield* isCredentialSyncEnabled();
     if (!enabled) return 0;
 
@@ -1587,13 +1746,40 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .listEntries(CREDENTIAL_NAMESPACE)
       .pipe(Effect.mapError(mapCauseToProfileSyncError("listCredentialsForRewrap")));
     const wallNowMs = yield* Clock.currentTimeMillis;
+    const availableBlobs = new Set<string>();
+    const blobSizes = new Map<string, number>();
     const batch: Array<AuthorBatchItem> = [];
 
     for (const entry of entries) {
       if (entry.deleted > 0) continue;
+      if (opts?.removedOriginIds?.has(entry.originMemberId)) {
+        // Never re-sign a credential planted by a removed/revoked member under a trusted member's key.
+        batch.push({
+          ns: CREDENTIAL_NAMESPACE,
+          key: entry.key,
+          value: null,
+          deleted: 1,
+        });
+        continue;
+      }
+      const evaluated = evaluateProjectionDetailed({
+        entry,
+        wallNowMs,
+        roster: ctx.roster,
+        duplicateReplicaIds,
+        duplicateMemberIds,
+        availableBlobs,
+        blobSizes,
+        managedPolicySummary: policySummary,
+        localClockState: ctx.profile.clockState,
+      });
+      if (evaluated.held !== null) continue;
+
       const envelope = decodeEntryJsonPayload(entry.value);
       if (!isEncryptedCredentialEnvelope(envelope)) continue;
+      if (envelope.senderMemberId !== entry.originMemberId) continue;
       if (envelope.rosterHash === rosterHash) continue;
+
       const decrypted = decryptCredentialEnvelope({
         profileId: ctx.profile.profileId,
         key: entry.key,
@@ -1619,13 +1805,27 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     if (batch.length === 0) return 0;
-    yield* ledger
+    const authored = yield* ledger
       .authorBatch({
         items: batch,
         wallNowMs,
         signPrivDer: ctx.keys.signPrivDer,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("rewrapCredentialBatch")));
+    for (const entry of authored) {
+      if (entry.deleted === 0) {
+        yield* ledger
+          .setAppliedProjectionHash({
+            ns: entry.ns,
+            key: entry.key,
+            entryId: entry.entryId,
+            contentHash: entry.contentHash,
+          })
+          .pipe(Effect.ignore);
+      } else {
+        yield* ledger.deleteAppliedProjectionHash(entry.ns, entry.key).pipe(Effect.ignore);
+      }
+    }
     yield* countAuthoredItems(batch);
     return batch.length;
   });
@@ -1633,6 +1833,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const projectSyncedCredentials = Effect.fn("ProfileSync.projectSyncedCredentials")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
     state: Effect.Success<ReturnType<typeof buildProjectionInputs>>,
+    pendingClassBTargets: ReadonlySet<string>,
   ) {
     const enabled = yield* isCredentialSyncEnabled();
     if (!enabled) return 0;
@@ -1668,6 +1869,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
       const rawEnvelope = decodeEntryJsonPayload(entry.value);
       if (!isEncryptedCredentialEnvelope(rawEnvelope)) continue;
+      if (rawEnvelope.senderMemberId !== entry.originMemberId) continue;
 
       const decrypted = decryptCredentialEnvelope({
         profileId: ctx.profile.profileId,
@@ -1689,6 +1891,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       hooks.getServerSettings !== undefined
         ? yield* hooks.getServerSettings().pipe(Effect.orElseSucceed(() => null))
         : null;
+    const relayS3Target = yield* readApprovedRelayS3Target();
 
     const onRelayS3Creds = Effect.fn("ProfileSync.applySyncedRelayS3Creds")(function* (creds: {
       readonly accessKeyId: string;
@@ -1717,6 +1920,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         : {}),
       secretStore: Option.getOrUndefined(secretStoreOpt),
       stateDir: resolvedStateDir,
+      relayS3Target,
+      pendingClassBTargets,
+      machineOverrideKeys: state.machineOverrideKeys,
       onRelayS3Creds,
     });
 
@@ -2505,7 +2711,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       {
         ns: PROFILE_NAMESPACE,
         key: PROFILE_CREDENTIAL_SYNC_KEY,
-        value: encodeEntryJsonPayload({ enabled: input.syncCredentials !== false }),
+        value: encodeEntryJsonPayload({
+          enabled:
+            input.syncCredentials !== false &&
+            managedCapabilityDenial(policySummary, "profileSyncCredentials") === undefined,
+        }),
       },
       {
         ns: MEMBER_NAMESPACE,
@@ -2870,16 +3080,20 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     const ctx = yield* requireActiveContext();
 
-    // Default (keepLocalOverrides !== true): cleanly drop standalone local profile overrides and adopt the shared profile.
-    if (opts?.keepLocalOverrides === true) {
+    // Wire-compat: explicit keepLocalOverrides === false drops standalone local overrides cleanly
+    // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
+    // for older lagging mobile store builds.
+    if (opts?.keepLocalOverrides === false) {
+      yield* ledger
+        .clearAllMachineOverrideKeys()
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("clearAllMachineOverrideKeys")));
+      yield* runProjection(ctx, { resetUnlistedSharedToDefaults: true });
+    } else {
       if (hooks.getServerSettings !== undefined) {
         const userSettings = yield* hooks.getServerSettings();
         yield* publishLocalSettingsItems(ctx, { userSettings, adoptFleetOnCollision: true });
       }
       yield* runProjection(ctx);
-    } else {
-      yield* ledger.clearAllMachineOverrideKeys().pipe(Effect.ignore);
-      yield* runProjection(ctx, { resetUnlistedSharedToDefaults: true });
     }
     return yield* status();
   });
@@ -2975,9 +3189,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     // Rotate E2EE credential keys and relay SK_M immediately so removed member cannot decrypt future values.
+    // Pass excludedAfterRemoval so any credentials planted by the removed member are tombstoned instead of re-signed.
     let rotatedRelayKey = false;
     if (updatedCtx !== null) {
-      yield* rewrapAllCredentialsForCurrentRoster(updatedCtx).pipe(
+      yield* rewrapAllCredentialsForCurrentRoster(updatedCtx, {
+        removedOriginIds: excludedAfterRemoval,
+      }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Failed to rotate E2EE credentials after member removal", { error }),
         ),
@@ -3237,6 +3454,46 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       });
     }
 
+    // Decrypt valid live E2EE credentials under old profileId BEFORE startCleanEpoch replaces profileId,
+    // so they can be re-encrypted with newProfileId AAD/salt into the new epoch.
+    const carriedCredentials: Array<{ readonly key: string; readonly plaintext: Uint8Array }> = [];
+    if (yield* isCredentialSyncEnabled()) {
+      const oldCredEntries = yield* ledger
+        .listEntries(CREDENTIAL_NAMESPACE)
+        .pipe(Effect.orElseSucceed(() => []));
+      const emptyBlobs = new Set<string>();
+      const emptySizes = new Map<string, number>();
+      for (const entry of oldCredEntries) {
+        if (entry.deleted > 0) continue;
+        const ev = evaluateProjectionDetailed({
+          entry,
+          wallNowMs,
+          roster: ctx.roster,
+          duplicateReplicaIds,
+          duplicateMemberIds,
+          availableBlobs: emptyBlobs,
+          blobSizes: emptySizes,
+          managedPolicySummary: policySummary,
+          localClockState: ctx.profile.clockState,
+        });
+        if (ev.held !== null) continue;
+        const env = decodeEntryJsonPayload(entry.value);
+        if (!isEncryptedCredentialEnvelope(env) || env.senderMemberId !== entry.originMemberId) {
+          continue;
+        }
+        const dec = decryptCredentialEnvelope({
+          profileId: ctx.profile.profileId,
+          key: entry.key,
+          envelope: env,
+          recipientMemberId: ctx.profile.memberId,
+          recipientEncPrivDer: ctx.keys.encPrivDer,
+        });
+        if (dec._tag === "Success") {
+          carriedCredentials.push({ key: entry.key, plaintext: dec.success });
+        }
+      }
+    }
+
     const result = yield* ledger
       .startCleanEpoch({
         newProfileId,
@@ -3259,6 +3516,40 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         signPrivDer: ctx.keys.signPrivDer,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("updateCleanEpochMeta")));
+
+    // Re-encrypt carried credentials under newProfileId for the active roster.
+    if (carriedCredentials.length > 0) {
+      const { recipients, rosterHash } = buildCredentialRecipients(ctx.roster);
+      if (recipients.length > 0) {
+        const credBatch: Array<AuthorBatchItem> = [];
+        for (const item of carriedCredentials) {
+          const reenc = encryptCredentialEnvelope({
+            profileId: newProfileId,
+            key: item.key,
+            senderMemberId: ctx.profile.memberId,
+            rosterHash,
+            plaintext: item.plaintext,
+            recipients,
+          });
+          if (reenc._tag === "Success") {
+            credBatch.push({
+              ns: CREDENTIAL_NAMESPACE,
+              key: item.key,
+              value: encodeEntryJsonPayload(reenc.success),
+            });
+          }
+        }
+        if (credBatch.length > 0) {
+          yield* ledger
+            .authorBatch({
+              items: credBatch,
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("reencryptCleanEpochCredentials")));
+        }
+      }
+    }
 
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
     cachedDialer = null;
@@ -3431,7 +3722,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ]),
       ),
     );
-    yield* publishLocalCredentials(ctx).pipe(Effect.ignore);
+    const rosterHashBeforeReconcile = buildCredentialRecipients(ctx.roster).rosterHash;
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMs(nowMs);
     const offeredRouteUrls = new Set(
@@ -3523,6 +3814,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }
         }
       }
+      // After pulling peer & relay roster changes, re-wrap if roster changed and publish local credentials
+      // BEFORE pushing to relay so new secrets are never encrypted to a stale pre-removal roster.
+      const postPullCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+      if (postPullCtx !== null) {
+        const rosterHashAfterPull = buildCredentialRecipients(postPullCtx.roster).rosterHash;
+        if (rosterHashAfterPull !== rosterHashBeforeReconcile) {
+          yield* rewrapAllCredentialsForCurrentRoster(postPullCtx).pipe(Effect.ignore);
+        }
+        yield* publishLocalCredentials(postPullCtx).pipe(Effect.ignore);
+      }
       const pushRes = yield* activeRelay.sync
         .pushToRelay({ nowMs })
         .pipe(Effect.orElseSucceed(() => null));
@@ -3536,6 +3837,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         outcome: relayFailed ? "failed" : "ok",
       });
       yield* activeRelay.sync.gcRelayBlobs({ nowMs }).pipe(Effect.ignore);
+    } else {
+      const postDialCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+      if (postDialCtx !== null) {
+        const rosterHashAfterDial = buildCredentialRecipients(postDialCtx.roster).rosterHash;
+        if (rosterHashAfterDial !== rosterHashBeforeReconcile) {
+          yield* rewrapAllCredentialsForCurrentRoster(postDialCtx).pipe(Effect.ignore);
+        }
+        yield* publishLocalCredentials(postDialCtx).pipe(Effect.ignore);
+      }
     }
 
     // Sync evaluated clock state to profile metadata when peer/relay sources update it.
@@ -4179,6 +4489,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   });
 
   const resetAllToShared = Effect.fn("ProfileSync.resetAllToShared")(function* () {
+    yield* assertPolicyAllows("profileSync");
     const ctx = yield* requireActiveContext();
     const clearedCount = yield* ledger
       .clearAllMachineOverrideKeys()
@@ -4192,6 +4503,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly enabled: boolean;
   }) {
     yield* assertPolicyAllows("profileSync");
+    if (input.enabled) {
+      yield* assertPolicyAllows("profileSyncCredentials");
+    }
     const ctx = yield* requireActiveContext();
     const wallNowMs = yield* Clock.currentTimeMillis;
     yield* ledger
@@ -4218,6 +4532,31 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }),
         ),
       );
+    } else {
+      // Tombstone live credentials when disabling credential sync so ciphertexts don't linger or resurrect.
+      const existingCreds = yield* ledger
+        .listEntries(CREDENTIAL_NAMESPACE)
+        .pipe(Effect.orElseSucceed(() => []));
+      const tombstones: Array<AuthorBatchItem> = existingCreds
+        .filter((entry) => entry.deleted === 0)
+        .map((entry) => ({
+          ns: CREDENTIAL_NAMESPACE,
+          key: entry.key,
+          value: null,
+          deleted: 1,
+        }));
+      if (tombstones.length > 0) {
+        yield* ledger
+          .authorBatch({
+            items: tombstones,
+            wallNowMs,
+            signPrivDer: ctx.keys.signPrivDer,
+          })
+          .pipe(Effect.ignore);
+        for (const item of tombstones) {
+          yield* ledger.deleteAppliedProjectionHash(item.ns, item.key).pipe(Effect.ignore);
+        }
+      }
     }
     const syncedCredentialCount = yield* countLiveSyncedCredentials();
     return { enabled: input.enabled, syncedCredentialCount };

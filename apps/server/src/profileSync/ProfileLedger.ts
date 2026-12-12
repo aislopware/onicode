@@ -2804,7 +2804,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     const rows = db
       .prepare(
         `SELECT * FROM entries
-         WHERE ns != ? AND origin_member_id = ?
+         WHERE ns != ? AND ns != 'credential' AND origin_member_id = ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(MEMBER_NAMESPACE, targetMemberId);
@@ -4066,7 +4066,9 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             throw new ProfileNotInitializedError({ operation: "startCleanEpoch" });
           }
           const liveRows = db
-            .prepare("SELECT * FROM entries WHERE ns != ? AND deleted = 0 ORDER BY ns ASC, key ASC")
+            .prepare(
+              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND deleted = 0 ORDER BY ns ASC, key ASC",
+            )
             .all(MEMBER_NAMESPACE)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
 

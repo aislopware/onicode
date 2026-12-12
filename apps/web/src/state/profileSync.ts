@@ -73,7 +73,7 @@ export function useHasJoinedSyncProfile(): boolean {
   const { environments } = useEnvironments();
   const syncEnvs = environments.filter(
     (environment) =>
-      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+      environment.connection?.phase === "connected" && offersProfileSync(environment.serverConfig),
   );
   const profileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(

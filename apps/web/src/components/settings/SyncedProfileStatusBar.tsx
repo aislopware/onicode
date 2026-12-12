@@ -13,6 +13,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { groupPendingApprovalsAcrossMachines } from "./SyncedMachinesSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
@@ -42,36 +43,50 @@ export function SyncedProfileStatusBar({
   const profileInfoMap = useAtomValue(
     profileSyncEnvironment.environmentProfileInfoMapAtom(syncEnvs.map((env) => env.environmentId)),
   );
+  const profileIdOf = (env: EnvironmentPresentation): string | null => {
+    const info = profileInfoMap.get(env.environmentId);
+    const pid = info !== undefined ? info.profileId : (env.serverConfig?.profileId ?? null);
+    return pid !== null ? String(pid) : null;
+  };
+  const selectedEnv = syncEnvs.find((env) => env.environmentId === selectedEnvironmentId);
+  const selectedProfileId = selectedEnv !== undefined ? profileIdOf(selectedEnv) : null;
+
   const syncedEnvs: EnvironmentPresentation[] = [];
   let profileName: string | null = null;
   let credentialSyncEnabled = false;
-  for (const env of syncEnvs) {
-    const info = profileInfoMap.get(env.environmentId);
-    const pid = info !== undefined ? info.profileId : (env.serverConfig?.profileId ?? null);
-    if (pid !== null) {
+  if (selectedProfileId !== null) {
+    for (const env of syncEnvs) {
+      if (profileIdOf(env) !== selectedProfileId) continue;
       syncedEnvs.push(env);
+      const info = profileInfoMap.get(env.environmentId);
       if (profileName === null && info?.profileName) {
         profileName = info.profileName;
       }
-      if (info?.syncCredentials !== false) {
+      if (info !== undefined && info.syncCredentials === true) {
         credentialSyncEnabled = true;
       }
     }
   }
 
-  // Only show when viewing the unified profile scope across synced machines.
-  if (scope.kind !== "all" || syncedEnvs.length < 2) {
+  // Only show when viewing the unified profile scope and the active machine belongs to a
+  // multi-machine profile; runtime choices, label, and credential state stay scoped to that profile.
+  if (scope.kind !== "all" || selectedProfileId === null || syncedEnvs.length < 2) {
     return null;
   }
 
+  const profileEnvIds = new Set(syncedEnvs.map((env) => env.environmentId));
   const nsSet = approvalNamespaces ? new Set(approvalNamespaces) : null;
-  const relevantPendingCount = attentionSummary.buckets.reduce((sum, bucket) => {
-    const matches =
-      nsSet === null
-        ? bucket.approvals.length
-        : bucket.approvals.filter((a) => nsSet.has(a.ns)).length;
-    return sum + matches;
-  }, 0);
+  const filteredBuckets = attentionSummary.buckets
+    .filter((bucket) => profileEnvIds.has(bucket.environmentId))
+    .map((bucket) => ({
+      environmentId: bucket.environmentId,
+      label: bucket.label,
+      approvals:
+        nsSet === null
+          ? bucket.approvals
+          : bucket.approvals.filter((approval) => nsSet.has(approval.ns)),
+    }));
+  const relevantPendingCount = groupPendingApprovalsAcrossMachines(filteredBuckets).length;
 
   return (
     <div

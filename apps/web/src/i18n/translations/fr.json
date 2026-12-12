@@ -14481,8 +14481,6 @@
   "02256f26e92f2669": "Le nom d’hôte du certificat ne correspond pas",
   "2e5bc6ed57b6d15a": "Le certificat a expiré ou n’est pas encore valide",
   "b876ee71d05a685c": "Trop de redirections",
-  "b02cfdd191f790f6": [["approved"], " élément(s) approuvé(s), ", ["failed"], " échec(s)"],
-  "0e70c84229f302d5": "Tous les éléments synchronisés en attente ont été approuvés",
   "0d8575616776bfe0": ["Requiert votre attention sur ", ["machine"]],
   "a49ecbc88f576902": "Échec de l’approbation",
   "c92065f33747a216": ["Impossible d’approuver sur ", ["machines"], "."],
@@ -14543,14 +14541,6 @@
   "735542d8d73db394": "Tout est à jour",
   "0a9cb552b65d8cda": "Aucun élément synchronisé n’attend d’approbation ou d’action locale sur vos machines connectées.",
   "a92923b576023ae3": "Approbations en attente",
-  "ea7ab7664e2ac38f": [
-    "Tout approuver (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Mettre à jour",
   "2769ade1e5eccf30": "Nouveau",
   "ec08cb4df58d9df2": "Masquer l’aperçu",

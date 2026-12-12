@@ -582,11 +582,11 @@ function EnvironmentScopeMenu({
     }
   }
 
-  const collapseSyncedProfiles = !isMachineLocalPath && syncedByProfile.size > 0;
-  const allInSingleProfile =
-    collapseSyncedProfiles && syncedByProfile.size === 1 && standaloneOptions.length === 0;
+  // Only collapse into a unified Sync Profile when there is exactly one active profile;
+  // multi-profile setups keep all profiles/machines selectable.
+  const collapseSyncedProfiles = !isMachineLocalPath && syncedByProfile.size === 1;
+  const allInSingleProfile = collapseSyncedProfiles && standaloneOptions.length === 0;
   const singleProfileEntry = allInSingleProfile ? Array.from(syncedByProfile.values())[0]! : null;
-  const hasActiveProfile = syncedByProfile.size > 0;
 
   // When every machine in scope belongs to a single Sync Profile on a synced settings page,
   // collapse per-machine profiles into one clean profile pill with a direct link to Synced machines.
@@ -659,10 +659,7 @@ function EnvironmentScopeMenu({
     );
   }
 
-  const allEnvironmentsLabel =
-    hasActiveProfile && standaloneOptions.length === 0
-      ? (Array.from(syncedByProfile.values())[0]?.profileName ?? gt`Shared profile`)
-      : gt`All environments`;
+  const allEnvironmentsLabel = gt`All environments`;
   const environmentValue = environmentAxisValue(
     value,
     resolved.kind === "checkout" ? resolved.environmentId : null,
@@ -683,7 +680,7 @@ function EnvironmentScopeMenu({
             kind={resolveEnvironmentMachineKind(selected.serverConfig)}
             className="size-3.5 shrink-0"
           />
-        ) : hasActiveProfile && standaloneOptions.length === 0 ? (
+        ) : collapseSyncedProfiles && standaloneOptions.length === 0 ? (
           <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         ) : null
       }
@@ -705,9 +702,9 @@ function EnvironmentScopeMenu({
           : {
               value: ALL_ENVIRONMENTS_VALUE,
               label: allEnvironmentsLabel,
-              ...(hasActiveProfile && standaloneOptions.length === 0
+              ...(collapseSyncedProfiles && standaloneOptions.length === 0
                 ? { secondary: gt`All machines in this profile` }
-                : hasActiveProfile
+                : collapseSyncedProfiles
                   ? { secondary: gt`Synced profile and standalone machines` }
                   : {}),
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,

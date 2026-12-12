@@ -216,12 +216,12 @@ describe("ProfileSyncService", () => {
           .pipe(Effect.flip);
         expect(dupErr.reason).toBe("duplicate_environment");
 
-        const joinedStatus = yield* nodeB.sync.completeJoin(bundle);
+        const joinedStatus = yield* nodeB.sync.completeJoin(bundle, { keepLocalOverrides: false });
         expect(joinedStatus.enabled).toBe(true);
         expect(joinedStatus.profileId).toBe(created.profileId);
         expect(joinedStatus.memberCount).toBe(2);
 
-        // Default clean join (keepLocalOverrides: false): Node B drops its separate per-machine
+        // Clean join (keepLocalOverrides: false): Node B drops its separate per-machine
         // overrides and adopts the shared profile cleanly (ghqCloneLayout=true, defaultAutoPull=true,
         // and unlisted shared reviewGuidesEnabled reset back to default false).
         const overridesB = yield* nodeB.sync.listMachineOverrides();
@@ -238,7 +238,7 @@ describe("ProfileSyncService", () => {
   );
 
   it.effect(
-    "completeJoin with keepLocalOverrides: true preserves local collisions and resetAllToShared removes them cleanly",
+    "completeJoin with omitted keepLocalOverrides (older mobile wire-compat) preserves local collisions and resetAllToShared removes them cleanly",
     () =>
       Effect.gen(function* () {
         const nodeA = yield* makeNode({
@@ -271,7 +271,8 @@ describe("ProfileSyncService", () => {
         });
         const candidate = yield* nodeB.sync.prepareJoin();
         const bundle = yield* nodeA.sync.admitMember({ candidate });
-        yield* nodeB.sync.completeJoin(bundle, { keepLocalOverrides: true });
+        // Omitting keepLocalOverrides preserves legacy adopt-with-overrides for older mobile store builds.
+        yield* nodeB.sync.completeJoin(bundle);
 
         const overridesBefore = yield* nodeB.sync.listMachineOverrides();
         expect(overridesBefore.some((o) => o.ns === "settings" && o.key === "ghqCloneLayout")).toBe(

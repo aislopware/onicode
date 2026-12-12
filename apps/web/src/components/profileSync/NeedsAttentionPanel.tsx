@@ -172,9 +172,6 @@ export function NeedsAttentionPanel({
     (env) => !bucketedEnvIds.has(env.environmentId),
   );
 
-  const approveCommand = useAtomCommand(profileSyncEnvironment.approve, { reportFailure: false });
-  const [approvingAll, setApprovingAll] = useState(false);
-
   if (visibleBuckets.length === 0) {
     return (
       <div className="flex flex-col gap-5">
@@ -203,52 +200,9 @@ export function NeedsAttentionPanel({
   }
 
   // In fleet view (`environmentId === null`), deduplicate identical approvals across machines
-  // into one card with all waiting machines pre-checked, plus a 1-click "Approve all" action.
+  // into one card so each exec-bearing change is reviewed individually before approving.
   const groupedApprovals =
     environmentId === null ? groupPendingApprovalsAcrossMachines(visibleBuckets) : [];
-
-  const handleApproveAll = async () => {
-    setApprovingAll(true);
-    let approvedTargets = 0;
-    let failedTargets = 0;
-    for (const group of groupedApprovals) {
-      for (const machine of group.machines) {
-        if (onApproveOverride) {
-          const ok = await onApproveOverride({
-            environmentId: machine.environmentId,
-            ns: group.approval.ns,
-            key: group.approval.key,
-            execHash: group.approval.execHash,
-          });
-          if (ok) approvedTargets += 1;
-          else failedTargets += 1;
-        } else {
-          const res = await approveCommand({
-            environmentId: machine.environmentId,
-            input: {
-              ns: group.approval.ns,
-              key: group.approval.key,
-              execHash: group.approval.execHash,
-            },
-          });
-          if (res._tag === "Success") approvedTargets += 1;
-          else failedTargets += 1;
-        }
-      }
-    }
-    setApprovingAll(false);
-    if (failedTargets > 0) {
-      toastManager.add({
-        type: "warning",
-        title: gt`Approved ${{ approved: approvedTargets }} item(s), ${{ failed: failedTargets }} failed`,
-      });
-    } else if (approvedTargets > 0) {
-      toastManager.add({
-        type: "success",
-        title: gt`Approved all pending synced items`,
-      });
-    }
-  };
 
   if (environmentId === null) {
     const attentionBuckets = visibleBuckets.filter((bucket) => bucket.attention.length > 0);
@@ -265,14 +219,6 @@ export function NeedsAttentionPanel({
                   <span className="tabular-nums">{groupedApprovals.length}</span>
                 </Badge>
               </div>
-              {groupedApprovals.length > 1 ? (
-                <Button size="xs" disabled={approvingAll} onClick={() => void handleApproveAll()}>
-                  {approvingAll ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
-                  <T>
-                    Approve all (<Var>{groupedApprovals.length}</Var>)
-                  </T>
-                </Button>
-              ) : null}
             </div>
             {groupedApprovals.map((group) => {
               const primaryMachine = group.machines[0]!;
@@ -284,7 +230,6 @@ export function NeedsAttentionPanel({
                   machineLabel={primaryMachine.label}
                   approval={group.approval}
                   peerCandidates={peers}
-                  defaultSelectPeers
                   {...(onApproveOverride ? { onApproveOverride } : {})}
                   {...(onRejectOverride ? { onRejectOverride } : {})}
                   {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
@@ -491,8 +436,18 @@ function PendingApprovalCard({
     reportFailure: false,
   });
 
-  const [selectedPeers, setSelectedPeers] = useState<ReadonlySet<EnvironmentId>>(() =>
-    defaultSelectPeers ? new Set(peerCandidates.map((peer) => peer.environmentId)) : new Set(),
+  // Track deselected peers (when defaultSelectPeers is true) or explicitly selected peers (when false)
+  // so live peer changes never leave stale or duplicate target IDs.
+  const [peerOverrides, setPeerOverrides] = useState<ReadonlyMap<EnvironmentId, boolean>>(
+    () => new Map(),
+  );
+  const selectedPeers = new Set(
+    peerCandidates
+      .filter((peer) => {
+        const override = peerOverrides.get(peer.environmentId);
+        return override !== undefined ? override : defaultSelectPeers;
+      })
+      .map((peer) => peer.environmentId),
   );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
@@ -503,17 +458,18 @@ function PendingApprovalCard({
     approval.ns === "skill" && approval.isUpdate && approval.canAutoAcceptUpdates;
 
   const togglePeer = (peerEnvId: EnvironmentId, checked: boolean) => {
-    setSelectedPeers((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(peerEnvId);
-      else next.delete(peerEnvId);
+    setPeerOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(peerEnvId, checked);
       return next;
     });
   };
 
   const handleApprove = async () => {
     setBusy("approve");
-    const targetIds: ReadonlyArray<EnvironmentId> = [environmentId, ...selectedPeers];
+    const targetIds: ReadonlyArray<EnvironmentId> = Array.from(
+      new Set<EnvironmentId>([environmentId, ...selectedPeers]),
+    );
     const failedLabels: string[] = [];
 
     for (const targetId of targetIds) {

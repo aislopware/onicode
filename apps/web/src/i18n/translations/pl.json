@@ -15740,8 +15740,6 @@
   "02256f26e92f2669": "Niezgodność nazwy hosta certyfikatu",
   "2e5bc6ed57b6d15a": "Certyfikat wygasł lub nie jest jeszcze ważny",
   "b876ee71d05a685c": "Zbyt dużo przekierowań",
-  "b02cfdd191f790f6": ["Zatwierdzono ", ["approved"], " element(y), ", ["failed"], " niepowodzeń"],
-  "0e70c84229f302d5": "Zatwierdzono wszystkie oczekujące elementy synchronizacji",
   "0d8575616776bfe0": ["Wymaga uwagi na ", ["machine"]],
   "a49ecbc88f576902": "Zatwierdzenie nie powiodło się",
   "c92065f33747a216": ["Nie udało się zatwierdzić na ", ["machines"], "."],
@@ -15803,14 +15801,6 @@
   "735542d8d73db394": "Wszystko jest aktualne",
   "0a9cb552b65d8cda": "Żadne zsynchronizowane elementy nie czekają na zatwierdzenie ani działanie lokalne na połączonych komputerach.",
   "a92923b576023ae3": "Oczekujące zatwierdzenia",
-  "ea7ab7664e2ac38f": [
-    "Zatwierdź wszystkie (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Zaktualizuj",
   "2769ade1e5eccf30": "Nowy",
   "ec08cb4df58d9df2": "Ukryj podgląd",

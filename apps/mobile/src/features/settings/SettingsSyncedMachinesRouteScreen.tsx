@@ -67,9 +67,18 @@ export function SettingsSyncedMachinesRouteScreen() {
   const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
   const selectedIdsKey = environmentIdsKey(selectedTargets.map((target) => target.environmentId));
   const selectedStatuses = useAtomValue(profileSyncStatusesAtom(selectedIdsKey));
-  const displayedTargets = (() => {
-    const seenProfiles = new Set<string>();
-    const result: SettingsTarget[] = [];
+  const [activeMachineByProfile, setActiveMachineByProfile] = useState<
+    Readonly<Record<string, EnvironmentId>>
+  >({});
+
+  // Group synced targets by profileId so we render one profile overview while still letting
+  // the user switch between connected member machines for per-machine overrides, vaults, workflows, and leave.
+  const displayedGroups = (() => {
+    const byProfile = new Map<string, SettingsTarget[]>();
+    const groups: Array<{
+      readonly profileId: string | null;
+      readonly targets: ReadonlyArray<SettingsTarget>;
+    }> = [];
     for (let index = 0; index < selectedTargets.length; index += 1) {
       const target = selectedTargets[index]!;
       const statusResult = selectedStatuses[index];
@@ -78,12 +87,18 @@ export function SettingsSyncedMachinesRouteScreen() {
           ? statusResult.value.profileId
           : null;
       if (profileId !== null) {
-        if (seenProfiles.has(profileId)) continue;
-        seenProfiles.add(profileId);
+        let bucket = byProfile.get(profileId);
+        if (bucket === undefined) {
+          bucket = [];
+          byProfile.set(profileId, bucket);
+          groups.push({ profileId, targets: bucket });
+        }
+        bucket.push(target);
+      } else {
+        groups.push({ profileId: null, targets: [target] });
       }
-      result.push(target);
     }
-    return result;
+    return groups;
   })();
 
   return (
@@ -104,21 +119,52 @@ export function SettingsSyncedMachinesRouteScreen() {
             cleanly with no separate per-machine overrides.
           </T>
         </Text>
-        {displayedTargets.length === 0 ? (
+        {displayedGroups.length === 0 ? (
           <EmptyState
             variant="plain"
             title={gt`No connected environments`}
             detail={gt`Connect a machine in Environments to create or join a sync profile.`}
           />
         ) : (
-          displayedTargets.map((environment) => (
-            <EnvironmentSyncSection
-              key={environment.environmentId}
-              environment={environment}
-              allConnected={availableTargets}
-              showMachineTitle={displayedTargets.length > 1}
-            />
-          ))
+          displayedGroups.map((group) => {
+            const chosenId =
+              group.profileId !== null ? activeMachineByProfile[group.profileId] : undefined;
+            const activeEnv =
+              group.targets.find((target) => target.environmentId === chosenId) ??
+              group.targets[0]!;
+            const groupProfileId = group.profileId;
+            return (
+              <View key={groupProfileId ?? activeEnv.environmentId} className="gap-4">
+                {groupProfileId !== null && group.targets.length > 1 ? (
+                  <View className="flex-row flex-wrap gap-2 px-1">
+                    {group.targets.map((memberTarget) => {
+                      const selected = memberTarget.environmentId === activeEnv.environmentId;
+                      return (
+                        <Button
+                          key={memberTarget.environmentId}
+                          label={memberTarget.label}
+                          tone={selected ? "primary" : "secondary"}
+                          size="compact"
+                          onPress={() =>
+                            setActiveMachineByProfile((prev) => ({
+                              ...prev,
+                              [groupProfileId]: memberTarget.environmentId,
+                            }))
+                          }
+                        />
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <EnvironmentSyncSection
+                  key={activeEnv.environmentId}
+                  environment={activeEnv}
+                  allConnected={availableTargets}
+                  showMachineTitle={displayedGroups.length > 1}
+                />
+              </View>
+            );
+          })
         )}
       </ScrollView>
     </SettingsScreen>
@@ -684,8 +730,14 @@ function EnvironmentSyncSection(props: {
       provider.setup?.canAuthenticate === true &&
       provider.auth.status !== "authenticated",
   ).length;
+  const nonDuplicateAttentionCount =
+    attentionQuery.data !== null
+      ? attentionItems.filter(
+          (item) => item.kind !== "approval" && item.kind !== "provider_sign_in",
+        ).length
+      : Math.max(0, status.attentionCount - status.pendingApprovalCount);
   const totalAttentionCount =
-    Math.max(status.attentionCount, status.pendingApprovalCount) + unsignedProvidersCount;
+    status.pendingApprovalCount + nonDuplicateAttentionCount + unsignedProvidersCount;
   const machineOverrides = overridesQuery.data?.overrides ?? [];
   const activeBindings = (repoBindingsQuery.data?.bindings ?? []).filter(
     (binding) => binding.repoScopeKey !== null && binding.boundVia !== "unlinked",

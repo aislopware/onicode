@@ -14435,8 +14435,6 @@
   "02256f26e92f2669": "O nome do host não corresponde ao certificado",
   "2e5bc6ed57b6d15a": "O certificado expirou ou ainda não é válido",
   "b876ee71d05a685c": "Redirecionamentos demais",
-  "b02cfdd191f790f6": [["approved"], " item(ns) aprovado(s), ", ["failed"], " falha(s)"],
-  "0e70c84229f302d5": "Todos os itens sincronizados pendentes foram aprovados",
   "0d8575616776bfe0": ["Precisa de atenção em ", ["machine"]],
   "a49ecbc88f576902": "Falha ao aprovar",
   "c92065f33747a216": ["Não foi possível aprovar em ", ["machines"], "."],
@@ -14490,14 +14488,6 @@
   "735542d8d73db394": "Tudo está atualizado",
   "0a9cb552b65d8cda": "Nenhum item sincronizado aguarda aprovação ou ação local nas suas máquinas conectadas.",
   "a92923b576023ae3": "Aprovações pendentes",
-  "ea7ab7664e2ac38f": [
-    "Aprovar tudo (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "6b1da89bf7daab6e": "Atualizar",
   "2769ade1e5eccf30": "Novo",
   "ec08cb4df58d9df2": "Ocultar prévia",

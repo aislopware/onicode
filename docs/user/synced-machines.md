@@ -18,15 +18,17 @@ Synced machines separates safe configuration from anything that can run code or 
   global and repository [memory](./memory.md), theme palettes and backgrounds, user keybinding
   rules, portable desktop preferences, and read-only visibility of scheduled tasks owned by other
   machines.
-- **Syncs end-to-end encrypted (on by default, toggleable):** Provider API keys, sensitive provider
-  environment variables, Antigravity file-backed OAuth tokens, Codex and Cursor managed sign-ins,
-  MCP server static secrets and OAuth grants, source control tokens, cloud speech keys, text
-  generator / usage source / device host keys, and S3 relay credentials. Each credential is
-  encrypted with a per-entry AES-256-GCM key wrapped individually for every active machine's X25519
-  public key, bound to its destination URL/host so a redirected endpoint cannot steal a secret,
-  re-encrypted on member removal to cut off revoked machines, and never written to `.oniprofile.enc`
-  backups. Credentials belonging to items that require approval (such as MCP servers or custom
-  provider environments) wait until that item is approved on the receiving machine.
+- **Syncs end-to-end encrypted (on by default for new profiles, toggleable):** Provider API keys,
+  sensitive provider environment variables, Antigravity file-backed OAuth tokens, Codex and Cursor
+  managed sign-ins, MCP server static secrets and OAuth grants, source control tokens, cloud speech
+  keys, text generator / usage source / device host keys, and S3 relay credentials. Each credential
+  is encrypted with a per-entry AES-256-GCM key wrapped individually for every active machine's
+  X25519 public key, bound to its destination URL/host so a redirected endpoint cannot steal a
+  secret, re-encrypted on member removal so revoked machines cannot decrypt future credential
+  updates (rotate any credentials that were previously synced to a lost or compromised device), and
+  never written to `.oniprofile.enc` backups. Credentials belonging to items that require approval
+  (such as MCP servers or custom provider environments) wait until that item is approved on the
+  receiving machine.
 - **Asks for approval on each machine:** Anything that can run code, change where credentials are
   sent, or inject custom CSS into the app. This includes [skills](./skills.md),
   [plugins](./plugins.md), [MCP server](./tools.md) transports, [workflows](./workflows.md),
