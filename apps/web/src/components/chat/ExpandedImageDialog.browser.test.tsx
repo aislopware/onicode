@@ -1,9 +1,12 @@
 import type { SnapShotSource } from "@onicode/contracts";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
+import { act, asyncDisposeWithTest, disposeWithTest, render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 const PIXEL =
@@ -406,5 +409,133 @@ describe("ExpandedImageDialog", () => {
     }
     expect(redPixels).toBeGreaterThan(0);
     expect(bluePixels).toBe(0);
+  });
+
+  it("sizes side gutters from the pop-out window width rather than the main window width", async () => {
+    const originalViewport = { width: window.innerWidth, height: window.innerHeight };
+    await using _restoreViewport = asyncDisposeWithTest(() =>
+      page.viewport(originalViewport.width, originalViewport.height),
+    );
+
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 500px; height: 600px; border: 0";
+    document.body.append(frame);
+    using _frame = disposeWithTest(() => frame.remove());
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+      popout.document.head.append(popout.document.importNode(style, true));
+    }
+    const popups = document.createElement("div");
+    popout.document.body.append(popups);
+
+    // Main window is wide (>= 640px), pop-out is narrow (< 640px) -> gutter must be 0.
+    await page.viewport(1200, 800);
+    await using _screen = await render(
+      <OwnerWindowContext value={popout}>
+        <PortalContainerContext value={popups}>
+          <ExpandedImageDialog
+            preview={{
+              images: [
+                { src: PIXEL, name: "shot.png" },
+                { src: PIXEL, name: "shot-2.png" },
+              ],
+              index: 0,
+            }}
+            onClose={vi.fn()}
+          />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      { router: false },
+    );
+
+    const readStage = () => {
+      const stage = popout.document.querySelector<HTMLElement>('[style*="--media-width"]');
+      expect(stage).not.toBeNull();
+      const mediaWidth = Number.parseFloat(stage!.style.getPropertyValue("--media-width"));
+      return { stage: stage!, mediaWidth };
+    };
+
+    await vi.waitFor(() => {
+      const { stage, mediaWidth } = readStage();
+      expect(popout.innerWidth).toBeLessThan(640);
+      expect(window.innerWidth).toBeGreaterThanOrEqual(640);
+      expect(stage.clientWidth).toBeGreaterThan(200);
+      expect(mediaWidth).toBe(stage.clientWidth);
+    });
+
+    // Main window is narrow (< 640px), pop-out is wide (>= 640px) -> gutter must be 96.
+    await page.viewport(500, 800);
+    frame.style.width = "800px";
+    await vi.waitFor(() => {
+      const { stage, mediaWidth } = readStage();
+      expect(popout.innerWidth).toBeGreaterThanOrEqual(640);
+      expect(window.innerWidth).toBeLessThan(640);
+      expect(stage.clientWidth).toBeGreaterThan(500);
+      expect(mediaWidth).toBe(stage.clientWidth - 96);
+    });
+  });
+
+  it("restores focus to the pop-out opener element instead of the main window's active element", async () => {
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 800px; height: 600px; border: 0";
+    document.body.append(frame);
+    using _frame = disposeWithTest(() => frame.remove());
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const popups = document.createElement("div");
+    popout.document.body.append(popups);
+
+    // Create a pop-out-realm button to verify cross-window HTMLElement focus restoration.
+    const popoutOpener = popout.document.createElement("button");
+    popoutOpener.type = "button";
+    popoutOpener.textContent = "Pop-out opener";
+    popout.document.body.append(popoutOpener);
+
+    const mainOpener = document.createElement("button");
+    mainOpener.type = "button";
+    mainOpener.textContent = "Main opener";
+    document.body.append(mainOpener);
+    using _mainOpener = disposeWithTest(() => mainOpener.remove());
+
+    mainOpener.focus();
+    popoutOpener.focus();
+    expect(document.activeElement).toBe(frame);
+    expect(popout.document.activeElement).toBe(popoutOpener);
+
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      if (!open) return null;
+      return (
+        <OwnerWindowContext value={popout}>
+          <PortalContainerContext value={popups}>
+            <ExpandedImageDialog
+              preview={{ images: [{ src: PIXEL, name: "shot.png" }], index: 0 }}
+              onClose={() => setOpen(false)}
+            />
+          </PortalContainerContext>
+        </OwnerWindowContext>
+      );
+    }
+
+    await using _screen = await render(<Harness />, { router: false });
+
+    const closeButton = await vi.waitFor(() => {
+      const button = popout.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close image preview"]',
+      );
+      expect(button).not.toBeNull();
+      expect(popout.document.activeElement).toBe(button);
+      return button!;
+    });
+
+    await act(async () => {
+      closeButton.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(popout.document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(popout.document.activeElement).toBe(popoutOpener);
   });
 });

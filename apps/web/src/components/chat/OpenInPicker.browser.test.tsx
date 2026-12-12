@@ -1,9 +1,11 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@onicode/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render as renderUi } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
 import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -241,5 +243,125 @@ describe("no detected editor", () => {
 
     await renderPicker([]);
     expect(primaryButton().querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("pop-out window favorite editor shortcut", () => {
+  it("clicks the pop-out file-preview button, honors unavailable, and beats focused terminals without affecting the main window", async () => {
+    await using fixture = await setup();
+    const { screen, FavoriteEditorFallback } = fixture;
+    state.allowed.add(selected);
+
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const popoutHost = document.createElement("div");
+    popout.document.body.append(popoutHost);
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.defer(registerOpenFavoriteEditorCommand(popout));
+
+    const terminalKeys: string[] = [];
+    const renderBoth = async ({
+      availableEditors,
+      fileManagerAction,
+    }: {
+      availableEditors: readonly EditorId[];
+      fileManagerAction: FileManagerAction;
+    }) => {
+      await act(async () => {
+        for (const listener of state.listeners) listener();
+        await screen.rerender(
+          <>
+            <OpenInPicker
+              environmentId={selected}
+              keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+              availableEditors={availableEditors}
+              openInCwd="/work/main-project"
+              compact
+            />
+            {createPortal(
+              <OwnerWindowContext value={popout}>
+                <OpenInPicker
+                  environmentId={selected}
+                  keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+                  availableEditors={availableEditors}
+                  openInCwd="/work/popout-project"
+                  compact
+                />
+                <OpenInPicker
+                  environmentId={selected}
+                  keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+                  availableEditors={availableEditors}
+                  openInCwd="/work/popout-project/README.md"
+                  openInCwdIsFile
+                  compact
+                  fileManagerAction={fileManagerAction}
+                />
+                <FavoriteEditorFallback
+                  availableEditors={availableEditors}
+                  openInCwd="/work/popout-project"
+                />
+                <textarea
+                  aria-label="Pop-out terminal"
+                  onKeyDown={(event) => {
+                    terminalKeys.push(event.key);
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                />
+              </OwnerWindowContext>,
+              popoutHost,
+            )}
+          </>,
+        );
+      });
+    };
+
+    const pressIn = async (target: EventTarget, view: Window & typeof globalThis) => {
+      const event = new view.KeyboardEvent("keydown", {
+        key: "o",
+        code: "KeyO",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+        view,
+      });
+      await act(async () => target.dispatchEvent(event));
+      return event;
+    };
+
+    // 1. Focused terminal in the pop-out must not swallow Mod+O; it opens the pop-out file preview.
+    await renderBoth({ availableEditors: editors, fileManagerAction: "open" });
+    const terminal = popout.document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Pop-out terminal"]',
+    )!;
+    terminal.focus();
+    const popoutEvent = await pressIn(terminal, popout);
+    expect(popoutEvent.defaultPrevented).toBe(true);
+    expect(terminalKeys).toEqual([]);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/popout-project/README.md", editor: "vscode", position: {} },
+    });
+
+    // 2. Main window Mod+O still opens the main window's picker target.
+    state.run.mockClear();
+    const mainEvent = await pressIn(document.body, window);
+    expect(mainEvent.defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/main-project", editor: "vscode", position: {} },
+    });
+
+    // 3. fileManagerAction="unavailable" in the pop-out consumes Mod+O instead of falling back to workspace root.
+    state.run.mockClear();
+    window.localStorage.clear();
+    await renderBoth({ availableEditors: ["file-manager"], fileManagerAction: "unavailable" });
+    const unavailableEvent = await pressIn(popout.document.body, popout);
+    expect(unavailableEvent.defaultPrevented).toBe(true);
+    expect(state.run).not.toHaveBeenCalled();
   });
 });

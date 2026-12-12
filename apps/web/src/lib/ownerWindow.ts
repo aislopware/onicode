@@ -17,10 +17,22 @@ export function eventDocument(event: Event): Document {
   return "document" in target ? (target as Window).document : document;
 }
 
+/** `instanceof Node` for a node of either window. */
+export function isNodeOfAnyWindow(target: EventTarget | null): target is Node {
+  return target !== null && "nodeType" in target && typeof target.nodeType === "number";
+}
+
 /**
  * `instanceof Element` for an element of either window. Markup parsed from HTML in a thread
  * pop-out, such as a highlighted code block, is made by the pop-out's window.
  */
 export function isElementOfAnyWindow(target: EventTarget | null): target is Element {
   return target !== null && "nodeType" in target && target.nodeType === Node.ELEMENT_NODE;
+}
+
+/** `instanceof HTMLElement` for an element of either window. */
+export function isHtmlElementOfAnyWindow(target: EventTarget | null): target is HTMLElement {
+  if (!isElementOfAnyWindow(target)) return false;
+  const view = target.ownerDocument.defaultView;
+  return target instanceof HTMLElement || (view !== null && target instanceof view.HTMLElement);
 }

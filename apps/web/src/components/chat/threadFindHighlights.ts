@@ -34,7 +34,10 @@ const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
 
 // Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
 const collapsesSpaces = (element: Element | null) =>
-  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+  element !== null &&
+  !/^(pre|pre-wrap|break-spaces)$/.test(
+    (element.ownerDocument.defaultView ?? window).getComputedStyle(element).whiteSpace,
+  );
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
@@ -134,7 +137,7 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
-  const range = new Range();
+  const range = start.node.ownerDocument?.createRange() ?? new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
   return range;
