@@ -8843,3 +8843,4 @@ f301016c74	take	Port thread pop-outs full workspace (retargeted @pierre/diffs@1.
 59f7df5494	take	fix(web): provider accent colours show in high contrast mode (#54008)
 7c0420f297	take	fix(pi): whitespace-only text blocks no longer show as "(empty response)" (#54022)
 7fb43516ad	take	fix(shared): licence and copying file attachments preview as text (#54028)
+b053e81696	take	Port legacy protocol-3 service update start guard (remapped cloud/serviceProtocol.ts -> service/serviceProtocol.ts; scrubbed T3 Code -> Onicode)
