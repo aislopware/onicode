@@ -27,6 +27,7 @@ import {
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
+  type ThreadAccountRouting,
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
@@ -102,6 +103,7 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly modelSelection: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
@@ -159,6 +161,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly limitRecovery?: import("@onicode/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly regenerateTitle?: boolean;
@@ -228,6 +231,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly idleCompaction?: import("@onicode/contracts").OrchestrationV2IdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -583,6 +587,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     projectId: input.projectId,
     title: input.title,
     modelSelection: input.modelSelection,
+    ...(input.accountRouting == null ? {} : { accountRouting: input.accountRouting }),
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
     branch: input.branch,
@@ -775,6 +780,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId: result === null ? commandId : CommandId.make(`${commandId}:model-selection`),
         threadId: input.threadId,
         modelSelection: input.modelSelection,
+        ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       });
     }
     return result ?? { sequence: 0 };
@@ -889,6 +895,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
       modelSelection: input.modelSelection ?? thread.modelSelection,
+      ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
@@ -929,6 +936,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -960,6 +968,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),

@@ -806,9 +806,97 @@ describe("pools", () => {
       { title: "Claude Personal", subtitle: null, isCustomName: true },
       { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
       { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
-      { title: "Antigravity", subtitle: "Mac mini · antigravity_2", isCustomName: false },
       { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
     ]);
+    const macMiniAntigravity = sections.find((section) => section.driver === antigravity);
+    expect(macMiniAntigravity?.pooled).toBe(true);
+    expect(macMiniAntigravity?.pool.accounts).toHaveLength(2);
+  });
+
+  it("groups managed Claude pools into one segmented section weighted by activeAccounts", () => {
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                displayName: "Main",
+                accentColor: "#d97757",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "main",
+                  kind: "personal",
+                  egressZone: "default",
+                  countryCode: "VN",
+                  activeAccounts: 5,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeTeam"),
+                displayName: "Team",
+                accentColor: "#2563eb",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "team",
+                  kind: "team",
+                  egressZone: "default",
+                  countryCode: "VN",
+                  activeAccounts: 1,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 60 }] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAu"),
+                displayName: "AU",
+                accentColor: "#059669",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "au",
+                  kind: "personal",
+                  egressZone: "au",
+                  countryCode: "AU",
+                  activeAccounts: 1,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 20 }] },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const sections = collectLimitSections(collectLimitAccounts(input), now);
+    expect(sections).toHaveLength(1);
+    const [section] = sections;
+    expect(section?.pooled).toBe(true);
+    expect(section?.displayName).toBe("Claude Managed");
+    expect(section?.pool.accounts.map((account) => account.displayName)).toEqual([
+      "Main",
+      "AU",
+      "Team",
+    ]);
+    // Weighted average used = (5*10 + 1*60 + 1*20) / 7 = 130 / 7 = 18.57% -> 81% remaining.
+    expect(section?.pool.windows[0]?.remainingPercent).toBe(81);
+    expect(section?.pool.windows[0]?.columns).toHaveLength(3);
   });
 
   it("keeps failed hub notices visible when two native instances collide on the same email and workspace", () => {
@@ -1814,5 +1902,158 @@ describe("external usage settings", () => {
       "Kimi hub: No Codex, Claude, or Grok accounts. Skipped antigravity, kimi-ai.",
     ]);
     expect(collectLimitNotices(hub())).toEqual(["Kimi hub: No accounts reported."]);
+  });
+});
+
+describe("multi-account pool limit grouping & weighting", () => {
+  const checkedAt = "2026-12-12T09:59:00.000Z";
+  const now = Date.parse("2026-12-12T10:00:00.000Z");
+
+  function managedClaudeProvider(
+    instanceId: string,
+    pool: string,
+    activeAccounts: number | undefined,
+    usedPercent: number,
+    serverUrl = "https://scc.example.com",
+  ) {
+    return {
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: pool,
+      enabled: true,
+      installed: true,
+      version: "2.1.346",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const, type: "customEndpoint" as const, label: "Pro" },
+      checkedAt,
+      managedPool: {
+        serverUrl,
+        pool,
+        egressZone: pool === "au" ? "au" : "default",
+        ...(activeAccounts !== undefined ? { activeAccounts } : {}),
+      },
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent }],
+      },
+    };
+  }
+
+  it("deduplicates Managed Claude pools across two environments pointing at the same server", () => {
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "mac-mini" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 1, 80),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("macbook"),
+        {
+          entry: { target: { label: "macbook" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 1, 80),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(2);
+    const sections = collectLimitSections(accounts, now);
+    expect(sections).toHaveLength(1);
+    expect(sections[0]!.pooled).toBe(true);
+    expect(sections[0]!.pool.accounts).toHaveLength(2);
+    // Weighted by activeAccounts: (5 * 20 + 1 * 80) / 6 = 30% used -> 70% remaining
+    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(30);
+  });
+
+  it("keeps managed activeAccounts disjoint from plan multipliers when a pool has 0 or missing accounts", () => {
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "mac-mini" } },
+          serverConfig: {
+            providers: [
+              managedClaudeProvider("claudeAgent", "main", 5, 20),
+              managedClaudeProvider("claudeAu", "au", 0, 100),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
+    // Zero-account pool has weight 0, not planCapacity ("Pro" = 1): (5 * 20 + 0 * 100) / 5 = 20%
+    expect(sections[0]!.pool.windows[0]!.usedPercent).toBe(20);
+  });
+
+  it("scopes non-managed Antigravity implicit pools per environment when accounts differ", () => {
+    const agy = (instanceId: string, email: string, usedPercent: number) => ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: email,
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const, type: "oauth-personal" as const, email },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent }],
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Env A" } },
+          serverConfig: {
+            providers: [
+              agy("antigravity", "a1@gmail.com", 10),
+              agy("antigravity-2", "a2@gmail.com", 30),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Env B" } },
+          serverConfig: {
+            providers: [
+              agy("antigravity", "b1@gmail.com", 50),
+              agy("antigravity-2", "b2@gmail.com", 70),
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+    const sections = collectLimitSections(collectLimitAccounts(presentations), now);
+    expect(sections).toHaveLength(2);
+    expect(sections.every((section) => section.pooled && section.pool.accounts.length === 2)).toBe(
+      true,
+    );
   });
 });

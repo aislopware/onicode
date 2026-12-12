@@ -3515,6 +3515,9 @@ export const layerWsRpc = (
                           ? {}
                           : { generateTitle: input.generateTitle }),
                         modelSelection: input.modelSelection,
+                        ...(input.accountRouting === undefined
+                          ? {}
+                          : { accountRouting: input.accountRouting }),
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         workspaceStrategy,

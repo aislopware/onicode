@@ -24,6 +24,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   ThreadId,
@@ -2090,5 +2091,66 @@ describe("composerDraftStore checkout pull request", () => {
     liveBranchSync("main");
 
     expect(toLink()).toBeNull();
+  });
+});
+
+describe("composerDraftStore accountRouting lifecycle", () => {
+  const threadId = ThreadId.make("thread-routing");
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+
+  beforeEach(() => {
+    resetComposerDraftStore();
+  });
+
+  it("persists accountRouting through setModelSelection, clears on releaseModelSelection, and strips on move", () => {
+    const store = useComposerDraftStore.getState();
+    const pick = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const routing = {
+      mode: "auto" as const,
+      poolId: ProviderPoolId.make("claude-managed"),
+    };
+    store.setModelSelection(threadRef, pick, { explicit: true, accountRouting: routing });
+    const draftAfterSet = store.getComposerDraft(threadRef);
+    expect(draftAfterSet?.accountRouting).toEqual(routing);
+
+    // Releasing the accepted model pick clears accountRouting too so it never replays on later sends.
+    const storedPick = draftAfterSet?.modelSelectionByProvider[pick.instanceId];
+    expect(storedPick).toBeDefined();
+    store.releaseModelSelection(threadRef, storedPick!);
+    expect(store.getComposerDraft(threadRef)?.accountRouting).toBeUndefined();
+
+    // Moving composer content to another thread does not carry stale accountRouting.
+    const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-routing-other"));
+    store.setPrompt(threadRef, "hello");
+    store.setAccountRouting(threadRef, routing);
+    store.moveComposerContent(threadRef, otherRef);
+    expect(store.getComposerDraft(otherRef)?.prompt).toBe("hello");
+    expect(store.getComposerDraft(otherRef)?.accountRouting).toBeUndefined();
+  });
+
+  it("keeps a pending accountRouting change during reconciliation until the server thread matches it", () => {
+    const harness = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const poolId = ProviderPoolId.make("claude-managed");
+    const autoRouting = { mode: "auto" as const, poolId };
+    const pinnedRouting = { mode: "pinned" as const, poolId };
+    const serverModel = harness.model();
+    harness.update({ accountRouting: autoRouting });
+
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(threadRef, serverModel, {
+      explicit: true,
+      accountRouting: pinnedRouting,
+    });
+    harness.flush();
+
+    // Model matches, but routing changed from auto -> pinned, so reconciliation must NOT drop it!
+    expect(store.getComposerDraft(threadRef)?.accountRouting).toEqual(pinnedRouting);
+
+    // Once the server accepts pinned routing, reconciliation releases both modelSelection and accountRouting.
+    harness.update({ accountRouting: pinnedRouting });
+    expect(store.getComposerDraft(threadRef)?.accountRouting).toBeUndefined();
   });
 });

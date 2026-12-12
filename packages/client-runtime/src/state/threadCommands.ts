@@ -752,6 +752,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
       ...thread,
       modelSelection: input.modelSelection,
+      ...(input.accountRouting !== undefined ? { accountRouting: input.accountRouting } : {}),
     })),
   };
 }

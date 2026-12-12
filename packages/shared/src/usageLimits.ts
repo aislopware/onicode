@@ -6,11 +6,13 @@ import {
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  type ProviderPoolId,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderManagedPool,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type ThreadAccountRouting,
@@ -228,6 +230,7 @@ export type LimitPresentations = ReadonlyMap<
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
+      readonly settings?: ServerSettings | undefined;
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
   }
@@ -382,6 +385,13 @@ const nativeRowKey = (
   provider: ServerProvider,
   ambiguousKeys?: ReadonlySet<string>,
 ) => {
+  if (provider.managedPool !== undefined) {
+    const serverKey = (provider.managedPool.serverUrl ?? "").trim().toLowerCase();
+    const poolKeySlug = provider.managedPool.pool.trim().toLowerCase();
+    if (serverKey.length > 0 && poolKeySlug.length > 0) {
+      return `managed:${provider.driver}:${serverKey}:${poolKeySlug}`;
+    }
+  }
   const resolved = resolveKey(nativeReport(provider));
   if (resolved === null) return `${environmentId}:${provider.instanceId}`;
   return ambiguousKeys?.has(resolved) ? `${resolved}\0instance:${provider.instanceId}` : resolved;
@@ -418,6 +428,11 @@ export interface LimitAccount {
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
+  readonly managedPool?: ServerProviderManagedPool | undefined;
+  readonly poolId?: ProviderPoolId | undefined;
+  readonly poolScopeKey?: string | undefined;
+  readonly poolLabel?: string | undefined;
+  readonly poolPriority?: number | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -520,6 +535,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
+      managedPool: winner.managedPool ?? previous.managedPool ?? next.managedPool,
+      poolId: previous.poolId ?? next.poolId,
+      poolScopeKey: previous.poolScopeKey ?? next.poolScopeKey,
+      poolLabel: previous.poolLabel ?? next.poolLabel,
+      poolPriority: previous.poolPriority ?? next.poolPriority,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -537,8 +557,27 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const ambiguousNativeKeys = ambiguousNativeAccountKeys(presentations, resolveKey);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    const providers = presentation.serverConfig?.providers ?? [];
+    const resolvedPools = resolveEffectiveProviderPools({
+      settings: presentation.serverConfig?.settings,
+      providers,
+    });
+    const poolByInstanceId = new Map<
+      ProviderInstanceId,
+      { readonly poolId: ProviderPoolId; readonly poolLabel: string; readonly priority: number }
+    >();
+    for (const pool of resolvedPools) {
+      for (const [priority, member] of pool.members.entries()) {
+        poolByInstanceId.set(member.instanceId, {
+          poolId: pool.poolId,
+          poolLabel: pool.label,
+          priority,
+        });
+      }
+    }
+    for (const provider of providersWithLimits(providers)) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      const poolMembership = poolByInstanceId.get(provider.instanceId);
       merge(nativeRowKey(resolveKey, environmentId, provider, ambiguousNativeKeys), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -547,6 +586,17 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
+        ...(provider.managedPool ? { managedPool: provider.managedPool } : {}),
+        ...(poolMembership
+          ? {
+              poolId: poolMembership.poolId,
+              poolScopeKey: provider.managedPool?.serverUrl?.trim()
+                ? `managed:${provider.managedPool.serverUrl.trim().toLowerCase()}:${poolMembership.poolId}`
+                : `${environmentId}:${poolMembership.poolId}`,
+              poolLabel: poolMembership.poolLabel,
+              poolPriority: poolMembership.priority,
+            }
+          : {}),
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
@@ -675,6 +725,7 @@ export interface LimitSection {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly instanceId?: ProviderInstanceId | undefined;
+  readonly poolId?: ProviderPoolId | undefined;
   readonly displayName: string | null;
   readonly accentColor: string | undefined;
   readonly environments: LimitAccount["environments"];
@@ -803,20 +854,24 @@ export function collectLimitPools(
         Number.POSITIVE_INFINITY
       );
     };
-    const sorted = [...members].sort(
-      (left, right) =>
+    const sorted = [...members].sort((left, right) => {
+      const leftPriority = left.poolPriority ?? Number.POSITIVE_INFINITY;
+      const rightPriority = right.poolPriority ?? Number.POSITIVE_INFINITY;
+      return (
+        leftPriority - rightPriority ||
         orderReset(left) - orderReset(right) ||
         accountSortName(left).localeCompare(accountSortName(right)) ||
-        left.key.localeCompare(right.key),
-    );
+        left.key.localeCompare(right.key)
+      );
+    });
     return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
   });
 }
 
 /**
- * Separates configured native provider instances into individual sections so distinct providers
- * (such as personal vs team accounts) can be tracked independently, while hub-only accounts
- * remain pooled per driver.
+ * Groups native provider accounts belonging to the same resolved Provider Pool into a single
+ * pooled section (one segmented bar per window), while unpooled standalone instances stay
+ * separate and hub-only accounts remain pooled per driver.
  */
 export function collectLimitSections(
   accounts: readonly LimitAccount[],
@@ -832,18 +887,84 @@ export function collectLimitSections(
   for (const [driver, members] of byDriver) {
     const native = members.filter((account) => account.environments.length > 0);
     const hubOnly = members.filter((account) => account.environments.length === 0);
+    const nativePools = new Map<string, LimitAccount[]>();
+    const nativeOrder: Array<
+      | { readonly kind: "pool"; readonly scopeKey: string; readonly poolId: ProviderPoolId }
+      | { readonly kind: "single"; readonly account: LimitAccount }
+    > = [];
     for (const account of native) {
-      const [pool] = collectLimitPools([account], now);
+      if (account.poolId !== undefined) {
+        const scopeKey = account.poolScopeKey ?? account.poolId;
+        const list = nativePools.get(scopeKey);
+        if (list) {
+          list.push(account);
+        } else {
+          nativePools.set(scopeKey, [account]);
+          nativeOrder.push({ kind: "pool", scopeKey, poolId: account.poolId });
+        }
+      } else {
+        nativeOrder.push({ kind: "single", account });
+      }
+    }
+    for (const entry of nativeOrder) {
+      if (entry.kind === "single") {
+        const { account } = entry;
+        const [pool] = collectLimitPools([account], now);
+        if (!pool) continue;
+        sections.push({
+          key: `native:${account.key}`,
+          driver,
+          instanceId: account.instanceId,
+          displayName: account.displayName,
+          accentColor: account.accentColor,
+          environments: account.environments,
+          sourceLabel: null,
+          pooled: false,
+          pool,
+        });
+        continue;
+      }
+      const poolMembers = nativePools.get(entry.scopeKey) ?? [];
+      if (poolMembers.length === 1) {
+        const account = poolMembers[0]!;
+        const [pool] = collectLimitPools([account], now);
+        if (!pool) continue;
+        sections.push({
+          key: `native:${account.key}`,
+          driver,
+          instanceId: account.instanceId,
+          displayName: account.displayName,
+          accentColor: account.accentColor,
+          environments: account.environments,
+          sourceLabel: null,
+          pooled: false,
+          pool,
+        });
+        continue;
+      }
+      const [pool] = collectLimitPools(poolMembers, now);
       if (!pool) continue;
+      const environments: Array<{ readonly environmentId: EnvironmentId; readonly label: string }> =
+        [];
+      const seenEnvs = new Set<EnvironmentId>();
+      for (const member of poolMembers) {
+        for (const env of member.environments) {
+          if (seenEnvs.has(env.environmentId)) continue;
+          seenEnvs.add(env.environmentId);
+          environments.push(env);
+        }
+      }
+      const poolLabel =
+        poolMembers.find((member) => member.poolLabel?.trim())?.poolLabel?.trim() ?? null;
       sections.push({
-        key: `native:${account.key}`,
+        key: `pool:${driver}:${entry.scopeKey}`,
         driver,
-        instanceId: account.instanceId,
-        displayName: account.displayName,
-        accentColor: account.accentColor,
-        environments: account.environments,
+        poolId: entry.poolId,
+        displayName: poolLabel,
+        accentColor: undefined,
+        environments,
         sourceLabel: null,
-        pooled: false,
+        pooled: true,
         pool,
       });
     }
@@ -887,6 +1008,19 @@ export function limitSectionHeading(
     section.displayName.trim().toLowerCase() !== driverLabel.toLowerCase(),
   );
   if (section.pooled) {
+    if (section.poolId !== undefined) {
+      const sameTitleSiblings = sections.filter(
+        (candidate) =>
+          candidate.driver === section.driver &&
+          (candidate.displayName?.trim() || driverLabel).toLowerCase() === title.toLowerCase(),
+      );
+      const envLabel = section.environments.map((environment) => environment.label).join(", ");
+      return {
+        title,
+        subtitle: sameTitleSiblings.length > 1 ? envLabel || pooledFallbackLabel || null : null,
+        isCustomName,
+      };
+    }
     const driverSiblings = sections.filter((candidate) => candidate.driver === section.driver);
     return {
       title,
@@ -1028,11 +1162,26 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const first = members[0]!.window;
     const id = members[0]!.account.driver === "codex" ? key : first.id;
-    // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
-    const weights = capacities.every((capacity) => capacity !== undefined)
-      ? capacities
-      : members.map(() => 1);
+    // Keep managed fleet account counts strictly disjoint from per-plan multipliers:
+    // if any member is a managed pool, weight by activeAccounts only when every member reports it
+    // (with totalWeight > 0), otherwise weight every member equally.
+    const anyManaged = members.some((m) => m.account.managedPool !== undefined);
+    let weights: number[];
+    if (anyManaged) {
+      const managedCounts = members.map((m) => m.account.managedPool?.activeAccounts);
+      const validManaged = managedCounts.every(
+        (count): count is number =>
+          typeof count === "number" && Number.isFinite(count) && count >= 0,
+      );
+      const managedSum = validManaged ? managedCounts.reduce((sum, count) => sum + count, 0) : 0;
+      weights = validManaged && managedSum > 0 ? managedCounts : members.map(() => 1);
+    } else {
+      // One unknown plan makes the pool incomparable by plan, so every member then counts once.
+      const capacities = members.map((m) => planCapacity(m.account, first.kind));
+      weights = capacities.every((capacity): capacity is number => capacity !== undefined)
+        ? capacities
+        : members.map(() => 1);
+    }
     const weightOf = new Map(members.map((m, index) => [m, weights[index]!]));
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
     // Sum in value order so reset order cannot change the rounded result.
@@ -1048,9 +1197,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
+    const timedUsed =
+      timedWeight > 0 ? timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight : 0;
     const meanElapsed =
-      timed.length > 0
+      timedWeight > 0
         ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
         : null;
     const resets = members

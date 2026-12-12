@@ -153,14 +153,15 @@ export function projectThreadAwarenessV2(
   if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
     return null;
   }
-  // Resolve the phase first so live or waiting work stays visible after settlement.
+  // Resolve the phase first so live runs or user-facing waits stay visible after settlement,
+  // while completed runs held only by background work (such as PR watches or delegate holds)
+  // stay off the Live Activity, matching the settled shelf on desktop and mobile.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (
     thread.settledOverride === "settled" &&
     (phase === "completed" ||
       phase === "failed" ||
-      (phase === "running" && runStatus === "completed")) &&
-    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+      (phase === "running" && runStatus === "completed"))
   ) {
     return null;
   }

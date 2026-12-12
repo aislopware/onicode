@@ -116,6 +116,7 @@ internal class ActivityPresentation(
   private val completedCount = data["activity_done_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { it.status == ActivityPhase.COMPLETED.status }
   val threadCount = activeCount + failedCount + completedCount
+  private val multiThread = rows.size > 1 || threadCount > 1
   private val singleProject = rows.map { it.project }.distinct().size == 1
   private val legacyBody = (0..4).mapNotNull { data["activity_line_$it"]?.take(300) }
     .takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -124,7 +125,7 @@ internal class ActivityPresentation(
   val summary = when {
     hero == null -> data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
       ?: text[AgentText.ACTIVITY]
-    rows.size == 1 -> hero.title
+    !multiThread -> hero.title
     attentionCount > 0 -> text.format(AgentText.NEED_YOU, attentionCount)
     activeCount > 0 && failedCount > 0 -> text.format(AgentText.FAILED_COUNT, failedCount)
     // The environment leads with a result while others still work; the summary says which.
@@ -151,13 +152,13 @@ internal class ActivityPresentation(
     if (tint != null) builder.setColor(tint)
     // Tint the summary only when it names an outcome or a request; a plain
     // "3 working" stays neutral so the accent keeps meaning something.
-    val tintedSummary = tint != null && rows.size > 1 && phase != ActivityPhase.RUNNING &&
+    val tintedSummary = tint != null && multiThread && phase != ActivityPhase.RUNNING &&
       phase != ActivityPhase.STARTING
     builder.setContentTitle(if (tintedSummary) tinted(summary, tint!!) else summary)
-    if (rows.size > 1) {
+    if (multiThread) {
       builder.setSubText(
         listOfNotNull(
-          hero!!.project.takeIf { singleProject && it.isNotBlank() },
+          hero?.project?.takeIf { singleProject && it.isNotBlank() },
           if (activeCount > 0) {
             text.format(AgentText.ACTIVE_COUNT, activeCount)
           } else {
@@ -177,7 +178,7 @@ internal class ActivityPresentation(
 
   private fun body(context: Context): CharSequence = when {
     hero == null -> legacyBody
-    rows.size == 1 -> statusLine(context, hero.copy(title = hero.project), "")
+    !multiThread -> statusLine(context, hero.copy(title = hero.project), "")
     else -> SpannableStringBuilder().apply {
       rows.forEachIndexed { index, row ->
         if (index > 0) append("\n")

@@ -11722,7 +11722,52 @@
     ["environment"],
     "의 제공자를 볼 수 있지만 설정을 변경할 수는 없습니다."
   ],
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
+  ],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "제공자 로그인을 업데이트할 수 없습니다.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "로그인 방법 찾는 중…",
   "706a381ab54273c1": "앱 내 로그인을 지원하지 않습니다. 제공자 문서에 따라 설정을 완료하세요.",
   "e127a4080352792f": "모델을 불러오려면 연결",
@@ -14038,6 +14083,8 @@
   "de533f3b7a625f7b": "모델을 사용할 수 없음",
   "a7a253c5faa4cd0d": "웹이나 데스크톱에서 이 제공자를 설정하거나 다른 모델을 선택하세요.",
   "3affeaee1763fbcb": "즐겨찾기",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "런타임",
   "eb063890f20c2cbb": "카탈로그",
   "a146ee1d9ef69ff7": "숨긴 모델 관리",
@@ -14123,6 +14170,9 @@
   "e3c5b4c1821c139f": "요청을 복사할 수 없습니다. 다시 시도하세요.",
   "809a44f7d19a7a67": "사용량 관리",
   "81a989fc31822ef0": "ChatGPT를 열 수 없습니다. chatgpt.com → 설정 → 사용량으로 이동하세요.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "요청을 복사했습니다. 작업 공간 관리자에게 보내세요.",
   "f67e08a6379e5113": "다른 앱에서 ChatGPT 요금제를 사용할 수 있는 작업 공간 한도에 도달했습니다. 요청을 복사하여 작업 공간 관리자에게 사용량 한도 상향을 요청하세요.",
   "b152a7ea4ea18e5b": "ChatGPT에서 사용량 설정을 확인하세요.",
@@ -14131,6 +14181,8 @@
   "848872c6a6fcce86": ["사용량 한도에 도달했습니다. ", ["date"], "에 초기화되었습니다."],
   "e071a7d8652e5d25": ["사용량 한도에 도달했습니다. ", ["date"], "에 초기화됩니다."],
   "7b4a828c9d56d0e4": "사용량 한도에 도달했습니다. 제공자가 초기화 시간을 보고하지 않았습니다. 한도를 다시 사용할 수 있게 되면 직접 다시 시도하세요.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "자동 재개 취소",
   "aaa782de8438d020": "다시 알림 후 재개",
   "35caf7a3c7b51ac3": "지금 재개",
@@ -14702,6 +14754,16 @@
   "1d27750e85c2b8dc": "계정",
   "d0fa717d49d42313": "계정 이메일 숨기기",
   "9028c87074e02483": "계정 이메일 표시",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "로그인됨",
   "689e6589f69aad05": "소스",
   "5b846858b8f65524": [

@@ -208,6 +208,23 @@ function SegmentPopover({
         {account.plan ? (
           <Row label={gt({ context: "subscription plan" })`Plan`}>{account.plan}</Row>
         ) : null}
+        {account.managedPool ? (
+          <Row label={gt({ context: "managed provider pool" })`Pool`}>
+            {[
+              account.managedPool.pool,
+              account.managedPool.activeAccounts !== undefined &&
+              account.managedPool.activeAccounts > 0
+                ? gt`${plural({ count: account.managedPool.activeAccounts }, { one: part`${{ count: account.managedPool.activeAccounts }} account`, other: part`${{ count: account.managedPool.activeAccounts }} accounts` })}`
+                : null,
+              account.managedPool.countryCode ??
+                (account.managedPool.egressZone && account.managedPool.egressZone !== "default"
+                  ? account.managedPool.egressZone.toUpperCase()
+                  : null),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Row>
+        ) : null}
         {where ? (
           <Row
             label={
@@ -783,7 +800,8 @@ function PoolSection({
     driverLabel,
     gt({ context: "pooled accounts from multiple hubs" })`Pooled`,
   );
-  const showBadge = hasProviderInstanceBadge(heading.title, driverLabel, section.accentColor);
+  const showBadge =
+    !section.pooled && hasProviderInstanceBadge(heading.title, driverLabel, section.accentColor);
   const windows = displayLimitWindows(section.pool);
   return (
     <section className="flex flex-col gap-3">

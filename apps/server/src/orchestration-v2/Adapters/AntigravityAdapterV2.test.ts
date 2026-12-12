@@ -11614,6 +11614,492 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "expires a silent detached awaited command after the post-settle hold timeout while active progress extends it",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-expiry-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        const turn1Events = yield* throughTerminal;
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Progress updates on the detached command extend its 30-minute quiet window.
+        yield* TestClock.adjust("20 minutes");
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "in_progress",
+          rawOutput: { output: "still working at 20m" },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            JSON.stringify(event.turnItem).includes("still working at 20m"),
+        );
+        yield* TestClock.adjust("20 minutes");
+        assert.isTrue(
+          yield* session.hasPendingBackgroundWork!,
+          "detached command must stay awaited until 30 minutes of silence since last progress",
+        );
+
+        // Once 30 silent minutes pass, the detached awaited hold expires, clears pendingBackgroundTasks,
+        // unblocks idle release, and closes the silent tool row.
+        yield* TestClock.adjust("11 minutes");
+        const expiryEvents = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            Array.isArray(event.providerThread.pendingBackgroundTasks) &&
+            event.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        const clearedThread = expiryEvents.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.equal(
+          clearedThread?.type === "provider_thread.updated" && clearedThread.sessionScoped,
+          true,
+          "idle detached expiry must emit a sessionScoped provider_thread.updated",
+        );
+        const expiredTool = expiryEvents.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.equal(
+          expiredTool?.type === "turn_item.updated" && expiredTool.turnItem.status,
+          "completed",
+          "expired silent detached command must not remain running forever",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        // A late in_progress update must not resurrect the expired tool row back to running,
+        // while a late authoritative failure still corrects the original row.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "in_progress",
+          rawOutput: { output: "stale trailing chunk" },
+        });
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "failed",
+          rawOutput: { output: "Command exited with code 1.", exit_code: 1 },
+        });
+        const lateFailedEvents = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "failed",
+        );
+        assert.isFalse(
+          lateFailedEvents.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+              event.turnItem.status === "running",
+          ),
+          "late in_progress update after expiry must never emit a running turn_item update",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "releases a detached awaited command via awaitBackgroundTasks and keeps late row updates alive",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-release-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, providerThread, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+
+        yield* startTurn(1, false);
+        const beforeDetach = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        const originalCommandItem = beforeDetach.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.isDefined(originalCommandItem);
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        yield* throughTerminal;
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Releasing after detach (when activeTurn is null) unmarks the command, clears
+        // pendingBackgroundTasks, and unblocks idle release.
+        const released = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-2"],
+          awaited: false,
+        });
+        assert.deepEqual(released.matched, ["mock-session-1/task-2"]);
+        const releaseEvents = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            Array.isArray(event.providerThread.pendingBackgroundTasks) &&
+            event.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        const releasedThread = releaseEvents.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.equal(
+          releasedThread?.type === "provider_thread.updated" && releasedThread.sessionScoped,
+          true,
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        // An unknown opaque id with awaited:true while idle must not resurrect a released command.
+        const unknownAwait = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["unknown-opaque-id"],
+          awaited: true,
+        });
+        assert.deepEqual(unknownAwait.matched, []);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        // Passing the exact toolCallId can re-await it, and releasing by exact id clears it again.
+        const reawaited = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: true,
+        });
+        assert.deepEqual(reawaited.matched, [command.toolCallId]);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        const reReleased = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: false,
+        });
+        assert.deepEqual(reReleased.matched, [command.toolCallId]);
+        yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            Array.isArray(event.providerThread.pendingBackgroundTasks) &&
+            event.providerThread.pendingBackgroundTasks.length === 0,
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        // The released detached command's original row still updates if it finishes later.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Dev server stopped.", exit_code: 0 },
+        });
+        const completedUpdate = (yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        )).at(-1);
+        assert.equal(
+          completedUpdate?.type === "turn_item.updated" && completedUpdate.turnItem.id,
+          originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "releases only the named detached awaited command when awaitBackgroundTasks passes its toolCallId",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-selective-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { session, providerThread, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+
+        const secondCommand = {
+          toolCallId: "call_second_bg",
+          kind: "execute" as const,
+          title: "npm run watch",
+          rawInput: { CommandLine: "npm run watch", WaitMsBeforeAsync: 10000 },
+        };
+
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        yield* send({
+          sessionUpdate: "tool_call",
+          ...secondCommand,
+          status: "in_progress",
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === secondCommand.toolCallId,
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        yield* throughTerminal;
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Release only the first command by its exact toolCallId; the second stays awaited.
+        const released = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: false,
+        });
+        assert.deepEqual(released.matched, [command.toolCallId]);
+        const afterFirstRelease = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.pendingBackgroundTasks?.length === 1,
+        );
+        const remainingThread = afterFirstRelease.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          remainingThread?.type === "provider_thread.updated"
+            ? remainingThread.providerThread.pendingBackgroundTasks
+            : undefined,
+          [
+            {
+              taskId: secondCommand.toolCallId,
+              kind: "command",
+              description: secondCommand.title,
+              awaited: true,
+            },
+          ],
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // Releasing the already-released exact toolCallId again must be a no-op (not release secondCommand).
+        const duplicateRelease = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [command.toolCallId],
+          awaited: false,
+        });
+        assert.deepEqual(duplicateRelease.matched, []);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "isolates active-turn opaque awaitBackgroundTasks from earlier detached commands and keeps turn-closing tool updates run-scoped",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-detach-isolation-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const turn2Started = yield* Deferred.make<void>();
+        const releaseTurn2 = yield* Deferred.make<void>();
+        const { session, providerThread, command, usage, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              skipInitialUsage: true,
+              onSteerPrompt: ({ send: sendUpdate }) =>
+                Effect.gen(function* () {
+                  yield* sendUpdate({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "call_turn2_cmd",
+                    kind: "execute",
+                    title: "npm run dev",
+                    rawInput: { CommandLine: "npm run dev", WaitMsBeforeAsync: 10000 },
+                    status: "in_progress",
+                  });
+                  yield* sendUpdate({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "call_turn2_read",
+                    kind: "read",
+                    title: "Read config.ts",
+                    status: "in_progress",
+                  });
+                  yield* Deferred.succeed(turn2Started, undefined);
+                  yield* Deferred.await(releaseTurn2);
+                  yield* sendUpdate({
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "Turn 2 done." },
+                  });
+                  writePlannerStep(databasePath, 1, { status: 3 });
+                  yield* sendUpdate({
+                    sessionUpdate: "usage_update",
+                    used: 9500,
+                    size: 1048576,
+                  });
+                  return { stopReason: "end_turn" as const };
+                }),
+            },
+          );
+
+        const releasedCommand = {
+          toolCallId: "call_turn1_released",
+          kind: "execute" as const,
+          title: "npm run preview",
+          rawInput: { CommandLine: "npm run preview", WaitMsBeforeAsync: 10000 },
+        };
+
+        // Turn 1 detaches two commands, then releases the second so only `command` stays awaited.
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        yield* send({
+          sessionUpdate: "tool_call",
+          ...releasedCommand,
+          status: "in_progress",
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === releasedCommand.toolCallId,
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        yield* throughTerminal;
+        yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: [releasedCommand.toolCallId],
+          awaited: false,
+        });
+        yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.pendingBackgroundTasks?.length === 1,
+        );
+
+        // Turn 2 runs a live command and an open foreground read.
+        yield* startTurn(2, false);
+        yield* Deferred.await(turn2Started);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_turn2_read",
+        );
+
+        // Opaque awaited:true during Turn 2 must NOT resurrect Turn 1's released command.
+        const liveAwait = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-turn2"],
+          awaited: true,
+        });
+        assert.deepEqual(liveAwait.matched, ["mock-session-1/task-turn2"]);
+
+        // Opaque awaited:false during Turn 2 releases Turn 2's live command only, keeping Turn 1's `command` awaited.
+        const liveRelease = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-turn2"],
+          awaited: false,
+        });
+        assert.deepEqual(liveRelease.matched, ["mock-session-1/task-turn2"]);
+
+        // Repeating the opaque live release while Turn 2 is active must NOT fall through to Turn 1's detached wait.
+        const repeatLiveRelease = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-turn2"],
+          awaited: false,
+        });
+        assert.deepEqual(repeatLiveRelease.matched, []);
+
+        yield* Deferred.succeed(releaseTurn2, undefined);
+        yield* TestClock.adjust("10 seconds");
+        const turn2Events = yield* throughTerminal;
+        const turn2Terminal = turn2Events.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "completed");
+
+        // Turn 1's awaited command survived Turn 2's opaque release, and Turn 1's released command stayed unawaited.
+        const threadAtTurn2End = turn2Events.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.deepEqual(
+          threadAtTurn2End?.type === "provider_thread.updated"
+            ? threadAtTurn2End.providerThread.pendingBackgroundTasks
+            : undefined,
+          [
+            {
+              taskId: command.toolCallId,
+              kind: "command",
+              description: command.title,
+              awaited: true,
+            },
+          ],
+        );
+
+        // Foreground tool terminalization during finishClaimedTurn must remain run-scoped (not sessionScoped).
+        const closedRead = turn2Events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_turn2_read" &&
+            event.turnItem.status === "completed",
+        );
+        assert.isDefined(closedRead);
+        assert.notEqual(
+          closedRead?.type === "turn_item.updated" ? closedRead.sessionScoped : undefined,
+          true,
+          "turn-closing foreground tool updates must stay run-scoped for RunExecutionService",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // Guard: do not detach a running command when the native log still records pending tool calls.
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {

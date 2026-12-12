@@ -913,6 +913,10 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
+    // Capture routing alongside the model pick before any attachment uploads await.
+    const outgoingAccountRouting = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.accountRouting;
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1808,6 +1812,9 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           },
           modelSelection: ctxSelectedModelSelection,
+          ...(outgoingAccountRouting !== undefined
+            ? { accountRouting: outgoingAccountRouting }
+            : {}),
           titleSeed: title,
           runtimeMode: sendRuntimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

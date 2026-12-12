@@ -145,21 +145,104 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each([
-    ["completed", "completed", false],
-    ["monitor-held", "completed", true],
-  ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
+    ["completed", "completed", false, []],
+    ["monitor-held", "completed", true, [{ taskId: "watch", kind: "monitor" as const }]],
+    ["subagent-held", "completed", false, [{ taskId: "sub-1", kind: "subagent" as const }]],
+    [
+      "PR-watch-held",
+      "completed",
+      false,
+      [
+        {
+          taskId: "pull-request-watch:github.com/org/repo#1",
+          kind: "monitor" as const,
+          awaited: true,
+        },
+      ],
+    ],
+    [
+      "awaited-command-held",
+      "completed",
+      false,
+      [{ taskId: "cmd-1", kind: "command" as const, awaited: true }],
+    ],
+    [
+      "background-task-held",
+      "completed",
+      false,
+      [{ taskId: "bg-1", kind: "background_task" as const }],
+    ],
+  ] as const)(
+    "removes settled %s work",
+    (_, status, latestRunBackgroundWake, pendingBackgroundTasks) => {
+      expect(
+        projectThreadAwarenessV2({
+          environmentId: "env-1" as EnvironmentId,
+          project,
+          thread: v2Thread({
+            status,
+            settledOverride: "settled",
+            latestRunBackgroundWake,
+            pendingBackgroundTasks: [...pendingBackgroundTasks],
+          }),
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it("keeps a settled completed thread when background work needs user action", () => {
     expect(
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
-          status,
+          status: "completed",
           settledOverride: "settled",
-          latestRunBackgroundWake,
-          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
         }),
       }),
-    ).toBeNull();
+    ).toMatchObject({ phase: "waiting_for_input" });
+  });
+
+  it("never reports a settled thread without an active run or user wait as working or terminal", () => {
+    const statuses = [
+      "idle",
+      "queued",
+      "completed",
+      "failed",
+      "interrupted",
+      "cancelled",
+      "rolled_back",
+    ] as const;
+    const taskSets = [
+      [],
+      [{ taskId: "sub", kind: "subagent" as const }],
+      [{ taskId: "cmd", kind: "command" as const, awaited: true as const }],
+      [{ taskId: "mon", kind: "monitor" as const }],
+      [{ taskId: "pr", kind: "monitor" as const, awaited: true as const }],
+      [{ taskId: "bg", kind: "background_task" as const }],
+    ];
+    for (const status of statuses) {
+      for (const pendingBackgroundTasks of taskSets) {
+        for (const latestRunBackgroundWake of [false, true]) {
+          expect(
+            projectThreadAwarenessV2({
+              environmentId: "env-1" as EnvironmentId,
+              project,
+              thread: v2Thread({
+                status,
+                activityRunStatus: null,
+                settledOverride: "settled",
+                latestRunBackgroundWake,
+                pendingBackgroundTasks,
+              }),
+            }),
+          ).toBeNull();
+        }
+      }
+    }
   });
 
   it.each(["completed", "failed"] as const)("marks %s work someone has opened since", (status) => {

@@ -24,6 +24,11 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { resolveLimitRecoveryPoolSuggestion } from "@onicode/shared/providerPools";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
+import { MessageId as MessageIdSchema } from "@onicode/contracts";
+import { uuidv4 } from "../../lib/uuid";
+import { useNowMinuteMs } from "../../lib/clock";
 import { threadHandoffClosesComposer } from "@onicode/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
@@ -1924,10 +1929,14 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
-                    <UsageLimitRecoveryCard
+                    <ThreadLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      requestPending={
+                        props.activePendingApprovals.length > 0 ||
+                        props.activePendingUserInput !== null
+                      }
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
@@ -2248,5 +2257,79 @@ function ThreadDetailBody(
         />
       ) : null}
     </View>
+  );
+}
+
+function ThreadLimitRecoveryCard({
+  thread,
+  environmentId,
+  requestPending,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly environmentId: EnvironmentId;
+  readonly requestPending: boolean;
+}) {
+  const serverConfig = useEnvironmentServerConfig(environmentId);
+  const nowMs = useNowMinuteMs();
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const runId = thread.latestRun?.runId;
+  const suggestion =
+    runId !== undefined && serverConfig !== null
+      ? resolveLimitRecoveryPoolSuggestion({
+          currentSelection: thread.runtime?.providerInstanceId
+            ? {
+                ...thread.modelSelection,
+                instanceId: thread.runtime.providerInstanceId,
+              }
+            : thread.modelSelection,
+          accountRouting: thread.accountRouting,
+          providers: serverConfig.providers,
+          settings: serverConfig.settings,
+          projectId: thread.projectId,
+          nowMs,
+        })
+      : null;
+  return (
+    <UsageLimitRecoveryCard
+      thread={thread}
+      environmentId={environmentId}
+      requestPending={requestPending}
+      switchSuggestion={
+        suggestion !== null && runId !== undefined
+          ? {
+              targetName: resolveProviderInstanceDisplayName(suggestion.targetProvider),
+              headroomPercent: suggestion.headroomPercent,
+              startsFreshSession: suggestion.startsFreshSession,
+              onContinueOnAccount: async () => {
+                const accountRouting =
+                  thread.accountRouting?.mode === "auto"
+                    ? thread.accountRouting
+                    : { mode: "pinned" as const, poolId: suggestion.pool.poolId };
+                const result = await startTurn({
+                  environmentId,
+                  input: {
+                    creationSource: "mobile",
+                    threadId: thread.id,
+                    manualContinuationOfRunId: runId,
+                    modelSelection: suggestion.modelSelection,
+                    accountRouting,
+                    message: {
+                      messageId: MessageIdSchema.make(uuidv4()),
+                      role: "user",
+                      // oxlint-disable-next-line onicode/no-untranslated-copy -- fallback prompt dropped by servers supporting native resume
+                      text: "Continue where you left off.",
+                      attachments: [],
+                    },
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                    dispatchMode: "start",
+                  },
+                });
+                if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+              },
+            }
+          : null
+      }
+    />
   );
 }

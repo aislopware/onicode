@@ -11590,8 +11590,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(result.failure._tag, "GitCommandError");
           assert.equal(result.failure.detail, `fatal: failed to delete '${realWorktreePath}'`);
           assert.equal(result.failure.cause, `timed out after ${WORKTREE_REMOVE_TIMEOUT_MS}ms`);
-          assert.equal(spawnForceKillAfter, "1 second");
-          assert.deepEqual(killCalls, ["1 second"]);
+          assert.equal(spawnForceKillAfter, "30 seconds");
+          assert.deepEqual(killCalls, ["30 seconds"]);
           assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
           assert.include(
             yield* git(cwd, ["worktree", "list", "--porcelain"]),
@@ -11665,7 +11665,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* Deferred.await(started);
         yield* Fiber.interrupt(fiber);
 
-        assert.deepEqual(killCalls, ["1 second"]);
+        assert.deepEqual(killCalls, ["30 seconds"]);
         assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
         assert.include(
           yield* git(cwd, ["worktree", "list", "--porcelain"]),

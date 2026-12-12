@@ -13775,7 +13775,52 @@
     ["environment"],
     ", ale nie może zmieniać ich ustawień."
   ],
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
+  ],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "Nie udało się zaktualizować logowania dostawcy.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "706a381ab54273c1": "Brak obsługi logowania w aplikacji. Skorzystaj z dokumentacji dostawcy, aby dokończyć konfigurację.",
   "e127a4080352792f": "Połącz, aby wczytać modele",
@@ -16210,6 +16255,8 @@
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
   "3affeaee1763fbcb": "Ulubione",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "Środowisko uruchomieniowe",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Zarządzaj ukrytymi modelami",
@@ -16297,6 +16344,9 @@
   "e3c5b4c1821c139f": "Nie udało się skopiować żądania. Spróbuj ponownie.",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "81a989fc31822ef0": "Nie udało się otworzyć ChatGPT. Przejdź do chatgpt.com → Ustawienia → Użycie.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "Żądanie skopiowane. Wyślij je do administratora swojego obszaru roboczego.",
   "f67e08a6379e5113": "Twój obszar roboczy osiągnął limit używania planu ChatGPT w innych aplikacjach. Skopiuj żądanie, aby poprosić administratora obszaru roboczego o zwiększenie limitów użycia.",
   "b152a7ea4ea18e5b": "Sprawdź swoje ustawienia użycia w ChatGPT.",
@@ -16305,6 +16355,8 @@
   "848872c6a6fcce86": ["Osiągnięto limit użycia. Resetuj ", ["date"], "."],
   "e071a7d8652e5d25": ["Osiągnięto limit użycia. Resetuje się ", ["date"], "."],
   "7b4a828c9d56d0e4": "Osiągnięto limit użycia. Dostawca nie zgłosił czasu resetu. Ponów ręcznie, gdy limit będzie dostępny.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "Anuluj automatyczne wznawianie",
   "aaa782de8438d020": "Wznów po odroczeniu",
   "35caf7a3c7b51ac3": "Wznów teraz",
@@ -16942,6 +16994,16 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
   "5b846858b8f65524": [

@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { T, useGT, Var } from "gt-react-native";
+import { T, part, plural, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -8,10 +8,12 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   isManagedDriverAllowed,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type EnvironmentId,
   type ProviderAuthResponse,
-  type ProviderInstanceId,
   type ServerProvider,
 } from "@onicode/contracts";
 import type { StaticScreenProps } from "@react-navigation/native";
@@ -32,7 +34,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -127,6 +129,17 @@ function EnvironmentProviders({
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
+  const hasManagedClaude = providers.some(
+    (provider) => provider.driver === CLAUDE_DRIVER && provider.managedPool !== undefined,
+  );
+  const antigravityAccounts = providers.filter((provider) => provider.driver === "antigravity");
+  const hasMultipleAntigravityInstances = antigravityAccounts.length > 1;
+  const canAddGoogleAccount =
+    antigravityAccounts.some((provider) => provider.installed) &&
+    isManagedDriverAllowed(
+      environment.serverConfig.managedPolicy,
+      ProviderDriverKind.make("antigravity"),
+    );
   const canAddClaude = isManagedDriverAllowed(
     environment.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
@@ -139,6 +152,7 @@ function EnvironmentProviders({
           environment={environment}
           provider={provider}
           divider={index > 0}
+          hasMultipleAntigravityInstances={hasMultipleAntigravityInstances}
         />
       ))}
       {accounts.length === 0 ? (
@@ -149,8 +163,213 @@ function EnvironmentProviders({
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
+      {hasManagedClaude ? <SyncManagedClaudePoolsRow environment={environment} /> : null}
+      {canAddGoogleAccount ? (
+        <AddGoogleAccountRow environment={environment} providers={providers} />
+      ) : null}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
+  );
+}
+
+const MOBILE_ANTIGRAVITY_SWATCHES = [
+  "#2563eb",
+  "#7c3aed",
+  "#059669",
+  "#d97706",
+  "#e11d48",
+  "#0d9488",
+  "#d97757",
+  "#64748b",
+] as const;
+
+function SyncManagedClaudePoolsRow({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const syncCommand = useAtomCommand(serverEnvironment.syncManagedClaudePools, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [syncing, setSyncing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const sync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    setNote(null);
+    const result = await syncCommand({ environmentId: environment.environmentId, input: {} });
+    setSyncing(false);
+    if (result._tag === "Success") {
+      const syncedPools = result.value.pools;
+      const createdCount = syncedPools.filter((pool) => pool.created).length;
+      const updatedCount = syncedPools.filter((pool) => pool.updated).length;
+      setNote(
+        createdCount > 0 || updatedCount > 0
+          ? gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`Synced ${{ count: syncedPools.length }} pool (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+                other: part`Synced ${{ count: syncedPools.length }} pools (${{ created: createdCount }} added, ${{ updated: updatedCount }} updated).`,
+              },
+            )}`
+          : gt`${plural(
+              { count: syncedPools.length },
+              {
+                one: part`${{ count: syncedPools.length }} pool is up to date.`,
+                other: part`All ${{ count: syncedPools.length }} pools are up to date.`,
+              },
+            )}`,
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setNote(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt`Could not sync Managed Claude pools.`,
+      );
+    }
+  };
+  return (
+    <View className="border-t border-border-subtle">
+      <SettingsActionRow
+        label={syncing ? gt`Syncing Managed Claude pools…` : gt`Sync Managed Claude pools`}
+        {...(note ? { description: note } : {})}
+        loading={syncing}
+        disabled={syncing}
+        onPress={() => void sync()}
+      />
+    </View>
+  );
+}
+
+function AddGoogleAccountRow({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const startAuth = useAtomCommand(serverEnvironment.startProviderAuth, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const addAccount = async () => {
+    if (adding) return;
+    setAdding(true);
+    setError(null);
+    const existingIds = new Set<string>([
+      ...Object.keys(environment.serverConfig.settings.providerInstances ?? {}),
+      ...providers.map((provider) => provider.instanceId),
+    ]);
+    let index = 2;
+    while (existingIds.has(`antigravity-${index}`)) index += 1;
+    const instanceId = ProviderInstanceId.make(`antigravity-${index}`);
+    const antigravityProviders = providers.filter((provider) => provider.driver === "antigravity");
+    const usedColors = new Set(
+      antigravityProviders
+        .map((provider) => provider.accentColor?.toLowerCase())
+        .filter((color): color is string => Boolean(color)),
+    );
+    const accentColor =
+      MOBILE_ANTIGRAVITY_SWATCHES.find((swatch) => !usedColors.has(swatch.toLowerCase())) ??
+      MOBILE_ANTIGRAVITY_SWATCHES[
+        antigravityProviders.length % MOBILE_ANTIGRAVITY_SWATCHES.length
+      ]!;
+    const canWriteSettings = readEnvironmentScope(
+      environment.environmentId,
+      AuthSettingsWriteScope,
+    );
+    const existingAgPoolEntry = canWriteSettings
+      ? Object.entries(environment.serverConfig.settings.providerPools ?? {}).find(
+          ([, config]) => config.driver === "antigravity",
+        )
+      : undefined;
+    const poolPatch =
+      existingAgPoolEntry &&
+      !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
+        ? {
+            providerPools: {
+              [existingAgPoolEntry[0]]: {
+                ...existingAgPoolEntry[1],
+                members: [
+                  ...existingAgPoolEntry[1].members,
+                  { instanceId, role: "primary" as const },
+                ],
+              },
+            },
+          }
+        : {};
+    const createResult = await mutate({
+      environmentId: environment.environmentId,
+      input: {
+        patch: poolPatch,
+        providerInstanceMutation: {
+          operation: "upsert",
+          instanceId,
+          instance: {
+            driver: ProviderDriverKind.make("antigravity"),
+            displayName: gt`Antigravity ${{ number: index }}`,
+            accentColor,
+            enabled: true,
+          },
+        },
+      },
+    });
+    if (createResult._tag === "Failure") {
+      setAdding(false);
+      if (!isAtomCommandInterrupted(createResult)) {
+        const failure = squashAtomCommandFailure(createResult);
+        setError(
+          failure instanceof Error
+            ? (errorDisplayMessage(failure, m) ?? failure.message)
+            : gt`Could not add Google account.`,
+        );
+      }
+      return;
+    }
+    let lastAuthFailure: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const authResult = await startAuth({
+        environmentId: environment.environmentId,
+        input: { instanceId },
+      });
+      if (authResult._tag === "Success") {
+        lastAuthFailure = null;
+        break;
+      }
+      if (isAtomCommandInterrupted(authResult)) {
+        lastAuthFailure = null;
+        break;
+      }
+      lastAuthFailure = squashAtomCommandFailure(authResult);
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    if (lastAuthFailure !== null) {
+      setError(
+        lastAuthFailure instanceof Error
+          ? (errorDisplayMessage(lastAuthFailure, m) ?? lastAuthFailure.message)
+          : gt`Added account, but could not start Google sign-in. Open it above to sign in.`,
+      );
+    }
+    setAdding(false);
+  };
+  return (
+    <View className="border-t border-border-subtle">
+      <SettingsActionRow
+        label={adding ? gt`Adding Google account…` : gt`Add Google account`}
+        {...(error ? { description: error } : {})}
+        loading={adding}
+        disabled={adding}
+        onPress={() => void addAccount()}
+      />
+    </View>
   );
 }
 
@@ -174,10 +393,12 @@ function ProviderAccount({
   environment,
   provider,
   divider,
+  hasMultipleAntigravityInstances,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly divider: boolean;
+  readonly hasMultipleAntigravityInstances: boolean;
 }) {
   const gt = useGT();
   const environmentId = environment.environmentId;
@@ -285,22 +506,30 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const needsKeyringIsolation =
+    signedIn &&
+    !active &&
+    provider.driver === "antigravity" &&
+    provider.auth.usesSharedKeyring === true &&
+    hasMultipleAntigravityInstances;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
         ? gt`Turned off`
-        : signedIn
-          ? gt`Signed in`
-          : isDiscovering
-            ? gt`Discovering sign-in methods…`
-            : needsExternalSetup
-              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-              : !provider.installed
-                ? gt`Not installed`
-                : usesCredentials
-                  ? gt`Connect to load models`
-                  : gt`Not signed in`;
+        : needsKeyringIsolation
+          ? gt`Sign in again to isolate this account from other Google accounts.`
+          : signedIn
+            ? gt`Signed in`
+            : isDiscovering
+              ? gt`Discovering sign-in methods…`
+              : needsExternalSetup
+                ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+                : !provider.installed
+                  ? gt`Not installed`
+                  : usesCredentials
+                    ? gt`Connect to load models`
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,

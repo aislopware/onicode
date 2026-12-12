@@ -106,6 +106,8 @@ export type PushRelayedThread = typeof PushRelayedThread.Type;
 
 /** An environment's agents, handed over its link to the environment its devices show them on. */
 export const PushActivityRelayRequest = Schema.Struct({
+  /** Sender's environment id, so a rotated session can evict older sessions even when `threads` is empty. */
+  environmentId: Schema.optionalKey(EnvironmentId),
   label: relayText(120),
   /** The devices that chose the receiving environment for their card. */
   deviceIds: Schema.Array(PushDeviceId).check(Schema.isMaxLength(32)),

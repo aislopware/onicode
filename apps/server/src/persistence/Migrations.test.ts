@@ -200,10 +200,10 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("migration 160 backfills inline_work_output = 2 for failed completed commands", () =>
+  it.effect("migration 161 backfills inline_work_output = 2 for failed completed commands", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 159 });
+      yield* runMigrations({ toMigrationInclusive: 160 });
 
       const failedExitCode = {
         id: "cmd-fail-exit",

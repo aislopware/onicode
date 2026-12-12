@@ -39,12 +39,14 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  hasMultipleAntigravityInstances = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly hasMultipleAntigravityInstances?: boolean;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -83,6 +85,12 @@ export function ProviderAuthenticationSection({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const needsKeyringIsolation =
+    signedIn &&
+    !active &&
+    provider.driver === "antigravity" &&
+    provider.auth.usesSharedKeyring === true &&
+    hasMultipleAntigravityInstances;
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
@@ -95,15 +103,17 @@ export function ProviderAuthenticationSection({
           : interaction?.type === "credentials"
             ? gt`Enter your credentials below.`
             : gt`Finish signing in in your browser.`
-    : signedIn
-      ? gt`Signed in.`
-      : isDiscovering
-        ? gt`Discovering sign-in methods…`
-        : needsExternalSetup
-          ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-          : usesCredentials
-            ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
-            : gt`Sign in on ${{ environment: environmentLabel }}.`;
+    : needsKeyringIsolation
+      ? gt`Signed in using the shared system Keychain. Sign in again to isolate this account from other Google accounts.`
+      : signedIn
+        ? gt`Signed in.`
+        : isDiscovering
+          ? gt`Discovering sign-in methods…`
+          : needsExternalSetup
+            ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+            : usesCredentials
+              ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
+              : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
@@ -173,18 +183,25 @@ export function ProviderAuthenticationSection({
       title={gt`Account`}
       description={
         signedIn && !active && provider.auth.email?.trim() ? (
-          <span>
-            <T>
-              Signed in as{" "}
-              <RedactedSensitiveText
-                key={provider.auth.email}
-                value={provider.auth.email}
-                ariaLabel={gt`Toggle account email visibility`}
-                revealTooltip={gt`Click to reveal email`}
-                hideTooltip={gt`Click to hide email`}
-                className="max-w-full truncate"
-              />
-            </T>
+          <span className="flex flex-col gap-0.5">
+            <span>
+              <T>
+                Signed in as{" "}
+                <RedactedSensitiveText
+                  key={provider.auth.email}
+                  value={provider.auth.email}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                  className="max-w-full truncate"
+                />
+              </T>
+            </span>
+            {needsKeyringIsolation ? (
+              <span role="status" className="text-warning-foreground">
+                {gt`Using shared system Keychain. Sign in again to isolate this account from other Google accounts.`}
+              </span>
+            ) : null}
           </span>
         ) : (
           <span role="status">{accountDescription}</span>

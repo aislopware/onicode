@@ -11777,7 +11777,52 @@
     ["environment"],
     " のプロバイダーを表示できますが、設定は変更できません。"
   ],
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
+  ],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "プロバイダーのサインインを更新できませんでした。",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "サインイン方法を検出しています…",
   "706a381ab54273c1": "アプリ内でのサインイン方法は提供されていません。プロバイダーのドキュメントに従ってセットアップを完了してください。",
   "e127a4080352792f": "モデルを読み込むには接続してください",
@@ -14112,6 +14157,8 @@
   "de533f3b7a625f7b": "モデルを利用できません",
   "a7a253c5faa4cd0d": "Web またはデスクトップでこのプロバイダーをセットアップするか、別のモデルを選択してください。",
   "3affeaee1763fbcb": "お気に入り",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "ランタイム",
   "eb063890f20c2cbb": "カタログ",
   "a146ee1d9ef69ff7": "非表示のモデルを管理",
@@ -14197,6 +14244,9 @@
   "e3c5b4c1821c139f": "リクエストをコピーできませんでした。もう一度お試しください。",
   "809a44f7d19a7a67": "使用量を管理",
   "81a989fc31822ef0": "ChatGPT を開けませんでした。chatgpt.com → 設定 → 使用量 に移動してください。",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "リクエストをコピーしました。ワークスペースの管理者に送ってください。",
   "f67e08a6379e5113": "ChatGPT プランを他のアプリで使用する際の、ワークスペースの上限に達しました。リクエストをコピーして、ワークスペースの管理者に使用量の上限の引き上げを依頼してください。",
   "b152a7ea4ea18e5b": "ChatGPT で使用量の設定を確認してください。",
@@ -14205,6 +14255,8 @@
   "848872c6a6fcce86": ["使用量の上限に達しました。", ["date"], " にリセットされました。"],
   "e071a7d8652e5d25": ["使用量の上限に達しました。", ["date"], " にリセットされます。"],
   "7b4a828c9d56d0e4": "使用量の上限に達しました。プロバイダーからリセット時刻が報告されていません。上限が回復したら手動で再試行してください。",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "自動再開をキャンセル",
   "aaa782de8438d020": "スヌーズ後に再開",
   "35caf7a3c7b51ac3": "今すぐ再開",
@@ -14781,6 +14833,16 @@
   "1d27750e85c2b8dc": "アカウント",
   "d0fa717d49d42313": "アカウントのメールアドレスを非表示",
   "9028c87074e02483": "アカウントのメールアドレスを表示",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "サインイン済み",
   "689e6589f69aad05": "取得元",
   "5b846858b8f65524": [

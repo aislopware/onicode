@@ -11495,7 +11495,52 @@
   "4614a422f1430cd7": "名称",
   "89c5ab924f851b78": "移除工作副本",
   "edfb4e1dda239c75": ["此连接可以查看 ", ["environment"], " 的提供方，但无法更改其设置。"],
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
+  ],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "无法更新提供方登录。",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "正在查找登录方式…",
   "706a381ab54273c1": "提供方未提供应用内登录。请按提供方文档完成设置。",
   "e127a4080352792f": "连接以加载模型",
@@ -13747,6 +13792,8 @@
   "de533f3b7a625f7b": "模型不可用",
   "a7a253c5faa4cd0d": "请在网页端或桌面端设置此提供方，或选择其他模型。",
   "3affeaee1763fbcb": "收藏",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "运行环境",
   "eb063890f20c2cbb": "目录",
   "a146ee1d9ef69ff7": "管理隐藏的模型",
@@ -13832,6 +13879,9 @@
   "e3c5b4c1821c139f": "无法复制请求。请重试。",
   "809a44f7d19a7a67": "管理用量",
   "81a989fc31822ef0": "无法打开 ChatGPT。请前往 chatgpt.com → 设置 → 用量。",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "请求已复制。请将其发送给你的工作区管理员。",
   "f67e08a6379e5113": "你已达到工作区允许在其他应用中使用 ChatGPT 套餐的上限。复制一份申请，请工作区管理员提高用量限制。",
   "b152a7ea4ea18e5b": "在 ChatGPT 中查看你的用量设置。",
@@ -13840,6 +13890,8 @@
   "848872c6a6fcce86": ["已达到用量限制。已于 ", ["date"], " 重置。"],
   "e071a7d8652e5d25": ["已达到用量限制。", ["date"], " 重置。"],
   "7b4a828c9d56d0e4": "已达到用量限制。提供方未报告重置时间。请在额度可用时手动重试。",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "取消自动继续",
   "aaa782de8438d020": "推迟结束后继续",
   "35caf7a3c7b51ac3": "立即继续",
@@ -14403,6 +14455,16 @@
   "1d27750e85c2b8dc": "账户",
   "d0fa717d49d42313": "隐藏账户邮箱",
   "9028c87074e02483": "显示账户邮箱",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "已登录",
   "689e6589f69aad05": "来源",
   "5b846858b8f65524": [

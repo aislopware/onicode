@@ -940,9 +940,17 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   const worker = started.success;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let stopped = false;
+  let notifyTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearNotifyTimer = () => {
+    if (notifyTimer !== undefined) {
+      clearTimeout(notifyTimer);
+      notifyTimer = undefined;
+    }
+  };
   const stop = (reason: string) => {
     if (stopped) return;
     stopped = true;
+    clearNotifyTimer();
     void worker.terminate();
     runFork(warn(reason));
   };
@@ -956,20 +964,21 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
+      clearNotifyTimer();
       return worker.terminate();
     }),
   );
-  let scheduled = false;
   return () => {
-    if (stopped || scheduled) return;
-    scheduled = true;
+    if (stopped || notifyTimer !== undefined) return;
     // Writes in the window share one check, which also runs after the last write.
     // oxlint-disable-next-line effecttsgo/global-timers -- Called from the writer's reply callback, outside a fiber.
-    setTimeout(() => {
-      scheduled = false;
+    const timer = setTimeout(() => {
+      notifyTimer = undefined;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       if (!stopped) worker.postMessage(0);
     }, CHECKPOINT_NOTIFY_MS);
+    timer.unref();
+    notifyTimer = timer;
   };
 });
 
