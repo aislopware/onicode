@@ -8992,3 +8992,4 @@ e322372189	take	added 'children past native slots' to oni.tasks.delegate guidanc
 d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
 9ba3fb30a1	take	adapted subagent link-card post-run wait onto Onicode childThreadRequestDetail + threadShell
 3084f50dfa	take	ignore mirrored subagent session_message on parent ACP session
+732941991c	take	RTL dir on issue and PR title editors
