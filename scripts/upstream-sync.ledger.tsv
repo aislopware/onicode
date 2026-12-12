@@ -9023,3 +9023,4 @@ e03dcba6b4	take	fix(web): long next-prompt suggestions wrap inside the composer 
 c4ee2abc32	take	Remapped client-runtime threadListV2 exports to threadList.ts, mapped list.bullet.indent to Hugeicons ListTreeIcon on Android, adapted ThreadRowOutlineFrame preserving snoozedWakeText, kept guest links omitted and offersThreadHandoff, scrubbed desktop-only docs, regenerated 11-locale mobile i18n
 ccfb322ea2	take	Ported cleanly
 96f5c65757	take	Ported cleanly
+488cd1aed8	take	Ported cleanly
