@@ -192,23 +192,37 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
   });
 
   it.effect(
-    "delivers Antigravity skills as real files, refreshes native edits, and isolates symlink cycles",
+    "delivers Antigravity skills as confined real files, handles DAGs/dangling links/deps, refreshes in-place edits, and isolates cycles",
     () =>
       withDelivery((delivery, home) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const nativeDir = path.join(home, "native-unslop");
-          yield* fs.makeDirectory(nativeDir, { recursive: true });
+          const secretPath = path.join(home, "outside-secret.txt");
+          yield* fs.writeFileString(secretPath, "TOP-SECRET");
+
+          const storeDir = path.join(home, "store-unslop");
+          yield* fs.makeDirectory(path.join(storeDir, "shared"), { recursive: true });
+          yield* fs.makeDirectory(path.join(storeDir, "node_modules", "pkg"), { recursive: true });
           yield* fs.writeFileString(
-            path.join(nativeDir, "SKILL.md"),
-            "---\nname: unslop\n---\nv1\n",
+            path.join(storeDir, "SKILL.md"),
+            "---\nname: Unslop\n---\nv1\n",
           );
-          const nativeSkill = {
+          yield* fs.writeFileString(path.join(storeDir, "shared", "ref.md"), "shared-doc");
+          yield* fs.writeFileString(
+            path.join(storeDir, "node_modules", "pkg", "index.js"),
+            "module.exports = 1;",
+          );
+          // Internal DAG symlink, broken symlink, and escaping symlink should not drop the skill.
+          yield* fs.symlink(path.join(storeDir, "shared"), path.join(storeDir, "alias-a"));
+          yield* fs.symlink(path.join(storeDir, "shared"), path.join(storeDir, "alias-b"));
+          yield* fs.symlink(path.join(storeDir, "does-not-exist"), path.join(storeDir, "broken"));
+          yield* fs.symlink(secretPath, path.join(storeDir, "escape.txt"));
+          const storeSkill = {
             slug: "unslop",
-            name: "unslop",
-            directory: nativeDir,
-            contentHash: `native:${nativeDir}`,
+            name: "Unslop",
+            directory: storeDir,
+            contentHash: "stored-hash-1",
           };
 
           const cyclicDir = path.join(home, "cyclic-skill");
@@ -223,29 +237,29 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
           };
 
           const first = yield* delivery.antigravity({
-            skills: [nativeSkill, cyclicSkill],
+            skills: [storeSkill, cyclicSkill],
             disabled: [],
           });
           assert.isDefined(first);
-          assert.deepStrictEqual(first!.deliveredSlugs, ["unslop"]);
-          const deliveredSkillMd = path.join(
-            first!.directory,
-            ".agents",
-            "skills",
-            "unslop",
-            "SKILL.md",
-          );
+          assert.deepStrictEqual(first!.deliveredSkills, [{ slug: "unslop", name: "Unslop" }]);
+          const deliveredRoot = path.join(first!.directory, ".agents", "skills", "unslop");
+          const deliveredSkillMd = path.join(deliveredRoot, "SKILL.md");
           const stat = yield* fs.stat(deliveredSkillMd);
           assert.strictEqual(stat.type, "File");
           assert.include(yield* fs.readFileString(deliveredSkillMd), "v1");
+          // Both DAG aliases materialized; dependency dir and escaping symlink omitted.
+          assert.isTrue(yield* fs.exists(path.join(deliveredRoot, "alias-a", "ref.md")));
+          assert.isTrue(yield* fs.exists(path.join(deliveredRoot, "alias-b", "ref.md")));
+          assert.isFalse(yield* fs.exists(path.join(deliveredRoot, "node_modules")));
+          assert.isFalse(yield* fs.exists(path.join(deliveredRoot, "escape.txt")));
 
-          // Editing a native skill changes its fingerprint and produces a fresh view with updated content.
+          // In-place edit (even on a store skill with fixed contentHash) refreshes the Antigravity view.
           yield* fs.writeFileString(
-            path.join(nativeDir, "SKILL.md"),
-            "---\nname: unslop\n---\nv2 updated content\n",
+            path.join(storeDir, "SKILL.md"),
+            "---\nname: Unslop\n---\nv2 updated content\n",
           );
           const second = yield* delivery.antigravity({
-            skills: [nativeSkill],
+            skills: [storeSkill],
             disabled: [],
           });
           assert.isDefined(second);

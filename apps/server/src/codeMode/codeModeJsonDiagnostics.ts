@@ -3,7 +3,7 @@
  * (strict, never repairs) and enriched `describeThrownError` (ShellError, AggregateError, cause, typos).
  */
 export const CODE_MODE_JSON_DIAGNOSTICS = String.raw`
-const JSON_DIAGNOSIS_KEY = Symbol.for("onicode.jsonDiagnosis");
+const JSON_DIAGNOSIS_KEY = Symbol("onicode.jsonDiagnosis");
 
 const safeSlice = (s, start, end) => {
   let a = Math.max(0, start);
@@ -202,12 +202,13 @@ const locateJsonError = (s) => {
     else state = stack[stack.length - 1] === "{" ? "obj_sep" : "arr_sep";
   };
 
-  const unexpectedValue = () => {
+  const unexpectedValue = (afterArrayComma) => {
     const cm = checkComment();
     if (cm) return cm;
     const c = s.charCodeAt(i);
     if (c === 39) return fail(i, "JSON strings require double quotes, not single quotes", "single_quote", stack);
-    if (c === 93 || c === 125) return fail(i, "trailing comma before '" + s[i] + "'", "trailing_comma", stack);
+    if (afterArrayComma && c === 93) return fail(i, "trailing comma before ']'", "trailing_comma", stack);
+    if (c === 93 || c === 125) return fail(i, "unexpected '" + s[i] + "' where a JSON value was expected", "other", stack);
     if (c === 46) return fail(i, "JSON numbers require a leading zero before '.'", "other", stack);
     const word = readWord(s, i);
     if (word === "True" || word === "False" || word === "None") {
@@ -267,12 +268,13 @@ const locateJsonError = (s) => {
       state = "val";
     }
     if (state === "arr_sep") {
-      if (c === 44) { i++; state = "val"; continue; }
+      if (c === 44) { i++; state = "arr_val"; continue; }
       if (c === 93) { i++; stack.pop(); afterValue(); continue; }
       return fail(i, "expected ',' or ']' in array, got '" + escapeVisible(s[i]) + "'", "other", stack);
     }
 
-    // state === "val"
+    // state === "val" or "arr_val" (value after array comma)
+    const afterArrayComma = state === "arr_val";
     if (c === 123) { i++; stack.push("{"); state = "key_or_end"; continue; }
     if (c === 91) { i++; stack.push("["); state = "arr_val_or_end"; continue; }
     if (c === 34) {
@@ -295,7 +297,7 @@ const locateJsonError = (s) => {
         continue;
       }
     }
-    return unexpectedValue();
+    return unexpectedValue(afterArrayComma);
   }
 
   const endOfRoot = i;
@@ -388,7 +390,7 @@ const installJsonDiagnostics = () => {
       try {
         return nativeParse(text, reviver);
       } catch (e) {
-        throw makeDiagnosedJsonError(e, text, undefined, wrappedParse.parse);
+        throw makeDiagnosedJsonError(e, text, undefined, wrappedParse);
       }
     },
   }.parse;

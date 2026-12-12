@@ -72,8 +72,9 @@ const brief = (text: string) => {
 };
 
 const NO_OUTPUT_NOTE = [
-  "// A tool without an output schema returns unknown: its one text block, parsed as JSON when it is",
-  "// JSON, or else `{ content }` with each block as the server sent it and images as ImageRef.",
+  "// A tool without an output schema returns unknown: text blocks parsed as JSON (one block, or",
+  "// an array when all blocks are JSON objects/arrays), joined text when plain prose, or `{ content }`",
+  "// when non-text blocks appear (with images as ImageRef).",
 ];
 
 const resourceLines = (pad: string) => [
@@ -342,7 +343,7 @@ export const mcpDocsNote = (
   const where = `The typings of your mcp.* servers are index.d.ts and the files it names in ${dir}.`;
   if (signatures.text === "") return where;
   return [
-    `${where} Their tools, as input → result; a tool without a result type returns its text, parsed as JSON when it is JSON:`,
+    `${where} Their tools, as input → result; a tool without a result type returns parsed JSON (or JSON array for multi-JSON blocks), joined text, or { content } for mixed blocks:`,
     signatures.text,
     ...(signatures.omitted
       ? [

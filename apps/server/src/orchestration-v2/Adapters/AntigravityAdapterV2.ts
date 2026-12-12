@@ -466,11 +466,17 @@ export function makeAntigravityAcpAdapterFlavor(
     threadId: ThreadId,
   ) {
     if (skillDelivery === undefined || mcpSessions === undefined) {
-      return { addDirs: [] as ReadonlyArray<string>, deliveredSlugs: [] as ReadonlyArray<string> };
+      return {
+        addDirs: [] as ReadonlyArray<string>,
+        deliveredSkills: [] as ReadonlyArray<SkillDelivery.AntigravityDeliveredSkill>,
+      };
     }
     const tools = (yield* mcpSessions.read(threadId))?.tools;
     if (tools === undefined) {
-      return { addDirs: [] as ReadonlyArray<string>, deliveredSlugs: [] as ReadonlyArray<string> };
+      return {
+        addDirs: [] as ReadonlyArray<string>,
+        deliveredSkills: [] as ReadonlyArray<SkillDelivery.AntigravityDeliveredSkill>,
+      };
     }
     // Plugin skills and commands come through the view too, so the thread's switches reach them.
     const commands = yield* antigravityCommandSkills(tools).pipe(
@@ -496,8 +502,14 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     );
     return view === undefined
-      ? { addDirs: [] as ReadonlyArray<string>, deliveredSlugs: [] as ReadonlyArray<string> }
-      : { addDirs: [view.directory] as ReadonlyArray<string>, deliveredSlugs: view.deliveredSlugs };
+      ? {
+          addDirs: [] as ReadonlyArray<string>,
+          deliveredSkills: [] as ReadonlyArray<SkillDelivery.AntigravityDeliveredSkill>,
+        }
+      : {
+          addDirs: [view.directory] as ReadonlyArray<string>,
+          deliveredSkills: view.deliveredSkills,
+        };
   });
   // A runtime without a thread credential (a helper or probe) gets no code-mode index.
   const buildSessionSystemPromptAppend = Effect.fnUntraced(function* (
@@ -652,8 +664,8 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      const expectedSkillSlugs = skillView.deliveredSlugs;
-      let verifiedDeliveredSkills = expectedSkillSlugs.length === 0;
+      const expectedSkills = skillView.deliveredSkills;
+      let verifiedDeliveredSkills = expectedSkills.length === 0;
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
@@ -798,17 +810,19 @@ export function makeAntigravityAcpAdapterFlavor(
               const advertised = new Set(
                 (update.availableCommands ?? []).map((command) => command.name.toLowerCase()),
               );
-              const missing = expectedSkillSlugs.filter(
-                (slug) => !advertised.has(slug.toLowerCase()),
+              const missing = expectedSkills.filter(
+                (skill) =>
+                  !advertised.has(skill.name.toLowerCase()) &&
+                  !advertised.has(skill.slug.toLowerCase()),
               );
               if (missing.length > 0) {
                 return Effect.logWarning(
                   "Antigravity session did not list all delivered Onicode skills.",
                   {
                     threadId: input.threadId,
-                    deliveredCount: expectedSkillSlugs.length,
+                    deliveredCount: expectedSkills.length,
                     missingCount: missing.length,
-                    missingSlugs: missing,
+                    missingSlugs: missing.map((skill) => skill.slug),
                   },
                 ).pipe(
                   Effect.andThen(

@@ -3,6 +3,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import { SkillsError } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -99,11 +100,16 @@ export interface ClaudeSkillDelivery {
   readonly readOnly: ReadonlyArray<string>;
 }
 
+export interface AntigravityDeliveredSkill {
+  readonly slug: string;
+  readonly name: string;
+}
+
 export interface AntigravitySkillDelivery {
   /** Passed as `--add-dir`; holds `.agents/skills/<slug>` and `.agents/skills.json`. */
   readonly directory: string;
-  /** Slugs successfully materialized into `.agents/skills/<slug>` for this view. */
-  readonly deliveredSlugs: ReadonlyArray<string>;
+  /** Skills successfully materialized into `.agents/skills/<slug>` for this view. */
+  readonly deliveredSkills: ReadonlyArray<AntigravityDeliveredSkill>;
 }
 
 /**
@@ -149,17 +155,27 @@ const encodeSkillsJson = Schema.encodeSync(
 );
 
 /** Bounds for dereferenced Antigravity skill copies so symlink loops or linked deps cannot bloat views. */
-const MAX_SKILL_COPY_FILES = 1_024;
+const MAX_SKILL_COPY_FILES = 2_000;
 const MAX_SKILL_COPY_BYTES = 32 * 1024 * 1024;
 const MAX_SKILL_FINGERPRINT_DEPTH = 16;
+const SKIPPED_SKILL_ENTRY_NAMES: ReadonlySet<string> = new Set([".git", ".DS_Store", "__MACOSX"]);
+const DEPENDENCY_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", ".venv", "__pycache__"]);
+
+const isInsideRoot = (realRoot: string, target: string): boolean => {
+  const rel = NodePath.relative(realRoot, target);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(rel))
+  );
+};
 
 /**
- * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) for `native:` skills whose `contentHash`
- * only encodes their path, so mid-run edits to native skills produce a fresh Antigravity view.
+ * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) so in-place edits to native or store
+ * skills produce a fresh Antigravity view without restarting the server.
  */
 async function fingerprintSkillTree(rootDir: string): Promise<string> {
   const realRoot = await NodeFSP.realpath(rootDir);
-  const visited = new Set<string>([realRoot]);
+  const ancestors = new Set<string>([realRoot]);
   const entries: Array<string> = [];
   let fileCount = 0;
 
@@ -169,24 +185,28 @@ async function fingerprintSkillTree(rootDir: string): Promise<string> {
     dirents.sort((a, b) => a.name.localeCompare(b.name));
     for (const dirent of dirents) {
       if (fileCount >= MAX_SKILL_COPY_FILES) break;
-      const full = `${dir}/${dirent.name}`;
+      if (SKIPPED_SKILL_ENTRY_NAMES.has(dirent.name) || DEPENDENCY_DIR_NAMES.has(dirent.name)) {
+        continue;
+      }
+      const full = NodePath.join(dir, dirent.name);
       const rel = relPrefix === "" ? dirent.name : `${relPrefix}/${dirent.name}`;
       let stat: NodeFS.Stats;
+      let realTarget: string;
       try {
         stat = await NodeFSP.stat(full);
+        realTarget = await NodeFSP.realpath(full);
       } catch {
         continue;
       }
+      if (!isInsideRoot(realRoot, realTarget)) continue;
       if (stat.isDirectory()) {
-        let realSub: string;
+        if (ancestors.has(realTarget)) continue;
+        ancestors.add(realTarget);
         try {
-          realSub = await NodeFSP.realpath(full);
-        } catch {
-          continue;
+          await walk(full, rel, depth + 1);
+        } finally {
+          ancestors.delete(realTarget);
         }
-        if (visited.has(realSub)) continue;
-        visited.add(realSub);
-        await walk(full, rel, depth + 1);
       } else if (stat.isFile()) {
         fileCount += 1;
         entries.push(`${rel}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
@@ -199,12 +219,12 @@ async function fingerprintSkillTree(rootDir: string): Promise<string> {
 }
 
 /**
- * Copies one skill into `destDir` with dereferenced symlinks, cycle detection, and file/byte caps
- * using copy-on-write (`COPYFILE_FICLONE`) when supported by the filesystem.
+ * Copies one skill into `destDir` with confined dereferencing, ancestor cycle detection,
+ * dependency-dir skipping, and file/byte caps using copy-on-write when supported.
  */
 async function copySkillTree(srcDir: string, destDir: string): Promise<void> {
   const realRoot = await NodeFSP.realpath(srcDir);
-  const visitedDirs = new Set<string>([realRoot]);
+  const ancestors = new Set<string>([realRoot]);
   let files = 0;
   let bytes = 0;
 
@@ -215,16 +235,33 @@ async function copySkillTree(srcDir: string, destDir: string): Promise<void> {
     await NodeFSP.mkdir(dst, { recursive: true });
     const dirents = await NodeFSP.readdir(src, { withFileTypes: true });
     for (const dirent of dirents) {
-      const srcChild = `${src}/${dirent.name}`;
-      const dstChild = `${dst}/${dirent.name}`;
-      const stat = await NodeFSP.stat(srcChild);
+      if (SKIPPED_SKILL_ENTRY_NAMES.has(dirent.name) || DEPENDENCY_DIR_NAMES.has(dirent.name)) {
+        continue;
+      }
+      const srcChild = NodePath.join(src, dirent.name);
+      const dstChild = NodePath.join(dst, dirent.name);
+      let stat: NodeFS.Stats;
+      let realTarget: string;
+      try {
+        stat = await NodeFSP.stat(srcChild);
+        realTarget = await NodeFSP.realpath(srcChild);
+      } catch {
+        // Skip broken symlinks or unreadable entries rather than dropping the entire skill.
+        continue;
+      }
+      if (!isInsideRoot(realRoot, realTarget)) {
+        continue;
+      }
       if (stat.isDirectory()) {
-        const realSub = await NodeFSP.realpath(srcChild);
-        if (visitedDirs.has(realSub)) {
+        if (ancestors.has(realTarget)) {
           throw new Error(`Symlink cycle detected in skill at ${dirent.name}.`);
         }
-        visitedDirs.add(realSub);
-        await walkCopy(srcChild, dstChild, depth + 1);
+        ancestors.add(realTarget);
+        try {
+          await walkCopy(srcChild, dstChild, depth + 1);
+        } finally {
+          ancestors.delete(realTarget);
+        }
       } else if (stat.isFile()) {
         files += 1;
         bytes += stat.size;
@@ -384,10 +421,15 @@ const make = Effect.gen(function* () {
             ),
           );
         }
+        const targetDir = path.join(skillsDir, skill.slug);
         yield* Effect.tryPromise({
-          try: () => hardlinkTree(cacheDir, path.join(skillsDir, skill.slug)),
+          try: () => hardlinkTree(cacheDir, targetDir),
           catch: (cause) => new Cause.UnknownError(cause, "Could not materialize a skill view."),
-        });
+        }).pipe(
+          Effect.onError(() =>
+            fs.remove(targetDir, { recursive: true, force: true }).pipe(Effect.ignore),
+          ),
+        );
         return true;
       }).pipe(
         Effect.catchCause((cause) =>
@@ -418,15 +460,13 @@ const make = Effect.gen(function* () {
     yield* recordCatalog("antigravity", skills);
     if (skills.length === 0 && exclude.length === 0) return undefined;
     const fingerprinted = yield* Effect.forEach(skills, (skill) =>
-      skill.contentHash.startsWith("native:")
-        ? Effect.tryPromise({
-            try: () => fingerprintSkillTree(skill.directory),
-            catch: () => skill.contentHash,
-          }).pipe(
-            Effect.orElseSucceed(() => skill.contentHash),
-            Effect.map((treeHash) => ({ skill, fingerprint: `${skill.contentHash}#${treeHash}` })),
-          )
-        : Effect.succeed({ skill, fingerprint: skill.contentHash }),
+      Effect.tryPromise({
+        try: () => fingerprintSkillTree(skill.directory),
+        catch: () => skill.contentHash,
+      }).pipe(
+        Effect.orElseSucceed(() => skill.contentHash),
+        Effect.map((treeHash) => ({ skill, fingerprint: `${skill.contentHash}#${treeHash}` })),
+      ),
     );
     const key = viewKey([
       ...fingerprinted.map(
@@ -455,10 +495,20 @@ const make = Effect.gen(function* () {
         }
       }),
     );
-    const deliveredSlugs = yield* fs
-      .readDirectory(path.join(directory, ".agents", "skills"))
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    return { directory, deliveredSlugs } satisfies AntigravitySkillDelivery;
+    const materialized = new Set(
+      (yield* fs
+        .readDirectory(path.join(directory, ".agents", "skills"))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).map(lower),
+    );
+    const seenDelivered = new Set<string>();
+    const deliveredSkills: Array<AntigravityDeliveredSkill> = [];
+    for (const skill of skills) {
+      const keySlug = lower(skill.slug);
+      if (seenDelivered.has(keySlug) || !materialized.has(keySlug)) continue;
+      seenDelivered.add(keySlug);
+      deliveredSkills.push({ slug: skill.slug, name: skill.name });
+    }
+    return { directory, deliveredSkills } satisfies AntigravitySkillDelivery;
   });
 
   const codex = Effect.fn("SkillDelivery.codex")(function* (

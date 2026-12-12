@@ -19,6 +19,10 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
   };
 };
 
+const sanitizeJsonSyntaxError = (message: string): string =>
+  // V8 embeds input slices like `, ..."secret"... is not valid JSON`; drop the slice, keep position/line/col.
+  message.replace(/,\s*(?:\.\.\.)?"[\s\S]*"(?:\.\.\.)?\s*(is not valid JSON)/u, " $1");
+
 const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, parseOptions) => {
   const withoutBom = input.startsWith("\uFEFF") ? input.slice(1) : input;
   // Preserve newlines and character lengths so JSON.parse line/column positions match the input.
@@ -47,7 +51,7 @@ const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, pars
       new SchemaIssue.InvalidValue(
         {
           expected: "a valid JSON string",
-          ...(error instanceof Error ? { message: error.message } : {}),
+          ...(error instanceof Error ? { message: sanitizeJsonSyntaxError(error.message) } : {}),
         },
         input,
         parseOptions,

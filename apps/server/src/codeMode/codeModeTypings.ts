@@ -311,16 +311,18 @@ const indent = (text: string, pad: string) =>
     .map((line) => (line.length > 0 ? `${pad}${line}` : line))
     .join("\n");
 
-/** Rewrites MCP tool names in docs (`oni_thread_wait`) to the code path a script calls. */
-export const docRewriter = (paths: ReadonlyMap<string, string>) => {
+/** Rewrites flat MCP tool names (`oni_thread_wait`) to code-mode op paths without escaping JSDoc. */
+export const toolNameRewriter = (paths: ReadonlyMap<string, string>) => {
   const names = [...paths.keys()].toSorted((a, b) => b.length - a.length);
   const pattern = names.length === 0 ? undefined : new RegExp(`\\b(${names.join("|")})\\b`, "g");
-  return (text: string) => {
-    const safe = text.replace(/\*\//g, "*\\/");
-    return pattern === undefined
-      ? safe
-      : safe.replace(pattern, (match) => paths.get(match) ?? match);
-  };
+  return (text: string) =>
+    pattern === undefined ? text : text.replace(pattern, (match) => paths.get(match) ?? match);
+};
+
+/** Rewrites MCP tool names in `.d.ts` JSDoc comments and escapes `*\/` comment closers. */
+export const docRewriter = (paths: ReadonlyMap<string, string>) => {
+  const rewriteNames = toolNameRewriter(paths);
+  return (text: string) => rewriteNames(text.replace(/\*\//g, "*\\/"));
 };
 
 const RESERVED_WORDS: ReadonlySet<string> = new Set(

@@ -86,17 +86,16 @@ const withoutTrailingNewline = (text: string) => (text.endsWith("\n") ? text.sli
 const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
   typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
 
-/** Error data the result text already shows: the log, stack, codeframe, shell output, diagnosis, or exit. */
-const SHOWN_IN_TEXT: ReadonlySet<string> = new Set([
-  "log",
-  "stack",
-  "logTail",
-  "codeframe",
-  "stderr",
-  "stdout",
-  "diagnosis",
-]);
+/** Error data always shown outside `data`: the run log, its tail, and stack frames. */
+const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
+/** Extra keys hidden only on `script_threw` (rendered directly by `errorText` or counted as metrics). */
+const SCRIPT_THREW_HIDDEN_KEYS: ReadonlySet<string> = new Set(["stderr", "stdout", "diagnosis"]);
 const SHOWN_IN_HEADER: ReadonlySet<string> = new Set(["exitCode", "signal"]);
+
+const isHiddenErrorDataKey = (error: OniError, key: string): boolean =>
+  SHOWN_IN_TEXT.has(key) ||
+  (error.reason === "script_threw" && SCRIPT_THREW_HIDDEN_KEYS.has(key)) ||
+  (error.reason === "compile_error" && key === "codeframe");
 const STACK_FRAME = /^\s*at /;
 
 /** How a script ended, for its header. */
@@ -150,7 +149,7 @@ const errorText = (error: OniError, logText = "") => {
   const rest = Object.fromEntries(
     Object.entries(data).filter(
       ([key, value]) =>
-        !SHOWN_IN_TEXT.has(key) &&
+        !isHiddenErrorDataKey(error, key) &&
         !SHOWN_IN_HEADER.has(key) &&
         !(key === "message" && value === error.message),
     ),
@@ -239,7 +238,9 @@ const scriptText = (execId: ExecId, result: ExecResult) => {
   const data = recordOf(error.data);
   // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
   const log = recordOf(data.log);
-  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
+  const rest = Object.fromEntries(
+    Object.entries(data).filter(([key]) => !isHiddenErrorDataKey(error, key)),
+  );
   const logText = typeof log.text === "string" ? log.text : "";
   return {
     ...assemble(

@@ -314,4 +314,11 @@ describe("CodeModeDocs", () => {
       assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  it("rewrites flat tool names in runtime errors without escaping */ sequences", () => {
+    assert.strictEqual(
+      CodeModeDocs.rewriteFlatToolNames("Call preview_open for src/**/*.ts (cron */5 * * * *)"),
+      "Call oni.preview.open for src/**/*.ts (cron */5 * * * *)",
+    );
+  });
 });

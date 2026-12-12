@@ -2981,7 +2981,7 @@ it("exposes strictly read-only inspection plus reconcile under oni.sync.* and va
     }
   }
   const signatures = codeModeSignatures();
-  assert.match(signatures, /^oni\.sync:/m);
+  assert.match(signatures, /^oni\.sync(?: \(environmentId\?\))?:/m);
   assert.include(signatures, "pendingApprovals(");
   assert.include(signatures, "reconcile(");
   assert.include(signatures, "members(");

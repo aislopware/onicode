@@ -533,6 +533,22 @@ describe("buildRunCodeResult", () => {
           }),
         });
         assert.notInclude(loudShell.envelope.text, "stderr:\nfatal: not a git repository");
+
+        // Non-script_threw OniErrors (e.g. browser_closed) keep their stderr in data and text.
+        const browserClosed = yield* build({
+          _tag: "Failed",
+          durationMs: 25,
+          error: oniError("unavailable", "Browser worker exited.", {
+            reason: "browser_closed",
+            tool: "browser.page",
+            data: { stderr: "chromium crash detail" },
+          }),
+        });
+        assert.include(browserClosed.envelope.text, "chromium crash detail");
+        assert.strictEqual(
+          (browserClosed.envelope.error?.data as { stderr?: string } | undefined)?.stderr,
+          "chromium crash detail",
+        );
       }).pipe(Effect.provide(layer)),
   );
 });

@@ -171,6 +171,9 @@ const JSON_DIAGNOSIS_KINDS = [
   "other",
 ] as const;
 export type JsonDiagnosisKind = (typeof JSON_DIAGNOSIS_KINDS)[number];
+const JSON_DIAGNOSIS_SET: ReadonlySet<string> = new Set(JSON_DIAGNOSIS_KINDS);
+export const isJsonDiagnosisKind = (value: unknown): value is JsonDiagnosisKind =>
+  typeof value === "string" && JSON_DIAGNOSIS_SET.has(value);
 
 export const codeModeJsonParseErrors = counter(
   "code_mode.json_parse_error",

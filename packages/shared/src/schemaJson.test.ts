@@ -57,11 +57,13 @@ Done.`),
     expect(decodeLenientJson('{"values":[1, 2,],}')).toEqual({ values: [1, 2] });
   });
 
-  it("preserves original line and column offsets when reporting syntax errors after comments and trailing commas", () => {
+  it("preserves original line and column offsets after comments and multi-line trailing commas without leaking snippets", () => {
     const broken = [
       "{",
       "  // header comment",
-      '  "a": [1, 2,], /* multi-line',
+      '  "a": [',
+      "    1,",
+      "  ], /* multi-line",
       "     block comment */",
       '  "b": 1 "c": 2',
       "}",
@@ -72,6 +74,23 @@ Done.`),
     } catch (error) {
       message = String(error);
     }
-    expect(message).toContain("line 5 column 10");
+    expect(message).toContain("line 7 column 10");
+
+    for (const payload of [
+      `{"apiKey": "super-secret-token", "bad": @@@}`,
+      `@super-secret-token${"x".repeat(80)}`,
+      `{"pad": "${"a".repeat(60)}", "secret": "top-secret-val", "bad": @@@, "tail": "${"b".repeat(60)}"}`,
+      `{"pad": "${"a".repeat(60)}", "secret": "end-secret-val", "bad": @@@}`,
+    ]) {
+      let tokenErr = "";
+      try {
+        decodeLenientJson(payload);
+      } catch (error) {
+        tokenErr = String(error);
+      }
+      expect(tokenErr).not.toContain("secret");
+      expect(tokenErr).not.toContain("...");
+      expect(tokenErr).toContain("is not valid JSON");
+    }
   });
 });

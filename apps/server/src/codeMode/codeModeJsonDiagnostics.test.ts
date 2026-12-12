@@ -107,6 +107,12 @@ describe("codeModeJsonDiagnostics", () => {
       expect(diag!.message).toContain("4 levels deep ({ { [ {)");
       expect(diag!.message).toContain("jm360://results/res_abc");
       expect(diag!.message.length).toBeLessThanOrEqual(650);
+
+      // Missing values or mismatched closers are not misclassified as trailing commas.
+      expect(harness.locateJsonError('{"a": }')?.diagnosis).toBe("other");
+      expect(harness.locateJsonError("[1, }")?.diagnosis).toBe("other");
+      expect(harness.locateJsonError("]")?.diagnosis).toBe("other");
+      expect(harness.locateJsonError("[1, 2,]")?.diagnosis).toBe("trailing_comma");
     });
 
     it("detects already-parsed objects and binary buffers without coercing to [object Object]", () => {

@@ -664,6 +664,12 @@ export const make = Effect.gen(function* () {
     return { ...rest, scope: repoScope(known.key), label: known.label };
   };
 
+  const RECALL_PROJECTS_TTL_MS = 30_000;
+  const recallProjectsCache = new Map<
+    MemoryScopeId,
+    { readonly projectIds: ReadonlyArray<ProjectId>; readonly expiresAt: number }
+  >();
+
   const stickyScope = Effect.fn("MemoryService.stickyScope")(function* (found: ProjectMemoryScope) {
     const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
     const root = repoKeyOf(found.localScope);
@@ -680,6 +686,7 @@ export const make = Effect.gen(function* () {
     });
     if (stale) {
       const known = { key, label: found.label };
+      recallProjectsCache.clear();
       yield* store
         .updateConfig((current) => ({
           ...current,
@@ -701,6 +708,7 @@ export const make = Effect.gen(function* () {
     // Its repository is unknown: create and import nothing into a scope that may not be its own.
     if (resolved.unresolved === true) return resolved;
     if (resolved.localScope !== resolved.scope) {
+      recallProjectsCache.clear();
       const displaced = yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
         .pipe(Effect.mapError(storeFailure));
@@ -1138,12 +1146,6 @@ export const make = Effect.gen(function* () {
     yield* importCodex;
     return projectId === undefined ? undefined : yield* scopeOrNone(projectId);
   });
-
-  const RECALL_PROJECTS_TTL_MS = 30_000;
-  const recallProjectsCache = new Map<
-    MemoryScopeId,
-    { readonly projectIds: ReadonlyArray<ProjectId>; readonly expiresAt: number }
-  >();
 
   const recallProjectIdsForScope = Effect.fn("MemoryService.recallProjectIdsForScope")(function* (
     scope: MemoryScopeId,

@@ -22,6 +22,7 @@ import {
   compactInput,
   compactResult,
   SPLIT_TYPINGS_CHARS,
+  toolNameRewriter,
   type TypingOp,
 } from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
@@ -475,19 +476,22 @@ const indexDts = (files: ReadonlyArray<string>) =>
     "",
   ].join("\n");
 
+let cachedToolNameRewriter: ((text: string) => string) | undefined;
 let cachedDocRewriter: ((text: string) => string) | undefined;
 
-/** Rewrites legacy flat MCP tool names (e.g. `preview_open`) to their code-mode op names. */
-export const rewriteFlatToolNames = (text: string): string => {
-  if (cachedDocRewriter === undefined) {
-    const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
-    // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
-    for (const row of CODE_MODE_OP_ROWS) {
-      if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
-    }
-    cachedDocRewriter = docRewriter(paths);
+const flatToolPaths = (): Map<string, string> => {
+  const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
+  // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
+  for (const row of CODE_MODE_OP_ROWS) {
+    if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
   }
-  return cachedDocRewriter(text);
+  return paths;
+};
+
+/** Rewrites legacy flat MCP tool names (e.g. `preview_open`) in runtime error text without escaping `*\/`. */
+export const rewriteFlatToolNames = (text: string): string => {
+  cachedToolNameRewriter ??= toolNameRewriter(flatToolPaths());
+  return cachedToolNameRewriter(text);
 };
 
 /**
@@ -495,7 +499,8 @@ export const rewriteFlatToolNames = (text: string): string => {
  * the hash names their directory.
  */
 export const buildDocFiles = (): CodeModeDocFiles => {
-  const escapeDoc = rewriteFlatToolNames;
+  cachedDocRewriter ??= docRewriter(flatToolPaths());
+  const escapeDoc = cachedDocRewriter;
   const files: Record<string, string> = { "core.d.ts": CORE_DTS };
   for (const [file, ops] of typingOps()) {
     const title = file.replace(/\.d\.ts$/, "");

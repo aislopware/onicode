@@ -188,7 +188,11 @@ const make = Effect.gen(function* () {
    * An inner op runs as the exec's caller and never asks through the provider's client: the script
    * was approved whole, so a push runs its hooks as `git push` from a shell would.
    */
-  const asInnerCall = <A>(ctx: ExecContext, effect: Effect.Effect<A, OniError>) =>
+  const asInnerCall = <A>(
+    ctx: ExecContext,
+    effect: Effect.Effect<A, OniError>,
+    rewriteBuiltInNames: boolean,
+  ) =>
     effect.pipe(
       Effect.updateContext((context: Context.Context<never>) =>
         Context.omit(McpClientInput.McpClientInput, McpSchema.McpServerClient)(context),
@@ -199,6 +203,7 @@ const make = Effect.gen(function* () {
         const failure = cause.reasons.find(Cause.isFailReason);
         if (failure !== undefined && isOniError(failure.error)) {
           const err = failure.error;
+          if (!rewriteBuiltInNames) return Effect.fail(err);
           const message = rewriteFlatToolNames(err.message);
           const hint = err.hint === undefined ? undefined : rewriteFlatToolNames(err.hint);
           return Effect.fail(
@@ -364,7 +369,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message, takesHint(op))));
     const lane = laneOf(op, decoded);
     yield* reportLiveOp(ctx, call, op.server === "onicode" ? op.tool : undefined, lane === "waits");
-    const running = asInnerCall(ctx, op.run(ctx, decoded));
+    const running = asInnerCall(ctx, op.run(ctx, decoded), op.server !== "upstream");
     const value = yield* lane === undefined ? running : lanes.withLane(ctx, lane, running);
     // Bytes go back as bytes; anything too large for the IPC is spilled.
     return yield* toReply(ctx, call, value);
