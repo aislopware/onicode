@@ -1080,4 +1080,36 @@ class AgentNotificationsLanguageTest : AgentNotificationsFixture() {
       }
     )
   }
+
+  @Test
+  fun singleVisibleRowWithHigherThreadCountStillShowsSummaryCount() {
+    AgentNotifications.receive(
+      context,
+      update("unlinkable", true) + mapOf(
+        "activity_line_0" to "Working\tFirst\tProject",
+        "activity_phase" to "running",
+        "activity_active_count" to "2",
+        "activity_attention_count" to "0",
+      )
+    )
+    assertEquals("2 working", title())
+  }
+
+  @Test
+  fun multipleActiveThreadsWithNoVisibleRowsDoesNotCrash() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("no-rows", true) + mapOf(
+        "activity_title" to "Onicode",
+        "activity_body" to "2 agents working",
+        "activity_phase" to "running",
+        "activity_active_count" to "2",
+        "activity_attention_count" to "0",
+      )
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals("Onicode", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("2 active", card.extras.getString(Notification.EXTRA_SUB_TEXT))
+  }
 }

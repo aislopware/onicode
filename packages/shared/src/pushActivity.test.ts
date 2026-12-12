@@ -58,8 +58,61 @@ describe("pushActivityState", () => {
       "done",
     ]);
     expect(result?.state.activeCount).toBe(3);
-    expect(result?.state.subtitle).toBe("3 agents working");
+    expect(result?.state.attentionCount).toBe(1);
+    expect(result?.state.subtitle).toBe("1 needs you · 2 working");
     expect(result?.expiresAt).toBeUndefined();
+  });
+
+  it("distinguishes attention and working counts in subtitle and preserves count invariants", () => {
+    expect(activity([agent("a", "waiting_for_approval")])?.state.subtitle).toBe(
+      "1 agent needs you",
+    );
+    expect(
+      activity([agent("a", "waiting_for_approval"), agent("b", "waiting_for_input")])?.state
+        .subtitle,
+    ).toBe("2 agents need you");
+    expect(
+      activity([
+        agent("a", "waiting_for_approval"),
+        agent("b", "waiting_for_input"),
+        agent("c", "running"),
+      ])?.state.subtitle,
+    ).toBe("2 need you · 1 working");
+    expect(activity([agent("c", "running")])?.state.subtitle).toBe("1 agent working");
+    expect(activity([agent("c", "running"), agent("d", "starting")])?.state.subtitle).toBe(
+      "2 agents working",
+    );
+
+    const phases: ReadonlyArray<AgentAwarenessPhase> = [
+      "starting",
+      "running",
+      "waiting_for_approval",
+      "waiting_for_input",
+      "completed",
+      "failed",
+    ];
+    for (let mask = 1; mask < 1 << phases.length; mask += 1) {
+      const states = phases.flatMap((phase, index) =>
+        (mask & (1 << index)) !== 0 ? [agent(`t-${index}`, phase)] : [],
+      );
+      const res = activity(states);
+      expect(res).not.toBeNull();
+      const s = res!.state;
+      const expectedAttention = states.filter(
+        (item) => item.phase === "waiting_for_approval" || item.phase === "waiting_for_input",
+      ).length;
+      const expectedWorking = states.filter(
+        (item) => item.phase === "starting" || item.phase === "running",
+      ).length;
+      const expectedFailed = states.filter((item) => item.phase === "failed").length;
+      const expectedDone = states.filter((item) => item.phase === "completed").length;
+      expect(s.activeCount).toBe(expectedAttention + expectedWorking);
+      expect(s.attentionCount).toBe(expectedAttention);
+      expect(s.failedCount).toBe(expectedFailed);
+      expect(s.doneCount).toBe(expectedDone);
+      expect(s.activeCount - (s.attentionCount ?? 0)).toBe(expectedWorking);
+      expect(decodeActivityState(s)._tag).toBe("Some");
+    }
   });
 
   it("keeps working agents in place while they take turns", () => {

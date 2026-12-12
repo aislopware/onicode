@@ -25,7 +25,7 @@ export const PUSH_ACTIVITY_KEEPALIVE_MS = 8 * 60_000;
 export const PUSH_ANDROID_ACTIVITY_KEEPALIVE_MS = 50 * 60_000;
 export const PUSH_ACTIVITY_KEEPALIVE_RETRY_MS = 60_000;
 /** A run that ended longer ago than this is history, not news. */
-const PUSH_TERMINAL_ALERT_FRESH_MS = 2 * 60_000;
+export const PUSH_TERMINAL_ALERT_FRESH_MS = 2 * 60_000;
 const TEXT_MAX_LENGTH = 120;
 const BODY_MAX_LENGTH = 240;
 
@@ -134,21 +134,28 @@ export function pushActivityState(input: {
   if (shown.length === 0) return null;
 
   const count = active.length;
+  const attention = active.filter((state) => isAttention(state.phase)).length;
+  const working = count - attention;
   const failed = finished.filter((state) => state.phase === "failed").length;
   const finishedExpiries = finished.map(
     (state) => Date.parse(state.updatedAt) + PUSH_TERMINAL_DISPLAY_MS,
   );
+  const subtitle =
+    count > 0
+      ? attention > 0
+        ? working > 0
+          ? `${attention} need${attention === 1 ? "s" : ""} you · ${working} working`
+          : `${attention} agent${attention === 1 ? "" : "s"} need${attention === 1 ? "s" : ""} you`
+        : `${working} agent${working === 1 ? "" : "s"} working`
+      : finished[0]?.phase === "failed"
+        ? "Agent work failed"
+        : "Agent work completed";
   return {
     state: {
       title: fit(input.title, "Onicode"),
-      subtitle:
-        count > 0
-          ? `${count} agent${count === 1 ? "" : "s"} working`
-          : finished[0]?.phase === "failed"
-            ? "Agent work failed"
-            : "Agent work completed",
+      subtitle,
       activeCount: Math.min(count, 9999),
-      attentionCount: Math.min(active.filter((state) => isAttention(state.phase)).length, 9999),
+      attentionCount: Math.min(attention, 9999),
       failedCount: Math.min(failed, 9999),
       doneCount: Math.min(finished.length - failed, 9999),
       // Stamp publish time so duplicate-card tie-breaks are monotonic even for older terminal rows.

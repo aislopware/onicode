@@ -170,6 +170,7 @@ import Migration0156 from "./Migrations/156_ScheduledTaskGateScript.ts";
 import Migration0157 from "./Migrations/157_WorktreeSetupFailures.ts";
 import Migration0158 from "./Migrations/158_PendingDelegatedCompletionRecoveryIndex.ts";
 import Migration0159 from "./Migrations/159_DeferredSecretRequests.ts";
+import Migration0160 from "./Migrations/160_ShellPendingIndexExcludeIdle.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -332,6 +333,7 @@ const migrationEntries = [
   [157, "WorktreeSetupFailures", Migration0157],
   [158, "PendingDelegatedCompletionRecoveryIndex", Migration0158],
   [159, "DeferredSecretRequests", Migration0159],
+  [160, "ShellPendingIndexExcludeIdle", Migration0160],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
