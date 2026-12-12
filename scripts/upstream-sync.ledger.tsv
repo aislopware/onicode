@@ -8486,3 +8486,4 @@ e2c8e390f8	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR alongside
 bbb6955c16	skip	removed apps/mobile-nitro surface; classic RN apps/mobile/src/lib/markdownDocument.ts markdownWithHtml already converts HTML img tags in tables, lists, and paragraphs
 a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced-colors highlight classes
 9b01848064	take	kept Onicode's @onicode/shared/String graphemeFloor over local Intl.Segmenter.containing: O(1) boundary scan without scanning full cell text
+740b60a9d7	take	fix(web): long project action names truncate inside the thread details run button (#53199)
