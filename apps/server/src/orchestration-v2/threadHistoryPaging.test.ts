@@ -2180,4 +2180,70 @@ describe("threadHistoryPaging", () => {
     );
     expect(page3.nextCursor).toBeNull();
   });
+
+  it("derives endedAt from startedAt (not updatedAt) and sets deferredReasoning on completed folds", () => {
+    const runWithReasoning = RunId.make("run-with-reasoning");
+    const runToolOnly = RunId.make("run-tool-only");
+    const startedAt = DateTime.makeUnsafe("2026-06-20T00:01:00.000Z");
+    const updatedAt = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+
+    const rows: OrchestrationV2ProjectedTurnItem[] = [
+      ...Array.from({ length: 6 }, (_, index) => {
+        const base = makeRow(index + 1);
+        return {
+          ...base,
+          item:
+            index === 3
+              ? ({
+                  id: base.item.id,
+                  threadId: THREAD,
+                  runId: runWithReasoning,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: base.item.ordinal,
+                  status: "completed" as const,
+                  title: null,
+                  startedAt,
+                  completedAt: updatedAt,
+                  updatedAt,
+                  type: "reasoning" as const,
+                  text: "Inspecting failure",
+                  runStatus: "completed" as const,
+                } as unknown as OrchestrationV2ProjectedTurnItem["item"])
+              : {
+                  ...base.item,
+                  runId: runWithReasoning,
+                  runStatus: "completed" as const,
+                  startedAt,
+                  updatedAt,
+                },
+        };
+      }),
+      ...Array.from({ length: 6 }, (_, index) => {
+        const base = makeRow(index + 7);
+        return {
+          ...base,
+          item: {
+            ...base.item,
+            runId: runToolOnly,
+            runStatus: "completed" as const,
+            startedAt,
+            updatedAt,
+          },
+        };
+      }),
+    ];
+
+    const deferred = deferWorkHistoryRows(rows, undefined, undefined, "groups");
+    const withReasoningAnchor = deferred.find((row) => row.item.runId === runWithReasoning);
+    const toolOnlyAnchor = deferred.find((row) => row.item.runId === runToolOnly);
+
+    expect(withReasoningAnchor?.item.deferredWork?.endedAt).toEqual(startedAt);
+    expect(withReasoningAnchor?.item.deferredWork?.deferredReasoning).toBe(true);
+    expect(toolOnlyAnchor?.item.deferredWork?.endedAt).toEqual(startedAt);
+    expect(toolOnlyAnchor?.item.deferredWork?.deferredReasoning).toBeUndefined();
+  });
 });

@@ -138,6 +138,7 @@ describe("V2 preview upgrade", () => {
         [157, "WorktreeSetupFailures"],
         [158, "PendingDelegatedCompletionRecoveryIndex"],
         [159, "DeferredSecretRequests"],
+        [160, "TurnItemFailedCommandInlineWorkOutput"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
