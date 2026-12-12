@@ -189,7 +189,8 @@ const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) 
   let unsupportedLogged = false;
 
   const install = Effect.fn("CodeModeRunner.install")(function* () {
-    if ((yield* tool.state).state === "installed") return yield* tool.executable;
+    const existing = yield* tool.installedExecutable;
+    if (existing !== undefined) return existing;
     const started = yield* Clock.currentTimeMillis;
     return yield* tool.executable.pipe(
       Effect.tapError((error) =>
@@ -300,11 +301,9 @@ const createBunBinary = Effect.fnUntraced(function* (options: BunBinaryOptions) 
     if (dev !== undefined) return dev;
     if (installed !== undefined && NodeFS.existsSync(installed)) return installed;
     if (fromPath !== undefined && NodeFS.existsSync(fromPath)) return fromPath;
-    if ((yield* tool.state).state !== "installed") return undefined;
-    return yield* tool.executable.pipe(
-      Effect.tap((executablePath) => Effect.sync(() => (installed = executablePath))),
-      Effect.orElseSucceed(() => undefined),
-    );
+    const found = yield* tool.installedExecutable;
+    installed = found;
+    return found;
   });
 
   const executable = Effect.suspend(() => {

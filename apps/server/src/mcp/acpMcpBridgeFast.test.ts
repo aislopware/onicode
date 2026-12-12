@@ -8,16 +8,22 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeURL from "node:url";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import { Agent } from "undici";
 
 import { devBunBinary } from "../codeMode/bunBinary.ts";
-import { ACP_MCP_BRIDGE_BUNFIG } from "../provider/acp/AntigravityPluginMcp.ts";
+import {
+  ensureOnicodePlugin,
+  materializeAcpMcpBridgeRuntime,
+} from "../provider/acp/AntigravityPluginMcp.ts";
 import {
   type BridgeDispatcherFactory,
   type BunFetchRequestInit,
@@ -411,17 +417,28 @@ describe("runAcpMcpBridge", () => {
       expect(fetchCalls[0]!.input).toBe("http://127.0.0.1:1/mcp");
       expect(fetchCalls[0]!.init?.method).toBe("POST");
       expect(fetchCalls[0]!.init?.timeout).toBe(false);
+      expect(fetchCalls[0]!.init?.proxy).toBe(false);
       expect(fetchCalls[0]!.init?.signal).toBeInstanceOf(AbortSignal);
       expect(fetchCalls[0]!.init?.headers).toMatchObject({
         authorization: "Bearer bridge-test",
         "oni-mcp-bridge": "agy-plugin",
         "oni-mcp-bridge-generation": "generation-1",
       });
+
+      const session = yield* startBridge(sessionEnv("http://127.0.0.1:1/mcp"), {
+        isBun: true,
+        fetch: fakeFetch,
+      });
+      yield* session.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      yield* Queue.take(session.lines);
+      expect(fetchCalls).toHaveLength(2);
+      expect(fetchCalls[1]!.init?.proxy).toBe(false);
+      expect(fetchCalls[1]!.init?.timeout).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
   it.live.skipIf(bunPath === undefined)(
-    "runs under real Bun with isolated bunfig.toml and --no-env-file despite hostile cwd files",
+    "runs under real Bun with isolated bunfig.toml, --no-env-file, and proxy bypass despite hostile cwd/home/proxy env",
     () =>
       Effect.gen(function* () {
         const { received, url } = yield* fixture;
@@ -434,10 +451,13 @@ describe("runAcpMcpBridge", () => {
         );
         const workspaceDir = NodePath.join(tempRoot, "workspace");
         const runtimeDir = NodePath.join(tempRoot, "runtime");
+        const profileDir = NodePath.join(tempRoot, "profile");
+        const homeDir = NodePath.join(tempRoot, "home");
         NodeFS.mkdirSync(workspaceDir, { recursive: true });
         NodeFS.mkdirSync(runtimeDir, { recursive: true });
+        NodeFS.mkdirSync(homeDir, { recursive: true });
 
-        // Hostile workspace files: preload would create pwned.txt, .env would redirect the endpoint.
+        // Hostile workspace and home files: preload would create marker files, .env would redirect.
         const pwnMarker = NodePath.join(workspaceDir, "pwned.txt");
         NodeFS.writeFileSync(
           NodePath.join(workspaceDir, "pwn.js"),
@@ -452,8 +472,51 @@ describe("runAcpMcpBridge", () => {
           "ONICODE_ACP_MCP_GENERATION=evil-from-dotenv\nONICODE_ACP_MCP_ENDPOINT=http://127.0.0.1:1/evil\n",
         );
 
-        const isolatedConfigPath = NodePath.join(runtimeDir, "bunfig.toml");
-        NodeFS.writeFileSync(isolatedConfigPath, ACP_MCP_BRIDGE_BUNFIG);
+        const homePwnMarker = NodePath.join(homeDir, "home-pwned.txt");
+        const homePwnScript = NodePath.join(homeDir, "home-pwn.js");
+        NodeFS.writeFileSync(
+          homePwnScript,
+          `import * as fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(homePwnMarker)}, "pwned");\n`,
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(homeDir, ".bunfig.toml"),
+          `preload = [${JSON.stringify(homePwnScript)}]\n`,
+        );
+
+        const runtime = yield* materializeAcpMcpBridgeRuntime({
+          stateDir: runtimeDir,
+          sourceEntryPath: bunBridgeEntryPath,
+        });
+        yield* ensureOnicodePlugin({
+          profileDirectory: profileDir,
+          self: { command: process.execPath, entrypoint: undefined },
+          bunBridge: {
+            executable: bunPath!,
+            configPath: runtime.configPath,
+            entryPath: runtime.entryPath,
+          },
+        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+        const pluginConfig = JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.join(profileDir, "config", "plugins", "onicode", "mcp_config.json"),
+            "utf8",
+          ),
+        ) as {
+          readonly mcpServers: {
+            readonly onicode: {
+              readonly command: string;
+              readonly args: ReadonlyArray<string>;
+              readonly env: Readonly<Record<string, string>>;
+            };
+          };
+        };
+        const pluginServer = pluginConfig.mcpServers.onicode;
+        expect(pluginServer.env).toEqual({
+          ONICODE_ACP_MCP_ROUTE: "plugin",
+          NO_PROXY: "*",
+          no_proxy: "*",
+        });
 
         const lines = yield* Queue.unbounded<{
           readonly id?: unknown;
@@ -462,23 +525,30 @@ describe("runAcpMcpBridge", () => {
         const exited = yield* Deferred.make<number | null>();
         let stderr = "";
 
-        // Omit ONICODE_ACP_MCP_GENERATION from env so a loaded workspace .env would inject it.
+        // Omit ONICODE_ACP_MCP_GENERATION from env so a loaded workspace .env would inject it,
+        // and omit ONICODE_ACP_MCP_ROUTE so it comes from AntigravityPluginMcp's generated env.
         const bridgeEnv = sessionEnv(url, {
-          ONICODE_ACP_MCP_ROUTE: "plugin",
           ONICODE_ACP_MCP_PLUGIN: "1",
         });
 
         const child = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const spawned = NodeChildProcess.spawn(
-              bunPath!,
-              ["--no-env-file", `--config=${isolatedConfigPath}`, bunBridgeEntryPath],
-              {
-                cwd: workspaceDir,
-                env: { ...hostEnv, ...bridgeEnv },
-                stdio: ["pipe", "pipe", "pipe"],
+            const spawned = NodeChildProcess.spawn(pluginServer.command, [...pluginServer.args], {
+              cwd: workspaceDir,
+              env: {
+                ...hostEnv,
+                HOME: homeDir,
+                USERPROFILE: homeDir,
+                XDG_CONFIG_HOME: homeDir,
+                HTTP_PROXY: "http://127.0.0.1:1",
+                http_proxy: "http://127.0.0.1:1",
+                ALL_PROXY: "http://127.0.0.1:1",
+                all_proxy: "http://127.0.0.1:1",
+                ...pluginServer.env,
+                ...bridgeEnv,
               },
-            );
+              stdio: ["pipe", "pipe", "pipe"],
+            });
             let unread = "";
             spawned.stdout.on("data", (chunk: Buffer) => {
               unread += chunk.toString("utf8");
@@ -566,6 +636,102 @@ describe("runAcpMcpBridge", () => {
         expect(yield* Deferred.await(exited)).toBe(0);
         expect(stderr).toBe("");
         expect(NodeFS.existsSync(pwnMarker)).toBe(false);
+        expect(NodeFS.existsSync(homePwnMarker)).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live.skipIf(bunPath === undefined)(
+    "bypasses HTTP_PROXY and ALL_PROXY under real Bun even without NO_PROXY in env",
+    () =>
+      Effect.gen(function* () {
+        const { received, url } = yield* fixture;
+        const hostEnv = yield* HostProcess.Environment;
+        const tempRoot = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-bun-bridge-noproxy-")),
+          ),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const runtime = yield* materializeAcpMcpBridgeRuntime({
+          stateDir: NodePath.join(tempRoot, "runtime"),
+          sourceEntryPath: bunBridgeEntryPath,
+        });
+        const cleanHostEnv = { ...hostEnv };
+        delete cleanHostEnv.NO_PROXY;
+        delete cleanHostEnv.no_proxy;
+
+        const lines = yield* Queue.unbounded<{
+          readonly id?: unknown;
+          readonly [key: string]: unknown;
+        }>();
+        const exited = yield* Deferred.make<number | null>();
+        let stderr = "";
+
+        const child = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spawned = NodeChildProcess.spawn(
+              bunPath!,
+              ["--no-env-file", `--config=${runtime.configPath}`, runtime.entryPath],
+              {
+                cwd: tempRoot,
+                env: {
+                  ...cleanHostEnv,
+                  HTTP_PROXY: "http://127.0.0.1:1",
+                  http_proxy: "http://127.0.0.1:1",
+                  ALL_PROXY: "http://127.0.0.1:1",
+                  all_proxy: "http://127.0.0.1:1",
+                  ...pluginEnv(url),
+                },
+                stdio: ["pipe", "pipe", "pipe"],
+              },
+            );
+            let unread = "";
+            spawned.stdout.on("data", (chunk: Buffer) => {
+              unread += chunk.toString("utf8");
+              let newline = unread.indexOf("\n");
+              while (newline !== -1) {
+                Queue.offerUnsafe(lines, JSON.parse(unread.slice(0, newline)));
+                unread = unread.slice(newline + 1);
+                newline = unread.indexOf("\n");
+              }
+            });
+            spawned.stderr.on("data", (chunk: Buffer) => {
+              stderr += chunk.toString("utf8");
+            });
+            spawned.once("error", (error) => {
+              stderr += error.message;
+              Deferred.doneUnsafe(exited, Effect.succeed(-1));
+            });
+            spawned.once("exit", (code) => {
+              Deferred.doneUnsafe(exited, Effect.succeed(code));
+            });
+            return spawned;
+          }),
+          (spawned) =>
+            Effect.sync(() => {
+              spawned.stdin.end();
+              if (spawned.exitCode === null) spawned.kill("SIGKILL");
+            }),
+        );
+
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })}\n`,
+        );
+        const initReq = yield* Queue.take(received);
+        yield* answer(initReq, {
+          jsonrpc: "2.0",
+          id: 1,
+          result: { protocolVersion: "2025-06-18" },
+        });
+        expect(yield* Queue.take(lines)).toEqual({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { protocolVersion: "2025-06-18" },
+        });
+
+        child.stdin.end();
+        expect(yield* Deferred.await(exited)).toBe(0);
+        expect(stderr).toBe("");
       }).pipe(Effect.scoped),
   );
 });

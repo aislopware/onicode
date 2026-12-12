@@ -13439,7 +13439,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_threads_active_shell_idx
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-        ORDER BY t.updated_at ASC, t.thread_id ASC
+        ORDER BY t.thread_id ASC
       `;
       return rows.map((row): ActiveShellIndexEntry => ({
         id: ThreadId.make(row.thread_id),

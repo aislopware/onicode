@@ -30,6 +30,7 @@ import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -94,9 +95,62 @@ const makeControlledSpawner = () =>
     }),
   );
 
+function makeControlledPowerMonitor() {
+  const listeners = new Map<string, Set<() => void>>();
+  const registeredWaiters = new Map<string, Array<() => void>>();
+  const layer = Layer.succeed(
+    ElectronPowerMonitor.ElectronPowerMonitor,
+    ElectronPowerMonitor.ElectronPowerMonitor.of({
+      isOnBatteryPower: Effect.succeed(false),
+      getSystemIdleTime: Effect.succeed(0),
+      getSystemIdleState: () => Effect.succeed("active"),
+      getCurrentThermalState: Effect.succeed("nominal"),
+      onSimpleEvent: (eventName, listener) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            let set = listeners.get(eventName);
+            if (set === undefined) {
+              set = new Set();
+              listeners.set(eventName, set);
+            }
+            set.add(listener);
+            const waiters = registeredWaiters.get(eventName);
+            if (waiters !== undefined) {
+              registeredWaiters.delete(eventName);
+              for (const resolve of waiters) resolve();
+            }
+          }),
+          () =>
+            Effect.sync(() => {
+              listeners.get(eventName)?.delete(listener);
+            }),
+        ).pipe(Effect.asVoid),
+      onThermalStateChange: () => Effect.void,
+      onSpeedLimitChange: () => Effect.void,
+    }),
+  );
+  const waitForListener = (eventName: "resume" | "unlock-screen") =>
+    Effect.callback<void>((resume) => {
+      if ((listeners.get(eventName)?.size ?? 0) > 0) {
+        resume(Effect.void);
+        return;
+      }
+      const list = registeredWaiters.get(eventName) ?? [];
+      list.push(() => resume(Effect.void));
+      registeredWaiters.set(eventName, list);
+    });
+  const emit = (eventName: "resume" | "unlock-screen") => {
+    for (const listener of Array.from(listeners.get(eventName) ?? [])) {
+      listener();
+    }
+  };
+  return { layer, emit, waitForListener };
+}
+
 function makeIntegrationLayer(options?: {
   readonly allowReady?: Deferred.Deferred<void>;
   readonly initialSettings?: DesktopAppSettings.DesktopSettings;
+  readonly powerMonitorLayer?: Layer.Layer<ElectronPowerMonitor.ElectronPowerMonitor>;
 }) {
   const layerSettings = DesktopAppSettings.layerTest(options?.initialSettings);
   const layerConfig = Layer.effect(
@@ -217,7 +271,12 @@ function makeIntegrationLayer(options?: {
     ),
   );
 
-  return DesktopLocalBootstraps.layer.pipe(Layer.provideMerge(layerPool));
+  return options?.powerMonitorLayer
+    ? DesktopLocalBootstraps.layer.pipe(
+        Layer.provide(options.powerMonitorLayer),
+        Layer.provideMerge(layerPool),
+      )
+    : DesktopLocalBootstraps.layer.pipe(Layer.provideMerge(layerPool));
 }
 
 describe("DesktopLocalBootstraps", () => {
@@ -374,6 +433,101 @@ describe("DesktopLocalBootstraps", () => {
         assert.notEqual(rotatedToken, initialToken);
       }).pipe(Effect.scoped, Effect.provide(layer));
     }),
+  );
+
+  it.effect.each(["resume", "unlock-screen"] as const)(
+    "emits invalidation and realigns the token-boundary timer on powerMonitor %s after sleep",
+    (eventName) =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let wallClockOffsetMs = 0;
+        const sleepPausedClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => baseClock.currentTimeMillisUnsafe() + wallClockOffsetMs,
+          currentTimeMillis: Effect.map(
+            baseClock.currentTimeMillis,
+            (ms) => ms + wallClockOffsetMs,
+          ),
+          currentTimeNanosUnsafe: () =>
+            baseClock.currentTimeNanosUnsafe() + BigInt(wallClockOffsetMs) * 1_000_000n,
+          currentTimeNanos: Effect.map(
+            baseClock.currentTimeNanos,
+            (ns) => ns + BigInt(wallClockOffsetMs) * 1_000_000n,
+          ),
+          monotonicTimeNanosUnsafe: () => baseClock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: baseClock.monotonicTimeNanos,
+          sleep: (duration) => baseClock.sleep(duration),
+        };
+        const adjustMonotonic = (duration: Duration.Input) =>
+          TestClock.adjust(duration).pipe(Effect.provideService(Clock.Clock, baseClock));
+        const powerMonitor = makeControlledPowerMonitor();
+        const layer = makeIntegrationLayer({
+          powerMonitorLayer: powerMonitor.layer,
+        }).pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, sleepPausedClock)));
+
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const bootstraps = yield* DesktopLocalBootstraps.DesktopLocalBootstraps;
+          const primary = yield* pool.primary;
+          yield* primary.start;
+          assert.isTrue(yield* primary.waitForReady(Duration.seconds(5)));
+
+          const initialToken = (yield* bootstraps.read)[0]?.bootstrapToken;
+          assert.isDefined(initialToken);
+
+          const events = yield* Queue.unbounded<void>();
+          yield* Effect.forkScoped(
+            bootstraps.changes.pipe(
+              Stream.runForEach((value) => Queue.offer(events, value).pipe(Effect.asVoid)),
+            ),
+            { startImmediately: true },
+          );
+          yield* powerMonitor.waitForListener(eventName);
+          yield* Effect.yieldNow;
+          assert.isTrue(Option.isNone(yield* Queue.poll(events)));
+
+          // Simulate 4 h of OS sleep: wall clock jumps forward while monotonic sleep stays paused.
+          const sleepDurationMs = 4 * 60 * 60 * 1_000;
+          wallClockOffsetMs += sleepDurationMs;
+          powerMonitor.emit(eventName);
+
+          // Wake emits an immediate invalidation signal even within the same 12 h window.
+          assert.isUndefined(yield* Queue.take(events));
+          yield* Effect.yieldNow;
+
+          // The realigned timer now fires 8 h later (at true wall-clock 12 h), not 12 h later.
+          const remainingToBoundaryMs = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - sleepDurationMs;
+          yield* adjustMonotonic(Duration.millis(remainingToBoundaryMs - 1_000));
+          yield* Effect.yieldNow;
+          assert.isTrue(Option.isNone(yield* Queue.poll(events)));
+
+          yield* adjustMonotonic(Duration.seconds(1));
+          assert.isUndefined(yield* Queue.take(events));
+          const rotatedToken = (yield* bootstraps.read)[0]?.bootstrapToken;
+          assert.isDefined(rotatedToken);
+          assert.notEqual(rotatedToken, initialToken);
+
+          // Sleeping past another 12 h boundary emits immediately on wake with the rotated token
+          // and schedules the next boundary for the remaining time in the new window.
+          wallClockOffsetMs += DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS + 60 * 60 * 1_000;
+          powerMonitor.emit(eventName);
+          assert.isUndefined(yield* Queue.take(events));
+          yield* Effect.yieldNow;
+          const postSleepToken = (yield* bootstraps.read)[0]?.bootstrapToken;
+          assert.isDefined(postSleepToken);
+          assert.notEqual(postSleepToken, rotatedToken);
+
+          const remainingAfterPostSleepMs = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - 60 * 60 * 1_000;
+          yield* adjustMonotonic(Duration.millis(remainingAfterPostSleepMs - 1_000));
+          yield* Effect.yieldNow;
+          assert.isTrue(Option.isNone(yield* Queue.poll(events)));
+
+          yield* adjustMonotonic(Duration.seconds(1));
+          assert.isUndefined(yield* Queue.take(events));
+          const nextWindowToken = (yield* bootstraps.read)[0]?.bootstrapToken;
+          assert.isDefined(nextWindowToken);
+          assert.notEqual(nextWindowToken, postSleepToken);
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }),
   );
 
   it.effect("dedupes unchanged snapshots and emits when WSL primary label settings change", () =>

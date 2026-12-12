@@ -47,6 +47,8 @@ export class PinnedToolUnsupportedError extends Schema.TaggedError<PinnedToolUns
 export interface PinnedTool {
   /** Never starts an install. */
   readonly state: Effect.Effect<ComputerDriverInstall>;
+  /** Already-installed executable path, or `undefined` without ever starting an install. */
+  readonly installedExecutable: Effect.Effect<string | undefined>;
   /** Installs the tool when it is missing, and waits for that install. A failed install is retried. */
   readonly executable: Effect.Effect<string, PinnedToolInstallError | PinnedToolUnsupportedError>;
 }
@@ -103,7 +105,7 @@ export const makePinnedTool = Effect.fn("PinnedTool.make")(function* (options: P
   let state: InstallState = { _tag: "idle" };
   let downloadedBytes = 0;
 
-  const installedExecutable = (release: PinnedToolRelease) => {
+  const probeInstalled = (release: PinnedToolRelease) => {
     const executable = path.join(installRoot, release.version, executableName);
     return fs.stat(executable).pipe(
       Effect.map((info) =>
@@ -249,7 +251,7 @@ export const makePinnedTool = Effect.fn("PinnedTool.make")(function* (options: P
     gate.withPermit(
       Effect.gen(function* () {
         if (state._tag === "installing") return state;
-        const installed = yield* installedExecutable(release);
+        const installed = yield* probeInstalled(release);
         if (Option.isSome(installed)) {
           state = { _tag: "installed", executable: installed.value };
           return state;
@@ -310,12 +312,27 @@ export const makePinnedTool = Effect.fn("PinnedTool.make")(function* (options: P
                 return { state: "failed", message: state.error.message };
               case "installed":
               case "idle":
-                return Option.isSome(yield* installedExecutable(release))
+                return Option.isSome(yield* probeInstalled(release))
                   ? { state: "installed" }
                   : { state: "missing" };
             }
           }),
         );
 
-  return { state: currentState, executable } satisfies PinnedTool;
+  const currentInstalledExecutable: Effect.Effect<string | undefined> =
+    release === null
+      ? Effect.undefined
+      : gate.withPermit(
+          Effect.suspend(() =>
+            state._tag === "installing"
+              ? Effect.undefined
+              : probeInstalled(release).pipe(Effect.map(Option.getOrUndefined)),
+          ),
+        );
+
+  return {
+    state: currentState,
+    installedExecutable: currentInstalledExecutable,
+    executable,
+  } satisfies PinnedTool;
 });

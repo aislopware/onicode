@@ -30,6 +30,8 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 const DEFAULT_RESOLVED_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_UNKNOWN_CACHE_TTL = Duration.minutes(1);
 const MAX_GITFILE_HOPS = 8;
+const MAX_GIT_CONFIG_SCAN_BYTES = 1024n * 1024n;
+const GIT_CONFIG_INCLUDE_SECTION_RE = /^\s*\[\s*include(?:if)?\b/im;
 
 export interface RepositoryIdentityResolverOptions {
   readonly cacheCapacity?: number;
@@ -263,12 +265,41 @@ export type Resolution =
   | IdentityResolution
   | Extract<RootResolution, { readonly _tag: "NotRepository" }>;
 
-const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
-  ...unsetInheritedRepositoryEnv(process.env, platform),
-  // Failures are read by English patterns; without LANGUAGE=C, Git follows the system language.
+const readEnvVar = (
+  env: NodeJS.ProcessEnv,
+  key: string,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  if (platform !== "win32") return env[key];
+  const upper = key.toUpperCase();
+  const matched = Object.keys(env).findLast((name) => name.toUpperCase() === upper);
+  return matched === undefined ? undefined : env[matched];
+};
+
+const unsetEnvKey = (
+  inherited: NodeJS.ProcessEnv,
+  key: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const upper = key.toUpperCase();
+  return {
+    [key]: undefined,
+    ...Object.fromEntries(
+      Object.keys(inherited)
+        .filter((name) => (platform === "win32" ? name.toUpperCase() === upper : name === key))
+        .map((name) => [name, undefined]),
+    ),
+  };
+};
+
+const gitEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
+  ...unsetInheritedRepositoryEnv(env, platform),
+  // Failures are read by English patterns; LC_ALL overrides LC_MESSAGES, and without LANGUAGE=C
+  // Git follows the system language.
+  ...unsetEnvKey(env, "LC_ALL", platform),
   LANGUAGE: "C",
   LC_MESSAGES: "C",
-  ...explicitBareRepositoryEnv(process.env, platform),
+  ...explicitBareRepositoryEnv(env, platform),
 });
 
 const isNotWorkTreeStderr = (stderr: string): boolean =>
@@ -366,26 +397,121 @@ const resolveGitDirs = Effect.fnUntraced(function* (
   return { gitDir, gitCommonDir };
 });
 
-// Fingerprint only repository config files; `.git` dir mtime and `HEAD` churn during normal work.
+const inspectGitConfigFile = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  configPath: string,
+): Effect.fn.Return<string | null> {
+  const info = yield* fileSystem.stat(configPath).pipe(
+    Effect.map((stat): FileSystem.File.Info | "missing" | null => stat),
+    Effect.catch((error) =>
+      Effect.succeed(
+        error.reason._tag === "NotFound" || error.reason._tag === "BadResource"
+          ? ("missing" as const)
+          : null,
+      ),
+    ),
+  );
+  if (info === null) return null;
+  if (info === "missing") return "missing";
+  if (info.type !== "File" || ByteSize.toBigInt(info.size) > MAX_GIT_CONFIG_SCAN_BYTES) {
+    return null;
+  }
+  const content = yield* fileSystem.readFileString(configPath).pipe(Effect.option);
+  if (Option.isNone(content) || GIT_CONFIG_INCLUDE_SECTION_RE.test(content.value)) {
+    return null;
+  }
+  return formatStatInfo(info);
+});
+
+function inheritedGitConfigEnvSignature(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string | null {
+  if (readEnvVar(env, "GIT_CONFIG_PARAMETERS", platform)?.trim()) {
+    return null;
+  }
+  const rawCount = readEnvVar(env, "GIT_CONFIG_COUNT", platform)?.trim();
+  if (rawCount === undefined || rawCount.length === 0 || rawCount === "0") {
+    return "";
+  }
+  if (!/^\d+$/.test(rawCount)) return null;
+  const count = Number(rawCount);
+  if (!Number.isSafeInteger(count) || count > 256) return null;
+  const entries: Array<string> = [];
+  for (let index = 0; index < count; index += 1) {
+    const key = readEnvVar(env, `GIT_CONFIG_KEY_${index}`, platform);
+    const value = readEnvVar(env, `GIT_CONFIG_VALUE_${index}`, platform);
+    if (key === undefined || value === undefined || /^include(?:if)?\./i.test(key.trim())) {
+      return null;
+    }
+    entries.push(`${key}=${value}`);
+  }
+  return entries.join("\x1f");
+}
+
+function globalGitConfigPaths(
+  path: Path.Path,
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+  platform: NodeJS.Platform,
+  cwd: string,
+): ReadonlyArray<string> | null {
+  const explicitGlobal = readEnvVar(env, "GIT_CONFIG_GLOBAL", platform);
+  if (explicitGlobal !== undefined) {
+    if (
+      explicitGlobal.length === 0 ||
+      explicitGlobal === "/dev/null" ||
+      (platform === "win32" && explicitGlobal.toUpperCase() === "NUL")
+    ) {
+      return [];
+    }
+    return [path.resolve(cwd, explicitGlobal)];
+  }
+  const trimmedHome = homeDir.trim();
+  if (trimmedHome.length === 0) return null;
+  const xdgConfigHome = readEnvVar(env, "XDG_CONFIG_HOME", platform)?.trim();
+  const xdgConfigPath =
+    xdgConfigHome && xdgConfigHome.length > 0
+      ? path.join(xdgConfigHome, "git", "config")
+      : path.join(trimmedHome, ".config", "git", "config");
+  return [xdgConfigPath, path.join(trimmedHome, ".gitconfig")];
+}
+
+// Fingerprint repository and global config files; `.git` dir mtime and `HEAD` churn during normal
+// work. Refuse 15-minute caching when any config includes external files or cannot be verified.
 const noRemoteFingerprint = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   cacheKey: RepositoryIdentityCacheKey,
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+  platform: NodeJS.Platform,
 ): Effect.fn.Return<string | null> {
   const dirs = yield* resolveGitDirs(fileSystem, path, cacheKey);
   if (dirs === null) return null;
+  const inheritedConfigSignature = inheritedGitConfigEnvSignature(env, platform);
+  if (inheritedConfigSignature === null) return null;
+  const globalPaths = globalGitConfigPaths(path, env, homeDir, platform, cacheKey.rootPath);
+  if (globalPaths === null) return null;
   const configPaths = [
     path.join(dirs.gitCommonDir, "config"),
     path.join(dirs.gitCommonDir, "config.worktree"),
     ...(dirs.gitDir === dirs.gitCommonDir ? [] : [path.join(dirs.gitDir, "config.worktree")]),
+    ...globalPaths,
   ];
   const signatures = yield* Effect.forEach(
     configPaths,
-    (configPath) => statSignature(fileSystem, configPath),
+    (configPath) => inspectGitConfigFile(fileSystem, configPath),
     { concurrency: "unbounded" },
   );
   if (signatures.some((signature) => signature === null)) return null;
-  return [dirs.gitCommonDir, dirs.gitDir, ...signatures].join("\0");
+  return [
+    dirs.gitCommonDir,
+    dirs.gitDir,
+    inheritedConfigSignature,
+    ...globalPaths,
+    ...signatures,
+  ].join("\0");
 });
 
 function ancestorGitPaths(path: Path.Path, dir: string): ReadonlyArray<string> {
@@ -420,8 +546,10 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   );
   if (cwdKind === null) return null;
   if (cwdKind !== "Directory") return `${resolvedCwd}\0${cwdKind}`;
+  // An existing HEAD or .git entry means git rejected a broken/partial repository; stay on the
+  // short Unknown TTL so in-place repairs (e.g. fixing .git/HEAD or .git/objects) recover quickly.
   const headSignature = yield* entrySignature(fileSystem, path.join(resolvedCwd, "HEAD"));
-  if (headSignature === null) return null;
+  if (headSignature !== "missing") return null;
   const ancestorPaths = ancestorGitPaths(path, resolvedCwd);
   const ancestorSignatures = yield* Effect.forEach(
     ancestorPaths,
@@ -429,17 +557,14 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
       entrySignature(fileSystem, probePath, { allowPermissionDenied: index > 0 }),
     { concurrency: "unbounded" },
   );
-  if (ancestorSignatures.some((signature) => signature === null)) return null;
+  if (
+    ancestorSignatures.some(
+      (signature) => signature === null || (signature !== "missing" && signature !== "denied"),
+    )
+  ) {
+    return null;
+  }
   return [resolvedCwd, cwdKind, headSignature, ...ancestorSignatures].join("\0");
-});
-
-const notRepositoryResolution = Effect.fnUntraced(function* (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  cwd: string,
-): Effect.fn.Return<RootResolution> {
-  const fingerprint = yield* notRepositoryFingerprint(fileSystem, path, cwd);
-  return fingerprint === null ? { _tag: "Unknown" } : { _tag: "NotRepository", fingerprint };
 });
 
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
@@ -453,7 +578,23 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const env = gitEnv(yield* HostProcess.Platform);
+    const platform = yield* HostProcess.Platform;
+    const inheritedEnv = yield* HostProcess.Environment;
+    const env = gitEnv(inheritedEnv, platform);
+
+    // Capture the negative fingerprint before probing so concurrent git init cannot poison the
+    // 15-minute NotRepository cache with a post-mutation fingerprint.
+    const preFingerprint = yield* notRepositoryFingerprint(fileSystem, path, cwd);
+    const finalizeNotRepository = (): Effect.Effect<RootResolution> => {
+      if (preFingerprint === null) return Effect.succeed({ _tag: "Unknown" });
+      return notRepositoryFingerprint(fileSystem, path, cwd).pipe(
+        Effect.map((postFingerprint): RootResolution =>
+          postFingerprint !== null && postFingerprint === preFingerprint
+            ? { _tag: "NotRepository", fingerprint: preFingerprint }
+            : { _tag: "Unknown" },
+        ),
+      );
+    };
 
     // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
     const isFolder = yield* fileSystem.stat(cwd).pipe(
@@ -462,7 +603,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         Effect.succeed(error.reason._tag !== "NotFound" && error.reason._tag !== "BadResource"),
       ),
     );
-    if (!isFolder) return yield* notRepositoryResolution(fileSystem, path, cwd);
+    if (!isFolder) return yield* finalizeNotRepository();
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
     const topLevelResult = yield* processRunner
@@ -545,9 +686,9 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // A checkout's .git directory contains remotes but is not a project root.
       return isBare === "true" && rootPath.length > 0
         ? { _tag: "Found", cacheKey: new RepositoryIdentityCacheKey({ rootPath, isBare: true }) }
-        : yield* notRepositoryResolution(fileSystem, path, cwd);
+        : yield* finalizeNotRepository();
     }
-    return yield* notRepositoryResolution(fileSystem, path, cwd);
+    return yield* finalizeNotRepository();
   },
 );
 
@@ -563,7 +704,21 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const env = gitEnv(yield* HostProcess.Platform);
+  const platform = yield* HostProcess.Platform;
+  const inheritedEnv = yield* HostProcess.Environment;
+  const homeDir = yield* HostProcess.HomeDirectory;
+  const env = gitEnv(inheritedEnv, platform);
+
+  // Capture the config fingerprint before probing so a concurrent `git remote add` cannot be
+  // absorbed into a 15-minute NoRemote entry.
+  const preFingerprint = yield* noRemoteFingerprint(
+    fileSystem,
+    path,
+    cacheKey,
+    inheritedEnv,
+    homeDir,
+    platform,
+  );
   const runGit = (args: ReadonlyArray<string>) =>
     processRunner
       .run({
@@ -603,8 +758,18 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   );
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) {
-    const fingerprint = yield* noRemoteFingerprint(fileSystem, path, cacheKey);
-    return fingerprint === null ? { _tag: "Unknown" } : { _tag: "NoRemote", fingerprint };
+    if (preFingerprint === null) return { _tag: "Unknown" };
+    const postFingerprint = yield* noRemoteFingerprint(
+      fileSystem,
+      path,
+      cacheKey,
+      inheritedEnv,
+      homeDir,
+      platform,
+    );
+    return postFingerprint !== null && postFingerprint === preFingerprint
+      ? { _tag: "NoRemote", fingerprint: preFingerprint }
+      : { _tag: "Unknown" };
   }
   const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
@@ -707,7 +872,14 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     }
     const cached = existing.value;
     if (cached._tag === "NoRemote") {
-      const currentFingerprint = yield* noRemoteFingerprint(fileSystem, path, cacheKey);
+      const currentFingerprint = yield* noRemoteFingerprint(
+        fileSystem,
+        path,
+        cacheKey,
+        yield* HostProcess.Environment,
+        yield* HostProcess.HomeDirectory,
+        yield* HostProcess.Platform,
+      );
       if (currentFingerprint === null) {
         // The repository's Git directory vanished or became unreadable; re-resolve from the root.
         yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (value) => value === cached);

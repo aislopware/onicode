@@ -318,6 +318,7 @@ interface AntigravityFlavorServices {
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
   readonly bunRuntime?: BunBinary.BunRuntime["Service"];
+  readonly adapterScope?: Scope.Scope;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -623,6 +624,9 @@ export function makeAntigravityAcpAdapterFlavor(
                 bun: options.bunRuntime,
                 stateDir: options.host.paths.stateDir,
                 sessionScope: scope,
+                ...(options.adapterScope === undefined
+                  ? {}
+                  : { warmupScope: options.adapterScope }),
               }),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, options.fileSystem),
@@ -1287,12 +1291,14 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
 ) {
   const bunRuntime =
     options.bunRuntime ?? Option.getOrUndefined(yield* Effect.serviceOption(BunBinary.BunRuntime));
+  const adapterScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope));
   const services: AntigravityFlavorServices = {
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
     ...(bunRuntime === undefined ? {} : { bunRuntime }),
+    ...(adapterScope === undefined ? {} : { adapterScope }),
   };
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,

@@ -22,6 +22,7 @@ export type BridgeDispatcherFactory = (
 
 export type BunFetchRequestInit = NonNullable<Parameters<typeof fetch>[1]> & {
   readonly timeout?: boolean | number;
+  readonly proxy?: string | false;
 };
 
 export type BridgeFetch = (
@@ -112,11 +113,18 @@ export async function runAcpMcpBridge(
 
   let dispatcher: Undici.Dispatcher | undefined;
   let post: Post = (body, headers, signal) =>
-    fetchImpl(endpoint, { method: "POST", headers, body, signal });
+    fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body,
+      signal,
+      ...(useBunFetch ? { proxy: false } : {}),
+    });
   if (plugin) {
     if (useBunFetch) {
       // Bun stubs undici and ignores headersTimeout: 0; native fetch needs timeout: false so
-      // hour-long tool calls are not cut at Bun's five-minute default idle timeout.
+      // hour-long tool calls are not cut at Bun's five-minute default idle timeout, and
+      // proxy: false so ambient HTTP_PROXY/ALL_PROXY never hijack the local Onicode MCP endpoint.
       post = (body, headers, signal) =>
         fetchImpl(endpoint, {
           method: "POST",
@@ -124,6 +132,7 @@ export async function runAcpMcpBridge(
           body,
           signal,
           timeout: false,
+          proxy: false,
         });
     } else {
       // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.

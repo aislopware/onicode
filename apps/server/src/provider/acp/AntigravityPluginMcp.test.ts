@@ -6,10 +6,13 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BunChild from "../../bun/BunChild.ts";
 import {
@@ -28,6 +31,7 @@ const SELF_INVOCATION = {
 const SAMPLE_BUNDLE = new TextEncoder().encode("export const acpMcpBridge = true;\n");
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const TEST_START_MS = 1_767_225_600_000;
 
 const platformLayer = (platform: NodeJS.Platform, arch: NodeJS.Architecture) =>
   Layer.mergeAll(
@@ -94,10 +98,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
             path.dirname(first.runtimeDir!),
             path.join(stateDir, ACP_MCP_BRIDGE_RUNTIME_DIR_NAME),
           );
-          assert.strictEqual(
-            yield* fs.readFileString(path.join(first.runtimeDir!, "bunfig.toml")),
-            ACP_MCP_BRIDGE_BUNFIG,
-          );
+          const bunfig = yield* fs.readFileString(path.join(first.runtimeDir!, "bunfig.toml"));
+          assert.strictEqual(bunfig, ACP_MCP_BRIDGE_BUNFIG);
+          assert.include(bunfig, "preload = []\n");
+          assert.include(bunfig, '[install]\nauto = "disable"\n');
           assert.strictEqual(
             yield* fs.readFileString(path.join(first.runtimeDir!, "bridge.mjs")),
             "export const acpMcpBridge = true;\n",
@@ -113,7 +117,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
                   `--config=${path.join(first.runtimeDir!, "bunfig.toml")}`,
                   path.join(first.runtimeDir!, "bridge.mjs"),
                 ],
-                env: { ONICODE_ACP_MCP_ROUTE: "plugin" },
+                env: {
+                  ONICODE_ACP_MCP_ROUTE: "plugin",
+                  NO_PROXY: "*",
+                  no_proxy: "*",
+                },
                 timeoutSeconds: 3900,
               },
             },
@@ -154,6 +162,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
 
         const installStarted = yield* Deferred.make<void>();
         const releaseInstall = yield* Deferred.make<string, OniError>();
+        const installFinished = yield* Deferred.make<void>();
+        const firstSessionScope = yield* Scope.make();
+        let interrupted = false;
         let installedPath: string | undefined;
         let currentState: ComputerDriverInstall = { state: "missing" };
 
@@ -162,6 +173,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
           installedExecutable: Effect.sync(() => installedPath),
           executable: Deferred.succeed(installStarted, undefined).pipe(
             Effect.andThen(Deferred.await(releaseInstall)),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                interrupted = true;
+              }),
+            ),
+            Effect.tap(() => Deferred.succeed(installFinished, undefined)),
           ),
         };
 
@@ -171,7 +188,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
           self: SELF_INVOCATION,
           bun,
           stateDir,
-          sessionScope: scope,
+          sessionScope: firstSessionScope,
+          warmupScope: scope,
           bundleBytes: SAMPLE_BUNDLE,
         }).pipe(Effect.provide(platformLayer("darwin", "arm64")));
 
@@ -187,11 +205,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
           },
         });
 
-        // Background install was kicked off without blocking ensureOnicodePlugin.
+        // Background install was kicked off without blocking ensureOnicodePlugin, and closing
+        // the short-lived session scope must not interrupt warmup.
         yield* Deferred.await(installStarted);
+        yield* Scope.close(firstSessionScope, Exit.void);
+        yield* Effect.yieldNow;
+        assert.isFalse(interrupted);
+
         installedPath = "/opt/onicode/tools/bun/bin/bun";
         currentState = { state: "installed" };
         yield* Deferred.succeed(releaseInstall, installedPath);
+        yield* Deferred.await(installFinished);
+        assert.isFalse(interrupted);
 
         // Next spawn switches mcp_config.json to Bun.
         const second = yield* ensureOnicodePlugin({
@@ -200,6 +225,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
           bun,
           stateDir,
           sessionScope: scope,
+          warmupScope: scope,
           bundleBytes: SAMPLE_BUNDLE,
         }).pipe(Effect.provide(platformLayer("darwin", "arm64")));
 
@@ -208,7 +234,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
         assert.strictEqual(secondConfig.mcpServers.onicode.command, installedPath);
         assert.strictEqual(secondConfig.mcpServers.onicode.args[0], "--no-env-file");
         assert.include(secondConfig.mcpServers.onicode.args[1], "--config=");
-        assert.notProperty(secondConfig.mcpServers.onicode.env, "ELECTRON_RUN_AS_NODE");
+        assert.deepStrictEqual(secondConfig.mcpServers.onicode.env, {
+          ONICODE_ACP_MCP_ROUTE: "plugin",
+          NO_PROXY: "*",
+          no_proxy: "*",
+        });
       }).pipe(Effect.scoped),
   );
 
@@ -317,3 +347,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer), {
       }).pipe(Effect.scoped),
   );
 });
+
+it.effect("AntigravityPluginMcp re-materializes pruned runtime files during periodic touch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const scope = yield* Effect.scope;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-plugin-remat-" });
+    const profileDirectory = path.join(root, "profile");
+    const stateDir = path.join(root, "state");
+
+    yield* TestClock.setTime(TEST_START_MS);
+
+    const bun = {
+      state: Effect.succeed<ComputerDriverInstall>({ state: "installed" }),
+      installedExecutable: Effect.succeed<string | undefined>("/opt/onicode/tools/bun/bin/bun"),
+      executable: Effect.succeed("/opt/onicode/tools/bun/bin/bun"),
+    };
+
+    const result = yield* ensureOnicodePlugin({
+      profileDirectory,
+      self: SELF_INVOCATION,
+      bun,
+      stateDir,
+      sessionScope: scope,
+      bundleBytes: SAMPLE_BUNDLE,
+    });
+    assert.strictEqual(result.mode, "bun");
+    assert.isDefined(result.runtimeDir);
+
+    const bridgePath = path.join(result.runtimeDir!, "bridge.mjs");
+    const bunfigPath = path.join(result.runtimeDir!, "bunfig.toml");
+    yield* Effect.yieldNow;
+
+    // Delete a single file (simulating macOS /tmp pruning); next hourly tick restores it.
+    yield* fs.remove(bridgePath);
+    assert.isFalse(yield* fs.exists(bridgePath));
+
+    yield* TestClock.adjust("1 hour");
+    yield* Effect.yieldNow;
+
+    assert.strictEqual(yield* fs.readFileString(bridgePath), "export const acpMcpBridge = true;\n");
+    assert.strictEqual(yield* fs.readFileString(bunfigPath), ACP_MCP_BRIDGE_BUNFIG);
+
+    // Delete the entire runtime dir; next hourly tick restores both files.
+    yield* fs.remove(result.runtimeDir!, { recursive: true });
+    assert.isFalse(yield* fs.exists(result.runtimeDir!));
+
+    yield* TestClock.adjust("1 hour");
+    yield* Effect.yieldNow;
+
+    assert.strictEqual(yield* fs.readFileString(bridgePath), "export const acpMcpBridge = true;\n");
+    assert.strictEqual(yield* fs.readFileString(bunfigPath), ACP_MCP_BRIDGE_BUNFIG);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, platformLayer("darwin", "arm64")),
+    ),
+  ),
+);

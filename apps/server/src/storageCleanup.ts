@@ -88,6 +88,9 @@ import { isNetworkPath, isWslSharePath } from "@onicode/shared/path";
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
+const decodeCleanupThreadUpdatedAt = Schema.decodeUnknownEffect(
+  OrchestrationV2AppThreadJson.fields.updatedAt,
+);
 const decodeCleanupSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderSessionJson),
 );
@@ -1504,17 +1507,29 @@ const make = Effect.gen(function* () {
       if (workspaceRoot === undefined || (yield* canonical(workspaceRoot)) !== root) return false;
       return (yield* canonical(path.dirname(path.resolve(thread.worktreePath)))) === root;
     });
-    const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
-          SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
+    const deletedRows = yield* sql<{
+      payload_json: string;
+      updated_at: string;
+      workspaceRoot: string;
+    }>`
+          SELECT t.payload_json, t.updated_at, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
     // A deleted thread without a branch owns only a scratch folder; any other path is not its own.
+    // Thread touches update updated_at without rewriting payload_json, so overlay the column here.
     const deletedThreads = yield* Effect.filter(
       yield* Effect.forEach(deletedRows, (row) =>
-        decodeCleanupThread(row.payload_json).pipe(
-          Effect.map((thread) => ({ ...thread, workspaceRoot: row.workspaceRoot })),
+        Effect.all([
+          decodeCleanupThread(row.payload_json),
+          decodeCleanupThreadUpdatedAt(row.updated_at),
+        ]).pipe(
+          Effect.map(([thread, updatedAt]) => ({
+            ...thread,
+            updatedAt,
+            workspaceRoot: row.workspaceRoot,
+          })),
         ),
       ),
       (thread) =>

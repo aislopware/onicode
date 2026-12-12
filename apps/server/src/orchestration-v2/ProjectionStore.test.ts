@@ -212,8 +212,11 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     pinOrderKey: row.pinOrderKey ?? null,
     snoozedUntil: iso(row.snoozedUntil),
   });
-  assert.deepEqual(index.map(trimmed), shells.map(trimmed));
-  shells.forEach((shell, position) => {
+  const shellsById = [...shells].sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
+  assert.deepEqual(index.map(trimmed), shellsById.map(trimmed));
+  shellsById.forEach((shell, position) => {
     if (isLiveSubagentShell(shell)) assert.isTrue(index[position]?.mayBeLive, shell.id);
   });
 });
@@ -19067,6 +19070,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           query.includes("INDEXED BY orchestration_v2_projection_threads_active_shell_idx"),
         );
         assert.lengthOf(activeShellQueries, 4);
+        let checkedShellIndexPlan = false;
         for (const [query, params] of activeShellQueries) {
           const plan = (yield* sql.unsafe<{ readonly detail: string }>(
             `EXPLAIN QUERY PLAN ${query}`,
@@ -19075,7 +19079,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             .map((row) => row.detail)
             .join("\n");
           assert.include(plan, "orchestration_v2_projection_threads_active_shell_idx", query);
+          if (query.includes("has_remote_tasks")) {
+            checkedShellIndexPlan = true;
+            // listActiveShellIndex orders by thread_id (the index's leading column) so SQLite
+            // scans the active-shell index directly without a temp B-tree sort.
+            assert.match(
+              plan,
+              /SCAN t USING (?:COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/,
+              query,
+            );
+            assert.notInclude(plan, "TEMP B-TREE", query);
+          }
         }
+        assert.isTrue(checkedShellIndexPlan);
       }),
   );
 });

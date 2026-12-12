@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ComposerContextId,
   EventId,
+  MessageId,
   type OrchestrationMessageContext,
   ThreadId,
 } from "@onicode/contracts";
@@ -672,5 +673,122 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       `;
       assert.deepStrictEqual(eventsAfterRestart, eventsBeforeRetry);
     }),
+  );
+
+  it.effect(
+    "preserves a newer projection.updated_at column when repairing legacy thread metadata",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+        const maintenance = yield* ProjectionReplay.ProjectionReplay;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:legacy-touch-repair");
+        const initialUpdatedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+        const touchedAt = DateTime.makeUnsafe("2026-01-10T12:34:56.000Z");
+
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, scripts_json, created_at, updated_at
+          ) VALUES (
+            'project:legacy-touch-repair',
+            'Legacy project',
+            '/tmp/legacy-touch-repair',
+            '[]',
+            '2026-01-01T00:00:00.000Z',
+            '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        yield* sql`
+          INSERT INTO projection_threads (
+            thread_id, project_id, title, model_selection_json, runtime_mode,
+            interaction_mode, created_at, updated_at, active_order_key
+          ) VALUES (
+            ${threadId},
+            'project:legacy-touch-repair',
+            'Legacy touched thread',
+            '{"instanceId":"codex","model":"gpt-5.4"}',
+            'full-access',
+            'default',
+            ${DateTime.formatIso(initialUpdatedAt)},
+            ${DateTime.formatIso(initialUpdatedAt)},
+            'az'
+          )
+        `;
+        yield* importer.reconcileShells;
+
+        // A message update touches projection.updated_at without rewriting payload_json.updatedAt.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:legacy-touch-repair:message"),
+              type: "message.updated",
+              threadId,
+              occurredAt: touchedAt,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: MessageId.make("message:legacy-touch-repair:1"),
+                threadId,
+                runId: null,
+                nodeId: null,
+                role: "user",
+                text: "Follow up after import",
+                attachments: [],
+                streaming: false,
+                createdAt: touchedAt,
+                updatedAt: touchedAt,
+              },
+            },
+          ],
+        });
+
+        const [beforeRepair] = yield* sql<{
+          readonly updated_at: string;
+          readonly payload_updated_at: string;
+        }>`
+          SELECT
+            updated_at,
+            json_extract(payload_json, '$.updatedAt') AS payload_updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(beforeRepair?.updated_at, DateTime.formatIso(touchedAt));
+        assert.strictEqual(beforeRepair?.payload_updated_at, DateTime.formatIso(initialUpdatedAt));
+
+        // Remove activeOrderKey from payload_json to trigger a legacy metadata repair.
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_remove(payload_json, '$.activeOrderKey')
+          WHERE thread_id = ${threadId}
+        `;
+
+        assert.deepStrictEqual(yield* importer.reconcileShells, {
+          importedThreadCount: 1,
+          importedMessageCount: 0,
+        });
+
+        const repaired = yield* projections.getThreadProjection(threadId);
+        assert.deepEqual(repaired.thread.updatedAt, touchedAt);
+        assert.equal(repaired.thread.activeOrderKey, "az");
+
+        const [afterRepair] = yield* sql<{
+          readonly updated_at: string;
+          readonly payload_updated_at: string;
+        }>`
+          SELECT
+            updated_at,
+            json_extract(payload_json, '$.updatedAt') AS payload_updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(afterRepair?.updated_at, DateTime.formatIso(touchedAt));
+        assert.strictEqual(afterRepair?.payload_updated_at, DateTime.formatIso(touchedAt));
+
+        assert.isTrue((yield* maintenance.rebuild).valid);
+        const replayed = yield* projections.getThreadProjection(threadId);
+        assert.deepEqual(replayed.thread.updatedAt, touchedAt);
+      }),
   );
 });

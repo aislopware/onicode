@@ -107,6 +107,21 @@ export const killTree = Effect.fn("BunChild.killTree")(function* (pid: number, f
   });
 });
 
+const touchEntries = (dir: string, files: ReadonlyArray<string>, nowSeconds: number): boolean => {
+  try {
+    if (!NodeFS.statSync(dir).isDirectory()) return false;
+    for (const name of files) {
+      const filePath = NodePath.join(dir, name);
+      if (!NodeFS.statSync(filePath).isFile()) return false;
+      NodeFS.utimesSync(filePath, nowSeconds, nowSeconds);
+    }
+    NodeFS.utimesSync(dir, nowSeconds, nowSeconds);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Publishes `files` as `<root>/<buildHash>` once, through a staging dir and one rename, and drops
  * other builds' dirs unused for `idleMs`. Returns the build's dir.
@@ -118,8 +133,10 @@ export const materializeRuntime = Effect.fn("BunChild.materializeRuntime")(funct
   readonly idleMs?: number;
 }) {
   const now = yield* Clock.currentTimeMillis;
+  const nowSeconds = now / 1000;
   const idleMs = input.idleMs ?? RUNTIME_IDLE_MS;
   const dir = NodePath.join(input.root, input.buildHash);
+  const fileNames = Object.keys(input.files);
   yield* Effect.try({
     try: () => {
       NodeFS.mkdirSync(input.root, { recursive: true });
@@ -130,7 +147,7 @@ export const materializeRuntime = Effect.fn("BunChild.materializeRuntime")(funct
         if (used === undefined || now - used < idleMs) continue;
         NodeFS.rmSync(at, { recursive: true, force: true });
       }
-      if (NodeFS.existsSync(dir)) return;
+      if (touchEntries(dir, fileNames, nowSeconds)) return;
       const staging = `${dir}.staging-${process.pid}`;
       NodeFS.rmSync(staging, { recursive: true, force: true });
       NodeFS.mkdirSync(staging, { recursive: true });
@@ -140,26 +157,43 @@ export const materializeRuntime = Effect.fn("BunChild.materializeRuntime")(funct
       try {
         NodeFS.renameSync(staging, dir);
       } catch (error) {
-        // Another server sharing this home published the same build first.
-        NodeFS.rmSync(staging, { recursive: true, force: true });
-        if (!NodeFS.existsSync(dir)) throw error;
+        // Another server sharing this home may have published the same build first.
+        if (touchEntries(dir, fileNames, nowSeconds)) {
+          NodeFS.rmSync(staging, { recursive: true, force: true });
+          return;
+        }
+        // Otherwise `dir` exists in an incomplete state (e.g. OS temp pruning deleted a file).
+        if (NodeFS.existsSync(dir)) {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+          try {
+            NodeFS.renameSync(staging, dir);
+          } catch (retryError) {
+            NodeFS.rmSync(staging, { recursive: true, force: true });
+            if (touchEntries(dir, fileNames, nowSeconds)) return;
+            throw retryError;
+          }
+        } else {
+          NodeFS.rmSync(staging, { recursive: true, force: true });
+          throw error;
+        }
       }
+      touchEntries(dir, fileNames, nowSeconds);
     },
     catch: (cause) => new BunRuntimeWriteError({ dir, cause }),
   });
   return dir;
 });
 
-/** Moves `dir`'s mtime to now, so a server of another build sees it in use. */
-export const touchRuntime = Effect.fn("BunChild.touchRuntime")(function* (dir: string) {
+/**
+ * Moves `dir` and its expected `files`' mtime to now, so other builds and OS temp cleaners see
+ * them in use. Returns `false` if `dir` or any expected file is missing.
+ */
+export const touchRuntime = Effect.fn("BunChild.touchRuntime")(function* (
+  dir: string,
+  files: ReadonlyArray<string> = [],
+) {
   const now = yield* Clock.currentTimeMillis;
-  yield* Effect.sync(() => {
-    try {
-      NodeFS.utimesSync(dir, now / 1000, now / 1000);
-    } catch {
-      // Gone again: the next materialize writes it.
-    }
-  });
+  return yield* Effect.sync(() => touchEntries(dir, files, now / 1000));
 });
 
 export interface BunChildExit {

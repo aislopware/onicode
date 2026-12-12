@@ -1,8 +1,10 @@
 import type { DesktopEnvironmentBootstrap } from "@onicode/contracts";
+import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS as SHARED_DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS } from "@onicode/shared/desktopBootstrapToken";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createLocalEnvironmentBootstrapsBridge,
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   unwrapLocalEnvironmentBootstrapsResult,
 } from "./localEnvironmentBootstraps.ts";
 
@@ -126,5 +128,100 @@ describe("createLocalEnvironmentBootstrapsBridge", () => {
     expect(bridge.getLocalEnvironmentBootstraps()).toEqual([]);
     expect(bridge.getLocalEnvironmentBootstraps()).toEqual([]);
     expect(readSync).toHaveBeenCalledTimes(2);
+  });
+
+  it("auto-invalidates the cache on wall-clock bootstrap token window rollover", () => {
+    expect(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS).toBe(SHARED_DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS);
+
+    let currentNow = 1_000;
+    let bootstraps: readonly DesktopEnvironmentBootstrap[] = [
+      {
+        id: "primary",
+        label: "Local environment",
+        runningDistro: null,
+        httpBaseUrl: "http://127.0.0.1:3773/",
+        wsBaseUrl: "ws://127.0.0.1:3773/",
+        bootstrapToken: "window-0-token",
+      },
+    ];
+    let reply: unknown = bootstraps;
+    const readSync = vi.fn(() => reply);
+
+    const bridge = createLocalEnvironmentBootstrapsBridge({
+      readSync,
+      subscribeChanged: () => {},
+      now: () => currentNow,
+    });
+
+    // Cached across reads within the same 12 h window.
+    const first = bridge.getLocalEnvironmentBootstraps();
+    currentNow = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - 1;
+    expect(bridge.getLocalEnvironmentBootstraps()).toBe(first);
+    expect(readSync).toHaveBeenCalledTimes(1);
+
+    // Crossing the 12 h boundary invalidates the cache without needing push/focus/visibility.
+    currentNow = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS;
+    bootstraps = [{ ...bootstraps[0]!, bootstrapToken: "window-1-token" }];
+    reply = bootstraps;
+    const rotated = bridge.getLocalEnvironmentBootstraps();
+    expect(rotated).toEqual(bootstraps);
+    expect(readSync).toHaveBeenCalledTimes(2);
+
+    // Subsequent reads in the new window reuse the fresh snapshot.
+    currentNow = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS + 5_000;
+    expect(bridge.getLocalEnvironmentBootstraps()).toBe(rotated);
+    expect(readSync).toHaveBeenCalledTimes(2);
+
+    // If a rollover read fails, the stale previous-window cache is not retained.
+    currentNow = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 2;
+    reply = undefined;
+    expect(() => bridge.getLocalEnvironmentBootstraps()).toThrow(
+      "Could not read local environment bootstraps from desktop IPC.",
+    );
+    bootstraps = [{ ...bootstraps[0]!, bootstrapToken: "window-2-token" }];
+    reply = bootstraps;
+    expect(bridge.getLocalEnvironmentBootstraps()).toEqual(bootstraps);
+    expect(readSync).toHaveBeenCalledTimes(4);
+  });
+
+  it("isolates throwing change listeners so subsequent listeners still run", () => {
+    let emitPush: (() => void) | undefined;
+    let token = "token-1";
+    const readSync = vi.fn(() => [
+      {
+        id: "primary",
+        label: "Local environment",
+        runningDistro: null,
+        httpBaseUrl: "http://127.0.0.1:3773/",
+        wsBaseUrl: "ws://127.0.0.1:3773/",
+        bootstrapToken: token,
+      },
+    ]);
+
+    const bridge = createLocalEnvironmentBootstrapsBridge({
+      readSync,
+      subscribeChanged: (listener) => {
+        emitPush = listener;
+      },
+    });
+
+    expect(bridge.getLocalEnvironmentBootstraps()[0]?.bootstrapToken).toBe("token-1");
+
+    const observedTokens: Array<string | undefined> = [];
+    const throwingListener = vi.fn(() => {
+      throw new Error("listener boom");
+    });
+    const healthyListener = vi.fn(() => {
+      observedTokens.push(bridge.getLocalEnvironmentBootstraps()[0]?.bootstrapToken);
+    });
+
+    bridge.onLocalEnvironmentBootstrapsChanged(throwingListener);
+    bridge.onLocalEnvironmentBootstrapsChanged(healthyListener);
+
+    token = "token-2";
+    expect(() => emitPush?.()).not.toThrow();
+    expect(throwingListener).toHaveBeenCalledTimes(1);
+    expect(healthyListener).toHaveBeenCalledTimes(1);
+    expect(observedTokens).toEqual(["token-2"]);
   });
 });

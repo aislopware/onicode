@@ -29,9 +29,14 @@ const PLUGIN_NAME = "onicode";
 const PLUGIN_MCP_TIMEOUT_SECONDS = 3900;
 
 export const ACP_MCP_BRIDGE_RUNTIME_DIR_NAME = "acp-mcp-bridge-runtime";
-export const ACP_MCP_BRIDGE_BUNFIG =
-  "# Onicode acp-mcp-bridge's own Bun config: the workspace's bunfig.toml stays out.\n";
-const BRIDGE_RUNTIME_TOUCH_INTERVAL = "6 hours";
+export const ACP_MCP_BRIDGE_BUNFIG = [
+  "# Onicode acp-mcp-bridge's own Bun config: workspace and home bunfig.toml stay out.",
+  "preload = []",
+  "[install]",
+  'auto = "disable"',
+  "",
+].join("\n");
+const BRIDGE_RUNTIME_TOUCH_INTERVAL = "1 hour";
 
 /**
  * Platforms where agy's plugin bridge runs under Bun instead of Electron-as-Node.
@@ -47,6 +52,7 @@ export interface BunAcpMcpBridgeRuntime {
   readonly dir: string;
   readonly configPath: string;
   readonly entryPath: string;
+  readonly expectedFiles: ReadonlyArray<string>;
 }
 
 export interface BunAcpMcpBridgeConfig {
@@ -127,17 +133,19 @@ export const materializeAcpMcpBridgeRuntime = Effect.fn(
 
   if (input.bundleBytes !== undefined) {
     const buildHash = shortHash(input.bundleBytes, ACP_MCP_BRIDGE_BUNFIG);
+    const expectedFiles = ["bridge.mjs", "bunfig.toml"] as const;
     const dir = yield* BunChild.materializeRuntime({
       root,
       buildHash,
       files: { "bridge.mjs": input.bundleBytes, "bunfig.toml": ACP_MCP_BRIDGE_BUNFIG },
       ...idleOpt,
     });
-    yield* BunChild.touchRuntime(dir);
+    yield* BunChild.touchRuntime(dir, expectedFiles);
     return {
       dir,
       configPath: NodePath.join(dir, "bunfig.toml"),
       entryPath: NodePath.join(dir, "bridge.mjs"),
+      expectedFiles,
     } satisfies BunAcpMcpBridgeRuntime;
   }
 
@@ -145,33 +153,37 @@ export const materializeAcpMcpBridgeRuntime = Effect.fn(
     const sourcePath = input.sourceEntryPath ?? resolveSourceBridgeEntry();
     if (sourcePath !== undefined) {
       const buildHash = shortHash(`source:${sourcePath}`, ACP_MCP_BRIDGE_BUNFIG);
+      const expectedFiles = ["bunfig.toml"] as const;
       const dir = yield* BunChild.materializeRuntime({
         root,
         buildHash,
         files: { "bunfig.toml": ACP_MCP_BRIDGE_BUNFIG },
         ...idleOpt,
       });
-      yield* BunChild.touchRuntime(dir);
+      yield* BunChild.touchRuntime(dir, expectedFiles);
       return {
         dir,
         configPath: NodePath.join(dir, "bunfig.toml"),
         entryPath: sourcePath,
+        expectedFiles,
       } satisfies BunAcpMcpBridgeRuntime;
     }
   }
 
   const bundle = yield* loadBundledBridge();
+  const expectedFiles = ["bridge.mjs", "bunfig.toml"] as const;
   const dir = yield* BunChild.materializeRuntime({
     root,
     buildHash: bundle.buildHash,
     files: { "bridge.mjs": bundle.bytes, "bunfig.toml": ACP_MCP_BRIDGE_BUNFIG },
     ...idleOpt,
   });
-  yield* BunChild.touchRuntime(dir);
+  yield* BunChild.touchRuntime(dir, expectedFiles);
   return {
     dir,
     configPath: NodePath.join(dir, "bunfig.toml"),
     entryPath: NodePath.join(dir, "bridge.mjs"),
+    expectedFiles,
   } satisfies BunAcpMcpBridgeRuntime;
 });
 
@@ -194,7 +206,13 @@ const pluginFiles = (self: SelfInvocation, bunBridge?: BunAcpMcpBridgeConfig) =>
                 // agy spawns the bridge in the user's workspace: pin our own bunfig and ignore .env
                 // so a repository's bunfig.toml `preload` or .env cannot hijack the bridge process.
                 args: ["--no-env-file", `--config=${bunBridge.configPath}`, bunBridge.entryPath],
-                env: { ONICODE_ACP_MCP_ROUTE: "plugin" },
+                // Bun's fetch honors ambient HTTP_PROXY/ALL_PROXY; the bridge talks only to
+                // Onicode's MCP endpoint (which may bind to a non-loopback host).
+                env: {
+                  ONICODE_ACP_MCP_ROUTE: "plugin",
+                  NO_PROXY: "*",
+                  no_proxy: "*",
+                },
                 timeoutSeconds: PLUGIN_MCP_TIMEOUT_SECONDS,
               }
             : {
@@ -218,6 +236,7 @@ const resolvePluginBunBridge = Effect.fn("AntigravityPluginMcp.resolveBunBridge"
     >;
     readonly stateDir?: string;
     readonly sessionScope?: Scope.Scope;
+    readonly warmupScope?: Scope.Scope;
     readonly bundleBytes?: Uint8Array;
     readonly sourceEntryPath?: string;
     readonly bunBridge?: BunAcpMcpBridgeConfig;
@@ -237,19 +256,21 @@ const resolvePluginBunBridge = Effect.fn("AntigravityPluginMcp.resolveBunBridge"
     if (executable === undefined) {
       const installState = yield* input.bun.state;
       if (installState.state === "missing" || installState.state === "failed") {
-        // Never block agy spawn on a download: warm Bun in the background for the next spawn.
+        // Never block agy spawn on a download, and never tie warmup to sessionScope so short
+        // sessions do not cancel Bun's background install before it finishes.
         const warmup = input.bun.executable.pipe(Effect.ignore);
-        yield* input.sessionScope !== undefined
-          ? warmup.pipe(Effect.forkIn(input.sessionScope))
+        yield* input.warmupScope !== undefined
+          ? warmup.pipe(Effect.forkIn(input.warmupScope))
           : warmup.pipe(Effect.forkDetach);
       }
       return undefined;
     }
-    const materialized = yield* materializeAcpMcpBridgeRuntime({
+    const materializeInput = {
       stateDir: input.stateDir,
       ...(input.bundleBytes === undefined ? {} : { bundleBytes: input.bundleBytes }),
       ...(input.sourceEntryPath === undefined ? {} : { sourceEntryPath: input.sourceEntryPath }),
-    }).pipe(
+    };
+    const materialized = yield* materializeAcpMcpBridgeRuntime(materializeInput).pipe(
       Effect.catch((cause) =>
         Effect.logWarning(
           "Could not materialize Bun acp-mcp-bridge runtime; falling back to self invocation.",
@@ -259,9 +280,28 @@ const resolvePluginBunBridge = Effect.fn("AntigravityPluginMcp.resolveBunBridge"
     );
     if (materialized === undefined) return undefined;
     if (input.sessionScope !== undefined) {
-      // Keep the runtime dir touched while the agy session lives so other builds never prune it.
+      const maintainRuntime = BunChild.touchRuntime(
+        materialized.dir,
+        materialized.expectedFiles,
+      ).pipe(
+        Effect.flatMap((intact) =>
+          intact
+            ? Effect.void
+            : materializeAcpMcpBridgeRuntime(materializeInput).pipe(
+                Effect.asVoid,
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "Could not re-materialize pruned Bun acp-mcp-bridge runtime files.",
+                    { cause, dir: materialized.dir },
+                  ),
+                ),
+              ),
+        ),
+      );
+      // Keep the runtime dir and files touched while the agy session lives so other builds and
+      // OS temp cleaners never prune them; if anything was pruned anyway, re-materialize it.
       yield* Effect.sleep(BRIDGE_RUNTIME_TOUCH_INTERVAL).pipe(
-        Effect.andThen(BunChild.touchRuntime(materialized.dir)),
+        Effect.andThen(maintainRuntime),
         Effect.forever,
         Effect.forkIn(input.sessionScope),
       );
@@ -291,6 +331,7 @@ export const ensureOnicodePlugin = Effect.fn("AntigravityPluginMcp.ensure")(func
   >;
   readonly stateDir?: string;
   readonly sessionScope?: Scope.Scope;
+  readonly warmupScope?: Scope.Scope;
   readonly bundleBytes?: Uint8Array;
   readonly sourceEntryPath?: string;
   readonly bunBridge?: BunAcpMcpBridgeConfig;

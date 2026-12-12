@@ -8,10 +8,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
@@ -80,6 +82,7 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const powerMonitor = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
 
   const read = Effect.gen(function* () {
     const instances = yield* pool.list;
@@ -148,12 +151,52 @@ export const make = Effect.gen(function* () {
     Stream.as<void>(undefined),
   );
 
-  const tokenBoundarySignals: Stream.Stream<void> = Stream.fromEffect(
-    sleepUntilNextBootstrapTokenBoundary,
-  ).pipe(Stream.repeat(Schedule.forever));
+  type BootstrapChangeTrigger = "check" | "force";
 
-  const rawTriggers: Stream.Stream<void> = Stream.mergeAll(
-    [poolAndInstanceSignals, labelSettingsSignals, tokenBoundarySignals],
+  const nextTokenBoundaryLoop: Stream.Stream<BootstrapChangeTrigger> = Stream.fromEffect(
+    sleepUntilNextBootstrapTokenBoundary,
+  ).pipe(Stream.repeat(Schedule.forever), Stream.as<BootstrapChangeTrigger>("check"));
+
+  // Restart the boundary sleep on system wake/unlock so timers paused during OS sleep realign
+  // immediately to the true wall-clock 12 h window boundary, and always emit a wake invalidation.
+  const tokenBoundaryAndWakeSignals: Stream.Stream<BootstrapChangeTrigger> = Option.isNone(
+    powerMonitor,
+  )
+    ? nextTokenBoundaryLoop
+    : Stream.callback<boolean>(
+        (queue) => {
+          const notifyWake = () => {
+            Queue.offerUnsafe(queue, true);
+          };
+          return Effect.all(
+            [
+              powerMonitor.value.onSimpleEvent("resume", notifyWake),
+              powerMonitor.value.onSimpleEvent("unlock-screen", notifyWake),
+            ],
+            { discard: true },
+          ).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                Queue.offerUnsafe(queue, false);
+              }),
+            ),
+          );
+        },
+        { bufferSize: 1, strategy: "sliding" },
+      ).pipe(
+        Stream.switchMap((fromWake) =>
+          fromWake
+            ? Stream.concat(Stream.succeed<BootstrapChangeTrigger>("force"), nextTokenBoundaryLoop)
+            : nextTokenBoundaryLoop,
+        ),
+      );
+
+  const rawTriggers: Stream.Stream<BootstrapChangeTrigger> = Stream.mergeAll(
+    [
+      poolAndInstanceSignals.pipe(Stream.as<BootstrapChangeTrigger>("check")),
+      labelSettingsSignals.pipe(Stream.as<BootstrapChangeTrigger>("check")),
+      tokenBoundaryAndWakeSignals,
+    ],
     { concurrency: "unbounded" },
   );
 
@@ -162,12 +205,13 @@ export const make = Effect.gen(function* () {
       const initial = yield* read.pipe(Effect.option);
       const lastRef = yield* Ref.make(initial);
       return rawTriggers.pipe(
-        Stream.mapEffect(() =>
+        Stream.mapEffect((trigger) =>
           Effect.gen(function* () {
             const next = yield* read.pipe(Effect.option);
-            if (Option.isNone(next)) return false;
+            if (Option.isNone(next)) return trigger === "force";
             const previous = yield* Ref.get(lastRef);
             if (
+              trigger !== "force" &&
               Option.isSome(previous) &&
               areDesktopEnvironmentBootstrapsEqual(previous.value, next.value)
             ) {

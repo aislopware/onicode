@@ -1329,17 +1329,26 @@ export const make = Effect.gen(function* () {
   const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* (
     channel: string,
     payload: unknown,
-    { reveal = true }: { readonly reveal?: boolean } = {},
+    {
+      reveal = true,
+      deferUntilLoaded = true,
+    }: { readonly reveal?: boolean; readonly deferUntilLoaded?: boolean } = {},
   ) {
     if (yield* Ref.get(desktopState.quitting)) return;
     // Only the main renderer loads the app preload that listens on these channels.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
-    if (Option.isNone(window) || window.value.isDestroyed()) return;
+    if (
+      Option.isNone(window) ||
+      window.value.isDestroyed() ||
+      window.value.webContents.isDestroyed()
+    ) {
+      return;
+    }
     const targetWindow = window.value;
     const send = Effect.sync(() => {
-      if (!targetWindow.isDestroyed()) {
+      if (!targetWindow.isDestroyed() && !targetWindow.webContents.isDestroyed()) {
         if (payload === undefined) {
           targetWindow.webContents.send(channel);
         } else {
@@ -1351,7 +1360,7 @@ export const make = Effect.gen(function* () {
     const dispatch = reveal
       ? send.pipe(Effect.andThen(revealMain(targetWindow).pipe(Effect.ignoreCause)))
       : send;
-    if (targetWindow.webContents.isLoadingMainFrame()) {
+    if (deferUntilLoaded && targetWindow.webContents.isLoadingMainFrame()) {
       targetWindow.webContents.once("did-finish-load", () => void runPromise(dispatch));
       return;
     }
@@ -1416,10 +1425,13 @@ export const make = Effect.gen(function* () {
         reveal: event.type === "started",
       });
     }),
+    // Send immediately without waiting for did-finish-load: if the preload has not run yet there
+    // is no cache to clear, and if it already cached an early read before load completes, deferring
+    // would leave a stale snapshot cached.
     dispatchLocalEnvironmentBootstrapsChanged: dispatchRendererEvent(
       LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
       undefined,
-      { reveal: false },
+      { reveal: false, deferUntilLoaded: false },
     ).pipe(
       Effect.ignore,
       Effect.withSpan("desktop.window.dispatchLocalEnvironmentBootstrapsChanged", {

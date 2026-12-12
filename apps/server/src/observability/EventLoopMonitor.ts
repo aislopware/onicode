@@ -31,49 +31,97 @@ const NOTICEABLE_STALL_MAX_AGE_MS = 5 * 60_000;
 const HIGH_INVOLUNTARY_SWITCHES = 5_000;
 const HIGH_INVOLUNTARY_SWITCHES_PER_SEC = 200;
 const HIGH_MAJOR_PAGE_FAULTS = 50;
+const STALL_INTERVAL_MIN_RATIO = 0.8;
+const TIGHT_SAMPLE_MAX_RATIO = 1.5;
 
-export type StallCause = "js_blocked" | "host_starved" | "blocked_off_cpu";
+export type StallCause = "js_blocked" | "host_starved" | "blocked_off_cpu" | "unknown";
 
 export interface StallClassificationInput {
   readonly stallMs: number;
-  readonly mainThreadCpuMs: number;
+  /** Wall time in ms covered by the sample-wide fallback counters. */
+  readonly elapsedMs: number;
+  /** Sample-wide main-thread CPU in ms, undefined when `process.threadCpuUsage` is absent. */
+  readonly mainThreadCpuMs: number | undefined;
   readonly loadAverage: number | undefined;
   readonly cpuCount: number;
   readonly involuntarySwitches: number;
   readonly majorFaults: number;
+  /** Per-stall counters from the late 1 s tick that spanned this stall, when captured. */
+  readonly stallInterval?: HeapAttribution.StallIntervalMetrics | undefined;
 }
 
 const highSwitchesOrFaults = (s: {
-  readonly stallMs: number;
+  readonly intervalMs: number;
   readonly involuntarySwitches: number;
   readonly majorFaults: number;
 }): boolean =>
   s.majorFaults >= HIGH_MAJOR_PAGE_FAULTS ||
   s.involuntarySwitches >= HIGH_INVOLUNTARY_SWITCHES ||
-  (s.stallMs > 0 &&
-    s.involuntarySwitches / (s.stallMs / 1000) >= HIGH_INVOLUNTARY_SWITCHES_PER_SEC);
+  (s.intervalMs > 0 &&
+    s.involuntarySwitches / (s.intervalMs / 1000) >= HIGH_INVOLUNTARY_SWITCHES_PER_SEC);
+
+const hasHostPressure = (s: {
+  readonly loadAverage: number | undefined;
+  readonly cpuCount: number;
+  readonly intervalMs: number;
+  readonly involuntarySwitches: number;
+  readonly majorFaults: number;
+}): boolean =>
+  (s.loadAverage !== undefined && s.loadAverage >= s.cpuCount) ||
+  highSwitchesOrFaults({
+    intervalMs: s.intervalMs,
+    involuntarySwitches: s.involuntarySwitches,
+    majorFaults: s.majorFaults,
+  });
 
 /**
- * Classifies an event-loop stall from main-thread CPU rather than event-loop utilization
- * (which counts descheduled host-starved time as active) or process-wide CPU (which includes
- * worker threads).
+ * Classifies an event-loop stall from per-stall main-thread CPU and interval-scaled host
+ * pressure rather than event-loop utilization, process-wide CPU, or 30 s cumulative totals.
  */
-export const classifyStall = (s: StallClassificationInput): StallCause =>
-  s.stallMs > 0 && s.mainThreadCpuMs >= s.stallMs * 0.5
-    ? "js_blocked"
-    : (s.loadAverage !== undefined && s.loadAverage >= s.cpuCount) || highSwitchesOrFaults(s)
-      ? "host_starved"
-      : "blocked_off_cpu";
-
-const readThreadCpuUsage = (): NodeJS.CpuUsage | undefined => {
-  const fn = (process as { readonly threadCpuUsage?: typeof process.threadCpuUsage })
-    .threadCpuUsage;
-  if (typeof fn !== "function") return undefined;
-  try {
-    return fn.call(process);
-  } catch {
-    return undefined;
+export const classifyStall = (s: StallClassificationInput): StallCause => {
+  if (s.stallInterval !== undefined) {
+    const intervalMs = s.stallInterval.elapsedMs;
+    const cpuMs = s.stallInterval.mainThreadCpuMs;
+    if (intervalMs > 0 && cpuMs !== undefined && cpuMs >= intervalMs * 0.5) {
+      return "js_blocked";
+    }
+    const switchesIntervalMs =
+      s.stallInterval.involuntarySwitches !== undefined ? intervalMs : s.elapsedMs;
+    if (
+      hasHostPressure({
+        loadAverage: s.loadAverage,
+        cpuCount: s.cpuCount,
+        intervalMs: switchesIntervalMs,
+        involuntarySwitches: s.stallInterval.involuntarySwitches ?? s.involuntarySwitches,
+        majorFaults: s.stallInterval.majorFaults ?? s.majorFaults,
+      })
+    ) {
+      return "host_starved";
+    }
+    return cpuMs !== undefined ? "blocked_off_cpu" : "unknown";
   }
+
+  const sampleCoversStall =
+    s.stallMs > 0 && s.elapsedMs > 0 && s.elapsedMs <= s.stallMs * TIGHT_SAMPLE_MAX_RATIO;
+  if (
+    sampleCoversStall &&
+    s.mainThreadCpuMs !== undefined &&
+    s.mainThreadCpuMs >= s.elapsedMs * 0.5
+  ) {
+    return "js_blocked";
+  }
+  if (
+    hasHostPressure({
+      loadAverage: s.loadAverage,
+      cpuCount: s.cpuCount,
+      intervalMs: s.elapsedMs,
+      involuntarySwitches: s.involuntarySwitches,
+      majorFaults: s.majorFaults,
+    })
+  ) {
+    return "host_starved";
+  }
+  return sampleCoversStall && s.mainThreadCpuMs !== undefined ? "blocked_off_cpu" : "unknown";
 };
 
 export class EventLoopMonitor extends Context.Reference<{
@@ -103,6 +151,10 @@ export interface EventLoopReadings {
   readonly mainThreadCpuUs?: number | undefined;
   readonly rssBytes: number;
   readonly heapUsedBytes: number;
+  /** Monotonic timestamp (`performance.now()`) when the sample window started. */
+  readonly windowStartMs: number;
+  /** Monotonic timestamp (`performance.now()`) when the sample window ended. */
+  readonly windowEndMs?: number | undefined;
   /** Wall time the readings cover. */
   readonly elapsedMs: number;
   /** The lower of the 1- and 5-minute load averages, undefined on Windows. */
@@ -123,13 +175,13 @@ export const makeNodeSampler = Effect.gen(function* () {
   );
   let elu = NodePerfHooks.performance.eventLoopUtilization();
   let usage = process.resourceUsage();
-  let threadCpu = readThreadCpuUsage();
+  let threadCpu = HeapAttribution.readThreadCpuUsage();
   let sampledAt = NodePerfHooks.performance.now();
 
   return Effect.sync(() => {
     const nextElu = NodePerfHooks.performance.eventLoopUtilization();
     const nextUsage = process.resourceUsage();
-    const nextThreadCpu = readThreadCpuUsage();
+    const nextThreadCpu = HeapAttribution.readThreadCpuUsage();
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     // Matches the CPU pressure clients show, so a freeze is not blamed on a load that reads calm.
@@ -155,6 +207,8 @@ export const makeNodeSampler = Effect.gen(function* () {
       mainThreadCpuUs,
       rssBytes: memory.rss,
       heapUsedBytes: memory.heapUsed,
+      windowStartMs: sampledAt,
+      windowEndMs: nextSampledAt,
       elapsedMs: nextSampledAt - sampledAt,
       // Windows has no load average and reports 0, which a running process never sees elsewhere.
       loadAverage: hostLoad.load || undefined,
@@ -239,22 +293,39 @@ export const layerWith = (
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
         if (delayMaxMs === undefined) return;
-        const { utilization, usage, rssBytes, loadAverage, cpuCount, elapsedMs } = readings;
+        const {
+          utilization,
+          usage,
+          rssBytes,
+          loadAverage,
+          cpuCount,
+          elapsedMs,
+          windowStartMs,
+          windowEndMs,
+        } = readings;
         const cpuMs = (usage.userCPUTime + usage.systemCPUTime) / 1000;
         const mainThreadCpuMs =
           readings.mainThreadCpuUs === undefined ? undefined : readings.mainThreadCpuUs / 1000;
         const roundedLoadAverage =
           loadAverage === undefined ? undefined : Math.round(loadAverage * 10) / 10;
+        const candidateInterval = spanTracker.takeStallInterval(windowStartMs, windowEndMs);
+        const stallInterval =
+          candidateInterval !== undefined &&
+          candidateInterval.elapsedMs >= delayMaxMs * STALL_INTERVAL_MIN_RATIO
+            ? candidateInterval
+            : undefined;
         const cause = classifyStall({
           stallMs: delayMaxMs,
-          mainThreadCpuMs: mainThreadCpuMs ?? cpuMs,
+          elapsedMs,
+          mainThreadCpuMs,
           loadAverage,
           cpuCount,
           involuntarySwitches: usage.involuntaryContextSwitches,
           majorFaults: usage.majorPageFault,
+          stallInterval,
         });
         const suspectSpans = spanTracker
-          .takeStallSuspects(elapsedMs)
+          .takeStallSuspects(windowStartMs, windowEndMs)
           .map(({ name, durationMs, state }) => `${name} ${durationMs}ms (${state})`);
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
@@ -277,6 +348,22 @@ export const layerWith = (
           ...(mainThreadCpuMs === undefined
             ? {}
             : { mainThreadCpuMs: Math.round(mainThreadCpuMs) }),
+          ...(stallInterval === undefined
+            ? {}
+            : {
+                stallIntervalMs: Math.round(stallInterval.elapsedMs),
+                ...(stallInterval.mainThreadCpuMs === undefined
+                  ? {}
+                  : { stallIntervalMainThreadCpuMs: Math.round(stallInterval.mainThreadCpuMs) }),
+                ...(stallInterval.involuntarySwitches === undefined
+                  ? {}
+                  : {
+                      stallIntervalInvoluntaryContextSwitches: stallInterval.involuntarySwitches,
+                    }),
+                ...(stallInterval.majorFaults === undefined
+                  ? {}
+                  : { stallIntervalMajorPageFaults: stallInterval.majorFaults }),
+              }),
           cpuUserMs: Math.round(usage.userCPUTime / 1000),
           cpuSystemMs: Math.round(usage.systemCPUTime / 1000),
           ...(roundedLoadAverage === undefined ? {} : { loadAverage: roundedLoadAverage }),

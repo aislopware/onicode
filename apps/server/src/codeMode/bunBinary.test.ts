@@ -171,6 +171,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
       expect(yield* dev.executable).toBe("/dev/bun");
     }),
   );
+
+  it.effect(
+    "installedExecutable returns undefined without triggering install when absent or removed",
+    () =>
+      Effect.gen(function* () {
+        const { binary, fs, requests } = yield* makeHarness();
+
+        expect(binary.installedExecutable).toBeDefined();
+        expect(yield* binary.installedExecutable!).toBeUndefined();
+        expect(yield* BunBinary.resolveInstalledBun(binary)).toBeUndefined();
+        expect(requests).toEqual([]);
+        expect(yield* binary.state).toEqual({ state: "missing" });
+
+        const executable = yield* binary.executable;
+        expect(requests).toHaveLength(1);
+        expect(yield* binary.installedExecutable!).toBe(executable);
+
+        // Removing the binary on disk must not cause installedExecutable to start a download.
+        yield* fs.remove(executable);
+        expect(yield* binary.installedExecutable!).toBeUndefined();
+        expect(yield* BunBinary.resolveInstalledBun(binary)).toBeUndefined();
+        expect(requests).toHaveLength(1);
+
+        const unsupported = yield* makeHarness({ unsupported: true });
+        expect(yield* unsupported.binary.installedExecutable!).toBeUndefined();
+        expect(unsupported.requests).toEqual([]);
+      }),
+  );
 });
 
 // The fake `bun` on PATH is a shell script.

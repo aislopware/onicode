@@ -248,7 +248,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
     );
 
     it.effect(
-      "caches missing favicons for 15 minutes while rechecking missing workspace roots after 1 minute",
+      "caches missing favicons for 5 minutes while rechecking missing workspace roots after 1 minute",
       () =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
@@ -287,12 +287,12 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
           expect(emptyStats).toBe(1);
 
-          yield* TestClock.adjust("13 minutes");
+          yield* TestClock.adjust("3 minutes");
           expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
           expect(emptyStats).toBe(1);
 
-          // Once 15 minutes elapse, the negative cache entry expires and rescans.
-          yield* TestClock.adjust("2 minutes");
+          // Once 5 minutes elapse, the negative cache entry expires and rescans.
+          yield* TestClock.adjust("1 minute");
           expect(yield* resolver.resolvePath(emptyCwd)).toBeNull();
           expect(emptyStats).toBe(2);
         }),
@@ -340,6 +340,32 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           // 3) Deleting the shared fallback invalidates both the override and shared entries.
           yield* fileSystem.remove(sharedIcon).pipe(Effect.orDie);
           expect(yield* resolver.resolvePath(populatedCwd, "brand/missing.svg")).toBeNull();
+        }),
+    );
+
+    it.effect(
+      "validates the cached default fallback when both explicit override and default favicon are deleted",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const cwd = yield* makeTempDir;
+
+          yield* writeTextFile(cwd, "brand.svg", "<svg>explicit</svg>");
+          yield* writeTextFile(cwd, "favicon.svg", "<svg>default</svg>");
+
+          expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "favicon.svg"));
+          expect(yield* resolver.resolvePath(cwd, "brand.svg")).toBe(path.join(cwd, "brand.svg"));
+
+          yield* fileSystem.remove(path.join(cwd, "brand.svg")).pipe(Effect.orDie);
+          yield* fileSystem.remove(path.join(cwd, "favicon.svg")).pipe(Effect.orDie);
+          yield* writeTextFile(cwd, "favicon.ico", "icon");
+
+          // Falling back from the deleted explicit override must validate the stale default cache
+          // entry and discover the newly added favicon.ico on the very next request.
+          expect(yield* resolver.resolvePath(cwd, "brand.svg")).toBe(path.join(cwd, "favicon.ico"));
+          expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "favicon.ico"));
         }),
     );
 

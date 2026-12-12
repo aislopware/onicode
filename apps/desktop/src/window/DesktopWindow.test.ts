@@ -152,8 +152,10 @@ function makeFakeBrowserWindow() {
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
+    isLoadingMainFrame: webContents.isLoadingMainFrame,
     isMaximized: window.isMaximized,
     isMinimized: window.isMinimized,
+    isWebContentsDestroyed: webContents.isDestroyed,
     loadURL: window.loadURL,
     maximize: window.maximize,
     openDevTools: webContents.openDevTools,
@@ -1085,6 +1087,22 @@ describe("DesktopWindow", () => {
           assert.deepEqual(fakeWindow.send.mock.calls, [
             [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
           ]);
+
+          // Even while the main frame is still loading, bootstrap invalidations send immediately
+          // instead of deferring behind did-finish-load.
+          fakeWindow.isLoadingMainFrame.mockReturnValue(true);
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(revealCalls, 0);
+          assert.deepEqual(fakeWindow.send.mock.calls, [
+            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
+            [LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL],
+          ]);
+          assert.equal(fakeWindow.webContentsOnce.mock.calls.length, 0);
+
+          // Destroyed webContents are skipped safely.
+          fakeWindow.isWebContentsDestroyed.mockReturnValue(true);
+          yield* desktopWindow.dispatchLocalEnvironmentBootstrapsChanged;
+          assert.equal(fakeWindow.send.mock.calls.length, 2);
         }).pipe(Effect.provide(layer));
       }),
   );

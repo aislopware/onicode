@@ -325,9 +325,20 @@ export const make = Effect.gen(function* () {
         scanningRoots.add(row.workspaceRoot);
         folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
         return syncFolders(row, now).pipe(
-          Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(scope),
+          Effect.tap((fiber) =>
+            Effect.sync(() => {
+              fiber.addObserver(() => {
+                scanningRoots.delete(row.workspaceRoot);
+              });
+            }),
+          ),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              scanningRoots.delete(row.workspaceRoot);
+            }),
+          ),
         );
       }),
     );

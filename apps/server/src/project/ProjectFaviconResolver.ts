@@ -23,7 +23,7 @@ import * as OniProjectFileLoader from "./OniProjectFileLoader.ts";
 const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
-const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(15);
+const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(5);
 const FAVICON_MISSING_ROOT_CACHE_TTL = Duration.minutes(1);
 const FAVICON_PROBE_BATCH_SIZE = 4;
 
@@ -666,6 +666,49 @@ export const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
   });
 
+  const isUsableCachedFile = Effect.fnUntraced(function* (
+    cwd: string,
+    cached: string,
+  ): Effect.fn.Return<boolean, ProjectFaviconResolutionError> {
+    // A folder on the path can have become a link onto a share since it was cached.
+    const stats = (yield* reachesShare(cwd, cached))
+      ? Option.none()
+      : yield* optionOnMissing(fileSystem.stat(cached)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectFaviconResolutionError({
+                operation: "stat-candidate",
+                workspaceRoot: cwd,
+                absolutePath: cached,
+                cause,
+              }),
+          ),
+        );
+    return Option.isSome(stats) && stats.value.type === "File";
+  });
+
+  const getValidatedPath = Effect.fnUntraced(function* (
+    cache: Cache.Cache<string, string | null, ProjectFaviconResolutionError>,
+    cwd: string,
+    faviconPath?: string,
+  ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
+    const key = faviconCacheKey(cwd, faviconPath);
+    const cached = yield* Cache.get(cache, key);
+    if (cached === null) {
+      return null;
+    }
+    if (yield* isUsableCachedFile(cwd, cached)) {
+      return cached;
+    }
+
+    yield* Cache.invalidate(cache, key);
+    const defaultKey = faviconCacheKey(cwd);
+    if (key !== defaultKey) {
+      yield* Cache.invalidateWhen(cache, defaultKey, (value) => value === cached);
+    }
+    return yield* Cache.get(cache, key);
+  });
+
   const faviconCache: Cache.Cache<string, string | null, ProjectFaviconResolutionError> =
     yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
       (key) => {
@@ -675,7 +718,7 @@ export const make = Effect.gen(function* () {
           cwd,
           faviconPath,
           faviconPath !== undefined && key !== defaultKey
-            ? () => Cache.get(faviconCache, defaultKey)
+            ? () => getValidatedPath(faviconCache, cwd)
             : undefined,
         );
       },
@@ -695,36 +738,7 @@ export const make = Effect.gen(function* () {
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
-    const key = faviconCacheKey(cwd, faviconPath);
-    const cached = yield* Cache.get(faviconCache, key);
-    if (cached === null) {
-      return null;
-    }
-
-    // A folder on the path can have become a link onto a share since it was cached.
-    const stats = (yield* reachesShare(cwd, cached))
-      ? Option.none()
-      : yield* optionOnMissing(fileSystem.stat(cached)).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProjectFaviconResolutionError({
-                operation: "stat-candidate",
-                workspaceRoot: cwd,
-                absolutePath: cached,
-                cause,
-              }),
-          ),
-        );
-    if (Option.isSome(stats) && stats.value.type === "File") {
-      return cached;
-    }
-
-    yield* Cache.invalidate(faviconCache, key);
-    const defaultKey = faviconCacheKey(cwd);
-    if (key !== defaultKey) {
-      yield* Cache.invalidateWhen(faviconCache, defaultKey, (value) => value === cached);
-    }
-    return yield* Cache.get(faviconCache, key);
+    return yield* getValidatedPath(faviconCache, cwd, faviconPath);
   });
 
   const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = (cwd) =>
