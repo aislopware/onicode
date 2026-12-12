@@ -8592,3 +8592,4 @@ ea9bf204f5	take	clean port preserving Onicode Capy select.tsx tokens
 a23353625d	take	Adopt-vs-Keep: implemented normalizeThreadSearchQuery with Onicode graphemeFloor + trimCutPrefix; skipped removed apps/mobile-nitro/src/state/threadList.ts
 2cdc46c69a	take	preserved addOpenCodeTokens overflow-safe accounting and @onicode/shared/HostProcess; removed superseded duplicate readModels; resolved adjacent test conflict
 6d1ae09c3c	take	fix(shared): open .localhost subdomain addresses with spaces from the Browser address bar (#53403)
+c3c092e1ea	take	fix(web): expanded tool lists stop toggling their height after a resize (#48266)
