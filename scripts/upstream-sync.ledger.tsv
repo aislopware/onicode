@@ -8572,3 +8572,4 @@ e0f5734121	take	fix(web): the keyboard-highlighted menu item shows in Windows co
 6b1005d8b9	take	fix(pi): slow extension model_select hooks no longer fail the turn (#53371)
 5cfddb1f26	skip	apps/mobile-nitro removed in Onicode; classic RN OniReviewDiffView already returns early on empty rows
 11271e6923	take	adapted @onicode/* and ~/icons; generated and translated 2 new web i18n keys across all 11 locales (i18n:check passed)
+a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the cursor (#53365)
