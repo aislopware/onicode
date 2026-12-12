@@ -8935,3 +8935,4 @@ e05d775a4f	take	Ported collapsed question chip & compact stop action; omitted mo
 044d7f8c47	take	fix(mobile): pull request link and usage limit error get their colors back (#52460)
 526f54d374	take	fix(server): match both cases of German sharp S in workspace search (#54232)
 653c4c10a8	take	Ported excludeNetwork=true for glibc report check; preserved @onicode/shared/HostProcess keys
+c388040174	take	fix(web): right-to-left workflow thread titles keep their start when cut off (#54233)
