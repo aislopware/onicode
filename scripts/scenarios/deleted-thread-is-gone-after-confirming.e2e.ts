@@ -17,13 +17,13 @@ test(
       .filter({ hasText: "Delete me" });
     const confirm = screen.getByRole("alertdialog", 'Delete thread "Delete me"?');
 
-    await desktop.chooseFromContextMenu(row, "Delete");
+    await desktop.chooseFromContextMenu(row, "Delete…");
     await app.screenshot("confirm");
     await confirm.getByRole("button", "Cancel").tap();
     await expect(confirm).toBeHidden();
     await expect(row).toBeVisible();
 
-    await desktop.chooseFromContextMenu(row, "Delete");
+    await desktop.chooseFromContextMenu(row, "Delete…");
     await confirm.getByRole("button", "Confirm").tap();
     await expect(row).toBeHidden();
     const { cli } = makeState(ONICODE_HOME);

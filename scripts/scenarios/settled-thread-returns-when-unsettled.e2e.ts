@@ -22,7 +22,7 @@ test(
     await expect(slim).toBeVisible();
     await app.screenshot("settled");
 
-    await desktop.chooseFromContextMenu(slim, "Un-settle thread");
+    await desktop.chooseFromContextMenu(slim, "Un-settle");
     await expect(card).toBeVisible();
     await expect(slim).toBeHidden();
     await app.screenshot("unsettled");

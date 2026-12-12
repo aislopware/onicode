@@ -13,7 +13,7 @@ test(
 
     await desktop.chooseFromContextMenu(
       sidebar.getByTestId("sidebar-row-card").filter({ hasText: "Old name" }),
-      "Rename thread",
+      "Rename…",
     );
     const field = sidebar.getByRole("textbox", "Thread title");
     await expect(field).toHaveValue("Old name");

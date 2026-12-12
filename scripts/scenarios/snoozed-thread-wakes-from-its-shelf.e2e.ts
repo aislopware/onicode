@@ -21,7 +21,7 @@ test(
     await expect(slim).toBeVisible();
     await app.screenshot("snoozed");
 
-    await desktop.chooseFromContextMenu(slim, "Wake thread");
+    await desktop.chooseFromContextMenu(slim, "Wake");
     await expect(card).toBeVisible();
     await expect(slim).toBeHidden();
   },
