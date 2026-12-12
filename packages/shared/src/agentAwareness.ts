@@ -98,7 +98,8 @@ export function childThreadRequestDetail(
   if (
     asks !== null &&
     request !== null &&
-    (thread.activityRunStatus ?? null) !== null &&
+    // A link card still asks the user after the run that posted it ends.
+    ((thread.activityRunStatus ?? null) !== null || asks === "user_input") &&
     (asks !== "user_input" || request.userOnly === true)
   ) {
     return { request: asks, id: request.id };

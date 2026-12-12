@@ -32,6 +32,7 @@ import {
   encodeAnnotatedImage,
   prepareAnnotationImage,
 } from "../../lib/imageAnnotation";
+import { loadResizeImageAttachments } from "../../state/preferences";
 import { storeDrawnComposerDraftImage } from "../../state/use-composer-drafts";
 
 /** A drawn-on copy of the image, ready to replace it. The file is the receiver's to delete. */
@@ -457,7 +458,13 @@ export function DraftImageAnnotationEditor(props: {
       mimeType={attachment.mimeType}
       onCancel={onClose}
       onSave={async (image, signal) => {
-        await storeDrawnComposerDraftImage(draftKey, attachment.id, image, signal);
+        const resizeImages = await loadResizeImageAttachments();
+        await storeDrawnComposerDraftImage(
+          draftKey,
+          attachment.id,
+          { ...image, resizeImages },
+          signal,
+        );
         if (!signal.aborted) onClose();
       }}
     />

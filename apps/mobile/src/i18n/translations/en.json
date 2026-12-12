@@ -14203,34 +14203,6 @@
   "14e81fc5c0d311d9": "Collapse user input",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
-  "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "870b48c4ace8376f": ["Cancelled cloning ", ["name"]],
@@ -14314,13 +14286,6 @@
   ],
   "5de8bd442d1af980": "Work",
   "43d4ed1d0f0b2b36": "Open parent",
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Runs on its own"
-  ],
   "3c7d6219554ab7dc": "Too many attachments.",
   "ae12c2b2be63ee1b": "Or type a custom answer",
   "7a4c9e2e3767840d": "Approve with Face ID",
@@ -15096,7 +15061,6 @@
   "bad8d825cfbc6c4c": "Auto",
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
@@ -16313,5 +16277,36 @@
       }
     ]
   ],
-  "95937b8d260b6a03": [["timeLeft"], "% of the window left"]
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
+  "291741e84bb0c0fd": "Resize image attachments",
+  "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+  "4daec1de835dc173": "attachments",
+  "5af6e43fb2e80520": "resize image attachments",
+  "5875fe560386f2e8": "image resizing",
+  "dc0b6c3b3e9d9c2c": "downscale",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full resolution",
+  "d54b1c23533a3a4c": "original size",
+  "eaf3beb8101eccd9": "None selected",
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "3d73d849ff490318": "Enable dictation",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active agent"],
+        "other": [["count"], " active agents"]
+      }
+    ]
+  ]
 }

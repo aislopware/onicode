@@ -15,8 +15,9 @@ The agent sees each provider's plan usage from **Usage → Limits**. When you le
 
 ## Follow and manage subagents
 
-- **Inspect**: Click a subagent card in the conversation, or open **Agents** in the thread, to see its timeline.
+- **Inspect**: Expand the work duration and select a subagent to see its timeline. Use **Show more** to reveal the remaining agents in place and **Show less** to shorten the list. On mobile, tap the agent count beside the collapsed duration to open **Agents**.
 - **Side panel or main view**: On desktop, a subagent opens as a tab in the right panel; `Cmd`/`Ctrl`-click or middle-click opens it in the main view. Change the default in **Settings → Chat → Open subagents and side chats in** ([details](./thread-sidebar.md#open-a-thread-beside-the-one-you-are-in)).
 - **Stop and archive**: **Stop** on a parent thread also stops its delegated subagents. Wait for running delegated tasks, or cancel them, before archiving the parent.
 - **Permissions**: A delegated subagent never gets a broader [permission mode](./permission-modes.md) than its parent thread.
+- **PR watching**: Subagents cannot watch pull requests — the parent thread watches PRs instead.
 - **Linked machines**: A task delegated to a linked machine runs as a regular thread on that machine and wakes the parent when it is done. You can follow it live, read-only, without pairing with that machine ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).

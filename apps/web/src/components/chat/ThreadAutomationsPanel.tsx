@@ -202,7 +202,11 @@ export function ThreadAutomationsPanel(props: {
             </span>
             <SharedTooltipTrigger
               render={<div className="min-w-0 flex-1" />}
-              label={task.title}
+              label={
+                <span className="block" dir={textDirection(task.title)}>
+                  {task.title}
+                </span>
+              }
               description={taskScheduleLine(
                 task,
                 timestampFormat,

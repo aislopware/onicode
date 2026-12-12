@@ -25717,5 +25717,20 @@
   "1d693f240f41851d": "Zitieren",
   "dcb66ca96253d444": "Auswahl im Eingabefeld zitieren",
   "d1e9fedec3944e77": "Auswahl kommentieren",
-  "742ebcf8df19d4d8": "Kommentieren"
+  "742ebcf8df19d4d8": "Kommentieren",
+  "291741e84bb0c0fd": "Bildanhänge skalieren",
+  "0385e3e3daecde0e": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab. Auf diesem Gerät gespeichert.",
+  "1665f300c7036112": "Skalierung von Bildanhängen auf Standard zurücksetzen",
+  "299583213d216715": "skalieren verkleinern 2000px original volle auflösung foto screenshot upload eingabefeld",
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Agent"],
+        "other": [["count"], " aktive Agenten"]
+      }
+    ]
+  ]
 }

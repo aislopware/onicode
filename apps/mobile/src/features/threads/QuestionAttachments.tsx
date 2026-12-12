@@ -9,6 +9,7 @@ import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
+import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
@@ -118,7 +119,8 @@ export function QuestionAttachments(props: {
         preparation.finish();
         return;
       }
-      void convertPastedImagesToAttachments({ uris })
+      void loadResizeImageAttachments()
+        .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
         .then((result) =>
           preparation.complete(result, {
             isActive: () => scope.active,
@@ -155,6 +157,7 @@ export function QuestionAttachments(props: {
         key,
         kind,
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),
       });

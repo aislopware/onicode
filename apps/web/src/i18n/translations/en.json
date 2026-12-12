@@ -25387,5 +25387,20 @@
   "1d693f240f41851d": "Quote",
   "dcb66ca96253d444": "Quote selection in composer",
   "d1e9fedec3944e77": "Comment on selection",
-  "742ebcf8df19d4d8": "Comment"
+  "742ebcf8df19d4d8": "Comment",
+  "291741e84bb0c0fd": "Resize image attachments",
+  "0385e3e3daecde0e": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+  "1665f300c7036112": "Reset image attachment resizing to default",
+  "299583213d216715": "downscale scale 2000px original full resolution photo screenshot upload composer",
+  "eaf3beb8101eccd9": "None selected",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active agent"],
+        "other": [["count"], " active agents"]
+      }
+    ]
+  ]
 }

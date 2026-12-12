@@ -530,6 +530,10 @@ function odsParagraphText(node: XmlNode): string {
     if (fieldHidden) return "";
     if (fieldHidden === false && value !== undefined) return value;
   }
+  if (node.name === "text:ruby-text") {
+    const reading = node.children.map(odsParagraphText).join("");
+    return reading.trim() ? `(${reading})` : "";
+  }
   return node.children.length ? node.children.map(odsParagraphText).join("") : text(node);
 }
 function odsCellText(cell: XmlNode): string {
@@ -869,6 +873,8 @@ const rtfCodePage = (value: number) =>
       874: "windows-874",
       10000: "macintosh",
       10007: RTF_MAC_CYRILLIC,
+      20866: "koi8-r",
+      21866: "koi8-u",
       54936: "gb18030",
     } as Record<number, string>
   )[value] ?? `windows-${value}`;

@@ -8925,3 +8925,98 @@ eca46b27d3	take	adapted: preserved Wave 90 #2714 workflow.pullCurrentBranchWhenI
 c2c097e372	take	clean port
 208bde02d8	take	clean port
 909192d8be	take	adapted: remapped cloud/serviceLauncherClient.{ts,test.ts} to service/serviceLauncherClient.{ts,test.ts}; used resolveExistingRealPath and onicode.exe/onicode.cmd
+0266920110	take	Ported image attachment resize toggle across web & mobile; omitted mobile-nitro, wired drawing editor & question attachments, updated tests
+b1851fc650	take	Ported composer draft undo history persistence across thread switches; scrubbed onicode/no-unreasoned-state-sync
+440e23b62a	take	Ported terminal IME preedit display at cursor
+97025410ee	take	Remapped threadFeed.{ts,test.ts} to apps/mobile/src/lib/threadActivity.{ts,test.ts}; preserved Wave 77 countSubagentsBlockingRun
+d51a0e8ac4	take	Ported inline question answer previews; omitted mobile-nitro, remapped threadFeed to apps/mobile/src/lib/threadActivity
+b73ca3c108	take	Ported RTL direction on PR/issue label chips
+e05d775a4f	take	Ported collapsed question chip & compact stop action; omitted mobile-nitro, added a42873ec14e92426 and removed 2 obsolete keys across 11 mobile locales
+044d7f8c47	take	fix(mobile): pull request link and usage limit error get their colors back (#52460)
+526f54d374	take	fix(server): match both cases of German sharp S in workspace search (#54232)
+653c4c10a8	take	Ported excludeNetwork=true for glibc report check; preserved @onicode/shared/HostProcess keys
+c388040174	take	fix(web): right-to-left workflow thread titles keep their start when cut off (#54233)
+8d6879c780	skip	removed mobile-nitro surface (verified classic RN SettingsScheduledTasksRouteScreen + scheduled-task-editor-state snapshot draft once on onEdit and guard saves with expected)
+2eca90e084	take	Ported device-level dictation toggle; omitted mobile-nitro, scrubbed docs/user/voice-input.md (desktop + mobile only), added 3d73d849ff490318 across 11 mobile locales
+3350c92fba	skip	T3 Code release version bump (v0.1.16); Onicode uses independent versioning (0.37.0+)
+535974969d	take	fix(web): right-to-left names in the chat header read in order (#54254)
+c1d7461b67	take	Ported thoughtPreviewMarkdown(..., 'text') onto Onicode PR #1105 LiveRecentStepsRail & updated scenario
+bf03d61ac9	take	fix(web): a long right-to-left project name in sidebar rows keeps its start (#54247)
+62ee656310	take	Ported RTL direction on automation tooltip label; preserved Onicode description prop and locale arg
+71f0ab2aa2	take	fix(shared): stop treating ripgrep context as a filename (#54261)
+b094b65951	take	Kept Onicode agentSenderKey + projection.messages fast path, adopted upstream unnamed-agent ordering & story regression test
+489463f548	take	Ported accent-folded PR search; remapped packages/client-runtime/src/pullRequestList.ts to apps/mobile/src/features/pull-requests/pullRequestList.ts
+9a9c41143f	take	fix(shared): typing an emphasised skill at the end keeps earlier chips out of math (#54271)
+6bd55c829b	take	Ported read-only subagent VoiceOver explanation; preserved toServerClock, omitted mobile-nitro, removed 438a7cae358e3219 across 11 mobile locales
+71f66999eb	skip	removed mobile-nitro surface; verified classic RN apps/mobile/src/features/threads/useStartSideChat.ts alertFailure already uses errorDisplayMessage(squashAtomCommandFailure(failure), m) ?? fallback
+eebc53a854	take	Ported custom branch naming temporary worktree prefix skip; omitted mobile-nitro, removed randomHex from ComposerContextSheet.test.tsx
+ee8afcedf0	take	Kept Onicode self-hosted push & 4-switch Notify me about UI (already has notifyOnCompletion); ported lost-response signature-cache invalidation into pushRegistration.ts + test
+4d7841ae2e	take	Ported inline subagents across desktop & mobile; omitted mobile-nitro, remapped threadFeed to threadActivity, preserved PR #1122/PR #1105/toServerClock/Capy tokens, updated 22 i18n JSONs and 2 user docs
+c6c2fc2ca2	take	Ported KOI8-R/KOI8-U RTF preview code pages
+ce60f890ed	take	fix(web): F6 and Shift+F6 keep main chat and side chat areas in order (#54299)
+f8b7ed0ae8	take	Kept Onicode fontCodePages/fontCharsets split with \cpg0 support in documentTextWorker.ts & extendedDocumentPreview.ts; ported 3 RTF font code-page regression test cases
+9667be28d7	take	Ported empty token filter skip into Onicode holdsEveryToken helper
+0cdf20ea40	take	perf(server): skip history reads when recording a new thread (#54238)
+5917e3426e	skip	removed guest-sharing surface (withGuestAttachments / guestMessageId absent; verified zero getThreadSnapshotWindow calls remain in ThreadMessageIntake.ts)
+9f9024f152	take	Kept Onicode Migration 132 covering-index listOlderSettledThreads (covers delegatedFrom & workflowStep with zero table reads); ported delegatedFrom test fixture in ProjectionStore.test.ts
+81400d8b18	take	Ported lazy subagentChainIds map & single shellTrimFacts pass; preserved shownWhenIdle/workflowStep
+f9d13c1887	take	Ported excludeSubagents in getPullRequestSnapshot using payloadField matching Migration 132 index
+1809b8df0f	take	Ported ODS ruby reading formatting; used fflate TestArchive instead of JSZip
+437602077e	take	fix(shared): preview CSV attachments labeled application/csv as tables (#54341)
+04c911946d	skip	removed mobile-nitro surface; verified classic RN apps/mobile/ uses React Navigation getStateFromPath (parseQueryParams splits strictly on '?') and never parses URL fragments as query parameters
+55ac9a7020	take	fix(web): a right-to-left project name keeps its start in the settings scope picker (#54357)
+8dea4e43b5	take	Ported JFIF photo chat preview across shared & web; preserved editedExpandedImageItem
+c39b396c44	skip	kept Onicode's HostProcess.NetworkInterfaces + isLinkLocalAddress filter (6703f593fdb/9bed5745538): already excludes IPv6 fe80::/10, IPv4 169.254/16, tunnels, bridges, and host-only adapters before sshdListensOnAny, already tested in RemoteOpenTargets.test.ts:220-257
+54795a9af0	skip	removed surface: apps/docs (blume/@astrojs/mdx absent from pnpm-workspace.yaml and pnpm-lock.yaml)
+38bf07b487	take	Ported leading-space slash command menu support; omitted mobile-nitro, preserved providerSessionViews
+a7d41cbd91	take	fix(web): screen readers name the provider display name field (#54370)
+7f400a70bd	take	Ported managed Codex versionAdvisory & managedUpdate capabilities; preserved HostProcess.Environment
+e9eb84cf3f	take	Ported bounded Scope.close release timeout in ProcessRunner + PortScanner SIGKILL survival test
+bb758e0171	take	fix(web): a right-to-left project name reads in order on the new-thread page (#54387)
+e74fe0786b	take	fix(web): respect RTL in webhook delivery titles (#54389)
+fefb89d409	take	Ported prose-based RTL direction on linked PR comments; preserved GitLab emoji shortcodes
+bb6bb516b6	take	Ported cleared Git remote URL reset; preserved Onicode GIT_WHITESPACE and [ \t]* regex
+1e98bf7983	take	fix(web): a right-to-left project name keeps its start in the settings projects list (#54391)
+5b3203c091	take	decode KOI8-R/KOI8-U RTF attachments; kept Onicode DocumentText versioned sidecars (bumped VERSION 42->43) and omitted GuestShareService
+bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the navigation bar (#54425)
+374996a84b	take	ported stalled 429 retry quota-check; preserved Onicode watchProviderRetry sleep-before-fork split
+ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
+5637ac704f	take	fix(web): the project name field shows a right-to-left name from its start (#54417)
+e7ea8e5e9c	take	fix(test): Mermaid attachment toggle no longer flakes when the first diagram lays out slowly (#54441)
+742d91b5aa	take	fix(web): a right-to-left environment name reads in order while renaming (#54434)
+e322372189	take	added 'children past native slots' to oni.tasks.delegate guidance, updated 6-key agentContextBudget.json (+28 B claude/codex), added gpt-6.3-astra & scrubbed orchestration eval case; omitted evals README
+4b1030cc8b	take	remapped missed-tap recovery rule to Code Mode deviceSurface.ts DEVICE_TYPINGS (0 B budget delta), ported device-grading input/screenshot checks preserving Code Mode grading, added scrubbed TAP-01/TAP-02 cases & unit test; omitted evals README
+0e0418a3c7	take	fix(web): a right-to-left saved view name reads in order while naming it (#54437)
+8d9ce4e746	take	fix(web): a right-to-left action name reads in order while editing it (#54438)
+171f2c2e0e	take	fix(web): respect RTL in workflow run detail titles (#54440)
+d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
+9ba3fb30a1	take	adapted subagent link-card post-run wait onto Onicode childThreadRequestDetail + threadShell
+3084f50dfa	take	ignore mirrored subagent session_message on parent ACP session
+732941991c	take	RTL dir on issue and PR title editors
+0944ef22b3	take	fix(web): a right-to-left usage source label reads in order while typing it (#54456)
+6254482a51	take	fix(web): a right-to-left provider display name reads in order while editing it (#54455)
+e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#54469)
+731e6b9c1c	take	fix(server): file glob searches match paths with uppercase letters (#54462)
+38eebcd618	take	fix(server): review guide checkouts follow the worktree location setting (#54463)
+7a084aa6a1	take	fix(web): cancel a sent video's download when its preview closes (#54464)
+93dba8261b	take	fix(web): a right-to-left thread group name reads in order while naming it (#54474)
+42b24acdbd	take	ported hedgeIdempotentRequest; kept /.well-known/onicode/environment and omitted dead DPoP/ClientCapabilities references
+7ab46c976b	take	applied 6 zh.json terminology refinements via JSON key merge
+bf594749b9	take	fix(web): math read-aloud loads its speech rules as lazy chunks instead of fetching them (#54508)
+4418497040	take	fix(web): keep right-to-left custom model names in order while editing (#54498)
+fd76428e00	take	strip appendTransaction plugins before rehydrating saved composer undo history
+d6866d1fc6	take	fix(client-runtime): hosts follow live rows again after a quiet resume (#54481)
+cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx command_result, clearTerminatedBackgroundWork lost-work reporting, Onicode pendingBackgroundWork, and aligned publishPendingDetachedTasks
+696d6ee44b	take	fix(web): respect right-to-left text in thread title instructions (#54501)
+1aeee2d73b	take	fix(desktop): agent clicks reach scaled cross-site frames at the right point (#54485)
+461f8e1536	take	fix(web): keep right-to-left commit messages in order while typing (#54500)
+0608e73358	take	ported Homebrew brew wrapper prefix check preserving Onicode AppImage test
+2f9b3d97e9	take	fix(web): respect right-to-left text in worktree branch naming instructions (#54518)
+ac1e1d3d58	take	fix(web): register bundled math speech rules before the engine starts (#54512)
+e5cf241fec	take	preserve leading file filters in case-insensitive regex search
+f6eb980099	skip	Onicode uses a single-channel desktop release model (no Beta/Nightly channel switching)
+39f7073d3f	take	fix(web): keep right-to-left source control instructions in reading order (#54527)
+344483e7d1	take	ported forked Claude skill subagent result handling keeping Onicode tools-used test
+d264d9ce06	take	ported persistent pending-worktree-setup marker; kept core.hooksPath & Onicode test layers
+609fcc4b0d	take	RTL dir/bdi on voice dictionary terms and aliases preserving ~/icons and border-border
+e03dcba6b4	take	fix(web): long next-prompt suggestions wrap inside the composer (#54547)

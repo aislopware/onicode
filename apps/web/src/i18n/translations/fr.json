@@ -25809,5 +25809,20 @@
   "1d693f240f41851d": "Citer",
   "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
   "d1e9fedec3944e77": "Commenter la sélection",
-  "742ebcf8df19d4d8": "Commenter"
+  "742ebcf8df19d4d8": "Commenter",
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
+  "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+  "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
+  "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent actif"],
+        "other": [["count"], " agents actifs"]
+      }
+    ]
+  ]
 }

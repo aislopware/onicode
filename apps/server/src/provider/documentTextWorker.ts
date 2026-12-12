@@ -1755,6 +1755,8 @@ const CODE_PAGES = new Map([
   [950, "big5"],
   [10000, "macintosh"],
   [10007, "x-mac-cyrillic"],
+  [20866, "koi8-r"],
+  [21866, "koi8-u"],
   [54936, "gb18030"],
   [65001, "utf-8"],
 ]);

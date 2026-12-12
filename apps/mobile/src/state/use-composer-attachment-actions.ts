@@ -27,6 +27,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation, startNativeImagePaste } from "./composerDraftOperations";
+import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -110,11 +111,12 @@ export function useComposerAttachmentActions(props: {
     await pickIntoDraft(
       key,
       m(msg("Could not attach photo or video")),
-      (existingCount, acceptSelection) =>
+      async (existingCount, acceptSelection) =>
         pickComposerMedia({
           existingCount,
           source,
           maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+          resizeImages: await loadResizeImageAttachments(),
           acceptSelection,
         }),
     );
@@ -134,7 +136,12 @@ export function useComposerAttachmentActions(props: {
       key,
       m(msg("Could not attach file")),
       async (existingCount, acceptSelection) => {
-        const result = await pickComposerFiles({ existingCount, maxBytes, acceptSelection });
+        const result = await pickComposerFiles({
+          existingCount,
+          maxBytes,
+          resizeImages: await loadResizeImageAttachments(),
+          acceptSelection,
+        });
         return { attachments: result.files, error: result.error };
       },
     );
@@ -145,7 +152,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({ uris });
+        const result = await convertPastedImagesToAttachments({
+          uris,
+          resizeImages: await loadResizeImageAttachments(),
+        });
         const rejected = await append(key, signal, result.attachments, insertion, true);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
@@ -194,6 +204,7 @@ export function useComposerAttachmentActions(props: {
       const result = await convertPastedImagesToAttachments({
         uris: [file.uri],
         previewNames: [file.name],
+        resizeImages: await loadResizeImageAttachments(),
       }).finally(file.dispose);
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)
