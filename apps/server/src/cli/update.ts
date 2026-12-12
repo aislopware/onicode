@@ -99,7 +99,10 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         (cause) =>
-          new CliUpdateError({ reason: "The onicode release index had an unexpected shape.", cause }),
+          new CliUpdateError({
+            reason: "The onicode release index had an unexpected shape.",
+            cause,
+          }),
       ),
     );
     const version = newestCliReleaseVersion(releases);

@@ -348,9 +348,7 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
   }
 }
 
-function toChecks(
-  raw: typeof RawMergeRequestSchema.Type,
-): ReadonlyArray<PullRequestCheck> {
+function toChecks(raw: typeof RawMergeRequestSchema.Type): ReadonlyArray<PullRequestCheck> {
   const pipeline = raw.head_pipeline;
   if (!pipeline) return [];
   return [
@@ -566,9 +564,7 @@ export function decodePipelineStageChecksJson(
   );
 }
 
-function toListItem(
-  raw: typeof RawMergeRequestSchema.Type,
-): GitLabMergeRequestListItem {
+function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestListItem {
   const detailedMergeStatus = raw.detailed_merge_status?.trim().toLowerCase();
   return {
     number: raw.iid,

@@ -27,12 +27,12 @@ irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps
 
 ## Background service and updates
 
-| Command                    | Description                                                                                                                                                     |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command                    | Description                                                                                                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `onicode service`          | Manage the background service (`install`, `update`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Running in the background](./background-service.md). |
-| `onicode update [version]` | Update `onicode` and the background service (`--allow-downgrade`, `--yes`). See [Updating Onicode](./updating.md).                                              |
-| `onicode install`          | Install this version as the `onicode` command. To install the background service, run `onicode service install`.                                                |
-| `onicode uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.onicode/userdata` and `service.env`).                                               |
+| `onicode update [version]` | Update `onicode` and the background service (`--allow-downgrade`, `--yes`). See [Updating Onicode](./updating.md).                                                   |
+| `onicode install`          | Install this version as the `onicode` command. To install the background service, run `onicode service install`.                                                     |
+| `onicode uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.onicode/userdata` and `service.env`).                                                    |
 
 ## Threads, projects, and workflows
 

@@ -988,7 +988,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               const variants = new Map<string, ReadonlySet<string>>();
               for (const model of models.data) {
                 const slug = `${model.providerID}/${model.id}`;
-                windows.set(slug, model.limit.input ?? model.limit.context);
+                const window = openCodeContextWindow(model.limit.input ?? model.limit.context);
+                if (window !== undefined) windows.set(slug, window);
                 variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
               }
               contextWindows.set(key, windows);

@@ -116,10 +116,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
-import {
-  isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
-} from "@onicode/shared/path";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@onicode/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@onicode/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
