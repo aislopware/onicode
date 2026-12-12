@@ -8491,3 +8491,4 @@ a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced
 1636314d79	take	fix(web): read aloud no longer highlights a footnote mark for the number being spoken (#53182)
 1e37ea4d89	take	ported scheduled-task gate scripts as migration 156; skipped deferMcpTools proxy (retired by #968 Unified Code Mode), mobile-nitro, docs/internals/04_environment-auth.md, and unrelated pnpm-lock.yaml
 af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-observability.md)
+5202305c48	skip	kept Onicode markdownHeadingPiece + revealLinkedHeading over upstream HAST pieceFragments: O(text) line scan without per-chunk wordsHast parsing
