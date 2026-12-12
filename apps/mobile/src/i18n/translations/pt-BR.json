@@ -25049,34 +25049,6 @@
   "14e81fc5c0d311d9": "Recolher entrada do usuário",
   "3e6dabf84db3ba18": "Enviar respostas",
   "fab1b6c87b210073": "Dispensar sem responder",
-  "4a498d0b15b91d52": "Resposta do usuário necessária",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " pergunta"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " perguntas"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Selecione todas as opções aplicáveis",
   "545e67cafc32dc6b": "Esta conexão não pode enviar respostas.",
   "870b48c4ace8376f": [
@@ -28901,5 +28873,25 @@
   "b871ee0fa3883270": "2000px",
   "ff76abc4460e9be7": "resolução total",
   "d54b1c23533a3a4c": "tamanho original",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " pergunta"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " perguntas"
+        ]
+      }
+    ]
+  ]
 }
