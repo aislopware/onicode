@@ -8807,3 +8807,4 @@ dab467e8c5	take	focus-visible:outline-hidden in settings tooltip/device buttons 
 f0b0b976f4	take	fix(server): one-line setup scripts complete in zsh with line-editor plugins (#53951)
 09f7640575	take	forks of a long last turn report older history in bounded snapshots
 7f68481dc8	take	fix(shared): preserve Brahmi, Grantha, Siddham and Kawi conjunct initials (#53938)
+6f0548e995	take	fix(web): Cite Selection shortcut works while the composer keeps focus (#53962)
