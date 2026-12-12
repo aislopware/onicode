@@ -32,5 +32,14 @@ describe("sentry-feature-dashboard", () => {
     expect(metricField("p95", FeatureMetrics.codeModeRunDuration)).toBe(
       "p95(value,code_mode.run.duration,distribution,millisecond)",
     );
+    expect(metricField("sum", FeatureMetrics.storageCleanupBytes)).toBe(
+      "sum(value,storage.cleanup_bytes,counter,byte)",
+    );
+    expect(metricField("sum", FeatureMetrics.storageAgyGcFamilies)).toBe(
+      "sum(value,storage.agy_gc_families,counter,none)",
+    );
+    expect(metricField("sum", FeatureMetrics.storageAgyGcBytes)).toBe(
+      "sum(value,storage.agy_gc_bytes,counter,byte)",
+    );
   });
 });

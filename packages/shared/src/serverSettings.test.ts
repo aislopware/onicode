@@ -105,8 +105,38 @@ describe("serverSettings helpers", () => {
       worktreeOnDelete: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: null,
+      browserArtifactsAfterDays: 30,
       logsAfterDays: 30,
+      codeModeArtifactsAfterDays: 7,
+      coldPayloadsAfterDays: 7,
+      providerSessionsAfterDays: 14,
+    });
+
+    const explicitlyDisabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      storageCleanup: {
+        logsAfterDays: null,
+        browserArtifactsAfterDays: null,
+        codeModeArtifactsAfterDays: null,
+        coldPayloadsAfterDays: null,
+        providerSessionsAfterDays: null,
+        defaultsNoticeDismissed: true,
+        defaultsGraceUntil: null,
+      },
+    });
+    expect(explicitlyDisabled.storageCleanup).toEqual({
+      worktreeAfterDays: null,
+      worktreeSettledAfterDays: null,
+      worktreeOnMerge: false,
+      worktreeOnDelete: false,
+      worktreeUnchanged: false,
+      worktreeKeepWhen: "uncommitted-changes",
+      browserArtifactsAfterDays: null,
+      logsAfterDays: null,
+      codeModeArtifactsAfterDays: null,
+      coldPayloadsAfterDays: null,
+      providerSessionsAfterDays: null,
+      defaultsNoticeDismissed: true,
+      defaultsGraceUntil: null,
     });
   });
 

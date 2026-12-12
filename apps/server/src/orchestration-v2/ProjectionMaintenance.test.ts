@@ -27,6 +27,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -1157,4 +1158,128 @@ it.effect(
       `;
       assert.strictEqual(orphanRemaining?.count, 0);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "guards orchestration_v2_cold_payloads via sqlite_master on pre-163 DBs and defaults coldPayloadsAfterDays to 7 with settings",
+  () =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const deletedThreadId = ThreadId.make("thread:pre163:deleted");
+      const liveThreadId = ThreadId.make("thread:pre163:live");
+
+      const deletedThread = makeThread(deletedThreadId, now);
+      yield* sink.write({
+        events: [
+          {
+            ...threadCreated(deletedThread, now),
+            id: EventId.make("evt:pre163:del:create"),
+          },
+          {
+            id: EventId.make("evt:pre163:del:item"),
+            type: "turn-item.updated",
+            threadId: deletedThreadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:pre163:del"),
+              threadId: deletedThreadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Deleted item",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo deleted",
+              output: "deleted-content-".repeat(80),
+              exitCode: 0,
+            },
+          },
+          {
+            id: EventId.make("evt:pre163:del:delete"),
+            type: "thread.deleted",
+            threadId: deletedThreadId,
+            occurredAt: now,
+            payload: { ...deletedThread, deletedAt: now, updatedAt: now },
+          },
+          {
+            ...threadCreated(makeThread(liveThreadId, now), now),
+            id: EventId.make("evt:pre163:live:create"),
+          },
+          {
+            id: EventId.make("evt:pre163:live:item"),
+            type: "turn-item.updated",
+            threadId: liveThreadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:pre163:live"),
+              threadId: liveThreadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Live item",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo live",
+              output: "live-content-".repeat(80),
+              exitCode: 0,
+            },
+          },
+        ],
+      });
+
+      // Part 1: Settings service defaults coldPayloadsAfterDays to 7 and honors null disables.
+      const settingsService = yield* ServerSettings.ServerSettingsService;
+      yield* TestClock.adjust("8 days");
+      const disabledExplicit = yield* maintenance.compactColdPayloads({
+        coldPayloadsAfterDays: null,
+      });
+      assert.strictEqual(disabledExplicit.compactedTurnItems, 0);
+
+      yield* settingsService.updateSettings({ storageCleanup: { coldPayloadsAfterDays: null } });
+      const disabledViaSettings = yield* maintenance.compactColdPayloads();
+      assert.strictEqual(disabledViaSettings.compactedTurnItems, 0);
+
+      yield* settingsService.updateSettings({ storageCleanup: { coldPayloadsAfterDays: 7 } });
+      const defaultWithSettings = yield* maintenance.compactColdPayloads();
+      assert.strictEqual(defaultWithSettings.compactedTurnItems, 1);
+      assert.strictEqual(defaultWithSettings.chunksWritten, 1);
+
+      // Part 2: Drop orchestration_v2_cold_payloads (simulating pre-163 offline doctor compaction).
+      yield* sql`DROP TABLE orchestration_v2_cold_payloads`;
+
+      const prunedPre163 = yield* maintenance.pruneEventStore();
+      assert.isAbove(prunedPre163.purgedRowCount, 0);
+      assert.strictEqual(prunedPre163.compactedColdTurnItemCount, 0);
+      assert.strictEqual(prunedPre163.compactedColdNodeCount, 0);
+      assert.strictEqual(prunedPre163.deletedOrphanColdChunkCount, 0);
+
+      const directCompactPre163 = yield* maintenance.compactColdPayloads();
+      assert.strictEqual(directCompactPre163.compactedTurnItems, 0);
+      assert.strictEqual(directCompactPre163.chunksWritten, 0);
+
+      const directSweepPre163 = yield* maintenance.sweepOrphanColdChunks();
+      assert.strictEqual(directSweepPre163.deletedChunkCount, 0);
+
+      const [tombstone] = yield* sql<{ readonly title: string }>`
+        SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${deletedThreadId}
+      `;
+      assert.strictEqual(tombstone?.title, ProjectionMaintenance.DELETED_THREAD_TITLE);
+    }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
 );

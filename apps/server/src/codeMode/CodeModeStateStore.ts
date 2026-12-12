@@ -34,6 +34,8 @@ export const EXEC_RECORDED_CALLS = 10_000;
 export const EXEC_RECORDED_RESULTS_BYTES = 32 * 1024 * 1024;
 /** Compressed result blobs one thread keeps; the oldest are dropped past it. */
 const THREAD_BLOB_BYTES = 256 * 1024 * 1024;
+/** Global cap on compressed call-journal blobs across all threads; oldest idle threads evict first. */
+export const CODE_MODE_STATE_GLOBAL_CAP_BYTES = 512 * 1024 * 1024;
 /** Rows per INSERT and values per IN list, under SQLite's bound-variable limit. */
 const INSERT_CHUNK_ROWS = 500;
 
@@ -303,15 +305,115 @@ export const codeModeStateUsage = Effect.fn("CodeModeStateStore.usage")(function
   } satisfies CodeModeStateUsage;
 });
 
-/** Archived threads whose archive is older than `archivedBefore`, still holding recorded calls. */
-export const archivedThreadsWithState = Effect.fn("CodeModeStateStore.archivedThreadsWithState")(
-  function* (archivedBefore: string) {
+/** Idle threads whose last activity is older than `idleBefore`, still holding recorded calls. */
+export const idleThreadsWithState = Effect.fn("CodeModeStateStore.idleThreadsWithState")(function* (
+  idleBefore: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const withCalls = yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT DISTINCT thread_id FROM code_mode_calls
+    `;
+  if (withCalls.length === 0) return [];
+  return (yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT t.thread_id FROM orchestration_v2_projection_threads AS t
+      WHERE t.deleted_at IS NULL
+        AND julianday(t.updated_at) < julianday(${idleBefore})
+        AND t.thread_id IN (SELECT DISTINCT thread_id FROM code_mode_calls)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS r
+          WHERE r.thread_id = t.thread_id
+            AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+          WHERE req.thread_id = t.thread_id
+            AND req.status IN ('pending', 'waiting')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+          WHERE sub.thread_id = t.thread_id
+            AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+          WHERE eff.thread_id = t.thread_id
+            AND eff.status IN ('pending', 'running')
+        )
+      ORDER BY julianday(t.updated_at) ASC, t.thread_id ASC
+    `)
+    .map((row) => row.thread_id)
+    .filter((threadId): threadId is ThreadId => typeof threadId === "string");
+});
+
+/**
+ * Enforces the global call-journal blob ceiling by evicting oldest idle threads through
+ * `cleanupThreadState`. Active threads are never evicted even when total usage exceeds `maxBytes`.
+ */
+export const enforceGlobalStateBlobCap = Effect.fn("CodeModeStateStore.enforceGlobalStateBlobCap")(
+  function* (options?: {
+    readonly maxBytes?: number;
+    readonly isThreadActive?: (threadId: ThreadId) => Effect.Effect<boolean>;
+  }) {
+    const maxBytes = options?.maxBytes ?? CODE_MODE_STATE_GLOBAL_CAP_BYTES;
+    const initial = yield* codeModeStateUsage();
+    if (initial.bytes <= maxBytes) {
+      return { evictedThreadIds: [], blobsRemoved: 0, bytesFreed: 0 };
+    }
     const sql = yield* SqlClient.SqlClient;
-    return (yield* sql<{ readonly thread_id: ThreadId }>`
-      SELECT thread_id FROM orchestration_v2_projection_threads
-      WHERE archived_at IS NOT NULL AND archived_at < ${archivedBefore}
-        AND thread_id IN (SELECT thread_id FROM code_mode_calls)
-    `).map((row) => row.thread_id);
+    const candidates = yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT c.thread_id
+      FROM code_mode_calls AS c
+      LEFT JOIN orchestration_v2_projection_threads AS t ON t.thread_id = c.thread_id
+      WHERE c.result_blob_sha256 IS NOT NULL
+        AND (
+          t.thread_id IS NULL
+          OR t.deleted_at IS NOT NULL
+          OR (
+            NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              WHERE r.thread_id = t.thread_id
+                AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+              WHERE req.thread_id = t.thread_id
+                AND req.status IN ('pending', 'waiting')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+              WHERE sub.thread_id = t.thread_id
+                AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+              WHERE eff.thread_id = t.thread_id
+                AND eff.status IN ('pending', 'running')
+            )
+          )
+        )
+      GROUP BY c.thread_id
+      ORDER BY
+        CASE WHEN t.deleted_at IS NOT NULL THEN 0 ELSE 1 END ASC,
+        julianday(COALESCE(NULLIF(t.updated_at, ''), MAX(c.completed_at))) ASC,
+        c.thread_id ASC
+    `;
+    const evictedThreadIds: Array<ThreadId> = [];
+    let current = initial;
+    let blobsRemoved = 0;
+    let bytesFreed = 0;
+    for (const candidate of candidates) {
+      if (current.bytes <= maxBytes) break;
+      if (options?.isThreadActive && (yield* options.isThreadActive(candidate.thread_id))) {
+        continue;
+      }
+      yield* cleanupThreadState(candidate.thread_id);
+      const next = yield* codeModeStateUsage();
+      evictedThreadIds.push(candidate.thread_id);
+      blobsRemoved += Math.max(0, current.blobs - next.blobs);
+      bytesFreed += Math.max(0, current.bytes - next.bytes);
+      current = next;
+    }
+    return { evictedThreadIds, blobsRemoved, bytesFreed };
   },
 );
 

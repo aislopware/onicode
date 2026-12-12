@@ -83,10 +83,11 @@ const counter = <const A extends Readonly<Record<string, Domain>>>(
   name: string,
   description: string,
   attributes: A,
+  unit: FeatureMetricUnit = "none",
 ): FeatureMetric<A, "counter"> => ({
   kind: "counter",
   name,
-  unit: "none",
+  unit,
   description,
   attributes,
 });
@@ -874,6 +875,53 @@ export const storageReclaimedBytes = distribution(
   },
 );
 
+export const storageAgyGcFamilies = counter(
+  "storage.agy_gc_families",
+  "Antigravity session families evaluated by retention garbage collection.",
+  {
+    outcome: ["evicted", "skipped", "error", "dry_run"],
+    reason: [
+      "eligible",
+      "live",
+      "recent",
+      "pinned",
+      "pending",
+      "usage_unsaved",
+      "unknown",
+      "size_budget",
+      "none",
+    ],
+  },
+);
+
+export const storageAgyGcBytes = counter(
+  "storage.agy_gc_bytes",
+  "Antigravity session bytes evicted or preserved as user-authored brain files.",
+  {
+    kind: ["db", "brain_system", "tmp", "kept_user"],
+  },
+  "byte",
+);
+
+export const storageCleanupBytes = counter(
+  "storage.cleanup_bytes",
+  "Disk bytes freed by scheduled, manual, or cap-triggered storage cleanup.",
+  {
+    category: [
+      "logs",
+      "browser_artifacts",
+      "code_mode_spills",
+      "code_mode_media",
+      "code_mode_state",
+      "code_mode_journal",
+      "provider_sessions",
+      "worktrees",
+    ],
+    trigger: ["scheduled", "manual", "cap"],
+  },
+  "byte",
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -940,6 +988,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   storageColdBatches,
   storageColdHydrateMs,
   storageReclaimedBytes,
+  storageAgyGcFamilies,
+  storageAgyGcBytes,
+  storageCleanupBytes,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));
@@ -1033,6 +1084,7 @@ const effectMetrics = new Map<string, Metric.Metric<number, unknown>>(
       ? Metric.counter(`${metricSlug(metric.name)}_total`, {
           description: metric.description,
           incremental: true,
+          ...(metric.unit === "none" ? {} : { attributes: { unit: metric.unit } }),
         })
       : Metric.histogram(metricSlug(metric.name), {
           description: metric.description,

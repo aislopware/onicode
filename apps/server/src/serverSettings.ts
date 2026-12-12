@@ -1012,7 +1012,49 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   ),
 ]);
 
-function stripDefaultServerSettings(current: unknown, defaults: unknown): unknown | undefined {
+const STORAGE_RETENTION_KEYS: ReadonlySet<string> = new Set([
+  "worktreeAfterDays",
+  "worktreeSettledAfterDays",
+  "browserArtifactsAfterDays",
+  "logsAfterDays",
+  "codeModeArtifactsAfterDays",
+  "coldPayloadsAfterDays",
+  "providerSessionsAfterDays",
+]);
+
+function collectExplicitStorageRetentionNulls(
+  stored: unknown,
+  patch?: ServerSettingsPatch,
+  lockedSettings?: ReadonlyArray<string>,
+): ReadonlySet<string> {
+  const locked = new Set(lockedSettings ?? []);
+  const explicit = new Set<string>();
+  const storedStorage =
+    stored !== null &&
+    typeof stored === "object" &&
+    "storageCleanup" in stored &&
+    stored.storageCleanup !== null &&
+    typeof stored.storageCleanup === "object"
+      ? (stored.storageCleanup as Record<string, unknown>)
+      : undefined;
+  const patchStorage = patch?.storageCleanup as Record<string, unknown> | undefined;
+  for (const key of STORAGE_RETENTION_KEYS) {
+    if (locked.has("storageCleanup") || locked.has(`storageCleanup.${key}`)) continue;
+    if (patchStorage && Object.hasOwn(patchStorage, key)) {
+      if (patchStorage[key] === null) explicit.add(key);
+    } else if (storedStorage && Object.hasOwn(storedStorage, key) && storedStorage[key] === null) {
+      explicit.add(key);
+    }
+  }
+  return explicit;
+}
+
+function stripDefaultServerSettings(
+  current: unknown,
+  defaults: unknown,
+  options?: { readonly preserveStorageNulls?: ReadonlySet<string> },
+  parentKey?: string,
+): unknown | undefined {
   if (Array.isArray(current) || Array.isArray(defaults)) {
     return Equal.equals(current, defaults) ? undefined : current;
   }
@@ -1028,12 +1070,24 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
     const next: Record<string, unknown> = {};
 
     for (const key of Object.keys(currentRecord)) {
-      if (ATOMIC_SETTINGS_KEYS.has(key)) {
+      if (
+        parentKey === "storageCleanup" &&
+        currentRecord[key] === null &&
+        STORAGE_RETENTION_KEYS.has(key) &&
+        (options?.preserveStorageNulls === undefined || options.preserveStorageNulls.has(key))
+      ) {
+        next[key] = null;
+      } else if (ATOMIC_SETTINGS_KEYS.has(key)) {
         if (!Equal.equals(currentRecord[key], defaultsRecord[key])) {
           next[key] = currentRecord[key];
         }
       } else {
-        const stripped = stripDefaultServerSettings(currentRecord[key], defaultsRecord[key]);
+        const stripped = stripDefaultServerSettings(
+          currentRecord[key],
+          defaultsRecord[key],
+          options,
+          key,
+        );
         if (stripped !== undefined) {
           next[key] = stripped;
         }
@@ -1185,9 +1239,15 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
-      const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+    function* (settings: ServerSettings, patch?: ServerSettingsPatch) {
       const stored = yield* readStoredSettings;
+      const preserveStorageNulls = collectExplicitStorageRetentionNulls(
+        stored,
+        patch,
+        managedPolicy?.lockedSettings,
+      );
+      const stripped =
+        stripDefaultServerSettings(settings, managed.defaults, { preserveStorageNulls }) ?? {};
       const sparseSettingsJson = keepUnreadableMcpServers(
         yield* encodeServerSettingsJson(
           managed.keepStored === undefined
@@ -1303,6 +1363,20 @@ const make = Effect.gen(function* () {
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
           observability: { ...managed.defaults.observability, errorReporting: false },
+          worktreeCleanup: null,
+          storageCleanup: {
+            ...managed.defaults.storageCleanup,
+            worktreeAfterDays: null,
+            worktreeSettledAfterDays: null,
+            worktreeOnMerge: false,
+            worktreeOnDelete: false,
+            worktreeUnchanged: false,
+            browserArtifactsAfterDays: null,
+            logsAfterDays: null,
+            codeModeArtifactsAfterDays: null,
+            coldPayloadsAfterDays: null,
+            providerSessionsAfterDays: null,
+          },
         };
         if (failure._tag === "Failure") {
           parseFailure = Option.some(Cause.squash(failure.cause));
@@ -1833,7 +1907,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, vetPatch));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);

@@ -203,6 +203,7 @@ export interface OpenUsageCacheOptions {
   readonly nowMs?: number;
   readonly openOptions?: UsageCacheOpenOptions;
   readonly testHooks?: MigrationTestHooks;
+  readonly onWarning?: (message: string, details?: Readonly<Record<string, unknown>>) => void;
 }
 
 export type OpenUsageCacheResult =
@@ -210,6 +211,7 @@ export type OpenUsageCacheResult =
       readonly mode: "sqlite";
       readonly db: UsageCacheDb;
       readonly outcome: MigrationOutcome | null;
+      readonly warnings?: readonly string[];
     }
   | {
       readonly mode: "fallback-json";
@@ -2355,6 +2357,29 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
       return { mode: "sqlite", db, outcome: alreadyComplete ? null : "skipped" };
     }
 
+    const warnings: string[] = [];
+    const emitWarning = (message: string, details?: Readonly<Record<string, unknown>>) => {
+      warnings.push(message);
+      options.onWarning?.(message, details);
+    };
+    const isImportComplete = () => {
+      try {
+        return db?.getImportState() === "complete";
+      } catch {
+        return false;
+      }
+    };
+    const keepVerifiedSqliteWithMalformedLegacy = (
+      filePaths: readonly string[],
+      cause?: unknown,
+    ): OpenUsageCacheResult => {
+      emitWarning(
+        "Skipping malformed leftover legacy usage JSON cache; keeping file untouched and continuing with verified usage-cache.sqlite",
+        { filePaths, ...(cause === undefined ? {} : { cause }) },
+      );
+      return { mode: "sqlite", db: db!, outcome: null, warnings };
+    };
+
     // Parse legacy JSON files before taking the SQLite write lock.
     let decodedScanCache: ScanCache = new Map();
     let sourceAliases = new Map<string, StoredSourceAlias>();
@@ -2364,8 +2389,16 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
 
     if (legacyTranscriptFiles.length > 0) {
       const chosen = legacyTranscriptFiles[0]!;
-      const rawJson = NodeFS.readFileSync(chosen.filePath, "utf8");
-      const parsedDoc: unknown = JSON.parse(rawJson);
+      let parsedDoc: unknown;
+      try {
+        const rawJson = NodeFS.readFileSync(chosen.filePath, "utf8");
+        parsedDoc = JSON.parse(rawJson);
+      } catch (parseCause) {
+        if (isImportComplete()) {
+          return keepVerifiedSqliteWithMalformedLegacy([chosen.filePath], parseCause);
+        }
+        throw parseCause;
+      }
       if (
         typeof parsedDoc === "object" &&
         parsedDoc !== null &&
@@ -2373,6 +2406,9 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         typeof (parsedDoc as { readonly version?: unknown }).version === "number" &&
         (parsedDoc as { readonly version: number }).version > CURRENT_SCAN_CACHE_JSON_VERSION
       ) {
+        if (isImportComplete()) {
+          return keepVerifiedSqliteWithMalformedLegacy([chosen.filePath]);
+        }
         db.close();
         return { mode: "fallback-json", db: null, outcome: "failed" };
       }
@@ -2420,8 +2456,16 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
     let agyComplete = true;
     let decodedAgyCache = new Map<string, CachedDatabase>();
     if (hasLegacyAgy) {
-      const rawAgy = NodeFS.readFileSync(legacyAgyPath, "utf8");
-      const parsedAgy: unknown = JSON.parse(rawAgy);
+      let parsedAgy: unknown;
+      try {
+        const rawAgy = NodeFS.readFileSync(legacyAgyPath, "utf8");
+        parsedAgy = JSON.parse(rawAgy);
+      } catch (parseCause) {
+        if (isImportComplete()) {
+          return keepVerifiedSqliteWithMalformedLegacy([legacyAgyPath], parseCause);
+        }
+        throw parseCause;
+      }
       if (
         typeof parsedAgy === "object" &&
         parsedAgy !== null &&
@@ -2429,6 +2473,9 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         typeof (parsedAgy as { readonly version?: unknown }).version === "number" &&
         (parsedAgy as { readonly version: number }).version > CURRENT_ANTIGRAVITY_CACHE_JSON_VERSION
       ) {
+        if (isImportComplete()) {
+          return keepVerifiedSqliteWithMalformedLegacy([legacyAgyPath]);
+        }
         db.close();
         return { mode: "fallback-json", db: null, outcome: "failed" };
       }
@@ -2474,7 +2521,16 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         } catch {}
         throw cause;
       }
-      if (alreadyComplete && !hasPendingLegacyUsageJsonFiles(options.stateDir)) {
+      if (alreadyComplete) {
+        const malformedPaths = [
+          ...(!scanComplete && legacyTranscriptFiles[0] !== undefined
+            ? [legacyTranscriptFiles[0].filePath]
+            : []),
+          ...(!agyComplete && hasLegacyAgy ? [legacyAgyPath] : []),
+        ];
+        if (malformedPaths.length > 0 && hasPendingLegacyUsageJsonFiles(options.stateDir)) {
+          return keepVerifiedSqliteWithMalformedLegacy(malformedPaths);
+        }
         return { mode: "sqlite", db, outcome: null };
       }
       db.close();
@@ -2937,6 +2993,7 @@ export function openAntigravityUsageCacheDb(options: {
   readonly nowMs?: number;
   readonly openOptions?: UsageCacheOpenOptions;
   readonly testHooks?: MigrationTestHooks;
+  readonly onWarning?: (message: string, details?: Readonly<Record<string, unknown>>) => void;
 }): OpenUsageCacheResult {
   const dbPath = NodePath.join(options.stateDir, USAGE_CACHE_DB_FILE_NAME);
   const legacyTranscriptFiles = findLegacyTranscriptJsonFiles(options.stateDir);
@@ -2978,5 +3035,6 @@ export function openAntigravityUsageCacheDb(options: {
     ...(options.nowMs === undefined ? {} : { nowMs: options.nowMs }),
     ...(options.openOptions === undefined ? {} : { openOptions: options.openOptions }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
+    ...(options.onWarning === undefined ? {} : { onWarning: options.onWarning }),
   });
 }

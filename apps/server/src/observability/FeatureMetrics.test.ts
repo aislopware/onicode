@@ -310,6 +310,9 @@ describe("FeatureMetrics", () => {
             "storage.cold_batches",
             "storage.cold_hydrate_ms",
             "storage.reclaimed_bytes",
+            "storage.agy_gc_families",
+            "storage.agy_gc_bytes",
+            "storage.cleanup_bytes",
           ],
         );
         const violations: Array<string> = [];
@@ -342,6 +345,16 @@ describe("FeatureMetrics", () => {
           FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, 65_536, {
             trigger: "scheduled",
           }),
+          FeatureMetrics.count(FeatureMetrics.storageAgyGcFamilies, {
+            outcome: "evicted",
+            reason: "eligible",
+          }),
+          FeatureMetrics.count(FeatureMetrics.storageAgyGcBytes, { kind: "db" }, 16_384),
+          FeatureMetrics.count(
+            FeatureMetrics.storageCleanupBytes,
+            { category: "code_mode_spills", trigger: "cap" },
+            32_768,
+          ),
         ]).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, api));
         assert.deepStrictEqual(sent, [
           {
@@ -389,6 +402,24 @@ describe("FeatureMetrics", () => {
             value: 65_536,
             unit: "byte",
             attributes: { trigger: "scheduled" },
+          },
+          {
+            type: "count",
+            name: "storage.agy_gc_families",
+            value: 1,
+            attributes: { outcome: "evicted", reason: "eligible" },
+          },
+          {
+            type: "count",
+            name: "storage.agy_gc_bytes",
+            value: 16_384,
+            attributes: { kind: "db" },
+          },
+          {
+            type: "count",
+            name: "storage.cleanup_bytes",
+            value: 32_768,
+            attributes: { category: "code_mode_spills", trigger: "cap" },
           },
         ]);
       }),

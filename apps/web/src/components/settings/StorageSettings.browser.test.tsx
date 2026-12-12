@@ -113,6 +113,9 @@ function setup() {
       worktreeUnchanged: false,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
+      codeModeArtifactsAfterDays: null,
+      coldPayloadsAfterDays: null,
+      providerSessionsAfterDays: null,
     },
     projectSettingsOverrides: {},
   };
@@ -260,4 +263,60 @@ it("saves a stepped first age only once it is committed", async () => {
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
+});
+
+it("renders the new retention defaults, allows disabling them, and dismisses the one-time notice", async () => {
+  setup();
+  state.settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup },
+    projectSettingsOverrides: {},
+  };
+  state.targets = ["env-a"].map((environmentId) => ({
+    environmentId,
+    settings: state.settings,
+  }));
+
+  await using screen = await render(panel());
+  await expect.element(screen.getByText("Automatic storage retention defaults")).toBeVisible();
+  await expect
+    .element(screen.getByLabelText("Delete old browser artifacts in days"))
+    .toHaveValue("30");
+  await expect.element(screen.getByLabelText("Delete old rotated logs in days")).toHaveValue("7");
+  await expect
+    .element(screen.getByLabelText("Delete old code mode artifacts in days"))
+    .toHaveValue("7");
+  await expect
+    .element(screen.getByLabelText("Compress idle thread payloads in days"))
+    .toHaveValue("7");
+  await expect
+    .element(screen.getByLabelText("Delete old provider sessions in days"))
+    .toHaveValue("14");
+
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(saves()).toEqual([{ defaultsNoticeDismissed: true }]);
+
+  await userEvent.click(screen.getByRole("switch", { name: "Delete old provider sessions" }));
+  expect(saves()).toEqual([{ defaultsNoticeDismissed: true }, { providerSessionsAfterDays: null }]);
+});
+
+it("hides the one-time notice once dismissed", async () => {
+  setup();
+  state.settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    storageCleanup: {
+      ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+      defaultsNoticeDismissed: true,
+    },
+    projectSettingsOverrides: {},
+  };
+  state.targets = ["env-a"].map((environmentId) => ({
+    environmentId,
+    settings: state.settings,
+  }));
+
+  await using screen = await render(panel());
+  await expect
+    .element(screen.getByText("Automatic storage retention defaults"))
+    .not.toBeInTheDocument();
 });

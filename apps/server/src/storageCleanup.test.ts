@@ -30,8 +30,16 @@ import {
 import { SEEDED_DEV_DATABASE_MARKER } from "@onicode/shared/devHome";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { codeModeRoots, codeModeThreadSegment } from "./codeMode/codeModePaths.ts";
+import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
+import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
+import * as FeatureMetrics from "./observability/FeatureMetrics.ts";
+import type {
+  AntigravitySessionGcInput,
+  AntigravitySessionGcResult,
+} from "./provider/acp/AntigravitySessionGc.ts";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import { STORAGE_RETENTION_GRACE_FILE } from "./storageRetentionGrace.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -334,9 +342,18 @@ const allocatedBytes = (fs: FileSystem.FileSystem, file: string) =>
     ),
   );
 
+const ALL_OFF_STORAGE_CLEANUP: StorageCleanupSettings = {
+  ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+  browserArtifactsAfterDays: null,
+  logsAfterDays: null,
+  codeModeArtifactsAfterDays: null,
+  coldPayloadsAfterDays: null,
+  providerSessionsAfterDays: null,
+};
+
 const cleanupFixture = (
   storageCleanup: StorageCleanupSettings = {
-    ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+    ...ALL_OFF_STORAGE_CLEANUP,
     worktreeAfterDays: 8,
     worktreeOnDelete: true,
   },
@@ -762,7 +779,7 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  const fixture = yield* cleanupFixture(ALL_OFF_STORAGE_CLEANUP, sql);
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -1317,7 +1334,7 @@ it.live.each([
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
         yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: null,
@@ -1425,7 +1442,7 @@ const mergedTaskFolderWithNestedCheckout = (
         setDeletedThreads,
         setBranchPullRequests,
       } = yield* cleanupFixture({
-        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...ALL_OFF_STORAGE_CLEANUP,
         ...(ignoredNestedCheckout ? { worktreeKeepWhen: "tracked-changes" } : {}),
         worktreeOnMerge: true,
         worktreeOnDelete: true,
@@ -1797,7 +1814,7 @@ describe("subagent worktree ownership", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const fixture = yield* cleanupFixture({
-        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...ALL_OFF_STORAGE_CLEANUP,
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
       });
       const root = shell({
@@ -1876,7 +1893,7 @@ describe("subagent worktree ownership", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: 30,
@@ -1957,7 +1974,7 @@ describe("subagent worktree ownership", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: 30,
@@ -2027,7 +2044,7 @@ describe("subagent worktree ownership", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* pausedMeasurementFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeSettledAfterDays: 0,
         });
         const root = shell({ settledAt: at(-20 * DAY_MS), settledOverride: "settled" });
@@ -2109,7 +2126,7 @@ describe("subagent worktree ownership", () => {
       const fixture = yield* cleanupFixture();
       fixture.setSettings({
         storageCleanup: {
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeSettledAfterDays: scenario === "recent-inactive" ? null : 8,
           worktreeAfterDays: scenario === "recent-inactive" ? 8 : null,
         },
@@ -2313,7 +2330,7 @@ describe("deleted thread worktrees", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeAfterDays: null,
           worktreeOnDelete: true,
         });
@@ -2434,7 +2451,7 @@ describe("deleted thread worktrees", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeAfterDays: null,
           worktreeOnDelete: true,
           worktreeKeepWhen: "tracked-changes",
@@ -2472,7 +2489,7 @@ describe("deleted thread worktrees", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const fixture = yield* cleanupFixture({
-        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...ALL_OFF_STORAGE_CLEANUP,
         worktreeAfterDays: null,
         worktreeOnDelete: true,
       });
@@ -2494,7 +2511,7 @@ describe("deleted thread worktrees", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const fixture = yield* cleanupFixture({
-        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...ALL_OFF_STORAGE_CLEANUP,
         worktreeAfterDays: null,
         worktreeOnDelete: true,
       });
@@ -3071,7 +3088,7 @@ describe("storage cleanup reports and local file policies", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeAfterDays: days,
           worktreeOnDelete: true,
         });
@@ -3374,7 +3391,7 @@ describe("storage cleanup reports and local file policies", () => {
         yield* TestClock.setTime(NOW_MS);
         const { service, fs, repo, worktree, command, setThreads, statusCommands } =
           yield* cleanupFixture({
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...ALL_OFF_STORAGE_CLEANUP,
             worktreeUnchanged: state !== "merged-only",
             worktreeOnMerge: true,
           });
@@ -3404,7 +3421,7 @@ describe("storage cleanup reports and local file policies", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MS);
           const fixture = yield* cleanupFixture({
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...ALL_OFF_STORAGE_CLEANUP,
             worktreeOnMerge: true,
             worktreeUnchanged: true,
             worktreeAfterDays: null,
@@ -3459,7 +3476,7 @@ describe("storage cleanup reports and local file policies", () => {
     runCleanupTest(
       Effect.gen(function* () {
         const { service, fs, worktree, setThreads } = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...ALL_OFF_STORAGE_CLEANUP,
           worktreeSettledAfterDays: 11,
           worktreeOnMerge: true,
           worktreeUnchanged: true,
@@ -3497,7 +3514,7 @@ describe("storage cleanup reports and local file policies", () => {
       Effect.gen(function* () {
         const { service, fs, repo, worktree, command, setThreads, pullRequestLookups } =
           yield* cleanupFixture({
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...ALL_OFF_STORAGE_CLEANUP,
             worktreeOnMerge: true,
           });
         setThreads([shell({ branch: "feature", worktreePath: worktree, archivedAt: at(-DAY_MS) })]);
@@ -3850,7 +3867,7 @@ describe("settled worktree rechecks", () => {
         const fixture = yield* cleanupFixture();
         fixture.setSettings({
           storageCleanup: {
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...ALL_OFF_STORAGE_CLEANUP,
             worktreeSettledAfterDays: 0,
           },
         });
@@ -3914,7 +3931,7 @@ describe("settled worktree rechecks", () => {
         const fixture = yield* cleanupFixture();
         fixture.setSettings({
           storageCleanup: {
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...ALL_OFF_STORAGE_CLEANUP,
             worktreeSettledAfterDays: 0,
           },
         });
@@ -3995,7 +4012,7 @@ describe("settled worktree rechecks", () => {
           });
           fixture.setSettings({
             storageCleanup: {
-              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              ...ALL_OFF_STORAGE_CLEANUP,
               worktreeSettledAfterDays: 0,
             },
           });
@@ -4023,7 +4040,7 @@ describe("orphaned Claude background compaction cleanup", () => {
           yield* TestClock.setTime(NOW_MS);
           const sql = yield* SqlClient.SqlClient;
           const path = yield* Path.Path;
-          const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+          const fixture = yield* cleanupFixture(ALL_OFF_STORAGE_CLEANUP, sql);
           const projectDir = path.join(fixture.homeDir, ".claude", "projects", "-workspace");
           yield* fixture.fs.makeDirectory(projectDir, { recursive: true });
 
@@ -4104,6 +4121,277 @@ describe("orphaned Claude background compaction cleanup", () => {
 
           const secondPass = yield* fixture.service.runNow;
           expect(secondPass.claudeCompactions).toBeUndefined();
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
+  );
+});
+
+describe("storage retention defaults, grace window, idle code-mode sweep, and provider session GC", () => {
+  it.effect(
+    "defers automatic destructive deletions during the 7-day grace window while allowing manual cleanup and running after expiry",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fs = yield* FileSystem.FileSystem;
+          const config = yield* ServerConfig.ServerConfig;
+          const path = yield* Path.Path;
+          const gcCalls: Array<AntigravitySessionGcInput> = [];
+          const fakeGc = (input: AntigravitySessionGcInput) =>
+            Effect.sync((): AntigravitySessionGcResult => {
+              gcCalls.push(input);
+              return {
+                profileRoot: input.profileDirectory,
+                dryRun: input.dryRun === true,
+                summaryDbAvailable: true,
+                families: [],
+                evictedFamilyCount: 2,
+                skippedFamilyCount: 1,
+                errorFamilyCount: 0,
+                recoveredJournalEntries: 0,
+                removedTmpFiles: 0,
+                removedDbBytes: 400,
+                removedBrainSystemBytes: 100,
+                removedTmpBytes: 50,
+                keptUserBytes: 1234,
+              };
+            });
+
+          const profileDir = path.join(config.stateDir, "providers", "antigravity", "profile-a");
+          yield* fs.makeDirectory(path.join(profileDir, "antigravity-acp"), { recursive: true });
+          yield* fs.makeDirectory(config.browserArtifactsDir, { recursive: true });
+          yield* fs.makeDirectory(config.logsDir, { recursive: true });
+          const oldCapture = path.join(config.browserArtifactsDir, "old.png");
+          const oldLog = path.join(config.logsDir, "server.log.1");
+          yield* fs.writeFileString(oldCapture, "capture-bytes");
+          yield* fs.writeFileString(oldLog, "log-bytes");
+          const oldDate = DateTime.toDateUtc(DateTime.makeUnsafe(NOW_MS - 40 * DAY_MS));
+          yield* fs.utimes(oldCapture, oldDate, oldDate);
+          yield* fs.utimes(oldLog, oldDate, oldDate);
+
+          const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup).pipe(
+            Effect.provideService(StorageCleanup.AntigravitySessionGcRunner, fakeGc),
+          );
+          yield* fixture.activate(Stream.empty);
+          const [firstAuto] = yield* fixture.service.reports.pipe(
+            Stream.filter((report) => report !== null),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          yield* fixture.service.drain;
+
+          // Automatic sweep within the 7-day grace window defers all destructive deletions.
+          expect(firstAuto?.trigger).toBe("automatic");
+          expect(firstAuto?.graceDelayed).toBe(true);
+          expect(firstAuto?.graceUntil).toBe(DateTime.formatIso(at(7 * DAY_MS)));
+          expect(firstAuto?.providerSessions).toBeUndefined();
+          expect(yield* fs.exists(oldCapture)).toBe(true);
+          expect(yield* fs.exists(oldLog)).toBe(true);
+          expect(gcCalls).toHaveLength(0);
+          expect(yield* fs.exists(path.join(config.stateDir, STORAGE_RETENTION_GRACE_FILE))).toBe(
+            true,
+          );
+
+          // Manual "Delete now" runs immediately even while inside the 7-day grace window.
+          const manual = yield* fixture.service.runNow;
+          expect(manual.trigger).toBe("manual");
+          expect(manual.graceDelayed).toBeUndefined();
+          expect(yield* fs.exists(oldCapture)).toBe(false);
+          expect(yield* fs.exists(oldLog)).toBe(false);
+          expect(gcCalls).toHaveLength(1);
+          expect(gcCalls[0]?.knownAfterDays).toBe(14);
+          expect(gcCalls[0]?.unknownAfterDays).toBe(30);
+          expect(manual.providerSessions).toEqual({
+            bytes: 550,
+            familiesRemoved: 2,
+            familiesSkipped: 1,
+            keptUserBytes: 1234,
+          });
+          expect(manual.antigravityKeptUserBytes).toBe(1234);
+          // Closed entry kinds: only worktree, browser-artifacts, and logs ever appear in entries.
+          expect(
+            manual.entries.every(
+              (entry) =>
+                entry.kind === "worktree" ||
+                entry.kind === "browser-artifacts" ||
+                entry.kind === "logs",
+            ),
+          ).toBe(true);
+
+          // Recreate expired files, move past the 7-day grace window, drain the already-armed
+          // pre-expiry tick, then advance 1 hour for a post-expiry automatic sweep.
+          yield* fs.writeFileString(oldCapture, "capture-2");
+          yield* fs.utimes(oldCapture, oldDate, oldDate);
+          yield* TestClock.setTime(NOW_MS + 7 * DAY_MS);
+          yield* fixture.service.drain;
+          yield* TestClock.adjust("1 hour");
+          yield* fixture.service.drain;
+          const afterGrace = yield* fixture.service.latestReport;
+          expect(afterGrace?.trigger).toBe("automatic");
+          expect(afterGrace?.graceDelayed).toBeUndefined();
+          expect(yield* fs.exists(oldCapture)).toBe(false);
+          expect(gcCalls.length).toBeGreaterThanOrEqual(2);
+        }),
+      ),
+  );
+
+  it.effect(
+    "sweeps idle non-archived threads' code-mode files and call journals through CodeModeDirs while protecting active and recent threads",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const sql = yield* SqlClient.SqlClient;
+          const fs = yield* FileSystem.FileSystem;
+          const config = yield* ServerConfig.ServerConfig;
+          const sentMetrics: Array<{
+            readonly name: string;
+            readonly value: number;
+            readonly attributes: Record<string, string>;
+          }> = [];
+          const metricSink: FeatureMetrics.SentryMetricsApi = {
+            count: (name, value, { attributes }) => sentMetrics.push({ name, value, attributes }),
+            distribution: () => {},
+          };
+          const docsLayer = Layer.succeed(
+            CodeModeDocs.CodeModeDocs,
+            CodeModeDocs.CodeModeDocs.of({
+              ensure: () =>
+                Effect.succeed({
+                  dir: `${config.stateDir}/code-mode-docs`,
+                  index: `${config.stateDir}/code-mode-docs/index.d.ts`,
+                  signatures: "# sigs",
+                  coreSignatures: "# core",
+                  surfaceSignatures: "",
+                }),
+            }),
+          );
+          const codeModeDirsContext = yield* Layer.build(
+            CodeModeDirs.layer.pipe(Layer.provide(docsLayer)),
+          );
+          const codeModeDirs = Context.get(codeModeDirsContext, CodeModeDirs.CodeModeDirs);
+
+          const fixture = yield* cleanupFixture(
+            {
+              ...ALL_OFF_STORAGE_CLEANUP,
+              codeModeArtifactsAfterDays: 7,
+            },
+            sql,
+          ).pipe(
+            Effect.provideService(CodeModeDirs.CodeModeDirs, codeModeDirs),
+            Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+          );
+
+          const idleOldId = ThreadId.make("thread-idle-old");
+          const idleRecentId = ThreadId.make("thread-idle-recent");
+          const activeOldId = ThreadId.make("thread-active-old");
+          fixture.setThreads([
+            shell({
+              id: idleOldId,
+              createdAt: at(-20 * DAY_MS),
+              updatedAt: at(-10 * DAY_MS),
+              latestRunCompletedAt: at(-10 * DAY_MS),
+            }),
+            shell({
+              id: idleRecentId,
+              createdAt: at(-20 * DAY_MS),
+              updatedAt: at(-2 * DAY_MS),
+              latestRunCompletedAt: at(-2 * DAY_MS),
+            }),
+            shell({
+              id: activeOldId,
+              status: "running",
+              activeRunId: RunId.make("run-active"),
+              createdAt: at(-20 * DAY_MS),
+              updatedAt: at(-10 * DAY_MS),
+              latestRunCompletedAt: at(-10 * DAY_MS),
+            }),
+          ]);
+
+          // Insert matching SQL thread rows so orphan cleanup recognizes all three as live threads.
+          for (const [id, updatedAt] of [
+            [idleOldId, at(-10 * DAY_MS)],
+            [idleRecentId, at(-2 * DAY_MS)],
+            [activeOldId, at(-10 * DAY_MS)],
+          ] as const) {
+            yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+              thread_id: id,
+              project_id: "project-1",
+              title: id,
+              default_provider: "codex",
+              runtime_mode: "full-access",
+              interaction_mode: "default",
+              created_at: DateTime.formatIso(at(-20 * DAY_MS)),
+              updated_at: DateTime.formatIso(updatedAt),
+              archived_at: null,
+              deleted_at: null,
+              payload_json: "{}",
+            })}`;
+            const dirs = yield* codeModeDirs.forThread(id);
+            yield* fs.writeFileString(`${dirs.spills}/out.txt`, "1234567890");
+            const sha = `${id === idleOldId ? "aa" : id === idleRecentId ? "bb" : "cc"}${"0".repeat(62)}`;
+            const blobDir = `${config.stateDir}/code-mode-state/blobs/${sha.slice(0, 2)}`;
+            yield* fs.makeDirectory(blobDir, { recursive: true });
+            yield* fs.writeFileString(`${blobDir}/${sha}`, "12345");
+            yield* sql`INSERT INTO code_mode_calls ${sql.insert({
+              thread_id: id,
+              exec_id: `exec-${id}`,
+              run_id: `run-${id}`,
+              commit_seq: 0,
+              seq: 1,
+              op: "oni.threads.read",
+              status: "ok",
+              result_blob_sha256: sha,
+              blob_bytes: 5,
+              size_bytes: 5,
+              started_at: DateTime.formatIso(updatedAt),
+              completed_at: DateTime.formatIso(updatedAt),
+            })}`;
+          }
+
+          const report = yield* fixture.service.runNow.pipe(
+            Effect.provideService(FeatureMetrics.FeatureMetricSink, metricSink),
+          );
+
+          const roots = codeModeRoots(config.stateDir);
+          expect(yield* fs.exists(`${roots.spills}/${codeModeThreadSegment(idleOldId)}`)).toBe(
+            false,
+          );
+          expect(yield* fs.exists(`${roots.spills}/${codeModeThreadSegment(idleRecentId)}`)).toBe(
+            true,
+          );
+          expect(yield* fs.exists(`${roots.spills}/${codeModeThreadSegment(activeOldId)}`)).toBe(
+            true,
+          );
+          expect(report.codeModeArtifacts).toEqual({
+            bytes: 15,
+            threads: 1,
+            files: 1,
+            blobs: 1,
+          });
+          expect(report.codeModeState).toEqual({ bytes: 10, threads: 2, blobs: 2 });
+          expect(
+            sentMetrics.some(
+              (metric) =>
+                metric.name === "storage.cleanup_bytes" &&
+                metric.attributes.category === "code_mode_spills" &&
+                metric.attributes.trigger === "manual" &&
+                metric.value === 10,
+            ),
+          ).toBe(true);
+          expect(
+            sentMetrics.some(
+              (metric) =>
+                metric.name === "storage.cleanup_bytes" &&
+                metric.attributes.category === "code_mode_journal" &&
+                metric.attributes.trigger === "manual" &&
+                metric.value === 5,
+            ),
+          ).toBe(true);
+
+          // CodeModeDirs cache was invalidated on cleanupThread so forThread recreates the dirs.
+          const recreated = yield* codeModeDirs.forThread(idleOldId);
+          expect(yield* fs.exists(recreated.spills)).toBe(true);
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );

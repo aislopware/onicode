@@ -125,11 +125,13 @@ function RetentionControl({
   value,
   onChange,
   minimum = 1,
+  defaultDraftDays = 8,
 }: {
   label: string;
   value: number | null;
   onChange: (value: number | null, onFailed: () => void) => void;
   minimum?: number;
+  defaultDraftDays?: number;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -298,7 +300,7 @@ function RetentionControl({
         onMouseDown={(event) => event.preventDefault()}
         onCheckedChange={(enabled) => {
           if (enabled) {
-            setDraft(8);
+            setDraft(defaultDraftDays);
             setEnabling("draft");
           } else switchOff();
         }}
@@ -407,18 +409,60 @@ function CleanupResults({
           />
         );
       })}
+      {report.codeModeArtifacts && report.codeModeArtifacts.threads > 0 && (
+        <SettingsRow
+          title={gt`Code mode artifacts`}
+          description={gt`${plural(
+            { count: report.codeModeArtifacts.threads },
+            {
+              one: part`${{ environment: environmentLabel }}: Cleaned ${{ count: report.codeModeArtifacts.threads.toLocaleString(locale) }} idle thread.`,
+              other: part`${{ environment: environmentLabel }}: Cleaned ${{ count: report.codeModeArtifacts.threads.toLocaleString(locale) }} idle threads.`,
+            },
+          )}`}
+          control={
+            <span className="text-xs text-muted-foreground">
+              {formatBytes(report.codeModeArtifacts.bytes, locale, messages)}
+            </span>
+          }
+        />
+      )}
+      {report.providerSessions &&
+        (report.providerSessions.familiesRemoved > 0 ||
+          report.providerSessions.familiesSkipped > 0) && (
+          <SettingsRow
+            title={gt`Provider sessions`}
+            description={gt`${{ environment: environmentLabel }}: ${{ removed: report.providerSessions.familiesRemoved.toLocaleString(locale) }} removed, ${{ skipped: report.providerSessions.familiesSkipped.toLocaleString(locale) }} kept.`}
+            control={
+              <span className="text-xs text-muted-foreground">
+                {formatBytes(report.providerSessions.bytes, locale, messages)}
+              </span>
+            }
+          />
+        )}
+      {report.graceDelayed && (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>
+            <Var>{environmentLabel}</Var>: Automatic deletion is paused during the 7-day grace
+            period.
+          </T>
+        </p>
+      )}
       {report.omittedCount > 0 && (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           {gt`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.` })}`}
         </p>
       )}
-      {report.entries.length === 0 && report.omittedCount === 0 && (
-        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-          <T>
-            <Var>{environmentLabel}</Var>: Nothing needed cleanup.
-          </T>
-        </p>
-      )}
+      {report.entries.length === 0 &&
+        report.omittedCount === 0 &&
+        !report.codeModeArtifacts &&
+        !report.providerSessions &&
+        !report.graceDelayed && (
+          <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+            <T>
+              <Var>{environmentLabel}</Var>: Nothing needed cleanup.
+            </T>
+          </p>
+        )}
     </>
   );
 }
@@ -470,6 +514,8 @@ function CleanupSection() {
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.codeModeArtifactsAfterDays !== null ||
+      settings.storageCleanup.providerSessionsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -886,36 +932,56 @@ export function WorktreeCleanupSection() {
 /** Retention for logs and captures, and the manual cleanup run, which covers worktrees too. */
 export function StorageCleanupSections() {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const { scope, connectedEnvironments, targets } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const settings = scopedSettings.storageCleanup;
   const targetIdsKey = environmentIdsKey(targets.map((target) => target.environmentId).sort());
-  const artifactsMixed =
+  const isMixed = <K extends keyof StorageCleanupSettings>(key: K) =>
     targets.length > 1 &&
-    targets.some(
-      (target) =>
-        target.settings.storageCleanup.browserArtifactsAfterDays !==
-        settings.browserArtifactsAfterDays,
-    );
-  const logsMixed =
-    targets.length > 1 &&
-    targets.some(
-      (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
-    );
+    targets.some((target) => target.settings.storageCleanup[key] !== settings[key]);
+  const artifactsMixed = isMixed("browserArtifactsAfterDays");
+  const logsMixed = isMixed("logsAfterDays");
+  const codeModeMixed = isMixed("codeModeArtifactsAfterDays");
+  const coldPayloadsMixed = isMixed("coldPayloadsAfterDays");
+  const providerSessionsMixed = isMixed("providerSessionsAfterDays");
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
-  const artifactsStatus =
-    targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
+  const settledCodeModeStatus = useDebouncedValue(`${targetIdsKey}:${codeModeMixed}`, 300);
+  const settledColdPayloadsStatus = useDebouncedValue(`${targetIdsKey}:${coldPayloadsMixed}`, 300);
+  const settledProviderSessionsStatus = useDebouncedValue(
+    `${targetIdsKey}:${providerSessionsMixed}`,
+    300,
+  );
+  const mixedStatus = (settled: string) =>
+    targets.length > 1 && settled === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
-  const logsStatus =
-    targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
-      ? gt`Mixed across selected machines`
-      : undefined;
+  const artifactsStatus = mixedStatus(settledArtifactsStatus);
+  const logsStatus = mixedStatus(settledLogsStatus);
+  const codeModeStatus = mixedStatus(settledCodeModeStatus);
+  const coldPayloadsStatus = mixedStatus(settledColdPayloadsStatus);
+  const providerSessionsStatus = mixedStatus(settledProviderSessionsStatus);
   if (scope.kind === "project" || scope.kind === "checkout") return null;
-  const update = (patch: Partial<StorageCleanupSettings>, options: SaveOptions) =>
+  const update = (patch: Partial<StorageCleanupSettings>, options?: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
+  const hasRetentionDefaults =
+    settings.browserArtifactsAfterDays !== null ||
+    settings.logsAfterDays !== null ||
+    settings.codeModeArtifactsAfterDays !== null ||
+    settings.coldPayloadsAfterDays !== null ||
+    settings.providerSessionsAfterDays !== null;
+  const graceMs =
+    typeof settings.defaultsGraceUntil === "string"
+      ? Date.parse(settings.defaultsGraceUntil)
+      : Number.NaN;
+  const formattedGraceDate = Number.isFinite(graceMs)
+    ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(graceMs)
+    : null;
+  const showDefaultsNotice =
+    settings.defaultsNoticeDismissed !== true &&
+    (hasRetentionDefaults || formattedGraceDate !== null);
   const databaseStorageNotice = (
     <DatabaseStorageNotice
       environments={connectedEnvironments.filter(
@@ -939,6 +1005,25 @@ export function StorageCleanupSections() {
   return (
     <>
       <SettingsSection id="storage-artifacts" title={gt`Artifacts and logs`}>
+        {showDefaultsNotice && (
+          <SettingsRow
+            title={gt`Automatic storage retention defaults`}
+            description={
+              formattedGraceDate !== null
+                ? gt`Automatic cleanup now keeps recent logs, browser captures, code mode artifacts, compressed history, and provider sessions by default. Automatic deletion waits until ${{ date: formattedGraceDate }} so you can adjust or turn off any rule. Worktrees stay off unless you enable them.`
+                : gt`Automatic cleanup now keeps recent logs, browser captures, code mode artifacts, compressed history, and provider sessions by default. Existing installs wait 7 days before the first automatic deletion so you can adjust or turn off any rule. Worktrees stay off unless you enable them.`
+            }
+            control={
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => update({ defaultsNoticeDismissed: true })}
+              >
+                <T>Dismiss</T>
+              </Button>
+            }
+          />
+        )}
         <AnimatedHeight>
           <SettingsRow
             title={gt`Delete old browser artifacts`}
@@ -969,6 +1054,63 @@ export function StorageCleanupSections() {
                 label={gt`Delete old rotated logs`}
                 value={settings.logsAfterDays}
                 onChange={(logsAfterDays, onFailed) => update({ logsAfterDays }, { onFailed })}
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title={gt`Delete old code mode artifacts`}
+            status={codeModeStatus}
+            managedPaths={["storageCleanup.codeModeArtifactsAfterDays"]}
+            description={gt`Delete idle script spills, media, and call journals after this many days. Active threads are kept.`}
+            serverScoped
+            control={
+              <RetentionControl
+                label={gt`Delete old code mode artifacts`}
+                value={settings.codeModeArtifactsAfterDays}
+                defaultDraftDays={7}
+                onChange={(codeModeArtifactsAfterDays, onFailed) =>
+                  update({ codeModeArtifactsAfterDays }, { onFailed })
+                }
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title={gt`Compress idle thread payloads`}
+            status={coldPayloadsStatus}
+            managedPaths={["storageCleanup.coldPayloadsAfterDays"]}
+            description={gt`Losslessly compress large tool outputs in idle threads after this many days to save database space.`}
+            serverScoped
+            control={
+              <RetentionControl
+                label={gt`Compress idle thread payloads`}
+                value={settings.coldPayloadsAfterDays}
+                defaultDraftDays={7}
+                onChange={(coldPayloadsAfterDays, onFailed) =>
+                  update({ coldPayloadsAfterDays }, { onFailed })
+                }
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title={gt`Delete old provider sessions`}
+            status={providerSessionsStatus}
+            managedPaths={["storageCleanup.providerSessionsAfterDays"]}
+            description={gt`Delete idle Antigravity session databases after this many days while preserving usage history and user files.`}
+            serverScoped
+            control={
+              <RetentionControl
+                label={gt`Delete old provider sessions`}
+                value={settings.providerSessionsAfterDays}
+                defaultDraftDays={14}
+                onChange={(providerSessionsAfterDays, onFailed) =>
+                  update({ providerSessionsAfterDays }, { onFailed })
+                }
               />
             }
           />

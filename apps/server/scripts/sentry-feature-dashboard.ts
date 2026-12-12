@@ -287,6 +287,24 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
   widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
+  widget(
+    "Antigravity session GC families",
+    FeatureMetrics.storageAgyGcFamilies,
+    ["outcome", "reason"],
+    "categorical_bar",
+  ),
+  widget(
+    "Antigravity session GC bytes",
+    FeatureMetrics.storageAgyGcBytes,
+    ["kind"],
+    "categorical_bar",
+  ),
+  widget(
+    "Storage cleanup bytes freed",
+    FeatureMetrics.storageCleanupBytes,
+    ["category", "trigger"],
+    "categorical_bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */
