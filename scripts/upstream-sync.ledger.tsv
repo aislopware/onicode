@@ -8629,3 +8629,4 @@ ce4877b74a	take	kept syncEnvironments & ~/icons; fixed prompt: messages(template
 0244187c6c	take	preserved CodeMode, InstructionsProposal, PushHooksByCwd, canManageProviders inside single-card layout
 efa3785f19	take	fix(web): an issue's description comes before its labels and assignees (#53312)
 7d2a45de74	take	fix(web): palette settings results name only their section (#53311)
+ecc3ba7277	take	added settingsScopeNavigation.test.ts for redirectSettingsEntry
