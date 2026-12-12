@@ -3485,7 +3485,7 @@ export function claudeMcpQueryOverrides(input: {
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS
     : [
-        // Every Onicode tool but run_code, which the CLI judges as it judges Bash.
+        // Direct Onicode tools only; run_code is judged by the CLI as it judges Bash.
         ...CLAUDE_CODE_MODE_ALLOWED_TOOLS,
         // Turning a stdio server on is the consent; a prompt per call would make it unusable.
         ...stdioServers.map(([name]) => `mcp__${name}__*`),

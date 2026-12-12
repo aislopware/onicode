@@ -1,4 +1,4 @@
-import { compactOniMcpToolOutput } from "@onicode/shared/toolOutput";
+import { compactOniMcpToolOutput, runCodeItemOutput } from "@onicode/shared/toolOutput";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -279,7 +279,52 @@ describe("summarizeOniToolCalls", () => {
       label: "Sent 1 message to 1 thread",
       failedCount: 0,
     });
-    // Header-only stopped run_code results are interrupted, not failed.
-    expect(oniToolResultIndicatesFailure("[stopped · 0.10 s · exec-9]\nStopped.")).toBe(false);
+    // Stopped run_code results (raw, envelope, item output, or compacted) are interrupted, not failed.
+    const stoppedEnvelope = {
+      ok: false,
+      execId: "exec-10",
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    };
+    const stoppedItemOutput = runCodeItemOutput(
+      "[stopped · 0.10 s · exec-10]\nStopped.",
+      stoppedEnvelope,
+    );
+    const legacyStoppedWithIsError = {
+      isError: true,
+      content: [{ type: "text", text: "[stopped · 0.10 s · exec-11]\nStopped." }],
+      _meta: {
+        "io.onicode/runCode": {
+          ok: false,
+          execId: "exec-11",
+          error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+        },
+      },
+    };
+    const legacyJsonStopped = [
+      {
+        type: "text",
+        text: JSON.stringify({
+          ok: false,
+          execId: "exec-12",
+          error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+        }),
+      },
+    ];
+    for (const stoppedOutput of [
+      "[stopped · 0.10 s · exec-9]\nStopped.",
+      stoppedEnvelope,
+      stoppedItemOutput,
+      legacyStoppedWithIsError,
+      legacyJsonStopped,
+      compactOniMcpToolOutput("onicode.run_code", stoppedItemOutput),
+    ]) {
+      expect(oniToolResultIndicatesFailure(stoppedOutput)).toBe(false);
+      expect(oniToolResultIndicatesFailure(stoppedOutput, "run-code")).toBe(false);
+    }
+    // Legacy header without execId is detected only when the caller identifies the action as run-code.
+    expect(oniToolResultIndicatesFailure("[exit 1 · 0.20 s]\nError: legacy", "run-code")).toBe(
+      true,
+    );
+    expect(oniToolResultIndicatesFailure("[exit 1 · 0.20 s]\nError: legacy")).toBe(false);
   });
 });

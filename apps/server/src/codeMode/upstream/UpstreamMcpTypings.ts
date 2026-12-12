@@ -92,6 +92,14 @@ const MCP_RAW_RESULT_LINES = [
   "  readonly structuredContent?: unknown;",
   "  readonly _meta?: Record<string, unknown>;",
   "}",
+  "interface McpTool<Args, Result = unknown> {",
+  "  (args: Args): Promise<Result>;",
+  "  $raw(args: Args): Promise<McpRawResult<Result>>;",
+  "}",
+  "interface McpOptionalTool<Args, Result = unknown> {",
+  "  (args?: Args): Promise<Result>;",
+  "  $raw(args?: Args): Promise<McpRawResult<Result>>;",
+  "}",
 ];
 
 const resourceLines = (pad: string) => [
@@ -103,19 +111,15 @@ const resourceLines = (pad: string) => [
   `${pad}};`,
 ];
 
-/** A tool's declaration as a callable member four spaces in, with `.$raw(args)` for raw content. */
+/** A tool's declaration as a callable member four spaces in, with `.$raw(args)` via `McpTool`. */
 const toolDeclaration = (tool: McpSchema.Tool) => {
-  const args = emitType(tool.inputSchema, "input", 3);
-  const optional = inputIsOptional(tool.inputSchema) ? "?" : "";
+  const args = emitType(tool.inputSchema, "input", 2);
+  const kind = inputIsOptional(tool.inputSchema) ? "McpOptionalTool" : "McpTool";
   const output =
-    tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 3);
+    tool.outputSchema === undefined ? undefined : emitType(tool.outputSchema, "output", 2);
+  const params = output === undefined ? args : `${args}, ${output}`;
   const doc = docComment(tool.description ?? tool.title, "    ");
-  return [
-    `${doc}    readonly ${propertyKey(tool.name)}: {`,
-    `      (args${optional}: ${args}): Promise<${output}>;`,
-    `      $raw(args${optional}: ${args}): Promise<McpRawResult<${output}>>;`,
-    "    };",
-  ].join("\n");
+  return `${doc}    readonly ${propertyKey(tool.name)}: ${kind}<${params}>;`;
 };
 
 const leftOut = (tool: McpSchema.Tool) =>

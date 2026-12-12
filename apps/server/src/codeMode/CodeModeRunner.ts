@@ -27,7 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
-import { type ExecContext, ScriptCallAbort } from "./CodeModeContext.ts";
+import { type ExecContext, ScriptCallAbort, ScriptCallNote } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import { codeModeExecTag, codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
 import { registerCodeModePid, unregisterCodeModePid } from "./codeModeProcesses.ts";
@@ -35,7 +35,6 @@ import { MCP_TOOLS_ENV, makeCodeModePreload } from "./codeModePreload.ts";
 import { spillQuota } from "./CodeModeSpills.ts";
 import { mapScriptStack, scriptEntry, scriptPosition } from "./scriptEntry.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
-import { ScriptCallNote } from "./upstream/UpstreamMcpAdapter.ts";
 
 /** A foreground exec's deadline, from its start. */
 export const FOREGROUND_WALL_MS = 60 * 60 * 1000;

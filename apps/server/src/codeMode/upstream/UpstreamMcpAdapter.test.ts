@@ -11,15 +11,16 @@ import { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
-import type { ExecContext } from "../CodeModeContext.ts";
+import { type ExecContext, ScriptCallNote } from "../CodeModeContext.ts";
 import { CodeModeMcpApps, type McpAppCall } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import { HubApprovalRegistry, type HubInputAsk } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import {
+  matchesResourcePrefix,
   RESOURCE_READ_MAX_BYTES,
-  ScriptCallNote,
+  shouldTriggerResourceLinkFollow,
   UpstreamMcpAdapter,
   layer as adapterLayer,
 } from "./UpstreamMcpAdapter.ts";
@@ -1223,10 +1224,11 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
   });
 
   it.effect(
-    "enforces the 8 MiB cap on both auto-follow (too_large fallback) and direct $resources.read",
+    "enforces the 8 MiB cap on auto-follow (too_large fallback) while explicit $resources.read still succeeds on a 9 MiB resource",
     () => {
       const preview = '{"blob":"';
-      const oversized = `${preview}${"x".repeat(RESOURCE_READ_MAX_BYTES + 16)}"}`;
+      const oversized = `${preview}${"x".repeat(9 * 1024 * 1024)}"}`;
+      assert.isAbove(oversized.length, RESOURCE_READ_MAX_BYTES);
       const metrics = fakeMetrics();
       const { layer } = makeLayer({
         listed: FOLLOW_LISTED,
@@ -1261,11 +1263,13 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
           ["too_large"],
         );
 
-        // Direct `$resources.read` also rejects payloads over 8 MiB.
-        const directErr = failureOf(
-          yield* run("mcp.jm.$resources.read", { uri: "jm://huge/1" }).pipe(Effect.exit),
-        );
-        assert.strictEqual(directErr?.code, "result_too_large");
+        // Explicit `$resources.read` is not capped at 8 MiB so the fallback hint actually succeeds.
+        const direct = (yield* run("mcp.jm.$resources.read", {
+          uri: "jm://huge/1",
+        })) as ReadonlyArray<{ readonly uri: string; readonly text?: string }>;
+        assert.lengthOf(direct, 1);
+        assert.strictEqual(direct[0]?.uri, "jm://huge/1");
+        assert.strictEqual(direct[0]?.text, oversized);
       }).pipe(
         Effect.provide(layer),
         Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
@@ -1274,11 +1278,226 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
   );
 
   it.effect(
-    "records skipped without reading for http(s) URIs, servers without resources, multiple links, and non-truncated previews",
+    "falls back with too_large instead of throwing when a < 8 MiB escaped resource exceeds the 12 MiB JSON reply cap",
     () => {
+      const preview = "A".repeat(4_096);
+      // 2.5M ESC chars: ~2.4 MiB UTF-8 (< 8 MiB), but JSON-escaped to ~15 MiB (> 12 MiB reply cap).
+      const escapedBody = `${preview}${"\u001b".repeat(2_500_000)}`;
+      assert.isBelow(escapedBody.length, RESOURCE_READ_MAX_BYTES);
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: preview },
+                {
+                  type: "resource_link",
+                  uri: "jm://ansi/1",
+                  name: "ansi",
+                  mimeType: "text/plain",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed({
+            contents: [{ uri: "jm://ansi/1", mimeType: "text/plain", text: escapedBody }],
+          } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        const res = yield* runWithNote("mcp.jm.mutate", {});
+        assert.strictEqual(res.value, preview);
+        assert.include(res.note ?? "", "too_large");
+        assert.include(res.note ?? "", 'mcp.jm.$resources.read({ uri: "jm://ansi/1" })');
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["too_large"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect(
+    "requires whole-preview prefix match: rejects trailing nextCursor footer, shorter resource, and divergence past 2000 chars",
+    () => {
+      const base = "X".repeat(2_500);
+      const scenarios: ReadonlyArray<{
+        readonly preview: string;
+        readonly resource: string;
+      }> = [
+        // 6 KB preview with trailing nextCursor footer not present in resource
+        {
+          preview: `${"A".repeat(6_000)}\nnextCursor: "cur-2"`,
+          resource: `${"A".repeat(6_000)}\nmore rows without cursor`,
+        },
+        // Shorter 3 KB resource vs 6 KB preview
+        {
+          preview: "B".repeat(6_000),
+          resource: "B".repeat(3_000),
+        },
+        // Matches past 2,000 chars then diverges at char 2,501
+        {
+          preview: `${base}PREVIEW_TAIL${"C".repeat(1_600)}`,
+          resource: `${base}DIFFERENT_TAIL${"C".repeat(2_000)}`,
+        },
+      ];
+      let index = 0;
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: scenarios[index]!.preview },
+                {
+                  type: "resource_link",
+                  uri: `jm://check/${index}`,
+                  name: "check",
+                  mimeType: "text/plain",
+                },
+              ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed({
+            contents: [
+              {
+                uri: `jm://check/${index}`,
+                mimeType: "text/plain",
+                text: scenarios[index]!.resource,
+              },
+            ],
+          } as McpSchema.ReadResourceResult),
+      });
+      return Effect.gen(function* () {
+        for (let i = 0; i < scenarios.length; i += 1) {
+          index = i;
+          const res = yield* runWithNote("mcp.jm.query", {});
+          assert.strictEqual(res.value, scenarios[i]!.preview);
+          assert.include(res.note ?? "", "prefix_mismatch");
+        }
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["prefix_mismatch", "prefix_mismatch", "prefix_mismatch"],
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect("adopts a short plain-text preview with an explicit trailing truncation marker", () => {
+    const preview = "row1\nrow2\n[truncated]";
+    const fullText = "row1\nrow2\nrow3\nrow4";
+    const { layer, harness } = makeLayer({
+      listed: FOLLOW_LISTED,
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({
+            content: [
+              { type: "text", text: preview },
+              { type: "resource_link", uri: "jm://rows/1", name: "rows", mimeType: "text/plain" },
+            ],
+          }),
+        ),
+      readResource: () =>
+        Effect.succeed({
+          contents: [{ uri: "jm://rows/1", mimeType: "text/plain", text: fullText }],
+        } as McpSchema.ReadResourceResult),
+    });
+    return Effect.gen(function* () {
+      const res = yield* runWithNote("mcp.jm.query", {});
+      assert.strictEqual(res.value, fullText);
+      assert.isUndefined(res.note);
+      assert.lengthOf(harness.resourceReads, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "truncates very long display URIs in stderr notes and does not repeat rawHint when resources are unavailable",
+    () => {
+      const longUri = `data:application/json;base64,${"A".repeat(400)}`;
+      let mode: "long" | "no_resources_with_image" = "long";
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            mode === "long"
+              ? new McpSchema.CallToolResult({
+                  content: [
+                    { type: "text", text: '{"items":[{"id":1' },
+                    {
+                      type: "resource_link",
+                      uri: longUri,
+                      name: "inline",
+                      mimeType: "application/json",
+                    },
+                  ],
+                })
+              : new McpSchema.CallToolResult({
+                  content: [
+                    { type: "text", text: '{"items":[{"id":1' },
+                    {
+                      type: "resource_link",
+                      uri: "linear://full",
+                      name: "full",
+                      mimeType: "application/json",
+                    },
+                    { type: "image", data: new Uint8Array([1, 2, 3]), mimeType: "image/png" },
+                  ],
+                }),
+          ),
+        readResource: Effect.fail(
+          clientError(new McpClientError.TransportError({ description: "nope" })),
+        ),
+      });
+      return Effect.gen(function* () {
+        const longRes = yield* runWithNote("mcp.jm.query", {});
+        assert.isString(longRes.note);
+        assert.include(longRes.note!, "…");
+        assert.notInclude(longRes.note!, longUri);
+        assert.isBelow(longRes.note!.length, 400);
+
+        mode = "no_resources_with_image";
+        const noRes = yield* runWithNote("mcp.linear.list_issues", {});
+        assert.isString(noRes.note);
+        assert.include(noRes.note!, "1 image");
+        // rawHint appears exactly once even when canReadResource is false and other blocks dropped.
+        assert.strictEqual(noRes.note!.split("mcp.linear.list_issues.$raw(args)").length - 1, 1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it("handles 100 KB whitespace previews linearly without ReDoS", () => {
+    const spacesBracket = `{"x": "${" ".repeat(100_000)}[not a marker]`;
+    const newlinesTail = `{"x": "${"\n".repeat(100_000)}tail`;
+    const spacesMarked = `{"x": "${" ".repeat(100_000)}... [truncated]`;
+    assert.isTrue(shouldTriggerResourceLinkFollow([spacesBracket]));
+    assert.isFalse(matchesResourcePrefix(spacesBracket, '{"x":"different"}'));
+    assert.isTrue(shouldTriggerResourceLinkFollow([newlinesTail]));
+    assert.isFalse(matchesResourcePrefix(newlinesTail, '{"x":"different"}'));
+    assert.isTrue(matchesResourcePrefix(spacesMarked, '{"x":"full-value"}'));
+  });
+
+  it.effect(
+    "records skipped without reading for http(s) URIs, leading-whitespace http(s) URIs, valid >= 4 KB JSON, short prose with json mimeType, servers without resources, multiple links, and non-truncated previews",
+    () => {
+      const valid6KbJson = JSON.stringify({ data: "v".repeat(6_000) });
       const scenarios: ReadonlyArray<{
         readonly op: string;
         readonly content: McpSchema.CallToolResult["content"];
+        readonly expectedValue?: unknown;
       }> = [
         {
           op: "mcp.jm.query",
@@ -1291,6 +1510,44 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
               mimeType: "application/json",
             },
           ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: '{"items":[{"id":1' },
+            {
+              type: "resource_link",
+              uri: " https://example.com/leading-space.json",
+              name: "ext-space",
+              mimeType: "application/json",
+            },
+          ],
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: valid6KbJson },
+            {
+              type: "resource_link",
+              uri: "jm://complete/6kb",
+              name: "complete",
+              mimeType: "application/json",
+            },
+          ],
+          expectedValue: { data: "v".repeat(6_000) },
+        },
+        {
+          op: "mcp.jm.query",
+          content: [
+            { type: "text", text: "Created report." },
+            {
+              type: "resource_link",
+              uri: "jm://report/1",
+              name: "report",
+              mimeType: "application/json",
+            },
+          ],
+          expectedValue: "Created report.",
         },
         {
           op: "mcp.linear.list_issues",
@@ -1332,13 +1589,16 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
           index = i;
           const res = yield* runWithNote(scenarios[i]!.op, {});
           assert.isString(res.note);
+          if ("expectedValue" in scenarios[i]!) {
+            assert.deepEqual(res.value, scenarios[i]!.expectedValue);
+          }
         }
         assert.deepEqual(harness.resourceReads, []);
         assert.deepEqual(
           metrics.counts
             .filter((entry) => entry.name === "code_mode.mcp_link_follow")
             .map((entry) => entry.attributes.outcome),
-          ["skipped", "skipped", "skipped", "skipped"],
+          scenarios.map(() => "skipped"),
         );
       }).pipe(
         Effect.provide(layer),

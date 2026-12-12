@@ -24,20 +24,25 @@ interface ToolResult {
   readonly failed: boolean;
 }
 
-function isUnambiguousRunCodeValue(value: unknown): boolean {
+function isRunCodeEnvelopeRecord(value: unknown): boolean {
   const record = asRecord(value);
   return (
-    (record !== undefined && typeof record.ok === "boolean" && typeof record.execId === "string") ||
-    readRunCodeEnvelope(value) !== undefined
+    record !== undefined && typeof record.ok === "boolean" && typeof record.execId === "string"
   );
+}
+
+function isUnambiguousRunCodeValue(value: unknown): boolean {
+  return isRunCodeEnvelopeRecord(value) || readRunCodeEnvelope(value) !== undefined;
 }
 
 function readResult(value: unknown, depth = 0, runCode = false): ToolResult {
   if (depth > 4) return { failed: false };
-  const runCodeFailed =
-    depth === 0 &&
-    (runCode || isUnambiguousRunCodeValue(value)) &&
-    runCodeItemStatus(value) === "failed";
+  const rcStatus =
+    (depth === 0 && (runCode || isUnambiguousRunCodeValue(value))) || isRunCodeEnvelopeRecord(value)
+      ? runCodeItemStatus(value)
+      : undefined;
+  if (rcStatus === "interrupted") return { failed: false };
+  const runCodeFailed = rcStatus === "failed";
   if (typeof value === "string") {
     try {
       const parsed = readResult(JSON.parse(value), depth + 1, runCode);

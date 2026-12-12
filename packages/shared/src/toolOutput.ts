@@ -228,12 +228,19 @@ function firstText(value: unknown, depth = 0): string | undefined {
     return undefined;
   }
   if (!Predicate.isObject(value)) return undefined;
-  if (value.type === "text") return typeof value.text === "string" ? value.text : undefined;
-  if (value.type === "content" || (value.type === undefined && "content" in value)) {
+  if (value.type === "text" || value.type === "Text") {
+    return typeof value.text === "string" ? value.text : undefined;
+  }
+  if (value.type === "content") {
     return firstText(value.content, depth + 1);
   }
-  if (value.type === undefined && "text" in value) {
-    return firstText(value.text, depth + 1);
+  if (value.type === undefined) {
+    for (const key of ["content", "text", "result", "structuredContent"] as const) {
+      if (key in value) {
+        const text = firstText(value[key], depth + 1);
+        if (text !== undefined) return text;
+      }
+    }
   }
   return undefined;
 }
@@ -283,6 +290,11 @@ export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown
  * Returns `undefined` when `value` carries neither a `run_code` envelope nor a result header.
  */
 export function runCodeItemStatus(value: unknown): RunCodeItemStatus | undefined {
+  return runCodeItemStatusAtDepth(value, 0);
+}
+
+function runCodeItemStatusAtDepth(value: unknown, depth: number): RunCodeItemStatus | undefined {
+  if (depth > 2) return undefined;
   if (isRunCodeEnvelope(value)) {
     return statusFromRunCodeEnvelope(value);
   }
@@ -306,8 +318,8 @@ export function runCodeItemStatus(value: unknown): RunCodeItemStatus | undefined
   if (trimmed.startsWith("{") && text.length <= RUN_CODE_PARSED_BYTES) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (isRunCodeEnvelope(parsed)) {
-        return statusFromRunCodeEnvelope(parsed);
+      if (Predicate.isObject(parsed)) {
+        return runCodeItemStatusAtDepth(parsed, depth + 1);
       }
     } catch {
       // Plain text that happens to start with `{`.
@@ -332,7 +344,9 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   // An oversized text still leaves the `_meta` envelope, which says what the script saved.
   const found = runCodeResultOf(value, budget.exceeded ? undefined : result.data);
   if (found === undefined) return { result, budget };
-  const failed = result.failed || found.envelope.ok === false;
+  const runCodeStatus = statusFromRunCodeEnvelope(found.envelope, found.text);
+  const failed =
+    runCodeStatus === "interrupted" ? false : result.failed || found.envelope.ok === false;
   const { text } = found;
   // The value is a slice of the text the read above already counted.
   const valueBudget: ResultReadBudget = {
@@ -342,7 +356,11 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   };
   // `_meta` says whether the script returned; a text-only result's last JSON block is a guess.
   const valueText =
-    text !== undefined && !failed && !valueBudget.exceeded && found.returned !== false
+    text !== undefined &&
+    !failed &&
+    found.envelope.ok !== false &&
+    !valueBudget.exceeded &&
+    found.returned !== false
       ? runCodeValueText(text)
       : "";
   const returned = valueText === "" ? undefined : readResult(valueText, valueBudget, 1).data;
@@ -377,9 +395,15 @@ export function runCodeItemOutput(
       : typeof output === "string"
         ? [{ type: "text", text: output }]
         : [];
+  const itemStatus = statusFromRunCodeEnvelope(envelope, firstText(output));
+  const baseOutput = Predicate.isObject(output) ? output : undefined;
+  const restOutput =
+    baseOutput !== undefined && itemStatus === "interrupted" && baseOutput.isError === true
+      ? Object.fromEntries(Object.entries(baseOutput).filter(([key]) => key !== "isError"))
+      : (baseOutput ?? {});
   return {
-    ...(Predicate.isObject(output) ? output : {}),
-    ...(envelope.ok ? {} : { isError: true }),
+    ...restOutput,
+    ...(itemStatus === "failed" ? { isError: true } : {}),
     content: [
       ...reported.filter((block) => readToolOutputImage(block) === null),
       ...images.map((image) => ({

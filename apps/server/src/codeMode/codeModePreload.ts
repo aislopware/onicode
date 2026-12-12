@@ -99,7 +99,11 @@ const scriptStack = (header, site) =>
 const channel = process.channel;
 let seq = 0, pending = 0, finished = false;
 const waiting = new Map();
-const notedOps = new Set();
+const notedDroppedOps = new Set();
+const notedLinkFallbacks = new Map();
+const MAX_FALLBACK_NOTES_PER_OP = 8;
+const isLinkFallbackNote = (note) =>
+  note.includes("could not auto-follow") || note.includes("skipped auto-follow");
 const exitProcess = process.exit.bind(process);
 const hold = () => { if (pending++ === 0) channel?.ref(); };
 const release = () => { if (--pending === 0) channel?.unref(); };
@@ -252,9 +256,25 @@ process.on("message", (message) => {
     const bytes = Buffer.from(message.b64, "base64");
     waiter.resolve(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   } else {
-    if (typeof message.note === "string" && message.note.length > 0 && !notedOps.has(waiter.op)) {
-      notedOps.add(waiter.op);
-      process.stderr.write(message.note.endsWith("\\n") ? message.note : message.note + "\\n");
+    if (typeof message.note === "string" && message.note.length > 0) {
+      let shouldWrite = false;
+      if (isLinkFallbackNote(message.note)) {
+        let seen = notedLinkFallbacks.get(waiter.op);
+        if (seen === undefined) {
+          seen = new Set();
+          notedLinkFallbacks.set(waiter.op, seen);
+        }
+        if (!seen.has(message.note) && seen.size < MAX_FALLBACK_NOTES_PER_OP) {
+          seen.add(message.note);
+          shouldWrite = true;
+        }
+      } else if (!notedDroppedOps.has(waiter.op)) {
+        notedDroppedOps.add(waiter.op);
+        shouldWrite = true;
+      }
+      if (shouldWrite) {
+        process.stderr.write(message.note.endsWith("\\n") ? message.note : message.note + "\\n");
+      }
     }
     waiter.resolve(message.value);
   }

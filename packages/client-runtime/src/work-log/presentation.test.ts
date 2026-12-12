@@ -7,6 +7,7 @@ import {
   ONICODE_MCP_TOOL_NAMES,
   resolveOniMcpToolDefinition,
 } from "@onicode/shared/oniMcpToolPresentation";
+import { compactDynamicToolOutput, runCodeItemOutput } from "@onicode/shared/toolOutput";
 
 import {
   deferredWorkHiddenCount,
@@ -204,6 +205,7 @@ describe("resolveWorkEntryToolPresentation", () => {
         _meta: { "io.onicode/runCode": { ok: false, execId: "exec-1" } },
       },
       "[exit 1 · 0.20 s · exec-2]\nError: boom",
+      "[exit 1 · 0.20 s]\nError: legacy without exec id",
       { ok: false, execId: "exec-3" },
     ]) {
       const legacy = runCodeEntry("completed", legacyOutput);
@@ -212,10 +214,33 @@ describe("resolveWorkEntryToolPresentation", () => {
       expect(workEntryDisplayIndicatesToolFailure(legacy)).toBe(true);
     }
 
-    // Stopped run_code row displays as stopped rather than failed.
-    const stopped = runCodeEntry("stopped", "[stopped · 0.10 s · exec-4]\nStopped.");
-    expect(resolveWorkEntryToolPresentation(stopped)?.displayName).toBe("Stopped: Check CI");
-    expect(workEntryIndicatesToolFailure(stopped)).toBe(false);
+    // Stopped run_code rows (header text, real runCodeItemOutput, compacted wire shape,
+    // and legacy compacted `{ isError: true }`) always display as stopped rather than failed.
+    const stoppedItemOutput = runCodeItemOutput("[stopped · 0.10 s · exec-4]\nStopped.", {
+      ok: false,
+      execId: "exec-4",
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    });
+    const compactedStoppedOutput = compactDynamicToolOutput(
+      stoppedItemOutput,
+      "mcp__onicode__run_code",
+    );
+    expect(compactedStoppedOutput).toBeUndefined();
+    for (const stoppedOutput of [
+      "[stopped · 0.10 s · exec-4]\nStopped.",
+      stoppedItemOutput,
+      compactedStoppedOutput,
+      { isError: true },
+    ]) {
+      const stopped = runCodeEntry("stopped", stoppedOutput);
+      expect(resolveWorkEntryToolPresentation(stopped)?.displayName).toBe("Stopped: Check CI");
+      expect(workEntryIndicatesToolFailure(stopped)).toBe(false);
+      expect(workEntryDisplayIndicatesToolFailure(stopped)).toBe(false);
+    }
+    // Even if a stopped runCodeItemOutput lands on a completed lifecycle row, it is not failed.
+    const stoppedEnvelopeOnCompleted = runCodeEntry("completed", stoppedItemOutput);
+    expect(workEntryIndicatesToolFailure(stoppedEnvelopeOnCompleted)).toBe(false);
+    expect(workEntryDisplayIndicatesToolFailure(stoppedEnvelopeOnCompleted)).toBe(false);
 
     // Detached run_code row stays completed.
     const detached = runCodeEntry("completed", "[running · exec-5 · detached]");

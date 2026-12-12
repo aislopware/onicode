@@ -2160,6 +2160,20 @@ function stoppedToolStatus(
   return turn.interrupted && tool.status === "failed" ? "interrupted" : undefined;
 }
 
+function resolveProjectedRunCodeToolStatus(input: {
+  readonly baseStatus: ProjectedToolStatus;
+  readonly explicitStoppedStatus?: "interrupted" | undefined;
+  readonly runCodeStopped?: boolean;
+  readonly runCodeStatus?: RunCodeItemStatus | undefined;
+}): ProjectedToolStatus {
+  if (input.explicitStoppedStatus !== undefined) return input.explicitStoppedStatus;
+  if (input.runCodeStopped) return "interrupted";
+  if (input.baseStatus === "failed") {
+    return input.runCodeStatus === "interrupted" ? "interrupted" : "failed";
+  }
+  return input.runCodeStatus ?? input.baseStatus;
+}
+
 function nodeStatus(status: ProjectedToolStatus): OrchestrationV2ExecutionNode["status"] {
   return status === "pending" ? "running" : status;
 }
@@ -2878,6 +2892,9 @@ interface ActiveAcpSubagent {
   readonly toolState: Pick<ActiveAcpTurn, "tools" | "toolUpdatesSkipped" | "toolStartedAt">;
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
+  readonly runCodeStatuses: Map<string, RunCodeItemStatus>;
+  /** Subagent tool keys whose settled run_code item status has already been reported via `onRunCodeItemSettled`. */
+  readonly recordedRunCodeItemStatuses: Set<string>;
   readonly toolSessionIds: Map<string, string>;
   readonly transcriptEntryFingerprints: Map<string, string>;
   readonly transcriptStartedAt: Map<string, DateTime.Utc>;
@@ -6159,15 +6176,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
           }
           const merged = mergeToolCallState(previous, toolCall);
-          projectedStatus ??= owner === undefined ? undefined : stoppedToolStatus(owner, merged);
+          const effectiveProjectedStatus =
+            projectedStatus ?? (owner === undefined ? undefined : stoppedToolStatus(owner, merged));
           const wasInterrupted = subagent.interruptedToolIds.has(key);
           if (merged.status !== "failed") subagent.interruptedToolIds.delete(key);
-          if (projectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
-          if (merged.status === "failed" && subagent.interruptedToolIds.has(key))
-            projectedStatus = "interrupted";
+          if (effectiveProjectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
+          const explicitStoppedStatus: "interrupted" | undefined =
+            effectiveProjectedStatus === "interrupted" ||
+            (merged.status === "failed" && subagent.interruptedToolIds.has(key))
+              ? "interrupted"
+              : undefined;
           context.tools.set(key, merged);
           if (
-            projectedStatus === undefined &&
+            effectiveProjectedStatus === undefined &&
+            explicitStoppedStatus === undefined &&
             !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
           )
             return;
@@ -6183,15 +6205,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const rawOutput = merged.data.rawOutput ?? merged.data.content;
           const mcpToolName =
             mcpIdentity === undefined ? undefined : `${mcpIdentity.server}.${mcpIdentity.tool}`;
+          const isRunCode =
+            mcpToolName !== undefined && resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
           const rawToolStatus = toolStatus(merged.status);
-          const runCodeStatus =
-            mcpToolName !== undefined &&
-            resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME &&
-            (rawToolStatus === "completed" || rawToolStatus === "failed")
-              ? runCodeItemStatus(
-                  rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput),
-                )
-              : undefined;
+          const baseStatus: ProjectedToolStatus = effectiveProjectedStatus ?? rawToolStatus;
+          let runCodeStatus: RunCodeItemStatus | undefined;
+          if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
+            runCodeStatus =
+              runCodeItemStatus(
+                rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput),
+              ) ?? subagent.runCodeStatuses.get(key);
+            if (runCodeStatus !== undefined) {
+              subagent.runCodeStatuses.set(key, runCodeStatus);
+            }
+          }
           const runCodeStopped =
             runCodeStatus === "failed" &&
             (wasInterrupted ||
@@ -6199,14 +6226,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 owner.interrupted &&
                 flavor.isCancelledToolCall === undefined));
           if (runCodeStopped) subagent.interruptedToolIds.add(key);
-          const status: ProjectedToolStatus =
-            projectedStatus ??
-            (runCodeStopped ? "interrupted" : undefined) ??
-            (rawToolStatus === "failed"
-              ? runCodeStatus === "interrupted"
-                ? "interrupted"
-                : "failed"
-              : (runCodeStatus ?? rawToolStatus));
+          const status = resolveProjectedRunCodeToolStatus({
+            baseStatus,
+            explicitStoppedStatus,
+            runCodeStopped,
+            runCodeStatus,
+          });
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
@@ -6248,6 +6273,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               output: rawOutput ?? null,
             },
           });
+          if (
+            isRunCode &&
+            (status === "completed" || status === "failed" || status === "interrupted") &&
+            !subagent.recordedRunCodeItemStatuses.has(key)
+          ) {
+            subagent.recordedRunCodeItemStatuses.add(key);
+            if (flavor.onRunCodeItemSettled !== undefined) {
+              yield* flavor.onRunCodeItemSettled(status);
+            }
+          }
         });
 
         const terminalizeSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
@@ -6419,20 +6454,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 mcpIdentity !== undefined && rawOutput !== undefined
                   ? acpMcpToolCallOutput(rawOutput)
                   : undefined;
-              const rawToolStatus = toolStatus(toolCall.status);
-              const runCodeStatus =
+              const isRunCode =
                 mcpToolName !== undefined &&
-                resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME &&
-                (rawToolStatus === "completed" || rawToolStatus === "failed")
-                  ? runCodeItemStatus(mcpOutput)
-                  : undefined;
-              const status: ProjectedToolStatus =
-                entry.projectedStatus ??
-                (rawToolStatus === "failed"
-                  ? runCodeStatus === "interrupted"
-                    ? "interrupted"
-                    : "failed"
-                  : (runCodeStatus ?? rawToolStatus));
+                resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
+              const rawToolStatus = toolStatus(toolCall.status);
+              const baseStatus: ProjectedToolStatus = entry.projectedStatus ?? rawToolStatus;
+              const explicitStoppedStatus: "interrupted" | undefined =
+                entry.projectedStatus === "interrupted" ? "interrupted" : undefined;
+              let runCodeStatus: RunCodeItemStatus | undefined;
+              if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
+                runCodeStatus =
+                  runCodeItemStatus(mcpOutput) ?? subagent.runCodeStatuses.get(nativeItemId);
+                if (runCodeStatus !== undefined) {
+                  subagent.runCodeStatuses.set(nativeItemId, runCodeStatus);
+                }
+              }
+              const status = resolveProjectedRunCodeToolStatus({
+                baseStatus,
+                explicitStoppedStatus,
+                runCodeStatus,
+              });
               if (status === "running" || status === "pending" || status === "waiting") {
                 subagent.transcriptOpenEntries.set(entry.itemId, entry);
               } else {
@@ -6519,6 +6560,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       completionWake: false,
                     });
               yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+              if (
+                isRunCode &&
+                (status === "completed" || status === "failed" || status === "interrupted") &&
+                !subagent.recordedRunCodeItemStatuses.has(nativeItemId)
+              ) {
+                subagent.recordedRunCodeItemStatuses.add(nativeItemId);
+                if (flavor.onRunCodeItemSettled !== undefined) {
+                  yield* flavor.onRunCodeItemSettled(status);
+                }
+              }
               return true;
             }
           }
@@ -6908,6 +6959,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               toolStartedAt: new Map(),
             },
             interruptedToolIds: new Set(),
+            runCodeStatuses: new Map(),
+            recordedRunCodeItemStatuses: new Set(),
             toolSessionIds: new Map(),
             transcriptEntryFingerprints: new Map(),
             transcriptStartedAt: new Map(),
@@ -7989,13 +8042,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             context.stoppedToolCallIds.add(toolCall.toolCallId);
           }
-          const stoppedStatus =
-            projectedStatus ??
-            (toolCall.status === "failed" && context.stoppedToolCallIds.has(toolCall.toolCallId)
+          const stoppedStatus: "interrupted" | undefined =
+            projectedStatus === "interrupted" ||
+            (toolCall.status === "failed" && context.stoppedToolCallIds.has(toolCall.toolCallId))
               ? "interrupted"
-              : undefined);
+              : undefined;
           if (flavor.extractSubagentWait !== undefined) {
-            const callStatus = stoppedStatus ?? toolStatus(toolCall.status);
+            const callStatus = stoppedStatus ?? projectedStatus ?? toolStatus(toolCall.status);
             yield* updateSubagentWaits(
               context,
               toolCall.toolCallId,
@@ -8136,6 +8189,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           if (
+            projectedStatus === undefined &&
             stoppedStatus === undefined &&
             !shouldPersistToolUpdate(
               context,
@@ -8164,7 +8218,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const resolvedOniTool =
             mcpToolName === undefined ? null : resolveOniMcpToolId(mcpToolName);
           const rawToolStatus = toolStatus(toolCall.status);
-          const explicitStoppedStatus =
+          const baseStatus: ProjectedToolStatus = projectedStatus ?? rawToolStatus;
+          const explicitStoppedStatus: "interrupted" | undefined =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
               ? stoppedToolStatus(context, toolCall)
@@ -8176,7 +8231,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let runCodeStatus: RunCodeItemStatus | undefined;
           if (
             resolvedOniTool === RUN_CODE_TOOL_NAME &&
-            (rawToolStatus === "completed" || rawToolStatus === "failed")
+            (baseStatus === "completed" || baseStatus === "failed")
           ) {
             const resolvedRunCode = yield* resolveRunCodeResult(
               context,
@@ -8196,14 +8251,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runCodeStatus === "failed" &&
             (context.stoppedToolCallIds.has(toolCall.toolCallId) ||
               (flavor.isCancelledToolCall === undefined && context.interrupted));
-          const status: ProjectedToolStatus =
-            explicitStoppedStatus ??
-            (runCodeStopped ? "interrupted" : undefined) ??
-            (rawToolStatus === "failed"
-              ? runCodeStatus === "interrupted"
-                ? "interrupted"
-                : "failed"
-              : (runCodeStatus ?? rawToolStatus));
+          const status = resolveProjectedRunCodeToolStatus({
+            baseStatus,
+            explicitStoppedStatus,
+            runCodeStopped,
+            runCodeStatus,
+          });
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {

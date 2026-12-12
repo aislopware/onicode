@@ -73,11 +73,25 @@ describe("compactDynamicToolOutput", () => {
     );
     const failed = envelope({
       ok: false,
-      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+      error: { code: "internal", message: "Boom.", reason: "script_threw" },
     });
     expect(compactDynamicToolOutput(failed, "run_code")).toEqual({ isError: true });
     expect(
       sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: failed }),
+    ).toBeUndefined();
+    // A stopped script is interrupted rather than failed, so wire compaction omits isError
+    // and never reads a returned value from its text.
+    const stopped = envelope({
+      ok: false,
+      text: JSON.stringify({ sentMessage: "Draft", id: "thread-rec-1" }),
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    });
+    expect(compactDynamicToolOutput(stopped, "run_code")).toBeUndefined();
+    expect(
+      sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: stopped }),
+    ).toBeUndefined();
+    expect(
+      previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: stopped }),
     ).toBeUndefined();
     // Before Bun, console output followed the value and was not JSON: nothing is read from it.
     expect(
@@ -182,6 +196,31 @@ describe("compactDynamicToolOutput", () => {
     const failedText = "[exit 1 · 0.20 s · exec-2]\nError: boom\n    at script.ts:3:9";
     const failedItem = runCodeItemOutput(failedText, { ok: false, execId: "exec-2" });
     expect(compactDynamicToolOutput(failedItem)).toEqual({ isError: true });
+
+    // A stopped script never sets isError: true on its item output or compacted wire output.
+    const stoppedText = "[stopped · 0.10 s · exec-stop-1]\nStopped.";
+    const stoppedItem = runCodeItemOutput(stoppedText, {
+      ok: false,
+      execId: "exec-stop-1",
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    });
+    expect(stoppedItem).not.toHaveProperty("isError");
+    expect(compactDynamicToolOutput(stoppedItem)).toBeUndefined();
+    expect(compactDynamicToolOutput(stoppedItem, "run_code")).toBeUndefined();
+    // Even if provider output carried isError: true or only a stopped header, stopped stays non-error.
+    const stoppedHeaderItem = runCodeItemOutput(
+      { isError: true, content: [{ type: "text", text: stoppedText }] },
+      { ok: false, execId: "exec-stop-1" },
+    );
+    expect(stoppedHeaderItem).not.toHaveProperty("isError");
+    expect(compactDynamicToolOutput(stoppedHeaderItem, "run_code")).toBeUndefined();
+    const stoppedWithMemory = runCodeItemOutput(stoppedText, {
+      ok: false,
+      execId: "exec-stop-2",
+      memory,
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    });
+    expect(compactDynamicToolOutput(stoppedWithMemory, "run_code")).toEqual({ memory });
 
     // A provider that kept only the text: the header says whether it failed and which exec ran.
     expect(sentMessageFromToolItem({ toolName: "onicode.run_code", output: text })).toBe("Sent");
@@ -625,6 +664,58 @@ describe("runCodeItemStatus", () => {
       "header-only text inside nested text block",
       { content: [{ text: { text: "[error · 0.05 s · exec-33]\nboom" } }] },
       "failed",
+    ],
+    [
+      "header-only text inside result fallback",
+      { result: { content: [{ type: "text", text: "[exit 1 · 0.05 s · exec-34]\nError: boom" }] } },
+      "failed",
+    ],
+    [
+      "header-only stopped text inside result string fallback",
+      { error: "Stopped.", result: "[stopped · 0.05 s · exec-35]\nStopped." },
+      "interrupted",
+    ],
+    [
+      "header-only text inside structuredContent when content has only images",
+      {
+        content: [{ type: "image", mimeType: "image/png", data: "AAAA" }],
+        structuredContent: { text: "[exit 1 · 0.05 s · exec-36]\nError: boom" },
+      },
+      "failed",
+    ],
+    [
+      "header-only stopped text inside structuredContent fallback when content is empty",
+      { content: [], structuredContent: "[stopped · 0.05 s · exec-37]\nStopped." },
+      "interrupted",
+    ],
+    [
+      "ACP uppercase Text wrapper around serialized CallToolResult with _meta",
+      {
+        type: "Text",
+        text: JSON.stringify({
+          content: [{ type: "text", text: "[exit 1 · 0.10 s · exec-38]\nError: boom" }],
+          _meta: {
+            "io.onicode/runCode": {
+              ok: false,
+              execId: "exec-38",
+              error: { code: "script_error" },
+            },
+          },
+          isError: false,
+        }),
+      },
+      "failed",
+    ],
+    [
+      "ACP uppercase Text wrapper around serialized CallToolResult with stopped header only",
+      {
+        type: "Text",
+        text: JSON.stringify({
+          content: [{ type: "text", text: "[stopped · 0.10 s · exec-39]\nStopped." }],
+          isError: false,
+        }),
+      },
+      "interrupted",
     ],
     ["legacy header without execId (ok)", "[ok · 0.20 s]\n1", "completed"],
     ["legacy header without execId (stopped)", "[stopped · 0.20 s]\nStopped.", "interrupted"],

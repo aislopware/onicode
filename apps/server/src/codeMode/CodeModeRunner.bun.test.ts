@@ -785,4 +785,81 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         );
       }),
   );
+
+  it.effect(
+    "deduplicates dropped-block notes per op without suppressing later resource_link fallback notes, dedupes identical fallback notes, and caps distinct fallback notes per op",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* run(
+          `
+          await mcp.t.query({ step: "dropped-1" });
+          await mcp.t.query({ step: "dropped-2" });
+          await mcp.t.query({ step: "fallback-a" });
+          await mcp.t.query({ step: "fallback-a" });
+          await mcp.t.query({ step: "fallback-b" });
+          for (let i = 1; i <= 10; i += 1) {
+            await mcp.t.capped({ idx: i });
+          }
+          return "ok";
+          `,
+          {
+            gate: (message) => {
+              const args = message.args as { readonly step?: string; readonly idx?: number };
+              if (message.op === "mcp.t.query") {
+                if (args.step === "dropped-1" || args.step === "dropped-2") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview",
+                    note: "mcp.t.query: also returned 1 image; use mcp.t.query.$raw(args)",
+                  });
+                }
+                if (args.step === "fallback-a") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview-a",
+                    note: 'mcp.t.query: could not auto-follow resource_link "doc://a" (timeout); read it with mcp.t.$resources.read({ uri: "doc://a" })',
+                  });
+                }
+                if (args.step === "fallback-b") {
+                  return Effect.succeed({
+                    _tag: "Json" as const,
+                    value: "preview-b",
+                    note: 'mcp.t.query: could not auto-follow resource_link "doc://b" (read_failed); read it with mcp.t.$resources.read({ uri: "doc://b" })',
+                  });
+                }
+              }
+              if (message.op === "mcp.t.capped") {
+                const uri = `doc://cap/${args.idx}`;
+                return Effect.succeed({
+                  _tag: "Json" as const,
+                  value: "preview",
+                  note: `mcp.t.capped: could not auto-follow resource_link ${JSON.stringify(uri)} (read_failed); read it with mcp.t.$resources.read({ uri: ${JSON.stringify(uri)} })`,
+                });
+              }
+              return echoGate(message);
+            },
+          },
+        );
+        assert.strictEqual(outcome.value, "ok");
+        const lines = outcome.log.text.split("\n").filter((line) => line.length > 0);
+        // Call 1's dropped-image note prints once (call 2 deduped) and does NOT suppress fallback-a or fallback-b.
+        assert.lengthOf(
+          lines.filter((line) => line.includes("mcp.t.query: also returned 1 image")),
+          1,
+        );
+        assert.lengthOf(
+          lines.filter((line) => line.includes('resource_link "doc://a"')),
+          1,
+        );
+        assert.lengthOf(
+          lines.filter((line) => line.includes('resource_link "doc://b"')),
+          1,
+        );
+        // Distinct fallback notes on one op are capped at 8.
+        const cappedLines = lines.filter((line) => line.startsWith("mcp.t.capped:"));
+        assert.lengthOf(cappedLines, 8);
+        assert.include(cappedLines[0]!, '"doc://cap/1"');
+        assert.include(cappedLines[7]!, '"doc://cap/8"');
+      }),
+  );
 });

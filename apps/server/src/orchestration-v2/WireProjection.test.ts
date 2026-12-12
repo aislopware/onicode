@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@onicode/shared/orchestrationV2DedupedBodies";
+import { runCodeItemOutput } from "@onicode/shared/toolOutput";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
@@ -430,9 +431,28 @@ describe("orchestration V2 wire projection", () => {
     expect(projectedStopped).toMatchObject({
       status: "interrupted",
       toolName: "onicode.run_code",
-      output: { isError: true },
       outputOmitted: true,
     });
+    expect(projectedStopped).not.toHaveProperty("output");
+
+    const stoppedEnvelopeRunCode = {
+      ...base,
+      status: "interrupted" as const,
+      toolName: "mcp__onicode__run_code",
+      input: { code: "await new Promise(() => {});" },
+      output: runCodeItemOutput("[stopped · 0.10 s · exec-wire-3]\nStopped.", {
+        ok: false,
+        execId: "exec-wire-3",
+        error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+      }),
+    } satisfies OrchestrationV2TurnItem;
+    const projectedStoppedEnvelope = projectTurnItemForWire(stoppedEnvelopeRunCode);
+    expect(projectedStoppedEnvelope).toMatchObject({
+      status: "interrupted",
+      toolName: "mcp__onicode__run_code",
+      outputOmitted: true,
+    });
+    expect(projectedStoppedEnvelope).not.toHaveProperty("output");
   });
 
   it("sends that a run asks for a result and has one, without the schema or the value", () => {

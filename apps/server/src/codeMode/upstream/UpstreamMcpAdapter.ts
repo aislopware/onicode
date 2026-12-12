@@ -19,10 +19,11 @@ import type { McpClientError, McpSchema } from "effect/ai";
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import { isOpWithheld } from "../../mcp/McpToolExposure.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
-import type { ExecContext } from "../CodeModeContext.ts";
+import { type ExecContext, ScriptCallNote } from "../CodeModeContext.ts";
 import { CodeModeMcpApps } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
+import { admitReply } from "../CodeModeSpills.ts";
 import { HubApprovalRegistry, unsupportedInputRequest } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
@@ -44,23 +45,19 @@ const INPUT_ROUNDS_MAX = 16;
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 /** Bounds auto-following a truncated preview's `resource_link`. */
 const LINK_FOLLOW_TIMEOUT = "20 seconds";
-/** Caps resource reads (both `$resources.read` and auto-follow) below the 12 MiB spill threshold. */
+/** Caps auto-followed resource reads below the 12 MiB spill threshold; explicit `$resources.read` uses the normal spill path. */
 export const RESOURCE_READ_MAX_BYTES = 8 * 1024 * 1024;
 const LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD = 4_096;
-const LINK_FOLLOW_PREFIX_CHARS = 2_000;
+const LINK_FOLLOW_MARKER_TAIL_CHARS = 512;
+const DISPLAY_URI_MAX_CHARS = 200;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HTTP_URI = /^https?:\/\//i;
+const TRAILING_BRACKET_TRUNCATION_MARKER =
+  /(?:\r?\n)?(?:\.\.\.|…)?\s*(?:\[[^\]\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^\]\n]{0,120}\]|\([^)\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^)\n]{0,120}\)|<[^>\n]{0,120}\b(?:truncat\w*|omitted)[^>\n]{0,120}>)$/iu;
+const TRAILING_LINE_TRUNCATION_MARKER = /(?:\r?\n)+(?:output\s+)?truncat(?:ed|ion)\b[^\n]*$/iu;
+const TRAILING_ELLIPSIS_MARKER = /(?:\.\.\.|…)+$/u;
 const utf8Encoder = new TextEncoder();
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
-/**
- * Set on one script call's fiber by `CodeModeRunner`; upstream MCP calls can attach a one-line
- * stderr note without wrapping or mutating the op's pure return value.
- */
-export class ScriptCallNote extends Context.Reference<{ note?: string | undefined } | undefined>(
-  "onicode/codeMode/ScriptCallNote",
-  { defaultValue: () => undefined },
-) {}
 
 export interface RawMcpResourceLink {
   readonly uri: string;
@@ -97,17 +94,16 @@ const mcpServerExpr = (server: string): string =>
 const mcpToolExpr = (server: string, tool: string): string =>
   `${mcpServerExpr(server)}${IDENTIFIER.test(tool) ? `.${tool}` : `[${JSON.stringify(tool)}]`}`;
 
-const isJsonMimeType = (mimeType: string | undefined): boolean => {
-  if (mimeType === undefined) return false;
-  const base = mimeType.split(";")[0]!.trim().toLowerCase();
-  return base === "application/json" || base.endsWith("+json") || base === "text/json";
-};
+const truncateDisplayUri = (uri: string): string =>
+  uri.length <= DISPLAY_URI_MAX_CHARS
+    ? uri
+    : `${uri.slice(0, graphemeFloor(uri, DISPLAY_URI_MAX_CHARS - 1))}…`;
 
 /**
  * Parses single text block as JSON (guarding bare numbers for lossless round-trip so IDs/timestamps
  * stay strings) or multiple blocks as a JSON array when all parse as containers, else joined text.
  */
-const parseTextValue = (
+export const parseTextValue = (
   texts: ReadonlyArray<string>,
 ): { readonly value: unknown; readonly shape: "json" | "text" } => {
   if (texts.length === 1) {
@@ -142,31 +138,73 @@ const parseTextValue = (
   return { value: texts.join("\n"), shape: "text" };
 };
 
-/** Removes common trailing truncation notices/ellipses so short previews prefix-match full text. */
+const endsWithBracket = (text: string): boolean => {
+  const last = text[text.length - 1];
+  return last === "]" || last === ")" || last === ">";
+};
+
+const hasExplicitTrailingTruncationMarker = (text: string): boolean => {
+  const trimmed = text.trimEnd();
+  if (trimmed.length === 0) return false;
+  const tail = trimmed.slice(Math.max(0, trimmed.length - LINK_FOLLOW_MARKER_TAIL_CHARS));
+  if (endsWithBracket(tail) && TRAILING_BRACKET_TRUNCATION_MARKER.test(tail)) return true;
+  return tail.includes("\n") && TRAILING_LINE_TRUNCATION_MARKER.test(tail);
+};
+
+/** Removes common trailing truncation notices/ellipses from the tail slice only (linear time). */
 const stripTrailingTruncationMarker = (text: string): string => {
   let out = text.trimEnd();
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = out
-      .replace(
-        /(?:\r?\n)?(?:\.\.\.|…)?\s*(?:\[[^\]\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^\]\n]{0,120}\]|\([^)\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^)\n]{0,120}\)|<[^>\n]{0,120}\b(?:truncat\w*|omitted)[^>\n]{0,120}>)\s*$/iu,
-        "",
-      )
-      .replace(/(?:\r?\n)+(?:output\s+)?truncat(?:ed|ion)\b[^\n]*$/iu, "")
-      .replace(/(?:\.\.\.|…)+\s*$/u, "")
-      .trimEnd();
-    if (next === out) break;
-    out = next;
+    const splitAt = Math.max(0, out.length - LINK_FOLLOW_MARKER_TAIL_CHARS);
+    const head = out.slice(0, splitAt);
+    const tail = out.slice(splitAt);
+    let nextTail = tail;
+    if (endsWithBracket(nextTail)) {
+      nextTail = nextTail.replace(TRAILING_BRACKET_TRUNCATION_MARKER, "");
+    }
+    if (nextTail.includes("\n")) {
+      nextTail = nextTail.replace(TRAILING_LINE_TRUNCATION_MARKER, "");
+    }
+    nextTail = nextTail.replace(TRAILING_ELLIPSIS_MARKER, "");
+    if (nextTail === tail) break;
+    out = `${head}${nextTail}`.trimEnd();
   }
   return out;
 };
 
-/** Adopts a followed resource iff the preview's whitespace-stripped prefix matches the resource. */
-const matchesResourcePrefix = (previewText: string, resourceText: string): boolean => {
+/** True when a resource_link URI is non-empty and not an external http(s) URL. */
+export const isFollowableResourceUri = (uri: string): boolean => {
+  const trimmed = uri.trim();
+  return trimmed.length > 0 && !HTTP_URI.test(trimmed);
+};
+
+/**
+ * True when a tool's text blocks look like a truncated preview eligible for `resource_link`
+ * auto-follow: never fires when the text already parses as complete JSON, avoids short prose, and
+ * triggers on broken JSON starting with `{`/`[`, previews >= 4 KiB, or explicit truncation markers.
+ */
+export const shouldTriggerResourceLinkFollow = (textBlocks: ReadonlyArray<string>): boolean => {
+  if (textBlocks.length === 0) return false;
+  const previewText = textBlocks.join("\n");
+  if (Option.isSome(decodeJsonText(previewText))) return false;
+  if (textBlocks.length > 1 && textBlocks.every((block) => Option.isSome(decodeJsonText(block)))) {
+    return false;
+  }
+  const trimmedStart = previewText.trimStart();
+  if (trimmedStart.startsWith("{") || trimmedStart.startsWith("[")) return true;
+  if (previewText.length >= LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD) return true;
+  return hasExplicitTrailingTruncationMarker(previewText);
+};
+
+/** Adopts a followed resource iff the entire whitespace-stripped preview prefix-matches it. */
+export const matchesResourcePrefix = (previewText: string, resourceText: string): boolean => {
   const strippedPreview = stripTrailingTruncationMarker(previewText).replace(/\s+/g, "");
   if (strippedPreview.length === 0) return false;
   const strippedResource = resourceText.replace(/\s+/g, "");
-  const prefixLen = Math.min(LINK_FOLLOW_PREFIX_CHARS, strippedPreview.length);
-  return strippedResource.startsWith(strippedPreview.slice(0, prefixLen));
+  return (
+    strippedResource.length >= strippedPreview.length &&
+    strippedResource.startsWith(strippedPreview)
+  );
 };
 
 const resourceContentsBytes = (
@@ -226,16 +264,29 @@ const formatFollowFallbackNote = (input: {
 }): string => {
   const toolPath = mcpToolExpr(input.server, input.tool);
   const serverPath = mcpServerExpr(input.server);
-  const quotedUri = JSON.stringify(input.uri);
-  const action = input.canReadResource
-    ? `read it with ${serverPath}.$resources.read({ uri: ${quotedUri} })`
-    : rawHint(toolPath, input.isWrite);
-  const base =
+  const displayUri = truncateDisplayUri(input.uri);
+  const quotedUri = JSON.stringify(displayUri);
+  const uriTruncated = displayUri !== input.uri;
+  const parts: Array<string> = [
     input.reason === "skipped"
-      ? `${toolPath}: skipped auto-follow for resource_link ${quotedUri}; ${action}`
-      : `${toolPath}: could not auto-follow resource_link ${quotedUri} (${input.reason}); ${action}`;
-  if (!hasDroppedBlocks(input.otherDropped)) return base;
-  return `${base}; also returned ${formatDroppedSummary(input.otherDropped)}; ${rawHint(toolPath, input.isWrite)}`;
+      ? `${toolPath}: skipped auto-follow for resource_link ${quotedUri}`
+      : `${toolPath}: could not auto-follow resource_link ${quotedUri} (${input.reason})`,
+  ];
+  if (input.canReadResource) {
+    parts.push(
+      uriTruncated
+        ? `read it with ${serverPath}.$resources.read({ uri })`
+        : `read it with ${serverPath}.$resources.read({ uri: ${quotedUri} })`,
+    );
+  }
+  const hasOther = hasDroppedBlocks(input.otherDropped);
+  if (hasOther) {
+    parts.push(`also returned ${formatDroppedSummary(input.otherDropped)}`);
+  }
+  if (!input.canReadResource || uriTruncated || hasOther) {
+    parts.push(rawHint(toolPath, input.isWrite));
+  }
+  return parts.join("; ");
 };
 
 const isTextResource = (
@@ -482,19 +533,9 @@ const make = Effect.gen(function* () {
         reason: "upstream_unreachable",
       });
     }
-    const result = yield* pool.value
+    return yield* pool.value
       .readResource(ctx.threadId, server, uri)
       .pipe(Effect.catch((error) => failWith(ctx, server, RESOURCES_READ, error)));
-    if (resourceContentsBytes(result.contents, RESOURCE_READ_MAX_BYTES) > RESOURCE_READ_MAX_BYTES) {
-      return yield* failure(
-        "result_too_large",
-        `${server} resource ${uri} exceeds the ${RESOURCE_READ_MAX_BYTES / (1024 * 1024)} MiB read limit.`,
-        server,
-        RESOURCES_READ,
-        { reason: "resource_too_large", data: { uri, maxBytes: RESOURCE_READ_MAX_BYTES } },
-      );
-    }
-    return result;
   });
 
   const canFollowResourceRead = (ctx: ExecContext, server: string): boolean => {
@@ -513,7 +554,7 @@ const make = Effect.gen(function* () {
     previewText: string,
     uri: string,
   ): Effect.fn.Return<
-    | { readonly _tag: "Adopted"; readonly resourceText: string }
+    | { readonly _tag: "Adopted"; readonly parsed: ReturnType<typeof parseTextValue> }
     | {
         readonly _tag: "Fallback";
         readonly outcome: Exclude<FeatureMetrics.McpLinkFollowOutcome, "adopted" | "skipped">;
@@ -536,6 +577,12 @@ const make = Effect.gen(function* () {
     if (Option.isNone(attempt.success)) {
       return { _tag: "Fallback", outcome: "timeout" };
     }
+    if (
+      resourceContentsBytes(attempt.success.value.contents, RESOURCE_READ_MAX_BYTES) >
+      RESOURCE_READ_MAX_BYTES
+    ) {
+      return { _tag: "Fallback", outcome: "too_large" };
+    }
     const textParts = attempt.success.value.contents.flatMap((entry) =>
       "text" in entry && typeof entry.text === "string" ? [entry.text] : [],
     );
@@ -543,7 +590,11 @@ const make = Effect.gen(function* () {
     if (!matchesResourcePrefix(previewText, resourceText)) {
       return { _tag: "Fallback", outcome: "prefix_mismatch" };
     }
-    return { _tag: "Adopted", resourceText };
+    const parsed = parseTextValue([resourceText]);
+    if (!admitReply(parsed.value).admitted) {
+      return { _tag: "Fallback", outcome: "too_large" };
+    }
+    return { _tag: "Adopted", parsed };
   });
 
   const mapRawResult = Effect.fnUntraced(function* (
@@ -688,21 +739,11 @@ const make = Effect.gen(function* () {
         audio: audioCount,
       };
       if (resourceLinks.length > 0) {
-        const previewText = textBlocks.map((block) => block.text).join("\n");
-        const trimmedPreview = previewText.trimStart();
+        const textStrings = textBlocks.map((block) => block.text);
+        const previewText = textStrings.join("\n");
         const singleLink = resourceLinks.length === 1 ? resourceLinks[0] : undefined;
-        const looksLikeJson =
-          (singleLink !== undefined && isJsonMimeType(singleLink.mimeType)) ||
-          trimmedPreview.startsWith("{") ||
-          trimmedPreview.startsWith("[");
-        const allBlocksValidJson =
-          textBlocks.length > 1 &&
-          textBlocks.every((block) => Option.isSome(decodeJsonText(block.text)));
-        const previewFailsJson = !allBlocksValidJson && Option.isNone(decodeJsonText(previewText));
-        const triggered =
-          (looksLikeJson && previewFailsJson) ||
-          previewText.length >= LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD;
-        const isNonHttp = singleLink !== undefined && !HTTP_URI.test(singleLink.uri);
+        const triggered = shouldTriggerResourceLinkFollow(textStrings);
+        const isNonHttp = singleLink !== undefined && isFollowableResourceUri(singleLink.uri);
         const canRead = isNonHttp && canFollowResourceRead(ctx, server);
 
         if (singleLink !== undefined && isNonHttp && triggered && canRead) {
@@ -711,17 +752,16 @@ const make = Effect.gen(function* () {
             yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, {
               outcome: "adopted",
             });
-            const parsed = parseTextValue([followed.resourceText]);
             yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
-              shape: parsed.shape,
+              shape: followed.parsed.shape,
             });
             yield* noteDropped(otherDropped);
-            return parsed.value;
+            return followed.parsed.value;
           }
           yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, {
             outcome: followed.outcome,
           });
-          const parsed = parseTextValue(textBlocks.map((block) => block.text));
+          const parsed = parseTextValue(textStrings);
           yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
             shape: parsed.shape,
           });
@@ -741,7 +781,7 @@ const make = Effect.gen(function* () {
         }
 
         yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpLinkFollow, { outcome: "skipped" });
-        const parsed = parseTextValue(textBlocks.map((block) => block.text));
+        const parsed = parseTextValue(textStrings);
         yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
           shape: parsed.shape,
         });

@@ -1270,6 +1270,82 @@ it.effect(
       );
       assert.equal(rawTruncated.links[0]?.uri, "telemetry://runs/latest");
       assert.equal(rawTruncated.value, '{"total": 2, "items": [{"id": "run-1"... [truncated]');
+
+      // Sync with UpstreamMcpAdapter rules: valid >= 4 KB JSON, short prose + json mimeType,
+      // and previews diverging past 2,000 chars are NOT auto-followed.
+      const valid6Kb = JSON.stringify({ data: "v".repeat(6_000) });
+      const divergentPreview = `${"X".repeat(2_500)}PREVIEW_TAIL${"C".repeat(1_600)}`;
+      const divergentResource = `${"X".repeat(2_500)}OTHER_TAIL${"C".repeat(2_000)}`;
+      const guardCase = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            role: "top",
+            codeMode: true,
+            mcpServers: {
+              telemetry: {
+                resources: {
+                  "telemetry://complete": { replaced: true },
+                  "telemetry://report": { replaced: true },
+                  "telemetry://divergent": divergentResource,
+                },
+                tools: [
+                  {
+                    name: "complete_json",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: valid6Kb },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://complete",
+                        mimeType: "application/json",
+                      },
+                    ],
+                  },
+                  {
+                    name: "short_prose",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: "Created report." },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://report",
+                        mimeType: "application/json",
+                      },
+                    ],
+                  },
+                  {
+                    name: "divergent",
+                    inputSchema: { type: "object", properties: {} },
+                    content: [
+                      { type: "text", text: divergentPreview },
+                      {
+                        type: "resource_link",
+                        uri: "telemetry://divergent",
+                        mimeType: "text/plain",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        base,
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.complete_json", {})).output,
+        valid6Kb,
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.short_prose", {})).output,
+        "Created report.",
+      );
+      assert.equal(
+        (yield* answerUserMcp(guardCase, scriptConfig, "mcp.telemetry.divergent", {})).output,
+        divergentPreview,
+      );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

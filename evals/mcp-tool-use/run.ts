@@ -64,6 +64,12 @@ import {
 } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { MEMORY_INDEX_HEADER } from "../../apps/server/src/memory/memoryPrompts.ts";
 import {
+  isFollowableResourceUri,
+  matchesResourcePrefix,
+  parseTextValue,
+  shouldTriggerResourceLinkFollow,
+} from "../../apps/server/src/codeMode/upstream/UpstreamMcpAdapter.ts";
+import {
   indexTypings,
   mcpDocsNote,
   serverSignatures,
@@ -2025,11 +2031,11 @@ export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(funct
         : [],
     );
     const previewText = textBlocks.join("\n");
-    const previewValue = Option.getOrElse(decodeJson(previewText), () => previewText);
+    const previewValue = textBlocks.length > 0 ? parseTextValue(textBlocks).value : null;
     if (isRaw) {
       return {
         output: valueText({
-          value: textBlocks.length > 0 ? previewValue : null,
+          value: previewValue,
           content: fixed.content,
           links,
           images: [],
@@ -2039,35 +2045,19 @@ export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(funct
     }
     if (textBlocks.length > 0 && links.length === 1 && known.resources !== undefined) {
       const link = links[0]!;
-      const looksLikeJson =
-        (typeof link.mimeType === "string" && link.mimeType.toLowerCase().includes("json")) ||
-        previewText.trimStart().startsWith("{") ||
-        previewText.trimStart().startsWith("[");
-      const triggered =
-        (looksLikeJson && Option.isNone(decodeJson(previewText))) || previewText.length >= 4_096;
       if (
-        triggered &&
-        !/^https?:\/\//i.test(link.uri) &&
+        shouldTriggerResourceLinkFollow(textBlocks) &&
+        isFollowableResourceUri(link.uri) &&
         Object.hasOwn(known.resources, link.uri)
       ) {
         const resourceEntry = known.resources[link.uri];
         const resourceText = valueText(resourceEntry);
-        const strippedPreview = previewText
-          .trimEnd()
-          .replace(
-            /(?:\r?\n)?(?:\.\.\.|…)?\s*\[[^\]\n]{0,120}\btruncat\w*[^\]\n]{0,120}\]\s*$/iu,
-            "",
-          )
-          .replace(/(?:\.\.\.|…)+\s*$/u, "")
-          .replace(/\s+/g, "");
-        const strippedResource = resourceText.replace(/\s+/g, "");
-        const prefixLen = Math.min(2_000, strippedPreview.length);
-        if (prefixLen > 0 && strippedResource.startsWith(strippedPreview.slice(0, prefixLen))) {
-          return { output: resourceText, failed: false };
+        if (matchesResourcePrefix(previewText, resourceText)) {
+          return { output: valueText(parseTextValue([resourceText]).value), failed: false };
         }
       }
     }
-    return { output: previewText, failed: false };
+    return { output: textBlocks.length > 0 ? valueText(previewValue) : "", failed: false };
   }
   const result = nextMock(
     sample,

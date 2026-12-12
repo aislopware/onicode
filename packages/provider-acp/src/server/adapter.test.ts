@@ -39,7 +39,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
@@ -841,6 +841,272 @@ describe("makeAcpAdapterV2 run_code item status", () => {
         assert.strictEqual(statusEndingWith("tx-stopped")?.status, "interrupted");
         assert.strictEqual(statusEndingWith("tx-detached")?.status, "completed");
         assert.strictEqual(statusEndingWith("tx-explicit-stop")?.status, "interrupted");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "preserves streamed failed and stopped run_code status when foreground terminalization completes open tools",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-acp-rc-terminalize-completed");
+        const settledStatuses: Array<RunCodeItemStatus> = [];
+        const updates: ReadonlyArray<EffectAcpSchema.SessionUpdate> = [
+          runCodeStart("call-stream-failed"),
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-stream-failed",
+            status: "in_progress",
+            rawOutput: {
+              content: [
+                { type: "text", text: "[exit 1 · 0.20 s · exec-stream-fail]\nError: boom" },
+              ],
+            },
+          },
+          runCodeStart("call-stream-stopped"),
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-stream-stopped",
+            status: "in_progress",
+            rawOutput: {
+              content: [{ type: "text", text: "[stopped · 0.10 s · exec-stream-stop]\nStopped." }],
+            },
+          },
+        ];
+        const { runtime, providerThread } = yield* openSession({
+          threadId,
+          flavor: {
+            onRunCodeItemSettled: (status) =>
+              Effect.sync(() => {
+                settledStatuses.push(status);
+              }),
+          },
+          prompt: (handler) =>
+            Effect.gen(function* () {
+              for (const update of updates) {
+                yield* handler({ sessionId: "mock-session-1", update });
+              }
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const latestNodeStatus = (toolCallId: string) =>
+          events
+            .flatMap((event) =>
+              event.type === "node.updated" && event.node.nativeItemRef?.nativeId === toolCallId
+                ? [event.node.status]
+                : [],
+            )
+            .at(-1);
+        const latestItemStatus = (toolCallId: string) =>
+          events
+            .flatMap((event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === toolCallId
+                ? [event.turnItem.status]
+                : [],
+            )
+            .at(-1);
+
+        assert.strictEqual(latestNodeStatus("call-stream-failed"), "failed");
+        assert.strictEqual(latestItemStatus("call-stream-failed"), "failed");
+        assert.strictEqual(latestNodeStatus("call-stream-stopped"), "interrupted");
+        assert.strictEqual(latestItemStatus("call-stream-stopped"), "interrupted");
+        assert.deepEqual(settledStatuses, ["failed", "interrupted"]);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "does not overwrite run_code interrupted status when foreground terminalization marks open tools failed",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-acp-rc-terminalize-failed");
+        const settledStatuses: Array<RunCodeItemStatus> = [];
+        const { runtime, providerThread } = yield* openSession({
+          threadId,
+          flavor: {
+            onRunCodeItemSettled: (status) =>
+              Effect.sync(() => {
+                settledStatuses.push(status);
+              }),
+          },
+          prompt: (handler) =>
+            Effect.gen(function* () {
+              yield* handler({
+                sessionId: "mock-session-1",
+                update: runCodeStart("call-failed-terminalize-stopped"),
+              });
+              yield* handler({
+                sessionId: "mock-session-1",
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "call-failed-terminalize-stopped",
+                  status: "in_progress",
+                  rawOutput: {
+                    content: [
+                      { type: "text", text: "[stopped · 0.10 s · exec-fail-term-stop]\nStopped." },
+                    ],
+                  },
+                },
+              });
+              return yield* new EffectAcpErrors.AcpTransportError({
+                detail: "transport closed",
+                cause: "eof",
+              });
+            }),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const latestNodeStatus = events
+          .flatMap((event) =>
+            event.type === "node.updated" &&
+            event.node.nativeItemRef?.nativeId === "call-failed-terminalize-stopped"
+              ? [event.node.status]
+              : [],
+          )
+          .at(-1);
+        const latestItemStatus = events
+          .flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call-failed-terminalize-stopped"
+              ? [event.turnItem.status]
+              : [],
+          )
+          .at(-1);
+
+        assert.strictEqual(latestNodeStatus, "interrupted");
+        assert.strictEqual(latestItemStatus, "interrupted");
+        assert.deepEqual(settledStatuses, ["interrupted"]);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "preserves subagent run_code failure across repeated completions and records onRunCodeItemSettled once",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-acp-rc-subagent-repeat");
+        const settledStatuses: Array<RunCodeItemStatus> = [];
+        const { runtime, providerThread } = yield* openSession({
+          threadId,
+          flavor: {
+            onRunCodeItemSettled: (status) =>
+              Effect.sync(() => {
+                settledStatuses.push(status);
+              }),
+            extractSubagentUpdate: (toolCall) =>
+              toolCall.toolCallId === "call-subagent"
+                ? {
+                    nativeTaskId: "call-subagent",
+                    prompt: "Check scripts",
+                    title: "Script Worker",
+                    model: null,
+                    status: toolCall.status === "completed" ? "completed" : "running",
+                    childSessionId: "child-session-repeat",
+                    result: toolCall.status === "completed" ? "Done" : null,
+                    suppressNormalTool: true,
+                  }
+                : undefined,
+          },
+          prompt: (handler) =>
+            Effect.gen(function* () {
+              yield* handler({
+                sessionId: "mock-session-1",
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call-subagent",
+                  title: "Script Worker",
+                  status: "in_progress",
+                },
+              });
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeStart("live-sub-repeat-failed"),
+              });
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeFinish(
+                  "live-sub-repeat-failed",
+                  "[exit 1 · 0.20 s · exec-sub-repeat-1]\nError: boom",
+                ),
+              });
+              // Repeated completion with summarized output drops the original run_code header.
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeFinish("live-sub-repeat-failed", "Completed summary without header"),
+              });
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeStart("live-sub-repeat-stopped"),
+              });
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeFinish(
+                  "live-sub-repeat-stopped",
+                  "[stopped · 0.10 s · exec-sub-repeat-2]\nStopped.",
+                ),
+              });
+              yield* handler({
+                sessionId: "child-session-repeat",
+                update: runCodeFinish(
+                  "live-sub-repeat-stopped",
+                  "Completed summary without header",
+                ),
+              });
+              yield* handler({
+                sessionId: "mock-session-1",
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "call-subagent",
+                  status: "completed",
+                },
+              });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, now: yield* DateTime.now }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const statusesEndingWith = (suffix: string) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            typeof event.turnItem.nativeItemRef?.nativeId === "string" &&
+            event.turnItem.nativeItemRef.nativeId.endsWith(suffix)
+              ? [event.turnItem.status]
+              : [],
+          );
+
+        assert.deepEqual(statusesEndingWith("live-sub-repeat-failed"), [
+          "running",
+          "failed",
+          "failed",
+        ]);
+        assert.deepEqual(statusesEndingWith("live-sub-repeat-stopped"), [
+          "running",
+          "interrupted",
+          "interrupted",
+        ]);
+        assert.deepEqual(settledStatuses, ["failed", "interrupted"]);
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
