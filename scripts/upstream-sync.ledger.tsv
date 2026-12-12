@@ -8738,3 +8738,4 @@ db45ccfc86	take	clean
 16e96e2d74	take	spliced shiftKey {/} fallback into Onicode BOOTSTRAP_SCRIPT preserving Alt layout map L/k and oni-* names
 34e99851eb	take	preserved pinStdioMcpServers in CodexAdapterV2.ts; test layer fixed in #3061
 3d75c3a776	skip	kept Onicode's hierarchical areaNames/sameNames/focusTarget({ within }) in workspaceFocus.ts: already solves side-chat focus recovery generally without hardcoding data-side-chat-pane (tested in workspaceFocus.browser.test.ts)
+4617b29ae4	take	clean
