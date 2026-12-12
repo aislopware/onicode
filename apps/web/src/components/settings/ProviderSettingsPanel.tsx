@@ -106,6 +106,7 @@ import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
+import { ProviderPoolsSettings } from "./ProviderPoolsSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
@@ -1028,6 +1029,8 @@ export function EnvironmentProviderSettings({
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
   const representativeProjectId = projectIds[0];
+  const hasMultipleAntigravityInstances =
+    rows.filter((row) => row.driver === "antigravity").length > 1;
   const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
     const showProjectOverride =
       representativeProjectId !== undefined && supportsProjectProviderOverrides;
@@ -1045,6 +1048,7 @@ export function EnvironmentProviderSettings({
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
+        hasMultipleAntigravityInstances={hasMultipleAntigravityInstances}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={showProjectOverride}
@@ -1190,6 +1194,20 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <ProviderPoolsSettings
+        key={`pools:${environmentId}`}
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        settings={settings}
+        providers={serverProviders}
+        readOnly={readOnly}
+        canWriteSettings={canWriteSettings}
+        canAddProvider={canAddProvider}
+        onUpdateSettings={updateSettings}
+        onCreateInstance={enableInstance}
+        onSelectInstance={setSelectedInstanceId}
+      />
 
       <UsageProviderSettings
         key={environmentId}
@@ -1348,6 +1366,7 @@ function ProviderInstanceRow({
   selected,
   readOnly,
   canWriteSettings,
+  hasMultipleAntigravityInstances,
   liveProvider,
   isUpdateDispatching,
   showProjectOverride,
@@ -1368,6 +1387,7 @@ function ProviderInstanceRow({
   readonly selected: boolean;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
+  readonly hasMultipleAntigravityInstances: boolean;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
@@ -1508,6 +1528,7 @@ function ProviderInstanceRow({
             instanceId={instanceId}
             provider={liveProvider}
             readOnly={readOnly}
+            hasMultipleAntigravityInstances={hasMultipleAntigravityInstances}
           />
         ) : mode === "editor" &&
           !readOnly &&

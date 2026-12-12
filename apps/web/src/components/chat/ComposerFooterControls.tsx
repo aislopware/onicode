@@ -1,4 +1,9 @@
-import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@onicode/contracts";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  RuntimeMode,
+  ThreadAccountRouting,
+} from "@onicode/contracts";
 import { createModelSelection } from "@onicode/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
@@ -301,7 +306,7 @@ export function ComposerModelPicker({
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; accountRouting?: ThreadAccountRouting | null },
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
@@ -342,9 +347,13 @@ export function ComposerModelPicker({
             onToggleModel: toggleModel,
           }
         : {})}
-      onInstanceModelChange={(instanceId, model) => {
+      onInstanceModelChange={(instanceId, model, accountRouting) => {
         onMultipleModelSelectionsChange(null);
-        onProviderModelSelect(instanceId, model);
+        onProviderModelSelect(
+          instanceId,
+          model,
+          accountRouting !== undefined ? { accountRouting } : undefined,
+        );
       }}
     />
   );

@@ -14,6 +14,7 @@ import {
   providerHeadroom,
   rankPoolMembers,
   resolveEffectiveProviderPools,
+  resolveLimitRecoveryPoolSuggestion,
 } from "./providerPools.ts";
 
 const NOW = Date.parse("2026-12-12T10:00:00.000Z");
@@ -321,5 +322,117 @@ describe("providerPools", () => {
       resetsAt: "2026-12-12T10:45:00.000Z",
       instanceId: "antigravity2",
     });
+  });
+
+  it("recommends the best healthy sibling account for 1-click limit recovery", () => {
+    const main = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      displayName: "Main",
+      auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://127.0.0.1:4100" },
+      continuation: { groupKey: "claude:managed:https://scc.test:default" },
+      managedPool: {
+        serverUrl: "https://scc.test",
+        pool: "main",
+        egressZone: "default",
+        countryCode: "VN",
+        activeAccounts: 5,
+      },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 100 }],
+      },
+    });
+    const team = makeProvider({
+      instanceId: "claudeTeam",
+      driver: "claudeAgent",
+      displayName: "Team",
+      auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://127.0.0.1:4100" },
+      continuation: { groupKey: "claude:managed:https://scc.test:default" },
+      managedPool: {
+        serverUrl: "https://scc.test",
+        pool: "team",
+        egressZone: "default",
+        countryCode: "VN",
+        activeAccounts: 1,
+      },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 40 }],
+      },
+    });
+    const au = makeProvider({
+      instanceId: "claudeAu",
+      driver: "claudeAgent",
+      displayName: "AU",
+      auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://127.0.0.1:4100" },
+      continuation: { groupKey: "claude:managed:https://scc.test:au" },
+      managedPool: {
+        serverUrl: "https://scc.test",
+        pool: "au",
+        egressZone: "au",
+        countryCode: "AU",
+        activeAccounts: 1,
+      },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 10 }],
+      },
+    });
+
+    // Prefers same-zone Team over cross-zone AU and keeps in-zone continuation.
+    const sameZoneSuggestion = resolveLimitRecoveryPoolSuggestion({
+      currentSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      providers: [main, team, au],
+      nowMs: NOW,
+    });
+    expect(sameZoneSuggestion?.targetProvider.instanceId).toBe("claudeTeam");
+    expect(sameZoneSuggestion?.headroomPercent).toBe(60);
+    expect(sameZoneSuggestion?.crossesZone).toBe(false);
+    expect(sameZoneSuggestion?.startsFreshSession).toBe(false);
+
+    // When Team is also exhausted, recommends AU and flags cross-zone fresh session.
+    const exhaustedTeam = {
+      ...team,
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session" as const, label: "5h", usedPercent: 100 }],
+      },
+    };
+    const crossZoneSuggestion = resolveLimitRecoveryPoolSuggestion({
+      currentSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      providers: [main, exhaustedTeam, au],
+      nowMs: NOW,
+    });
+    expect(crossZoneSuggestion?.targetProvider.instanceId).toBe("claudeAu");
+    expect(crossZoneSuggestion?.headroomPercent).toBe(90);
+    expect(crossZoneSuggestion?.crossesZone).toBe(true);
+    expect(crossZoneSuggestion?.startsFreshSession).toBe(true);
+
+    // Omits headroom percentage when target usage data is stale.
+    const staleAu = {
+      ...au,
+      usageLimits: {
+        checkedAt: "2026-12-12T08:00:00.000Z",
+        windows: [{ id: "five_hour", kind: "session" as const, label: "5h", usedPercent: 10 }],
+      },
+    };
+    const staleSuggestion = resolveLimitRecoveryPoolSuggestion({
+      currentSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      providers: [main, exhaustedTeam, staleAu],
+      nowMs: NOW,
+    });
+    expect(staleSuggestion?.targetProvider.instanceId).toBe("claudeAu");
+    expect(staleSuggestion?.stale).toBe(true);
+    expect(staleSuggestion?.headroomPercent).toBeNull();
   });
 });

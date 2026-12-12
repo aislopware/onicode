@@ -708,6 +708,10 @@ export function useThreadComposerState(input: {
     // A send held for a pasted image goes with the mode and model set when Send was pressed.
     const modelSelection =
       (press ?? draft).modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const accountRouting =
+      press !== undefined && press.accountRouting !== undefined
+        ? press.accountRouting
+        : draft.accountRouting;
     const runtimeMode = (press ?? draft).runtimeMode ?? thread.runtimeMode;
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
@@ -902,6 +906,7 @@ export function useThreadComposerState(input: {
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
         JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
+        JSON.stringify(current.accountRouting) !== JSON.stringify(draft.accountRouting) ||
         current.runtimeMode !== draft.runtimeMode ||
         current.interactionMode !== draft.interactionMode ||
         current.attachments.length !== attachments.length ||
@@ -964,6 +969,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
+      ...(accountRouting !== undefined ? { accountRouting } : {}),
       runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

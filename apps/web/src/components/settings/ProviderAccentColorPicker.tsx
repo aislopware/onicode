@@ -11,6 +11,30 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
+/** Curated Capy-calibrated swatches for distinguishing multi-account provider instances. */
+const PROVIDER_ACCENT_PRESETS = [
+  { hex: "#2563eb", name: "Cobalt" },
+  { hex: "#7c3aed", name: "Violet" },
+  { hex: "#059669", name: "Emerald" },
+  { hex: "#d97706", name: "Amber" },
+  { hex: "#e11d48", name: "Rose" },
+  { hex: "#0d9488", name: "Teal" },
+  { hex: "#d97757", name: "Coral" },
+  { hex: "#64748b", name: "Slate" },
+] as const;
+
+export function nextUnusedProviderAccentColor(usedColors: Iterable<string | undefined>): string {
+  const used = new Set(
+    [...usedColors]
+      .map((color) => normalizeProviderAccentColor(color)?.toLowerCase())
+      .filter((color): color is string => color !== undefined),
+  );
+  return (
+    PROVIDER_ACCENT_PRESETS.find((swatch) => !used.has(swatch.hex.toLowerCase()))?.hex ??
+    PROVIDER_ACCENT_PRESETS[used.size % PROVIDER_ACCENT_PRESETS.length]!.hex
+  );
+}
+
 function ProviderCustomColorPanel(props: {
   readonly value: string;
   readonly onPreview: (value: string) => void;
@@ -67,6 +91,34 @@ function ProviderCustomColorPanel(props: {
         />
       </div>
       <div className="grid gap-3 p-3">
+        <div
+          className="flex items-center justify-between gap-1"
+          role="group"
+          aria-label={gt`Preset accent colors`}
+        >
+          {PROVIDER_ACCENT_PRESETS.map((swatch) => {
+            const active = currentColor.toLowerCase() === swatch.hex.toLowerCase();
+            return (
+              <button
+                key={swatch.hex}
+                type="button"
+                aria-label={gt`Preset color ${{ color: swatch.name }}`}
+                aria-pressed={active}
+                onClick={() => {
+                  setHsv(hexToHsv(swatch.hex));
+                  setHexDraft(null);
+                  onCommit(swatch.hex);
+                }}
+                className={
+                  active
+                    ? "size-5 cursor-pointer rounded-full ring-2 ring-inset ring-background outline-none focus-visible:outline-ring-inset"
+                    : "size-5 cursor-pointer rounded-full opacity-90 outline-none transition-opacity hover:opacity-100 focus-visible:outline-ring-inset"
+                }
+                style={{ backgroundColor: swatch.hex }}
+              />
+            );
+          })}
+        </div>
         <div onPointerDownCapture={startDrag}>
           <ColorHueSlider
             label={gt`Accent color hue`}

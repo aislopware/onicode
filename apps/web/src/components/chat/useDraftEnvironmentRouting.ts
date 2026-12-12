@@ -625,7 +625,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...keptBase,
         });
       }
-      if (moved) seedDraftModelSelection(draftId, projectRef);
+      if (moved) {
+        useComposerDraftStore.getState().setAccountRouting(draftId, undefined);
+        seedDraftModelSelection(draftId, projectRef);
+      }
     };
     const finish = () => {
       if (environmentChangeRef.current === request) environmentChangeRef.current = null;

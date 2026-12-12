@@ -12504,7 +12504,52 @@
     ["environment"],
     " anzeigen, aber ihre Einstellungen nicht ändern."
   ],
+  "f9a768e751e25eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Synced ",
+          ["count"],
+          " pool (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ],
+        "other": [
+          "Synced ",
+          ["count"],
+          " pools (",
+          ["created"],
+          " added, ",
+          ["updated"],
+          " updated)."
+        ]
+      }
+    ]
+  ],
+  "f40f188bd971cef0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pool is up to date."],
+        "other": ["All ", ["count"], " pools are up to date."]
+      }
+    ]
+  ],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "7fbfed2a5157462a": "Added account, but could not start Google sign-in. Open it above to sign in.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "Anbieter-Anmeldung konnte nicht aktualisiert werden.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",
   "706a381ab54273c1": "Keine In-App-Anmeldung angeboten. Folge der Dokumentation des Anbieters, um die Einrichtung abzuschließen.",
   "e127a4080352792f": "Verbinden, um Modelle zu laden",
@@ -12606,7 +12651,6 @@
   "5e40373706a2f8cd": "Ausführungen teilen sich einen Thread, jeweils in einer neuen Sitzung ohne den Kontext früherer Ausführungen. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
   "77a5ed2fca169850": "Ausführungen gehen an",
   "cdb305d7c5065a39": "Thread",
-  "9d1b5fc49478c312": "Wird bei der ersten Ausführung gestartet",
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "a7b5526677a20ae6": "Ausführen in",
   "688481c7d3782a33": "Neuer Worktree",
@@ -13392,6 +13436,7 @@
   "c3b53d05717c10dd": "Versionskontrolle",
   "52e452daee895624": "Zeitplan",
   "95dff7744f1a61f7": "Synchronisiertes Element",
+  "9d1b5fc49478c312": "Wird bei der ersten Ausführung gestartet",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "652b56316179c8ac": "Jede Woche",
   "dfa48ee9d2d04b19": [
@@ -14914,6 +14959,8 @@
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "3affeaee1763fbcb": "Favoriten",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "Laufzeit",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Ausgeblendete Modelle verwalten",
@@ -15001,6 +15048,9 @@
   "e3c5b4c1821c139f": "Die Anfrage konnte nicht kopiert werden. Versuch es erneut.",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "81a989fc31822ef0": "ChatGPT konnte nicht geöffnet werden. Gehe zu chatgpt.com → Einstellungen → Nutzung.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "Anfrage kopiert. Sende sie an den Admin deines Workspace.",
   "f67e08a6379e5113": "Du hast das Limit deines Workspaces für die Nutzung deines ChatGPT-Abos in anderen Apps erreicht. Kopiere eine Anfrage, um deinen Workspace-Admin um höhere Nutzungslimits zu bitten.",
   "b152a7ea4ea18e5b": "Prüfe deine Nutzungseinstellungen in ChatGPT.",
@@ -15009,6 +15059,8 @@
   "848872c6a6fcce86": ["Nutzungslimit erreicht. Wurde am ", ["date"], " zurückgesetzt."],
   "e071a7d8652e5d25": ["Nutzungslimit erreicht. Wird am ", ["date"], " zurückgesetzt."],
   "7b4a828c9d56d0e4": "Nutzungslimit erreicht. Der Anbieter hat keinen Zeitpunkt für die Zurücksetzung gemeldet. Versuch es manuell erneut, wenn dein Limit verfügbar ist.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "Automatisches Fortsetzen abbrechen",
   "aaa782de8438d020": "Nach dem Schlummern fortsetzen",
   "35caf7a3c7b51ac3": "Jetzt fortsetzen",
@@ -15606,6 +15658,16 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "Angemeldet",
   "689e6589f69aad05": "Quelle",
   "5b846858b8f65524": [

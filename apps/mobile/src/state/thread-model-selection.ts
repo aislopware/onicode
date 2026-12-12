@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ModelSelection,
+  type ThreadAccountRouting,
   type ThreadId,
 } from "@onicode/contracts";
 
@@ -28,6 +29,7 @@ export function selectThreadModel(
     readonly draftKey?: string;
   },
   value: ModelSelection,
+  accountRouting?: ThreadAccountRouting | null,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   // Its own object, so an older reply for an equal pick cannot release this one.
@@ -38,7 +40,10 @@ export function selectThreadModel(
     getQueuedRunEdit(threadKey),
   );
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
-  updateComposerDraftSettings(draftKey, { modelSelection });
+  updateComposerDraftSettings(draftKey, {
+    modelSelection,
+    ...(accountRouting !== undefined ? { accountRouting } : {}),
+  });
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
@@ -52,7 +57,14 @@ export function selectThreadModel(
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setModelSelection,
-    { environmentId: ref.environmentId, input: { threadId: ref.threadId, modelSelection } },
+    {
+      environmentId: ref.environmentId,
+      input: {
+        threadId: ref.threadId,
+        modelSelection,
+        ...(accountRouting !== undefined ? { accountRouting } : {}),
+      },
+    },
     { label: "change model", reportFailure: true, reportDefect: true },
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.

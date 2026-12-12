@@ -579,7 +579,9 @@ export function UsageLimitsSection({
           driverLabel,
           gt({ context: "pooled accounts from multiple hubs" })`Pooled`,
         );
-        const showBadge = hasProviderInstanceBadge(heading.title, driverLabel, section.accentColor);
+        const showBadge =
+          !section.pooled &&
+          hasProviderInstanceBadge(heading.title, driverLabel, section.accentColor);
         const sectionColor =
           normalizeProviderAccentColor(section.accentColor) ??
           colors[usageProviderKind(section.driver) ?? "codex"];
@@ -767,6 +769,24 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {account.plan}
+                </Text>
+              ) : null}
+              {account.managedPool ? (
+                <Text selectable className="text-sm text-foreground-muted">
+                  {[
+                    account.managedPool.pool,
+                    account.managedPool.activeAccounts !== undefined &&
+                    account.managedPool.activeAccounts > 0
+                      ? gt`${plural({ count: account.managedPool.activeAccounts }, { one: part`${{ count: account.managedPool.activeAccounts }} account`, other: part`${{ count: account.managedPool.activeAccounts }} accounts` })}`
+                      : null,
+                    account.managedPool.countryCode ??
+                      (account.managedPool.egressZone &&
+                      account.managedPool.egressZone !== "default"
+                        ? account.managedPool.egressZone.toUpperCase()
+                        : null),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
               ) : null}
             </View>
