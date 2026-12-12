@@ -15,7 +15,7 @@
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-testing": "workspace:*",
     "@onicode/shared": "workspace:*",
-    "agent-device": "0.22.1",
+    "agent-device": "0.22.2",
     "e2e": "0.26.1",
     "effect": "catalog:",
     "playwright-core": "1.66.0",
