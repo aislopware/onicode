@@ -723,6 +723,214 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("disables every storage retention rule when settings.json fails to parse", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(config.settingsPath, `{ "storageCleanup": { "logsAfterDays": `);
+
+      const loaded = yield* serverSettings.getSettings;
+      assert.isNull(loaded.worktreeCleanup);
+      assert.deepEqual(loaded.storageCleanup, {
+        worktreeKeepWhen: "uncommitted-changes",
+        worktreeAfterDays: null,
+        worktreeSettledAfterDays: null,
+        worktreeOnMerge: false,
+        worktreeOnDelete: false,
+        worktreeUnchanged: false,
+        browserArtifactsAfterDays: null,
+        logsAfterDays: null,
+        codeModeArtifactsAfterDays: null,
+        coldPayloadsAfterDays: null,
+        providerSessionsAfterDays: null,
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "loads storage retention defaults and persists explicit null overrides across saves",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+        const initial = yield* serverSettings.getSettings;
+        assert.deepEqual(initial.storageCleanup, {
+          worktreeKeepWhen: "uncommitted-changes",
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+          worktreeOnMerge: false,
+          worktreeOnDelete: false,
+          worktreeUnchanged: false,
+          browserArtifactsAfterDays: 30,
+          logsAfterDays: 7,
+          codeModeArtifactsAfterDays: 7,
+          coldPayloadsAfterDays: 7,
+          providerSessionsAfterDays: 14,
+        });
+
+        yield* serverSettings.updateSettings({
+          storageCleanup: {
+            worktreeAfterDays: null,
+            worktreeSettledAfterDays: null,
+            browserArtifactsAfterDays: null,
+            logsAfterDays: null,
+            codeModeArtifactsAfterDays: null,
+            coldPayloadsAfterDays: null,
+            providerSessionsAfterDays: null,
+            defaultsNoticeDismissed: true,
+          },
+        });
+        const firstStored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(firstStored.storageCleanup, {
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+          browserArtifactsAfterDays: null,
+          logsAfterDays: null,
+          codeModeArtifactsAfterDays: null,
+          coldPayloadsAfterDays: null,
+          providerSessionsAfterDays: null,
+          defaultsNoticeDismissed: true,
+        });
+
+        // An unrelated later save must never strip explicit null storage retention overrides.
+        yield* serverSettings.updateSettings({ defaultAutoPull: true });
+        const secondStored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(secondStored.storageCleanup, firstStored.storageCleanup);
+
+        const reloaded = yield* serverSettings.getSettings;
+        assert.isNull(reloaded.storageCleanup.logsAfterDays);
+        assert.isNull(reloaded.storageCleanup.browserArtifactsAfterDays);
+        assert.isNull(reloaded.storageCleanup.codeModeArtifactsAfterDays);
+        assert.isNull(reloaded.storageCleanup.coldPayloadsAfterDays);
+        assert.isNull(reloaded.storageCleanup.providerSessionsAfterDays);
+        assert.isNull(reloaded.storageCleanup.worktreeAfterDays);
+        assert.isNull(reloaded.storageCleanup.worktreeSettledAfterDays);
+        assert.equal(reloaded.storageCleanup.defaultsNoticeDismissed, true);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "persists an explicit null retention override even when a policy defaults to null",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+        yield* serverSettings.updateSettings({
+          storageCleanup: { logsAfterDays: null },
+        });
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(stored.storageCleanup, { logsAfterDays: null });
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "storageCleanup.logsAfterDays": { value: null, locked: false },
+            },
+          }),
+        ),
+      ),
+  );
+
+  it.effect(
+    "preserves a previously stored explicit null retention override across unrelated saves while policy-locked",
+    () =>
+      Effect.gen(function* () {
+        // Key-level lock must keep the user's previously stored explicit null on unrelated saves.
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ storageCleanup: { worktreeAfterDays: null } }),
+          );
+          assert.equal((yield* serverSettings.getSettings).storageCleanup.worktreeAfterDays, 30);
+
+          yield* serverSettings.updateSettings({ defaultAutoPull: true });
+          const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+          assert.equal(stored.defaultAutoPull, true);
+          assert.deepEqual(stored.storageCleanup, { worktreeAfterDays: null });
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                worktreeCleanup: { value: null, locked: true },
+                "storageCleanup.worktreeAfterDays": { value: 30, locked: true },
+              },
+            }),
+          ),
+        );
+
+        // Whole-object storageCleanup lock must likewise preserve previously stored explicit nulls.
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ storageCleanup: { worktreeAfterDays: null } }),
+          );
+          assert.equal((yield* serverSettings.getSettings).storageCleanup.worktreeAfterDays, 30);
+
+          yield* serverSettings.updateSettings({ defaultAutoPull: true });
+          const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+          assert.equal(stored.defaultAutoPull, true);
+          assert.deepEqual(stored.storageCleanup, { worktreeAfterDays: null });
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                worktreeCleanup: { value: null, locked: true },
+                storageCleanup: {
+                  value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeAfterDays: 30 },
+                  locked: true,
+                },
+              },
+            }),
+          ),
+        );
+
+        // Echoing a policy-locked null when nothing was stored must not persist a spurious override.
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+          yield* serverSettings.updateSettings({
+            storageCleanup: { worktreeAfterDays: null },
+            defaultAutoPull: true,
+          });
+          const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+          assert.equal(stored.defaultAutoPull, true);
+          assert.isUndefined(stored.storageCleanup);
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                worktreeCleanup: { value: null, locked: true },
+                "storageCleanup.worktreeAfterDays": { value: null, locked: true },
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect("creates provider instances atomically without overwriting a concurrent add", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

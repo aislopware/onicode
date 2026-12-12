@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -13,6 +14,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -97,6 +99,17 @@ const PURGE_BATCH_SIZE = 50;
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
+const COLD_PAYLOADS_TABLE_NAME = "orchestration_v2_cold_payloads";
+const DEFAULT_COLD_PAYLOADS_AFTER_DAYS = 7;
+const EMPTY_COLD_COMPACTION_RESULT: ColdPayloadStore.CompactColdPayloadsResult = {
+  compactedTurnItems: 0,
+  compactedNodes: 0,
+  chunksWritten: 0,
+  rawBytesCompacted: 0,
+  compressedBytesWritten: 0,
+  skippedChangedCount: 0,
+  verifyFailedCount: 0,
+};
 
 // Every thread_id table that holds conversation text. The thread row stays as the tombstone, and
 // the metadata that storage cleanup and usage history still read (checkpoints, provider sessions,
@@ -137,6 +150,38 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const layerSettingsService = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    );
+
+    const hasColdPayloadsTable = () =>
+      sql<{ readonly name: string }>`
+        SELECT name
+        FROM sqlite_master
+        WHERE type = 'table' AND name = ${COLD_PAYLOADS_TABLE_NAME}
+        LIMIT 1
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows.length > 0),
+      );
+
+    const resolveColdPayloadsAfterDays = Effect.fnUntraced(function* (
+      explicit: number | null | undefined,
+    ): Effect.fn.Return<number | null> {
+      if (explicit !== undefined) return explicit;
+      const settingsService =
+        Option.getOrUndefined(yield* Effect.serviceOption(ServerSettings.ServerSettingsService)) ??
+        layerSettingsService;
+      if (settingsService === undefined) return DEFAULT_COLD_PAYLOADS_AFTER_DAYS;
+      const settings = Option.getOrUndefined(yield* Effect.option(settingsService.getSettings));
+      if (settings === undefined) return null;
+      const storageCleanup: {
+        readonly coldPayloadsAfterDays?: number | null | undefined;
+      } = settings.storageCleanup;
+      return storageCleanup.coldPayloadsAfterDays === undefined
+        ? DEFAULT_COLD_PAYLOADS_AFTER_DAYS
+        : storageCleanup.coldPayloadsAfterDays;
+    });
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -344,7 +389,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (
+      deletedThreadId: ThreadId | undefined,
+      contentTables: ReadonlyArray<(typeof DELETED_THREAD_CONTENT_TABLES)[number]>,
+    ) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -437,7 +485,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
                     )
                 )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
+                ...contentTables.map(
                   (table) =>
                     sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
                 ),
@@ -448,8 +496,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
+      coldPayloadsAvailable?: boolean,
     ) {
-      const threads = yield* purgeableThreads(deletedThreadId);
+      const hasColdTable = coldPayloadsAvailable ?? (yield* hasColdPayloadsTable());
+      const contentTables = hasColdTable
+        ? DELETED_THREAD_CONTENT_TABLES
+        : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== COLD_PAYLOADS_TABLE_NAME);
+      const threads = yield* purgeableThreads(deletedThreadId, contentTables);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
       // Each statement commits on its own, so a huge thread never holds the writer for long.
@@ -501,7 +554,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             )
             AND ${stillDeleted}
         `;
-        for (const table of DELETED_THREAD_CONTENT_TABLES) {
+        for (const table of contentTables) {
           yield* drain(sql`
             DELETE FROM ${sql(table)}
             WHERE rowid IN (
@@ -662,24 +715,35 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    const compactColdPayloads: ProjectionMaintenanceV2Shape["compactColdPayloads"] = (options) =>
-      ColdPayloadStore.compactColdPayloads(sql, options).pipe(
-        Effect.withSpan("ProjectionMaintenance.compactColdPayloads"),
-        Effect.mapError(
-          (cause) => new ProjectionMaintenanceError({ operation: "compact cold payloads", cause }),
-        ),
-      );
+    const compactColdPayloads: ProjectionMaintenanceV2Shape["compactColdPayloads"] = Effect.fn(
+      "ProjectionMaintenance.compactColdPayloads",
+    )(
+      function* (options) {
+        if (!(yield* hasColdPayloadsTable())) return EMPTY_COLD_COMPACTION_RESULT;
+        const coldPayloadsAfterDays = yield* resolveColdPayloadsAfterDays(
+          options?.coldPayloadsAfterDays,
+        );
+        return yield* ColdPayloadStore.compactColdPayloads(sql, {
+          ...options,
+          coldPayloadsAfterDays,
+        });
+      },
+      Effect.mapError(
+        (cause) => new ProjectionMaintenanceError({ operation: "compact cold payloads", cause }),
+      ),
+    );
 
-    const sweepOrphanColdChunks: ProjectionMaintenanceV2Shape["sweepOrphanColdChunks"] = (
-      betweenPages,
-    ) =>
-      ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
-        Effect.withSpan("ProjectionMaintenance.sweepOrphanColdChunks"),
-        Effect.mapError(
-          (cause) =>
-            new ProjectionMaintenanceError({ operation: "sweep orphan cold chunks", cause }),
-        ),
-      );
+    const sweepOrphanColdChunks: ProjectionMaintenanceV2Shape["sweepOrphanColdChunks"] = Effect.fn(
+      "ProjectionMaintenance.sweepOrphanColdChunks",
+    )(
+      function* (betweenPages) {
+        if (!(yield* hasColdPayloadsTable())) return { deletedChunkCount: 0 };
+        return yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages);
+      },
+      Effect.mapError(
+        (cause) => new ProjectionMaintenanceError({ operation: "sweep orphan cold chunks", cause }),
+      ),
+    );
 
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
@@ -726,7 +790,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
-        const { purgedRowCount } = yield* purgeThreads(undefined, betweenPages);
+        const coldPayloadsAvailable = yield* hasColdPayloadsTable();
+        const { purgedRowCount } = yield* purgeThreads(
+          undefined,
+          betweenPages,
+          coldPayloadsAvailable,
+        );
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
@@ -740,36 +809,31 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
         }
 
-        const coldCompaction = yield* ColdPayloadStore.compactColdPayloads(sql, {
-          betweenPages,
-          now,
-          ...(options?.coldPayloadsAfterDays === undefined
-            ? {}
-            : { coldPayloadsAfterDays: options.coldPayloadsAfterDays }),
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Cold payload compaction failed during maintenance pass", {
-              cause,
-            }).pipe(
-              Effect.as({
-                compactedTurnItems: 0,
-                compactedNodes: 0,
-                chunksWritten: 0,
-                rawBytesCompacted: 0,
-                compressedBytesWritten: 0,
-                skippedChangedCount: 0,
-                verifyFailedCount: 0,
-              } satisfies ColdPayloadStore.CompactColdPayloadsResult),
+        let coldCompaction = EMPTY_COLD_COMPACTION_RESULT;
+        let orphanSweep = { deletedChunkCount: 0 };
+        if (coldPayloadsAvailable) {
+          const coldPayloadsAfterDays = yield* resolveColdPayloadsAfterDays(
+            options?.coldPayloadsAfterDays,
+          );
+          coldCompaction = yield* ColdPayloadStore.compactColdPayloads(sql, {
+            betweenPages,
+            now,
+            coldPayloadsAfterDays,
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Cold payload compaction failed during maintenance pass", {
+                cause,
+              }).pipe(Effect.as(EMPTY_COLD_COMPACTION_RESULT)),
             ),
-          ),
-        );
-        const orphanSweep = yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Orphan cold chunk sweep failed during maintenance pass", {
-              cause,
-            }).pipe(Effect.as({ deletedChunkCount: 0 })),
-          ),
-        );
+          );
+          orphanSweep = yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Orphan cold chunk sweep failed during maintenance pass", {
+                cause,
+              }).pipe(Effect.as({ deletedChunkCount: 0 })),
+            ),
+          );
+        }
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;

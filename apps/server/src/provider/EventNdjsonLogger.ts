@@ -4,7 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@onicode/contracts";
+import { DEFAULT_LOGS_AFTER_DAYS, type ThreadId } from "@onicode/contracts";
 import type * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@onicode/shared/logging";
 import { errorTag } from "@onicode/shared/observability";
@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
@@ -24,7 +25,11 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { resolveStorageRetentionGrace } from "../storageRetentionGrace.ts";
 
 const MEBIBYTE = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -32,7 +37,7 @@ const DEFAULT_MAX_BYTES = 10 * MEBIBYTE;
 const DEFAULT_MAX_FILES = 10;
 const DEFAULT_BATCH_WINDOW_MS = 1_000;
 const DEFAULT_MAX_TOTAL_BYTES = 512 * MEBIBYTE;
-const DEFAULT_MAX_AGE_MS = 14 * DAY_MS;
+const DEFAULT_MAX_AGE_MS = DEFAULT_LOGS_AFTER_DAYS * DAY_MS;
 const DEFAULT_RETENTION_CHECK_INTERVAL_MS = 5 * 60 * 1_000;
 const FLUSH_THRESHOLD_BYTES = MEBIBYTE;
 const FLUSH_THRESHOLD_RECORDS = 512;
@@ -88,6 +93,13 @@ export interface EventNdjsonLogStoreOptions {
   readonly maxBytes?: number;
   readonly maxFiles?: number;
   readonly batchWindowMs?: number;
+  readonly maxTotalBytes?: number;
+  readonly retentionCheckIntervalMs?: number;
+  /**
+   * Configured log retention window in days, `null` to disable age-based deletion (keeping only
+   * the total-size safety cap), or a resolver polled before each retention pass.
+   */
+  readonly logsAfterDays?: number | null | (() => Effect.Effect<number | null>);
   readonly attribution?: ResourceAttribution.ResourceAttribution["Service"];
 }
 
@@ -110,8 +122,8 @@ interface ResolvedOptions {
   readonly maxFiles: number;
   readonly batchWindowMs: number;
   readonly maxTotalBytes: number;
-  readonly maxAgeMs: number;
   readonly retentionCheckIntervalMs: number;
+  readonly resolveMaxAgeMs: (now: number) => Effect.Effect<number | null>;
   readonly attribution: ResourceAttribution.ResourceAttribution["Service"] | undefined;
 }
 
@@ -150,6 +162,8 @@ interface FileOperationFailure {
 
 interface RetentionResult {
   readonly failures: ReadonlyArray<FileOperationFailure>;
+  readonly removedAgeBytes: number;
+  readonly removedCapBytes: number;
 }
 
 interface DrainResult {
@@ -441,12 +455,14 @@ async function isProviderLogFile(
 async function enforceRetention(input: {
   readonly directory: string;
   readonly maxTotalBytes: number;
-  readonly maxAgeMs: number;
+  readonly maxAgeMs: number | null;
   readonly activeFilePaths: ReadonlySet<string>;
   readonly filePrefix: string;
   readonly now: number;
 }): Promise<RetentionResult> {
   const failures: Array<FileOperationFailure> = [];
+  let removedAgeBytes = 0;
+  let removedCapBytes = 0;
   interface RetentionEntry {
     readonly name: string;
     readonly members: Array<{ path: string; size: number }>;
@@ -460,7 +476,11 @@ async function enforceRetention(input: {
   try {
     entries = await NodeFS.promises.readdir(input.directory, { withFileTypes: true });
   } catch (cause) {
-    return { failures: [{ filePath: input.directory, cause }] };
+    return {
+      failures: [{ filePath: input.directory, cause }],
+      removedAgeBytes: 0,
+      removedCapBytes: 0,
+    };
   }
 
   const pending = new Set<string>();
@@ -496,57 +516,105 @@ async function enforceRetention(input: {
 
   const removalOrder = (path: string) =>
     path.endsWith(".rotating.json") ? 2 : path.endsWith(".rotating") ? 1 : 0;
-  const remove = async (file: RetentionEntry) => {
+  const remove = async (file: RetentionEntry): Promise<{ removed: boolean; bytes: number }> => {
     if (
       unreadable.has(file.name) ||
       input.activeFilePaths.has(NodePath.join(input.directory, file.name))
     ) {
-      return false;
+      return { removed: false, bytes: 0 };
     }
     // Keep the staged file and journal until the other payload files have been removed.
     file.members.sort((left, right) => removalOrder(left.path) - removalOrder(right.path));
+    let removedBytes = 0;
     while (file.members.length > 0) {
       const { path: filePath, size } = file.members[0]!;
       try {
         await NodeFS.promises.rm(filePath, { force: true });
       } catch (cause) {
         failures.push({ filePath, cause });
-        return false;
+        return { removed: false, bytes: removedBytes };
       }
       file.members.shift();
       totalBytes -= size;
+      removedBytes += size;
     }
-    return true;
+    return { removed: true, bytes: removedBytes };
   };
 
   const retained: RetentionEntry[] = [];
   for (const file of files.values()) {
-    if (input.now - file.mtimeMs <= input.maxAgeMs || !(await remove(file))) retained.push(file);
+    if (input.maxAgeMs === null || input.now - file.mtimeMs <= input.maxAgeMs) {
+      retained.push(file);
+      continue;
+    }
+    const result = await remove(file);
+    removedAgeBytes += result.bytes;
+    if (!result.removed) retained.push(file);
   }
 
   for (const file of retained.toSorted(
     (left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name),
   )) {
     if (totalBytes <= input.maxTotalBytes) break;
-    await remove(file);
+    const result = await remove(file);
+    removedCapBytes += result.bytes;
   }
 
-  return { failures };
+  return { failures, removedAgeBytes, removedCapBytes };
 }
 
-function resolveOptions(options: EventNdjsonLogStoreOptions): Effect.Effect<ResolvedOptions> {
-  const resolved = {
+function daysToAgeMs(days: number | null): number | null {
+  return days === null ? null : Math.max(1, days) * DAY_MS;
+}
+
+const resolveOptions = Effect.fnUntraced(function* (
+  options: EventNdjsonLogStoreOptions,
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+): Effect.fn.Return<ResolvedOptions> {
+  const settingsService = yield* Effect.serviceOption(ServerSettingsService);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const resolveMaxAgeMs = (now: number): Effect.Effect<number | null> => {
+    if (typeof options.logsAfterDays === "function") {
+      return options.logsAfterDays().pipe(Effect.map(daysToAgeMs));
+    }
+    if (options.logsAfterDays !== undefined) {
+      return Effect.succeed(daysToAgeMs(options.logsAfterDays));
+    }
+    if (Option.isSome(settingsService)) {
+      return Effect.gen(function* () {
+        const settings = yield* settingsService.value.getSettings.pipe(Effect.option);
+        if (Option.isNone(settings)) return null;
+        const days = settings.value.storageCleanup.logsAfterDays;
+        if (days === null) return null;
+        if (Option.isSome(serverConfig)) {
+          const grace = yield* resolveStorageRetentionGrace({
+            stateDir: serverConfig.value.stateDir,
+            settings: settings.value.storageCleanup,
+            now,
+            initializeIfMissing: true,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          );
+          if (grace.active) return null;
+        }
+        return daysToAgeMs(days);
+      });
+    }
+    return Effect.succeed(DEFAULT_MAX_AGE_MS);
+  };
+  return {
     maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
     maxFiles: options.maxFiles ?? DEFAULT_MAX_FILES,
     batchWindowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS,
-    maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES,
-    maxAgeMs: DEFAULT_MAX_AGE_MS,
-    retentionCheckIntervalMs: DEFAULT_RETENTION_CHECK_INTERVAL_MS,
+    maxTotalBytes: options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
+    retentionCheckIntervalMs:
+      options.retentionCheckIntervalMs ?? DEFAULT_RETENTION_CHECK_INTERVAL_MS,
+    resolveMaxAgeMs,
     attribution: options.attribution,
   } satisfies ResolvedOptions;
-
-  return Effect.succeed(resolved);
-}
+});
 
 const drainPending = Effect.fnUntraced(function* (input: {
   readonly directory: string;
@@ -619,12 +687,13 @@ const drainPending = Effect.fnUntraced(function* (input: {
       if (!writtenSegments.has(threadSegment)) sinks.delete(threadSegment);
     }
   }
+  const maxAgeMs = retentionDue ? yield* input.options.resolveMaxAgeMs(input.now) : null;
   const retention = retentionDue
     ? yield* Effect.promise(() =>
         enforceRetention({
           directory: input.directory,
           maxTotalBytes: input.options.maxTotalBytes,
-          maxAgeMs: input.options.maxAgeMs,
+          maxAgeMs,
           activeFilePaths: new Set(
             Array.from(writtenSegments, (threadSegment) =>
               providerLogPath(input.directory, input.filePrefix, threadSegment),
@@ -634,9 +703,23 @@ const drainPending = Effect.fnUntraced(function* (input: {
           now: input.now,
         }),
       )
-    : { failures: [] };
+    : { failures: [], removedAgeBytes: 0, removedCapBytes: 0 };
 
   if (retentionDue) {
+    if (retention.removedAgeBytes > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.storageCleanupBytes,
+        { category: "logs", trigger: "scheduled" },
+        retention.removedAgeBytes,
+      );
+    }
+    if (retention.removedCapBytes > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.storageCleanupBytes,
+        { category: "logs", trigger: "cap" },
+        retention.removedCapBytes,
+      );
+    }
     writtenSegments.clear();
     input.state.lastRetentionAt = input.now;
   }
@@ -666,7 +749,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const resolved = yield* resolveOptions(options);
+  const resolved = yield* resolveOptions(options, fs, path);
   const directory = NodePath.dirname(filePath);
   const filePrefix = providerLogPrefix(filePath);
 
@@ -684,16 +767,31 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     );
 
   const initializedAt = yield* Clock.currentTimeMillis;
+  const initialMaxAgeMs = yield* resolved.resolveMaxAgeMs(initializedAt);
   const initialRetention = yield* Effect.promise(() =>
     enforceRetention({
       directory,
       maxTotalBytes: resolved.maxTotalBytes,
-      maxAgeMs: resolved.maxAgeMs,
+      maxAgeMs: initialMaxAgeMs,
       activeFilePaths: new Set(),
       filePrefix,
       now: initializedAt,
     }),
   );
+  if (initialRetention.removedAgeBytes > 0) {
+    yield* FeatureMetrics.count(
+      FeatureMetrics.storageCleanupBytes,
+      { category: "logs", trigger: "scheduled" },
+      initialRetention.removedAgeBytes,
+    );
+  }
+  if (initialRetention.removedCapBytes > 0) {
+    yield* FeatureMetrics.count(
+      FeatureMetrics.storageCleanupBytes,
+      { category: "logs", trigger: "cap" },
+      initialRetention.removedCapBytes,
+    );
+  }
   for (const failure of initialRetention.failures) {
     yield* logWarning("provider event log retention failed", {
       filePath: failure.filePath,

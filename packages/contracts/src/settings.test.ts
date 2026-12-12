@@ -17,6 +17,7 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  StorageCleanupReport,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
@@ -39,7 +40,7 @@ const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("storage cleanup settings", () => {
-  it("keeps cleanup disabled for existing installations", () => {
+  it("enables safe retention defaults while keeping worktree deletion disabled", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
@@ -48,9 +49,95 @@ describe("storage cleanup settings", () => {
       worktreeOnDelete: false,
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: null,
-      logsAfterDays: null,
+      browserArtifactsAfterDays: 30,
+      logsAfterDays: 7,
+      codeModeArtifactsAfterDays: 7,
+      coldPayloadsAfterDays: 7,
+      providerSessionsAfterDays: 14,
     });
+  });
+
+  it("allows null (off) and 1..3650 but rejects 0 for storage retention day keys", () => {
+    const retentionKeys = [
+      "browserArtifactsAfterDays",
+      "logsAfterDays",
+      "codeModeArtifactsAfterDays",
+      "coldPayloadsAfterDays",
+      "providerSessionsAfterDays",
+    ] as const;
+    for (const key of retentionKeys) {
+      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: null } })).toEqual({
+        storageCleanup: { [key]: null },
+      });
+      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: 1 } })).toEqual({
+        storageCleanup: { [key]: 1 },
+      });
+      expect(decodeServerSettingsPatch({ storageCleanup: { [key]: 3650 } })).toEqual({
+        storageCleanup: { [key]: 3650 },
+      });
+      expect(() => decodeServerSettingsPatch({ storageCleanup: { [key]: 0 } })).toThrow();
+      expect(() => decodeServerSettingsPatch({ storageCleanup: { [key]: 3651 } })).toThrow();
+    }
+  });
+
+  it("decodes optional grace window, notice flag, and closed report entry kinds cleanly", () => {
+    const withNotice = decodeServerSettings({
+      storageCleanup: {
+        defaultsGraceUntil: "2026-07-01T00:00:00.000Z",
+        defaultsNoticeDismissed: true,
+      },
+    });
+    expect(withNotice.storageCleanup.defaultsGraceUntil).toBe("2026-07-01T00:00:00.000Z");
+    expect(withNotice.storageCleanup.defaultsNoticeDismissed).toBe(true);
+
+    const decodeReport = Schema.decodeUnknownSync(StorageCleanupReport);
+    const report = decodeReport({
+      trigger: "automatic",
+      startedAt: "2026-06-10T12:00:00.000Z",
+      finishedAt: "2026-06-10T12:00:01.000Z",
+      entries: [],
+      counts: { removed: 0, kept: 0, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 128,
+      codeModeArtifacts: { bytes: 64, threads: 1, files: 2, blobs: 1 },
+      providerSessions: {
+        bytes: 64,
+        familiesRemoved: 1,
+        familiesSkipped: 2,
+        keptUserBytes: 512,
+      },
+      antigravityKeptUserBytes: 512,
+      graceDelayed: true,
+      graceUntil: "2026-06-17T12:00:00.000Z",
+    });
+    expect(report.codeModeArtifacts).toEqual({ bytes: 64, threads: 1, files: 2, blobs: 1 });
+    expect(report.providerSessions).toEqual({
+      bytes: 64,
+      familiesRemoved: 1,
+      familiesSkipped: 2,
+      keptUserBytes: 512,
+    });
+    expect(report.antigravityKeptUserBytes).toBe(512);
+    expect(report.graceDelayed).toBe(true);
+    expect(() =>
+      decodeReport({
+        trigger: "automatic",
+        startedAt: "2026-06-10T12:00:00.000Z",
+        finishedAt: "2026-06-10T12:00:01.000Z",
+        entries: [
+          {
+            kind: "provider-sessions",
+            outcome: "removed",
+            reason: "bad kind",
+            path: null,
+            threadId: null,
+            threadTitle: null,
+          },
+        ],
+        counts: { removed: 1, kept: 0, failed: 0 },
+        omittedCount: 0,
+      }),
+    ).toThrow();
   });
 
   it("decodes older custom rules with the default local-file policy", () => {

@@ -25809,5 +25809,45 @@
   "1d693f240f41851d": "Citer",
   "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
   "d1e9fedec3944e77": "Commenter la sélection",
-  "742ebcf8df19d4d8": "Commenter"
+  "742ebcf8df19d4d8": "Commenter",
+  "b1305b0b0f2f9483": "Artefacts du mode code",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], " : ", ["count"], " fil inactif nettoyé."],
+        "other": [["environment"], " : ", ["count"], " fils inactifs nettoyés."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Sessions fournisseur",
+  "db84b5d037b94aca": [
+    ["environment"],
+    " : ",
+    ["removed"],
+    " supprimées, ",
+    ["skipped"],
+    " conservées."
+  ],
+  "9b3527d7dc1891be": "Valeurs par défaut de rétention automatique",
+  "876b3bbdc72e9cf7": [
+    "Le nettoyage automatique conserve désormais par défaut les journaux récents, les captures du navigateur, les artefacts du mode code, l'historique compressé et les sessions fournisseur. La suppression automatique attend le ",
+    ["date"],
+    " afin que vous puissiez ajuster ou désactiver toute règle. Les worktrees restent désactivés sauf si vous les activez."
+  ],
+  "bc121133901385f2": "Le nettoyage automatique conserve désormais par défaut les journaux récents, les captures du navigateur, les artefacts du mode code, l'historique compressé et les sessions fournisseur. Les installations existantes attendent 7 jours avant la première suppression automatique afin que vous puissiez ajuster ou désactiver toute règle. Les worktrees restent désactivés sauf si vous les activez.",
+  "5dd7cd01819e5b11": "Supprimer les anciens artefacts du mode code",
+  "bb9df222d9b6355a": "Supprimer les débordements de scripts, médias et journaux d'appels des fils inactifs après ce nombre de jours. Les fils actifs sont conservés.",
+  "dcf10adbbd05b6be": "Compresser les charges utiles des fils inactifs",
+  "559d091194a83a44": "Compresser sans perte les sorties d'outils volumineuses des fils inactifs après ce nombre de jours pour économiser de l'espace en base de données.",
+  "4b87f3dfbdd823de": "Supprimer les anciennes sessions fournisseur",
+  "74d420cf8abd8734": "Supprimer les bases de données de sessions Antigravity inactives après ce nombre de jours tout en préservant l'historique d'utilisation et les fichiers utilisateur.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " : La suppression automatique est en pause pendant la période de grâce de 7 jours."
+  ]
 }

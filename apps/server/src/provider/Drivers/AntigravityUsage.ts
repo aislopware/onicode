@@ -22,14 +22,13 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
-  hasPendingLegacyUsageJsonFiles,
+  canAntigravityOpenUsageCacheDb,
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
   isSqliteFullError,
   isSqliteTransientWriteError,
   openAntigravityUsageCacheDb,
   quarantineUsageCacheDb,
-  readUsageCacheRevision,
   safeCloseUsageCacheDb,
   USAGE_CACHE_DB_FILE_NAME,
   UsageCacheDb,
@@ -69,6 +68,7 @@ export class AntigravityUsage extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
     readonly awaitPersisted: Effect.Effect<void>;
     readonly getCacheGeneration: Effect.Effect<number>;
+    readonly getPersistedCacheGeneration: Effect.Effect<number>;
     readonly notifyCombinedMigrationFailed: Effect.Effect<void>;
   }
 >()("onicode/provider/Drivers/AntigravityUsage") {}
@@ -84,6 +84,7 @@ const make = Effect.gen(function* () {
   let cacheDb: UsageCacheDb | null = null;
   let loadedMode: "none" | "sqlite" | "deferred-json" | "fallback-json" = "none";
   let combinedMigrationFailed = false;
+  let persistedGeneration = 0;
   const loadLock = yield* Semaphore.make(1);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
@@ -141,9 +142,7 @@ const make = Effect.gen(function* () {
   const tryPromoteDeferredToSqliteUnlocked = Effect.gen(function* () {
     if (loadedMode !== "deferred-json" || cacheDb !== null) return false;
     const readyForSqlite = yield* Effect.try({
-      try: () =>
-        !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
-        readUsageCacheRevision(usageCacheDbPath) !== null,
+      try: () => canAntigravityOpenUsageCacheDb(host.paths.stateDir),
       catch: (cause) => new AntigravityUsageSqliteError({ cause }),
     }).pipe(Effect.orElseSucceed(() => false));
     if (!readyForSqlite) return false;
@@ -207,6 +206,11 @@ const make = Effect.gen(function* () {
     }
     if (cache.dirtyKeys.size > 0) {
       cache.dirty = true;
+      if (persistedGeneration === cache.generation) {
+        persistedGeneration = -1;
+      }
+    } else {
+      persistedGeneration = cache.generation;
     }
     cacheDb = db;
     loadedMode = "sqlite";
@@ -232,6 +236,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     const db = cacheDb;
     if (db !== null) {
+      const snapshotGeneration = cache.generation;
       const dirtyKeys = [...cache.dirtyKeys];
       cache.dirtyKeys.clear();
       cache.dirty = false;
@@ -254,6 +259,7 @@ const make = Effect.gen(function* () {
         ),
       );
       if (result.ok) {
+        persistedGeneration = snapshotGeneration;
         if (result.agyBytes > 0) {
           yield* FeatureMetrics.sample(FeatureMetrics.usageCacheBytes, result.agyBytes, {
             kind: "agy_blobs",
@@ -267,10 +273,16 @@ const make = Effect.gen(function* () {
       if (cacheDb !== null) return;
     }
     if (!cache.dirty) return;
+    const snapshotGeneration = cache.generation;
     cache.dirty = false;
     cache.dirtyKeys.clear();
     yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          persistedGeneration = snapshotGeneration;
+        }),
+      ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>
@@ -321,8 +333,19 @@ const make = Effect.gen(function* () {
           return;
         }
         const nowMs = yield* Clock.currentTimeMillis;
+        const openWarnings: Array<{
+          readonly message: string;
+          readonly details?: Readonly<Record<string, unknown>>;
+        }> = [];
         const openAttempt = yield* Effect.try({
-          try: () => openAntigravityUsageCacheDb({ stateDir: host.paths.stateDir, nowMs }),
+          try: () =>
+            openAntigravityUsageCacheDb({
+              stateDir: host.paths.stateDir,
+              nowMs,
+              onWarning: (message, details) => {
+                openWarnings.push(details === undefined ? { message } : { message, details });
+              },
+            }),
           catch: (cause) => new AntigravityUsageSqliteError({ cause }),
         }).pipe(
           Effect.map((opened) => ({ ok: true as const, opened })),
@@ -339,6 +362,11 @@ const make = Effect.gen(function* () {
             return handleSqliteError(null, cause).pipe(Effect.as({ ok: false as const }));
           }),
         );
+        for (const warning of openWarnings) {
+          yield* warning.details === undefined
+            ? Effect.logWarning(warning.message)
+            : Effect.logWarning(warning.message, warning.details);
+        }
         if (!openAttempt.ok) {
           yield* loadLegacyJsonIntoCache;
           return;
@@ -401,6 +429,7 @@ const make = Effect.gen(function* () {
     .pipe(Effect.tap(() => (cacheDb !== null && cache.dirty ? schedulePersist : Effect.void)));
 
   const getCacheGeneration = Effect.sync(() => cache.generation);
+  const getPersistedCacheGeneration = Effect.sync(() => persistedGeneration);
 
   const notifyCombinedMigrationFailed = loadLock
     .withPermit(
@@ -408,9 +437,7 @@ const make = Effect.gen(function* () {
         if (loadedMode === "sqlite") return;
         // Never fall back to writing legacy JSON if SQLite migration already succeeded cleanly.
         const hasCompletedCleanSqlite = yield* Effect.try({
-          try: () =>
-            !hasPendingLegacyUsageJsonFiles(host.paths.stateDir) &&
-            readUsageCacheRevision(usageCacheDbPath) !== null,
+          try: () => canAntigravityOpenUsageCacheDb(host.paths.stateDir),
           catch: (cause) => new AntigravityUsageSqliteError({ cause }),
         }).pipe(Effect.orElseSucceed(() => false));
         if (hasCompletedCleanSqlite) {
@@ -627,6 +654,7 @@ const make = Effect.gen(function* () {
     scan,
     awaitPersisted,
     getCacheGeneration,
+    getPersistedCacheGeneration,
     notifyCombinedMigrationFailed,
   });
 });

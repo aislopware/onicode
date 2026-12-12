@@ -1435,6 +1435,13 @@ export function databaseReclaimMinutes(status: DatabaseStorageStatus): number {
   return Math.max(1, Math.ceil(liveGiB / 2));
 }
 
+export const DEFAULT_LOGS_AFTER_DAYS = 7;
+const DEFAULT_BROWSER_ARTIFACTS_AFTER_DAYS = 30;
+const DEFAULT_CODE_MODE_ARTIFACTS_AFTER_DAYS = 7;
+const DEFAULT_COLD_PAYLOADS_AFTER_DAYS = 7;
+const DEFAULT_PROVIDER_SESSIONS_AFTER_DAYS = 14;
+export const STORAGE_RETENTION_GRACE_DAYS = 7;
+
 export const StorageCleanupReportEntry = Schema.Struct({
   kind: Schema.Literals(["worktree", "browser-artifacts", "logs"]),
   outcome: Schema.Literals(["removed", "kept", "failed"]),
@@ -1463,10 +1470,34 @@ export const StorageCleanupReport = Schema.Struct({
   codeModeState: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, blobs: Schema.Number }),
   ),
+  /** Code-mode spills, media, and call journal removed by idle retention or global size caps. */
+  codeModeArtifacts: Schema.optionalKey(
+    Schema.Struct({
+      bytes: Schema.Number,
+      threads: Schema.Number,
+      files: Schema.Number,
+      blobs: Schema.Number,
+    }),
+  ),
   /** Orphaned Claude background-compaction transcripts removed after an unclean crash. */
   claudeCompactions: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, sessions: Schema.Number, files: Schema.Number }),
   ),
+  /** Provider session families evicted by retention GC (for example Antigravity conversations). */
+  providerSessions: Schema.optionalKey(
+    Schema.Struct({
+      bytes: Schema.Number,
+      familiesRemoved: Schema.Number,
+      familiesSkipped: Schema.Number,
+      keptUserBytes: Schema.Number,
+    }),
+  ),
+  /** User-authored Antigravity brain bytes kept untouched during GC (scratch, captures, uploads). */
+  antigravityKeptUserBytes: Schema.optionalKey(Schema.Number),
+  /** True when automatic destructive retention defaults were deferred during the 7-day grace window. */
+  graceDelayed: Schema.optionalKey(Schema.Boolean),
+  /** ISO timestamp when the one-time 7-day grace delay ends. */
+  graceUntil: Schema.optionalKey(Schema.String),
 });
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 
@@ -1482,9 +1513,24 @@ export const StorageCleanupSettings = Schema.Struct({
   worktreeOnDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   worktreeUnchanged: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_ARTIFACTS_AFTER_DAYS)),
   ),
-  logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  logsAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LOGS_AFTER_DAYS)),
+  ),
+  codeModeArtifactsAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CODE_MODE_ARTIFACTS_AFTER_DAYS)),
+  ),
+  coldPayloadsAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COLD_PAYLOADS_AFTER_DAYS)),
+  ),
+  providerSessionsAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROVIDER_SESSIONS_AFTER_DAYS)),
+  ),
+  /** ISO timestamp until which automatic destructive retention defaults wait on upgrading installs. */
+  defaultsGraceUntil: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** True once the user has dismissed the one-time automatic retention defaults notice. */
+  defaultsNoticeDismissed: Schema.optionalKey(Schema.Boolean),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
@@ -2317,6 +2363,11 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      codeModeArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      coldPayloadsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      providerSessionsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      defaultsGraceUntil: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      defaultsNoticeDismissed: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),

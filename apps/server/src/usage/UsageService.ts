@@ -1130,12 +1130,19 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (scanCacheLoaded) return;
       const nowMs = yield* Clock.currentTimeMillis;
+      const openWarnings: Array<{
+        readonly message: string;
+        readonly details?: Readonly<Record<string, unknown>>;
+      }> = [];
       const openAttempt = yield* Effect.try({
         try: () =>
           openUsageCacheWithMigration({
             stateDir: config.stateDir,
             formats: transcriptFormats,
             nowMs,
+            onWarning: (message, details) => {
+              openWarnings.push(details === undefined ? { message } : { message, details });
+            },
           }),
         catch: (cause) => new UsageSqliteError({ cause }),
       }).pipe(
@@ -1153,6 +1160,11 @@ export const make = Effect.gen(function* () {
           return handleSqliteFailure(null, cause).pipe(Effect.as({ ok: false as const }));
         }),
       );
+      for (const warning of openWarnings) {
+        yield* warning.details === undefined
+          ? Effect.logWarning(warning.message)
+          : Effect.logWarning(warning.message, warning.details);
+      }
       if (!openAttempt.ok) {
         yield* loadLegacyScanCacheJson;
         return;
@@ -1487,30 +1499,38 @@ export const make = Effect.gen(function* () {
           const seq = fileSeqs.get(filePath);
           if (seq !== undefined) dirtySeqsList.push({ path: filePath, provider, seq });
         }
-        const willRunMaintenance = walkObservationsSnapshot.size > 0 || dbHasPendingMaintenance;
         const nowMs = yield* Clock.currentTimeMillis;
-        // Pass already-loaded in-memory active dedupeKeys so retirement never decompresses
-        // thousands of active file_blobs synchronously inside the SQLite write transaction.
-        let liveDedupeKeysByPath: Map<string, readonly string[]> | undefined;
-        if (willRunMaintenance && walkObservationsSnapshot.size > 0) {
-          liveDedupeKeysByPath = new Map();
-          for (const [filePath, entry] of fileCache) {
-            liveDedupeKeysByPath.set(filePath, getFileMeta(entry).uniqueDedupeKeys);
-          }
-          for (const deletedPath of deletedPathsSnapshot) {
-            liveDedupeKeysByPath.delete(deletedPath);
-          }
-          for (const item of dirtyFilesList) {
-            liveDedupeKeysByPath.set(item.path, getFileMeta(item.entry).uniqueDedupeKeys);
-          }
-        }
-        const walkObservationsList = [...walkObservationsSnapshot.values()].map(
-          (entry) => entry.observation,
-        );
         const runCommit = (effectiveCutoffMs: number) =>
           Effect.try({
-            try: () =>
-              commitUsageCacheBatch(db, {
+            try: () => {
+              // Re-filter against latestWalkOrderBySource right at commit time so a newer walk
+              // completing while waiting on the settings lock supersedes stale walk evidence.
+              const currentWalkObservations: WalkObservation[] = [];
+              for (const [key, entry] of walkObservationsSnapshot) {
+                if (entry.order >= (latestWalkOrderBySource.get(key) ?? 0)) {
+                  currentWalkObservations.push(entry.observation);
+                }
+              }
+              const willRunMaintenance =
+                currentWalkObservations.length > 0 || dbHasPendingMaintenance;
+              // Pass already-loaded in-memory active dedupeKeys so retirement never decompresses
+              // thousands of active file_blobs synchronously inside the SQLite write transaction.
+              let liveDedupeKeysByPath: Map<string, readonly string[]> | undefined;
+              if (willRunMaintenance && currentWalkObservations.length > 0) {
+                liveDedupeKeysByPath = new Map();
+                for (const [filePath, entry] of fileCache) {
+                  liveDedupeKeysByPath.set(filePath, getFileMeta(entry).uniqueDedupeKeys);
+                }
+                for (const deletedPath of deletedPathsSnapshot) {
+                  if (!fileCache.has(deletedPath)) liveDedupeKeysByPath.delete(deletedPath);
+                }
+                for (const item of dirtyFilesList) {
+                  if (!liveDedupeKeysByPath.has(item.path)) {
+                    liveDedupeKeysByPath.set(item.path, getFileMeta(item.entry).uniqueDedupeKeys);
+                  }
+                }
+              }
+              return commitUsageCacheBatch(db, {
                 formats: transcriptFormats,
                 nowMs,
                 sources: [...dirtySourcesSnapshot.values()],
@@ -1518,11 +1538,12 @@ export const make = Effect.gen(function* () {
                 dirtyFiles: dirtyFilesList,
                 deletedPaths: deletedPathsSnapshot,
                 dirtySeqs: dirtySeqsList,
-                walkObservations: walkObservationsList,
+                walkObservations: currentWalkObservations,
                 ...(liveDedupeKeysByPath === undefined ? {} : { liveDedupeKeysByPath }),
                 ...(effectiveCutoffMs > 0 ? { retentionCutoffMs: effectiveCutoffMs } : {}),
                 runMaintenance: willRunMaintenance,
-              }),
+              });
+            },
             catch: (cause) => new UsageSqliteError({ cause }),
           }).pipe(Effect.orElseSucceed(({ cause }) => ({ ok: false as const, cause })));
         // Serialize retention cutoff revalidation + SQLite commit against concurrent updateSettings
@@ -1652,7 +1673,7 @@ export const make = Effect.gen(function* () {
       // Flush scan readers (including AntigravityUsage) before reading meta.revision so debounced
       // writes from scan readers cannot bump revision right after we stamp the summary cache.
       yield* flushScanReaders;
-      const flushedAntigravityGeneration = yield* antigravityUsage.getCacheGeneration;
+      const flushedAntigravityGeneration = yield* antigravityUsage.getPersistedCacheGeneration;
       const ratesStat = yield* statFingerprint(ratesCachePath);
       const activeDb = cacheDb;
       let sqliteRevisionFailed = false;
@@ -1681,6 +1702,8 @@ export const make = Effect.gen(function* () {
           ? yield* statFingerprint(scanCachePath)
           : null;
       const currentAntigravityGeneration = yield* antigravityUsage.getCacheGeneration;
+      const currentPersistedAntigravityGeneration =
+        yield* antigravityUsage.getPersistedCacheGeneration;
       // Keep summaryCacheDirty set if the scan cache snapshot is not on disk yet or drifted from
       // in-memory state, so the next flush writes both together.
       if (
@@ -1689,6 +1712,7 @@ export const make = Effect.gen(function* () {
         persistedFileCacheVersion === fileCacheVersion &&
         persistedRatesVersion === ratesVersion &&
         flushedAntigravityGeneration === currentAntigravityGeneration &&
+        currentPersistedAntigravityGeneration === currentAntigravityGeneration &&
         (sqliteRevision !== null || (jsonScanStat !== null && jsonScanStat.size > 0))
       ) {
         summaryCacheDirty = false;

@@ -25686,5 +25686,45 @@
   "1d693f240f41851d": "Citar",
   "dcb66ca96253d444": "Citar seleção no editor de mensagens",
   "d1e9fedec3944e77": "Comentar seleção",
-  "742ebcf8df19d4d8": "Comentar"
+  "742ebcf8df19d4d8": "Comentar",
+  "b1305b0b0f2f9483": "Artefatos do modo código",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": ", ["count"], " thread inativa limpa."],
+        "other": [["environment"], ": ", ["count"], " threads inativas limpas."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Sessões do provedor",
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": ",
+    ["removed"],
+    " removidas, ",
+    ["skipped"],
+    " mantidas."
+  ],
+  "9b3527d7dc1891be": "Padrões de retenção automática de armazenamento",
+  "876b3bbdc72e9cf7": [
+    "A limpeza automática agora mantém por padrão logs recentes, capturas do navegador, artefatos do modo código, histórico compactado e sessões do provedor. A exclusão automática aguarda até ",
+    ["date"],
+    " para que você possa ajustar ou desativar qualquer regra. Worktrees continuam desativados a menos que você os ative."
+  ],
+  "bc121133901385f2": "A limpeza automática agora mantém por padrão logs recentes, capturas do navegador, artefatos do modo código, histórico compactado e sessões do provedor. Instalações existentes aguardam 7 dias antes da primeira exclusão automática para que você possa ajustar ou desativar qualquer regra. Worktrees continuam desativados a menos que você os ative.",
+  "5dd7cd01819e5b11": "Excluir artefatos antigos do modo código",
+  "bb9df222d9b6355a": "Excluir arquivos temporários de script, mídia e registros de chamadas de threads inativas após este número de dias. Threads ativas são mantidas.",
+  "dcf10adbbd05b6be": "Compactar payloads de threads inativas",
+  "559d091194a83a44": "Compactar sem perdas saídas grandes de ferramentas em threads inativas após este número de dias para economizar espaço no banco de dados.",
+  "4b87f3dfbdd823de": "Excluir sessões antigas do provedor",
+  "74d420cf8abd8734": "Excluir bancos de dados de sessões inativas do Antigravity após este número de dias preservando o histórico de uso e os arquivos do usuário.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": A exclusão automática está pausada durante o período de carência de 7 dias."
+  ]
 }

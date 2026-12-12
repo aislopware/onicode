@@ -740,4 +740,82 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         }
       }),
   );
+
+  it.effect("enforces configured logsAfterDays while protecting active thread log files", () =>
+    Effect.gen(function* () {
+      const nowMs = Date.parse("2026-06-10T12:00:00.000Z");
+      const dayMs = 24 * 60 * 60 * 1_000;
+      yield* TestClock.setTime(nowMs);
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const expiredPath = ownedLogPath(basePath, "expired");
+      const freshPath = ownedLogPath(basePath, "fresh");
+      const activePath = ownedLogPath(basePath, "active");
+
+      try {
+        NodeFS.writeFileSync(expiredPath, "expired");
+        NodeFS.utimesSync(expiredPath, (nowMs - 8 * dayMs) / 1_000, (nowMs - 8 * dayMs) / 1_000);
+        NodeFS.writeFileSync(freshPath, "fresh");
+        NodeFS.utimesSync(freshPath, (nowMs - 5 * dayMs) / 1_000, (nowMs - 5 * dayMs) / 1_000);
+
+        const store = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          logsAfterDays: 7,
+        });
+        assert.equal(NodeFS.existsSync(expiredPath), false);
+        assert.equal(NodeFS.existsSync(freshPath), true);
+
+        // An active thread log written within the retention interval stays protected even if its mtime is backdated.
+        const logger = store.logger("native");
+        yield* logger.write({ id: "active-1" }, ThreadId.make("active"));
+        NodeFS.utimesSync(activePath, (nowMs - 10 * dayMs) / 1_000, (nowMs - 10 * dayMs) / 1_000);
+        yield* TestClock.adjust("5 minutes");
+        yield* logger.write({ id: "active-2" }, ThreadId.make("active"));
+        assert.equal(NodeFS.existsSync(activePath), true);
+        yield* store.close();
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("keeps old logs when logsAfterDays is null while still enforcing the size cap", () =>
+    Effect.gen(function* () {
+      const nowMs = Date.parse("2026-06-10T12:00:00.000Z");
+      const dayMs = 24 * 60 * 60 * 1_000;
+      yield* TestClock.setTime(nowMs);
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const oldestPath = ownedLogPath(basePath, "oldest");
+      const newerOldPath = ownedLogPath(basePath, "newer-old");
+
+      try {
+        NodeFS.writeFileSync(oldestPath, "a".repeat(200));
+        NodeFS.utimesSync(oldestPath, (nowMs - 90 * dayMs) / 1_000, (nowMs - 90 * dayMs) / 1_000);
+        NodeFS.writeFileSync(newerOldPath, "b".repeat(100));
+        NodeFS.utimesSync(newerOldPath, (nowMs - 60 * dayMs) / 1_000, (nowMs - 60 * dayMs) / 1_000);
+
+        const storeKeepAll = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          logsAfterDays: null,
+          maxTotalBytes: 1_000,
+        });
+        assert.equal(NodeFS.existsSync(oldestPath), true);
+        assert.equal(NodeFS.existsSync(newerOldPath), true);
+        yield* storeKeepAll.close();
+
+        // With a tighter total size cap, only the oldest file is evicted to return under budget.
+        const storeCapped = yield* makeEventNdjsonLogStore(basePath, {
+          batchWindowMs: 0,
+          logsAfterDays: null,
+          maxTotalBytes: 150,
+        });
+        assert.equal(NodeFS.existsSync(oldestPath), false);
+        assert.equal(NodeFS.existsSync(newerOldPath), true);
+        yield* storeCapped.close();
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
 });

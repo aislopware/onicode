@@ -25703,5 +25703,45 @@
   "1d693f240f41851d": "Citar",
   "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
   "d1e9fedec3944e77": "Comentar la selección",
-  "742ebcf8df19d4d8": "Comentar"
+  "742ebcf8df19d4d8": "Comentar",
+  "b1305b0b0f2f9483": "Artefactos del modo código",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": Se limpió ", ["count"], " hilo inactivo."],
+        "other": [["environment"], ": Se limpiaron ", ["count"], " hilos inactivos."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Sesiones de proveedor",
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": ",
+    ["removed"],
+    " eliminadas, ",
+    ["skipped"],
+    " conservadas."
+  ],
+  "9b3527d7dc1891be": "Valores predeterminados de retención automática",
+  "876b3bbdc72e9cf7": [
+    "La limpieza automática ahora conserva de forma predeterminada registros recientes, capturas del navegador, artefactos del modo código, historial comprimido y sesiones de proveedor. La eliminación automática espera hasta el ",
+    ["date"],
+    " para que puedas ajustar o desactivar cualquier regla. Los worktrees permanecen desactivados a menos que los actives."
+  ],
+  "bc121133901385f2": "La limpieza automática ahora conserva de forma predeterminada registros recientes, capturas del navegador, artefactos del modo código, historial comprimido y sesiones de proveedor. Las instalaciones existentes esperan 7 días antes de la primera eliminación automática para que puedas ajustar o desactivar cualquier regla. Los worktrees permanecen desactivados a menos que los actives.",
+  "5dd7cd01819e5b11": "Eliminar artefactos antiguos del modo código",
+  "bb9df222d9b6355a": "Eliminar archivos temporales de scripts, medios y diarios de llamadas de hilos inactivos tras este número de días. Los hilos activos se conservan.",
+  "dcf10adbbd05b6be": "Comprimir cargas de hilos inactivos",
+  "559d091194a83a44": "Comprimir sin pérdidas las salidas grandes de herramientas en hilos inactivos tras este número de días para ahorrar espacio en la base de datos.",
+  "4b87f3dfbdd823de": "Eliminar sesiones de proveedor antiguas",
+  "74d420cf8abd8734": "Eliminar bases de datos de sesiones inactivas de Antigravity tras este número de días preservando el historial de uso y los archivos del usuario.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": La eliminación automática está en pausa durante el período de gracia de 7 días."
+  ]
 }

@@ -25717,5 +25717,45 @@
   "1d693f240f41851d": "Zitieren",
   "dcb66ca96253d444": "Auswahl im Eingabefeld zitieren",
   "d1e9fedec3944e77": "Auswahl kommentieren",
-  "742ebcf8df19d4d8": "Kommentieren"
+  "742ebcf8df19d4d8": "Kommentieren",
+  "b1305b0b0f2f9483": "Code-Modus-Artefakte",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": ", ["count"], " inaktiven Thread bereinigt."],
+        "other": [["environment"], ": ", ["count"], " inaktive Threads bereinigt."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Anbieter-Sitzungen",
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": ",
+    ["removed"],
+    " entfernt, ",
+    ["skipped"],
+    " behalten."
+  ],
+  "9b3527d7dc1891be": "Standardwerte für automatische Speicherbereinigung",
+  "876b3bbdc72e9cf7": [
+    "Die automatische Bereinigung behält jetzt standardmäßig aktuelle Protokolle, Browser-Aufnahmen, Code-Modus-Artefakte, komprimierten Verlauf und Anbieter-Sitzungen. Die automatische Löschung wartet bis ",
+    ["date"],
+    ", damit Sie jede Regel anpassen oder deaktivieren können. Worktrees bleiben deaktiviert, sofern Sie sie nicht aktivieren."
+  ],
+  "bc121133901385f2": "Die automatische Bereinigung behält jetzt standardmäßig aktuelle Protokolle, Browser-Aufnahmen, Code-Modus-Artefakte, komprimierten Verlauf und Anbieter-Sitzungen. Bestehende Installationen warten 7 Tage bis zur ersten automatischen Löschung, damit Sie jede Regel anpassen oder deaktivieren können. Worktrees bleiben deaktiviert, sofern Sie sie nicht aktivieren.",
+  "5dd7cd01819e5b11": "Alte Code-Modus-Artefakte löschen",
+  "bb9df222d9b6355a": "Auslagerungsdateien, Medien und Aufrufprotokolle inaktiver Threads nach dieser Anzahl von Tagen löschen. Aktive Threads bleiben erhalten.",
+  "dcf10adbbd05b6be": "Payloads inaktiver Threads komprimieren",
+  "559d091194a83a44": "Große Tool-Ausgaben in inaktiven Threads nach dieser Anzahl von Tagen verlustfrei komprimieren, um Datenbankspeicher zu sparen.",
+  "4b87f3dfbdd823de": "Alte Anbieter-Sitzungen löschen",
+  "74d420cf8abd8734": "Inaktive Antigravity-Sitzungsdatenbanken nach dieser Anzahl von Tagen löschen und dabei Nutzungsverlauf und Benutzerdateien behalten.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Die automatische Löschung ist während der 7-tägigen Übergangsfrist pausiert."
+  ]
 }

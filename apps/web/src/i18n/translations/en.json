@@ -25387,5 +25387,38 @@
   "1d693f240f41851d": "Quote",
   "dcb66ca96253d444": "Quote selection in composer",
   "d1e9fedec3944e77": "Comment on selection",
-  "742ebcf8df19d4d8": "Comment"
+  "742ebcf8df19d4d8": "Comment",
+  "b1305b0b0f2f9483": "Code mode artifacts",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": Cleaned ", ["count"], " idle thread."],
+        "other": [["environment"], ": Cleaned ", ["count"], " idle threads."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Provider sessions",
+  "db84b5d037b94aca": [["environment"], ": ", ["removed"], " removed, ", ["skipped"], " kept."],
+  "9b3527d7dc1891be": "Automatic storage retention defaults",
+  "876b3bbdc72e9cf7": [
+    "Automatic cleanup now keeps recent logs, browser captures, code mode artifacts, compressed history, and provider sessions by default. Automatic deletion waits until ",
+    ["date"],
+    " so you can adjust or turn off any rule. Worktrees stay off unless you enable them."
+  ],
+  "bc121133901385f2": "Automatic cleanup now keeps recent logs, browser captures, code mode artifacts, compressed history, and provider sessions by default. Existing installs wait 7 days before the first automatic deletion so you can adjust or turn off any rule. Worktrees stay off unless you enable them.",
+  "5dd7cd01819e5b11": "Delete old code mode artifacts",
+  "bb9df222d9b6355a": "Delete idle script spills, media, and call journals after this many days. Active threads are kept.",
+  "dcf10adbbd05b6be": "Compress idle thread payloads",
+  "559d091194a83a44": "Losslessly compress large tool outputs in idle threads after this many days to save database space.",
+  "4b87f3dfbdd823de": "Delete old provider sessions",
+  "74d420cf8abd8734": "Delete idle Antigravity session databases after this many days while preserving usage history and user files.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Automatic deletion is paused during the 7-day grace period."
+  ]
 }

@@ -27562,5 +27562,47 @@
   "1d693f240f41851d": "Cytuj",
   "dcb66ca96253d444": "Zacytuj zaznaczenie w kompozytorze",
   "d1e9fedec3944e77": "Skomentuj zaznaczenie",
-  "742ebcf8df19d4d8": "Skomentuj"
+  "742ebcf8df19d4d8": "Skomentuj",
+  "b1305b0b0f2f9483": "Artefakty trybu kodu",
+  "87f39c9c5edf43b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["environment"], ": Wyczyszczono ", ["count"], " nieaktywny wątek."],
+        "few": [["environment"], ": Wyczyszczono ", ["count"], " nieaktywne wątki."],
+        "many": [["environment"], ": Wyczyszczono ", ["count"], " nieaktywnych wątków."],
+        "other": [["environment"], ": Wyczyszczono ", ["count"], " nieaktywnych wątków."]
+      }
+    ]
+  ],
+  "c3ee5e5b9c9f4ce0": "Sesje dostawcy",
+  "db84b5d037b94aca": [
+    ["environment"],
+    ": usunięto ",
+    ["removed"],
+    ", zachowano ",
+    ["skipped"],
+    "."
+  ],
+  "9b3527d7dc1891be": "Domyślne ustawienia automatycznego przechowywania",
+  "876b3bbdc72e9cf7": [
+    "Automatyczne czyszczenie domyślnie zachowuje teraz bieżące logi, zrzuty przeglądarki, artefakty trybu kodu, skompresowaną historię i sesje dostawcy. Automatyczne usuwanie poczeka do ",
+    ["date"],
+    ", aby można było dostosować lub wyłączyć dowolną regułę. Worktree pozostają wyłączone, dopóki ich nie włączysz."
+  ],
+  "bc121133901385f2": "Automatyczne czyszczenie domyślnie zachowuje teraz bieżące logi, zrzuty przeglądarki, artefakty trybu kodu, skompresowaną historię i sesje dostawcy. Istniejące instalacje czekają 7 dni przed pierwszym automatycznym usunięciem, aby można było dostosować lub wyłączyć dowolną regułę. Worktree pozostają wyłączone, dopóki ich nie włączysz.",
+  "5dd7cd01819e5b11": "Usuwaj stare artefakty trybu kodu",
+  "bb9df222d9b6355a": "Usuwaj zrzuty skryptów, multimedia i dzienniki wywołań nieaktywnych wątków po tej liczbie dni. Aktywne wątki są zachowywane.",
+  "dcf10adbbd05b6be": "Kompresuj dane nieaktywnych wątków",
+  "559d091194a83a44": "Bezstratnie kompresuj duże wyniki narzędzi w nieaktywnych wątkach po tej liczbie dni, aby zaoszczędzić miejsce w bazie danych.",
+  "4b87f3dfbdd823de": "Usuwaj stare sesje dostawcy",
+  "74d420cf8abd8734": "Usuwaj nieaktywne bazy danych sesji Antigravity po tej liczbie dni, zachowując historię użycia i pliki użytkownika.",
+  "d767d49e774bba6d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ": Automatyczne usuwanie jest wstrzymane podczas 7-dniowego okresu karencji."
+  ]
 }

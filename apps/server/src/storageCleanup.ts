@@ -12,10 +12,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type {
   OrchestrationV2ThreadShell,
   ProjectId,
+  ProviderSessionId,
   ServerSettings,
   ServerSettingsError,
   WorktreeCleanupRules,
   StorageCleanupReport,
+  StorageCleanupSettings,
   TaskFolder,
   ThreadId,
 } from "@onicode/contracts";
@@ -42,18 +44,21 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
+import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
+import * as HubExecControl from "./codeMode/HubExecControl.ts";
+import {
+  sweepCodeModeArtifacts,
+  type CodeModeThreadCandidate,
+} from "./codeMode/codeModeCleanup.ts";
 import {
   codeModeOldBuildPaths,
   codeModeRoots,
+  codeModeThreadDirs,
   codeModeThreadSegment,
+  legacyCodeModeThreadDirs,
   legacyCodeModeThreadSegment,
 } from "./codeMode/codeModePaths.ts";
-import {
-  archivedThreadsWithState,
-  cleanupThreadState,
-  codeModeStateUsage,
-  sweepOrphanBlobs,
-} from "./codeMode/CodeModeStateStore.ts";
+import * as FeatureMetrics from "./observability/FeatureMetrics.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -64,6 +69,13 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as CheckpointRefCleanup from "./orchestration-v2/CheckpointRefCleanup.ts";
+import {
+  AntigravitySessionGcCallbackError,
+  runAntigravitySessionGc,
+  type AntigravityKnownThreadInfo,
+  type AntigravitySessionGcInput,
+  type AntigravitySessionGcResult,
+} from "./provider/acp/AntigravitySessionGc.ts";
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
@@ -71,6 +83,7 @@ import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
+import { resolveStorageRetentionGrace } from "./storageRetentionGrace.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -129,8 +142,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
-// An archived thread keeps its call journal this long, so unarchiving soon after loses nothing.
-const ARCHIVED_CALL_JOURNAL_DAYS = 7;
+const ANTIGRAVITY_UNKNOWN_MIN_DAYS = 30;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
@@ -180,6 +192,22 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
       left.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
       right.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
     ),
+  );
+}
+
+function sameCleanupRules(left: StorageCleanupSettings, right: StorageCleanupSettings): boolean {
+  return (
+    left.worktreeKeepWhen === right.worktreeKeepWhen &&
+    left.worktreeAfterDays === right.worktreeAfterDays &&
+    left.worktreeSettledAfterDays === right.worktreeSettledAfterDays &&
+    left.worktreeOnMerge === right.worktreeOnMerge &&
+    left.worktreeOnDelete === right.worktreeOnDelete &&
+    left.worktreeUnchanged === right.worktreeUnchanged &&
+    left.browserArtifactsAfterDays === right.browserArtifactsAfterDays &&
+    left.logsAfterDays === right.logsAfterDays &&
+    left.codeModeArtifactsAfterDays === right.codeModeArtifactsAfterDays &&
+    left.providerSessionsAfterDays === right.providerSessionsAfterDays &&
+    left.defaultsGraceUntil === right.defaultsGraceUntil
   );
 }
 
@@ -344,6 +372,28 @@ export function storageCleanupPullRequestMerged(
   );
 }
 
+type AntigravitySessionGcFn = (
+  input: AntigravitySessionGcInput,
+) => Effect.Effect<AntigravitySessionGcResult, AntigravitySessionGcCallbackError>;
+
+/** Antigravity session GC runner; defaults to `runAntigravitySessionGc` and can be overridden in tests. */
+export const AntigravitySessionGcRunner = Context.Reference<AntigravitySessionGcFn>(
+  "onicode/storageCleanup/AntigravitySessionGcRunner",
+  { defaultValue: () => runAntigravitySessionGc },
+);
+
+export interface CodeModeCleanupCapOverrides {
+  readonly spillsCapBytes?: number;
+  readonly mediaCapBytes?: number;
+  readonly stateCapBytes?: number;
+}
+
+/** Optional overrides for code-mode global cap ceilings; defaults to production 256/512/512 MiB caps. */
+export const CodeModeCleanupCaps = Context.Reference<CodeModeCleanupCapOverrides>(
+  "onicode/storageCleanup/CodeModeCleanupCaps",
+  { defaultValue: () => ({}) },
+);
+
 export class StorageCleanup extends Context.Service<
   StorageCleanup,
   {
@@ -371,6 +421,11 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const codeModeDirs = yield* Effect.serviceOption(CodeModeDirs.CodeModeDirs);
+  const execControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+  const antigravityGcRunner = yield* AntigravitySessionGcRunner;
+  const codeModeCleanupCaps = yield* CodeModeCleanupCaps;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const orphanSizes = new Map<string, number | null>();
   const stateContext = yield* Effect.context<
     SqlClient.SqlClient | FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
@@ -2543,15 +2598,551 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
-  const sweepCallJournal = Effect.fn("StorageCleanup.sweepCallJournal")(function* (now: number) {
-    const archivedBefore = DateTime.formatIso(
-      DateTime.makeUnsafe(now - ARCHIVED_CALL_JOURNAL_DAYS * DAY_MS),
-    );
-    for (const threadId of yield* archivedThreadsWithState(archivedBefore)) {
-      yield* cleanupThreadState(threadId);
+  const cleanupCodeModeThread = Effect.fn("StorageCleanup.cleanupCodeModeThread")(function* (
+    threadId: ThreadId,
+  ) {
+    if (Option.isSome(codeModeDirs)) {
+      yield* codeModeDirs.value.cleanupThread(threadId);
+      return;
     }
-    const orphans = yield* sweepOrphanBlobs();
-    return { usage: yield* codeModeStateUsage(), freedBytes: orphans.bytes };
+    const dirs = codeModeThreadDirs(config.stateDir, threadId);
+    const legacy = legacyCodeModeThreadDirs(config.stateDir, threadId);
+    yield* Effect.forEach(
+      [dirs.spills, dirs.media, dirs.mcpDocs, legacy.spills, legacy.media, legacy.mcpDocs],
+      (target) => fs.remove(target, { recursive: true, force: true }),
+    );
+  });
+
+  const hasLiveProviderSessionForThread = Effect.fn(
+    "StorageCleanup.hasLiveProviderSessionForThread",
+  )(function* (threadId: ThreadId): Effect.fn.Return<boolean> {
+    const rowsExit = yield* Effect.exit(
+      sql<{ readonly providerSessionId: string | null }>`
+        SELECT provider_session_id AS "providerSessionId"
+        FROM orchestration_v2_projection_provider_sessions
+        WHERE thread_id = ${threadId} AND status != 'stopped'
+        UNION
+        SELECT provider_session_id AS "providerSessionId"
+        FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ${threadId} AND provider_session_id IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly),
+    );
+    if (Exit.isFailure(rowsExit)) return true;
+    for (const row of rowsExit.value) {
+      if (typeof row.providerSessionId !== "string" || row.providerSessionId.length === 0) {
+        continue;
+      }
+      const live = yield* providerSessions
+        .isLive(row.providerSessionId as ProviderSessionId)
+        .pipe(Effect.catchCause(() => Effect.succeed(true)));
+      if (live) return true;
+    }
+    return false;
+  });
+
+  const isCodeModeThreadActive = Effect.fn("StorageCleanup.isCodeModeThreadActive")(function* (
+    threadId: ThreadId,
+  ): Effect.fn.Return<boolean> {
+    if (Option.isSome(execControl)) {
+      const hasActiveExec = yield* execControl.value
+        .hasActiveExec(threadId)
+        .pipe(Effect.orElseSucceed(() => true));
+      if (hasActiveExec) return true;
+    }
+    if (yield* hasLiveProviderSessionForThread(threadId)) return true;
+    const latestSettingsExit = yield* Effect.exit(settingsService.getSettings);
+    if (Exit.isFailure(latestSettingsExit)) return true;
+    const shellExit = yield* Effect.exit(projections.getThreadShell(threadId));
+    if (Exit.isFailure(shellExit)) return true;
+    const checkNow = yield* Clock.currentTimeMillis;
+    if (
+      shellExit.value !== null &&
+      shellExit.value.deletedAt === null &&
+      !threadIdle(shellExit.value, checkNow, latestSettingsExit.value)
+    ) {
+      return true;
+    }
+    const sqlActiveExit = yield* Effect.exit(
+      sql<{ readonly active: number }>`
+        SELECT (
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS t
+            WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL
+          )
+          AND (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              WHERE r.thread_id = ${threadId}
+                AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+              WHERE req.thread_id = ${threadId}
+                AND req.status IN ('pending', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+              WHERE sub.thread_id = ${threadId}
+                AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+              WHERE eff.thread_id = ${threadId}
+                AND eff.status IN ('pending', 'running')
+            )
+          )
+        ) AS active
+      `.pipe(NodeSqliteClient.readOnly),
+    );
+    if (Exit.isFailure(sqlActiveExit)) return true;
+    return sqlActiveExit.value[0]?.active === 1;
+  });
+
+  const collectCodeModeCandidates = Effect.fn("StorageCleanup.collectCodeModeCandidates")(
+    function* (serverSettings: ServerSettings, now: number) {
+      const snapshot = yield* readThreads();
+      const candidates: Array<CodeModeThreadCandidate> = [];
+      const seen = new Set<string>();
+      for (const thread of snapshot.threads) {
+        seen.add(thread.id);
+        const hasActiveExec = Option.isSome(execControl)
+          ? yield* execControl.value.hasActiveExec(thread.id).pipe(Effect.orElseSucceed(() => true))
+          : false;
+        const hasLiveSession = yield* hasLiveProviderSessionForThread(thread.id);
+        const idleAtMs = Math.max(
+          storageCleanupActivityAt(thread),
+          thread.settledAt == null ? 0 : DateTime.toEpochMillis(thread.settledAt),
+          thread.archivedAt == null ? 0 : DateTime.toEpochMillis(thread.archivedAt),
+        );
+        candidates.push({
+          threadId: thread.id,
+          idleAtMs,
+          active: !threadIdle(thread, now, serverSettings) || hasActiveExec || hasLiveSession,
+        });
+      }
+      const sqlThreads = yield* sql<{
+        readonly threadId: ThreadId;
+        readonly createdAt: string;
+        readonly updatedAt: string;
+        readonly archivedAt: string | null;
+        readonly active: number;
+      }>`
+        SELECT
+          t.thread_id AS "threadId",
+          t.created_at AS "createdAt",
+          t.updated_at AS "updatedAt",
+          t.archived_at AS "archivedAt",
+          (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              WHERE r.thread_id = t.thread_id
+                AND r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req
+              WHERE req.thread_id = t.thread_id
+                AND req.status IN ('pending', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS sub
+              WHERE sub.thread_id = t.thread_id
+                AND sub.status IN ('pending', 'starting', 'running', 'waiting')
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS eff
+              WHERE eff.thread_id = t.thread_id
+                AND eff.status IN ('pending', 'running')
+            )
+          ) AS active
+        FROM orchestration_v2_projection_threads AS t
+        WHERE t.deleted_at IS NULL
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const row of sqlThreads) {
+        if (typeof row.threadId !== "string" || seen.has(row.threadId)) continue;
+        seen.add(row.threadId);
+        const hasActiveExec = Option.isSome(execControl)
+          ? yield* execControl.value
+              .hasActiveExec(row.threadId)
+              .pipe(Effect.orElseSucceed(() => true))
+          : false;
+        const hasLiveSession = yield* hasLiveProviderSessionForThread(row.threadId);
+        const parsed = [row.updatedAt, row.createdAt, row.archivedAt]
+          .map((value) => (value ? Date.parse(value) : Number.NaN))
+          .filter(Number.isFinite);
+        candidates.push({
+          threadId: row.threadId,
+          idleAtMs: parsed.length > 0 ? Math.max(...parsed) : now,
+          active: row.active === 1 || hasActiveExec || hasLiveSession,
+        });
+      }
+      return candidates;
+    },
+  );
+
+  const sweepCallJournal = Effect.fn("StorageCleanup.sweepCallJournal")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+    afterDays: number | null,
+    enforceCaps: boolean,
+  ) {
+    const candidates = yield* collectCodeModeCandidates(serverSettings, now);
+    return yield* sweepCodeModeArtifacts({
+      stateDir: config.stateDir,
+      now,
+      afterDays,
+      enforceCaps,
+      candidates,
+      cleanupThread: cleanupCodeModeThread,
+      isThreadActive: isCodeModeThreadActive,
+      ...(codeModeCleanupCaps.spillsCapBytes === undefined
+        ? {}
+        : { spillsCapBytes: codeModeCleanupCaps.spillsCapBytes }),
+      ...(codeModeCleanupCaps.mediaCapBytes === undefined
+        ? {}
+        : { mediaCapBytes: codeModeCleanupCaps.mediaCapBytes }),
+      ...(codeModeCleanupCaps.stateCapBytes === undefined
+        ? {}
+        : { stateCapBytes: codeModeCleanupCaps.stateCapBytes }),
+    });
+  });
+
+  const buildAntigravityKnownThreadInfo = (
+    shell: OrchestrationV2ThreadShell | null,
+    providerThreadId: string,
+    threadId: string | null,
+    now: number,
+    serverSettings: ServerSettings,
+    unreadableLiveThread = false,
+  ): AntigravityKnownThreadInfo => {
+    if (shell === null) {
+      return {
+        ...(threadId === null ? {} : { threadId }),
+        providerThreadId,
+        idle: threadId === null || !unreadableLiveThread,
+        pinned: false,
+        hasActiveRun: false,
+        hasPendingRequest: false,
+        hasPendingBackgroundWork: false,
+      };
+    }
+    if (shell.deletedAt !== null) {
+      return {
+        ...(threadId === null ? {} : { threadId }),
+        providerThreadId,
+        idle: true,
+        pinned: false,
+        hasActiveRun: false,
+        hasPendingRequest: false,
+        hasPendingBackgroundWork: false,
+      };
+    }
+    const hasPendingBackgroundWork =
+      (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      threadHasQueuedTurnStart(shell, now) ||
+      heldForLimitRecovery(shell, now, serverSettings);
+    return {
+      threadId: shell.id,
+      providerThreadId,
+      idle: threadIdle(shell, now, serverSettings),
+      pinned: shell.pinnedAt != null,
+      hasActiveRun: shell.activeRunId !== null,
+      hasPendingRequest: shell.pendingRuntimeRequest !== null,
+      hasPendingBackgroundWork,
+    };
+  };
+
+  const mergeAntigravityKnownThreadInfo = (
+    existing: AntigravityKnownThreadInfo | undefined,
+    next: AntigravityKnownThreadInfo,
+  ): AntigravityKnownThreadInfo =>
+    existing === undefined
+      ? next
+      : {
+          ...next,
+          ...(next.threadId !== undefined
+            ? { threadId: next.threadId }
+            : existing.threadId !== undefined
+              ? { threadId: existing.threadId }
+              : {}),
+          ...(next.providerThreadId !== undefined
+            ? { providerThreadId: next.providerThreadId }
+            : existing.providerThreadId !== undefined
+              ? { providerThreadId: existing.providerThreadId }
+              : {}),
+          idle: existing.idle && next.idle,
+          pinned: existing.pinned || next.pinned,
+          hasActiveRun: existing.hasActiveRun || next.hasActiveRun,
+          hasPendingRequest: existing.hasPendingRequest || next.hasPendingRequest,
+          hasPendingBackgroundWork:
+            existing.hasPendingBackgroundWork || next.hasPendingBackgroundWork,
+        };
+
+  const antigravityThreadExistsLiveInSql = Effect.fn(
+    "StorageCleanup.antigravityThreadExistsLiveInSql",
+  )(function* (threadId: string) {
+    const rows = yield* sql<{ readonly existsLive: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NULL
+      ) AS "existsLive"
+    `.pipe(NodeSqliteClient.readOnly);
+    return rows[0]?.existsLive === 1;
+  });
+
+  const cleanAntigravitySessions = Effect.fn("StorageCleanup.cleanAntigravitySessions")(function* (
+    serverSettings: ServerSettings,
+    days: number | null,
+    now: number,
+  ) {
+    if (days === null) return undefined;
+    const managedProfilesRoot = path.join(config.stateDir, "providers", "antigravity");
+    if (!(yield* fs.exists(managedProfilesRoot))) return undefined;
+    const rootStat = yield* fs.lstat(managedProfilesRoot);
+    if (rootStat.type !== "Directory") return undefined;
+    const realManagedRoot = yield* fs.realPath(managedProfilesRoot);
+    const profiles = yield* fs.readDirectory(realManagedRoot);
+    const validProfiles: Array<{ readonly profile: string; readonly realProfile: string }> = [];
+    for (const profile of profiles) {
+      const profilePath = path.join(realManagedRoot, profile);
+      const stat = yield* fs.lstat(profilePath).pipe(Effect.option);
+      if (stat._tag === "None" || stat.value.type !== "Directory") continue;
+      const realProfile = yield* fs.realPath(profilePath).pipe(Effect.option);
+      if (realProfile._tag === "None" || realProfile.value !== profilePath) continue;
+      if (!(yield* fs.exists(path.join(realProfile.value, "antigravity-acp")))) continue;
+      validProfiles.push({ profile, realProfile: realProfile.value });
+    }
+    if (validProfiles.length === 0) return undefined;
+
+    const snapshot = yield* readThreads();
+    const shellsById = new Map<string, OrchestrationV2ThreadShell>(
+      snapshot.threads.map((thread) => [thread.id, thread]),
+    );
+    const providerThreadRows = yield* sql<{
+      readonly providerThreadId: string;
+      readonly threadId: string | null;
+      readonly providerSessionId: string | null;
+      readonly nativeId: string | null;
+    }>`
+      SELECT
+        provider_thread_id AS "providerThreadId",
+        thread_id AS "threadId",
+        provider_session_id AS "providerSessionId",
+        CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+          ELSE NULL END AS "nativeId"
+      FROM orchestration_v2_projection_provider_threads
+      WHERE COALESCE(driver, provider) = 'antigravity'
+    `.pipe(NodeSqliteClient.readOnly);
+
+    const knownThreads = new Map<string, AntigravityKnownThreadInfo>();
+    const sessionsByConversation = new Map<string, Set<ProviderSessionId>>();
+    for (const row of providerThreadRows) {
+      if (typeof row.nativeId !== "string" || row.nativeId.length === 0) continue;
+      if (typeof row.providerThreadId !== "string") continue;
+      if (typeof row.providerSessionId === "string" && row.providerSessionId.length > 0) {
+        const set = sessionsByConversation.get(row.nativeId) ?? new Set<ProviderSessionId>();
+        set.add(row.providerSessionId as ProviderSessionId);
+        sessionsByConversation.set(row.nativeId, set);
+      }
+      const threadId = typeof row.threadId === "string" ? row.threadId : null;
+      const shell = threadId !== null ? (shellsById.get(threadId) ?? null) : null;
+      const unreadableLive =
+        shell === null && threadId !== null
+          ? yield* antigravityThreadExistsLiveInSql(threadId).pipe(Effect.orElseSucceed(() => true))
+          : false;
+      const info = buildAntigravityKnownThreadInfo(
+        shell,
+        row.providerThreadId,
+        threadId,
+        now,
+        serverSettings,
+        unreadableLive,
+      );
+      knownThreads.set(
+        row.nativeId,
+        mergeAntigravityKnownThreadInfo(knownThreads.get(row.nativeId), info),
+      );
+    }
+
+    const recheckThread = Effect.fn("StorageCleanup.recheckAntigravityThread")(function* (
+      conversationId: string,
+    ): Effect.fn.Return<AntigravityKnownThreadInfo | undefined, AntigravitySessionGcCallbackError> {
+      const matchingRows = yield* sql<{
+        readonly providerThreadId: string;
+        readonly threadId: string | null;
+      }>`
+        SELECT
+          provider_thread_id AS "providerThreadId",
+          thread_id AS "threadId"
+        FROM orchestration_v2_projection_provider_threads
+        WHERE COALESCE(driver, provider) = 'antigravity'
+          AND CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+            ELSE NULL END = ${conversationId}
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(
+          (cause) =>
+            new AntigravitySessionGcCallbackError({
+              message: "Failed to query Antigravity provider threads while rechecking thread",
+              cause,
+            }),
+        ),
+      );
+      if (matchingRows.length === 0) return undefined;
+      const latestSettings = yield* settingsService.getSettings.pipe(
+        Effect.mapError(
+          (cause) =>
+            new AntigravitySessionGcCallbackError({
+              message: "Failed to read settings while rechecking Antigravity thread",
+              cause,
+            }),
+        ),
+      );
+      const recheckNow = yield* Clock.currentTimeMillis;
+      let merged: AntigravityKnownThreadInfo | undefined;
+      for (const row of matchingRows) {
+        if (typeof row.providerThreadId !== "string") continue;
+        const threadId = typeof row.threadId === "string" ? row.threadId : null;
+        const latestShell =
+          threadId !== null
+            ? yield* projections.getThreadShell(threadId as ThreadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AntigravitySessionGcCallbackError({
+                      message: "Failed to read thread shell while rechecking Antigravity thread",
+                      cause,
+                    }),
+                ),
+              )
+            : null;
+        const unreadableLive =
+          latestShell === null && threadId !== null
+            ? yield* antigravityThreadExistsLiveInSql(threadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AntigravitySessionGcCallbackError({
+                      message:
+                        "Failed to verify thread existence while rechecking Antigravity thread",
+                      cause,
+                    }),
+                ),
+              )
+            : false;
+        const info = buildAntigravityKnownThreadInfo(
+          latestShell,
+          row.providerThreadId,
+          threadId,
+          recheckNow,
+          latestSettings,
+          unreadableLive,
+        );
+        merged = mergeAntigravityKnownThreadInfo(merged, info);
+      }
+      return merged;
+    });
+
+    const isSessionLive = Effect.fn("StorageCleanup.isAntigravitySessionLive")(function* (
+      conversationId: string,
+    ): Effect.fn.Return<boolean | undefined, AntigravitySessionGcCallbackError> {
+      const liveRowsExit = yield* Effect.exit(
+        sql<{ readonly providerSessionId: string | null }>`
+          SELECT provider_session_id AS "providerSessionId"
+          FROM orchestration_v2_projection_provider_threads
+          WHERE COALESCE(driver, provider) = 'antigravity'
+            AND provider_session_id IS NOT NULL
+            AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+              ELSE NULL END = ${conversationId}
+        `.pipe(NodeSqliteClient.readOnly),
+      );
+      if (Exit.isFailure(liveRowsExit)) return undefined;
+      const sessionIds = new Set<ProviderSessionId>(
+        sessionsByConversation.get(conversationId) ?? [],
+      );
+      for (const row of liveRowsExit.value) {
+        if (typeof row.providerSessionId === "string" && row.providerSessionId.length > 0) {
+          sessionIds.add(row.providerSessionId as ProviderSessionId);
+        }
+      }
+      if (sessionIds.size === 0) return false;
+      for (const sessionId of sessionIds) {
+        const live = yield* providerSessions
+          .isLive(sessionId)
+          .pipe(Effect.catchCause(() => Effect.undefined));
+        if (live !== false) return live;
+      }
+      return false;
+    });
+
+    const markProviderThreadError = Effect.fn("StorageCleanup.markAntigravityProviderThreadError")(
+      function* (conversationId: string, _info: AntigravityKnownThreadInfo) {
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+        yield* sql`
+          UPDATE orchestration_v2_projection_provider_threads
+          SET
+            status = 'error',
+            updated_at = ${nowIso},
+            payload_json = CASE
+              WHEN json_valid(payload_json)
+              THEN json_set(payload_json, '$.status', 'error', '$.updatedAt', ${nowIso})
+              ELSE payload_json
+            END
+          WHERE COALESCE(driver, provider) = 'antigravity'
+            AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+              ELSE NULL END = ${conversationId}
+        `.pipe(
+          Effect.asVoid,
+          Effect.mapError(
+            (cause) =>
+              new AntigravitySessionGcCallbackError({
+                message: "Failed to mark Antigravity provider thread as error",
+                cause,
+              }),
+          ),
+        );
+      },
+    );
+
+    const unknownAfterDays = Math.max(ANTIGRAVITY_UNKNOWN_MIN_DAYS, days);
+    let bytes = 0;
+    let familiesRemoved = 0;
+    let familiesSkipped = 0;
+    let keptUserBytes = 0;
+    let ranAny = false;
+    for (const { profile, realProfile } of validProfiles) {
+      const result = yield* antigravityGcRunner({
+        profileDirectory: realProfile,
+        managedProfilesRoot: realManagedRoot,
+        homeDirectory,
+        stateDir: config.stateDir,
+        knownAfterDays: days,
+        unknownAfterDays,
+        dryRun: false,
+        nowMs: now,
+        knownThreads,
+        recheckThread,
+        isSessionLive,
+        markProviderThreadError,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Antigravity session GC failed for profile", {
+            profile,
+            error,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (result === undefined) continue;
+      ranAny = true;
+      bytes += result.removedDbBytes + result.removedBrainSystemBytes + result.removedTmpBytes;
+      familiesRemoved += result.evictedFamilyCount;
+      familiesSkipped += result.skippedFamilyCount;
+      keptUserBytes += result.keptUserBytes;
+    }
+    return ranAny && (bytes > 0 || familiesRemoved > 0 || familiesSkipped > 0)
+      ? { bytes, familiesRemoved, familiesSkipped, keptUserBytes }
+      : undefined;
   });
 
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
@@ -2561,6 +3152,23 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
+    const metricTrigger = trigger === "manual" ? ("manual" as const) : ("scheduled" as const);
+    const grace =
+      trigger === "automatic"
+        ? yield* resolveStorageRetentionGrace({
+            stateDir: config.stateDir,
+            settings,
+            now,
+            initializeIfMissing: true,
+          })
+        : { active: false, graceUntil: undefined };
+    const hasDestructiveDefaultsEnabled =
+      settings.browserArtifactsAfterDays !== null ||
+      settings.logsAfterDays !== null ||
+      settings.codeModeArtifactsAfterDays !== null ||
+      settings.providerSessionsAfterDays !== null;
+    const deferAutomaticDeletions = trigger === "automatic" && grace.active;
+    const graceDelayed = deferAutomaticDeletions && hasDestructiveDefaultsEnabled;
     const entries: StorageCleanupReportEntry[] = [];
     yield* checkpointRefs
       .removeDeletedThreadRefs()
@@ -2611,14 +3219,14 @@ const make = Effect.gen(function* () {
       {
         kind: "browser-artifacts" as const,
         root: config.browserArtifactsDir,
-        days: settings.browserArtifactsAfterDays,
+        days: deferAutomaticDeletions ? null : settings.browserArtifactsAfterDays,
         label: "browser artifacts",
         singularLabel: "browser artifact",
       },
       {
         kind: "logs" as const,
         root: config.logsDir,
-        days: settings.logsAfterDays,
+        days: deferAutomaticDeletions ? null : settings.logsAfterDays,
         label: "rotated logs",
         singularLabel: "rotated log",
       },
@@ -2672,12 +3280,26 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const callJournal = yield* sweepCallJournal(now).pipe(
+    const callJournal = yield* sweepCallJournal(
+      serverSettings,
+      now,
+      deferAutomaticDeletions ? null : settings.codeModeArtifactsAfterDays,
+      !deferAutomaticDeletions,
+    ).pipe(
       Effect.provide(stateContext),
       Effect.catch((error) =>
         Effect.logWarning("code mode call journal cleanup failed", { error }).pipe(
           Effect.as(undefined),
         ),
+      ),
+    );
+    const providerSessionGc = yield* cleanAntigravitySessions(
+      serverSettings,
+      deferAutomaticDeletions ? null : settings.providerSessionsAfterDays,
+      now,
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("provider session cleanup failed", { error }).pipe(Effect.as(undefined)),
       ),
     );
     const claudeCompactions = yield* cleanOrphanedClaudeCompactions(serverSettings, now).pipe(
@@ -2688,16 +3310,74 @@ const make = Effect.gen(function* () {
       ),
     );
     const codeModeState = callJournal === undefined ? {} : { codeModeState: callJournal.usage };
+    const codeModeArtifacts =
+      callJournal !== undefined &&
+      (callJournal.removed.threads > 0 ||
+        callJournal.removed.bytes > 0 ||
+        callJournal.removed.files > 0 ||
+        callJournal.removed.blobs > 0)
+        ? { codeModeArtifacts: callJournal.removed }
+        : {};
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed =
       (codeModeSpills?.bytes ?? 0) +
       codeModeOldBuilds.bytes +
-      (callJournal?.freedBytes ?? 0) +
+      (callJournal?.removed.bytes ?? 0) +
+      (callJournal?.orphanBlobBytes ?? 0) +
+      (providerSessionGc?.bytes ?? 0) +
       claudeCompactions.bytes;
+    let worktreeBytesFreed = 0;
+    let browserArtifactBytesFreed = 0;
+    let logBytesFreed = 0;
     for (const entry of entries) {
       counts[entry.outcome]++;
-      if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;
+      if (entry.outcome !== "kept") {
+        const entryBytes = entry.bytes ?? 0;
+        bytesFreed += entryBytes;
+        if (entry.kind === "worktree") worktreeBytesFreed += entryBytes;
+        else if (entry.kind === "browser-artifacts") browserArtifactBytesFreed += entryBytes;
+        else if (entry.kind === "logs") logBytesFreed += entryBytes;
+      }
     }
+    const recordCleanupBytes = (
+      category: FeatureMetrics.FeatureAttributes<
+        typeof FeatureMetrics.storageCleanupBytes.attributes
+      >["category"],
+      metricTriggerKind: "scheduled" | "manual" | "cap",
+      bytes: number,
+    ) =>
+      bytes > 0
+        ? FeatureMetrics.count(
+            FeatureMetrics.storageCleanupBytes,
+            { category, trigger: metricTriggerKind },
+            bytes,
+          )
+        : Effect.void;
+    yield* Effect.all([
+      recordCleanupBytes("worktrees", metricTrigger, worktreeBytesFreed),
+      recordCleanupBytes("browser_artifacts", metricTrigger, browserArtifactBytesFreed),
+      recordCleanupBytes("logs", metricTrigger, logBytesFreed),
+      recordCleanupBytes(
+        "code_mode_spills",
+        metricTrigger,
+        (codeModeSpills?.bytes ?? 0) + (callJournal?.metrics.ageSpillsBytes ?? 0),
+      ),
+      recordCleanupBytes("code_mode_spills", "cap", callJournal?.metrics.capSpillsBytes ?? 0),
+      recordCleanupBytes("code_mode_media", metricTrigger, callJournal?.metrics.ageMediaBytes ?? 0),
+      recordCleanupBytes("code_mode_media", "cap", callJournal?.metrics.capMediaBytes ?? 0),
+      recordCleanupBytes(
+        "code_mode_journal",
+        metricTrigger,
+        callJournal?.metrics.ageJournalBytes ?? 0,
+      ),
+      recordCleanupBytes(
+        "code_mode_state",
+        metricTrigger,
+        callJournal?.metrics.orphanBlobBytes ?? 0,
+      ),
+      recordCleanupBytes("code_mode_state", "cap", callJournal?.metrics.capStateBytes ?? 0),
+      recordCleanupBytes("provider_sessions", metricTrigger, providerSessionGc?.bytes ?? 0),
+    ]);
     const priority = (entry: StorageCleanupReportEntry) =>
       entry.outcome === "failed"
         ? 0
@@ -2716,9 +3396,18 @@ const make = Effect.gen(function* () {
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
       ...(codeModeSpills === undefined ? {} : { codeModeSpills }),
       ...codeModeState,
+      ...codeModeArtifacts,
       ...(claudeCompactions.sessions === 0 && claudeCompactions.files === 0
         ? {}
         : { claudeCompactions }),
+      ...(providerSessionGc === undefined
+        ? {}
+        : {
+            providerSessions: providerSessionGc,
+            antigravityKeptUserBytes: providerSessionGc.keptUserBytes,
+          }),
+      ...(graceDelayed ? { graceDelayed: true } : {}),
+      ...(graceDelayed && grace.graceUntil !== undefined ? { graceUntil: grace.graceUntil } : {}),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;
@@ -2764,7 +3453,7 @@ const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(changes, (settings) => {
         if (
-          Equal.equals(settings.storageCleanup, lastSettings.storageCleanup) &&
+          sameCleanupRules(settings.storageCleanup, lastSettings.storageCleanup) &&
           Equal.equals(settings.worktreeCleanup, lastSettings.worktreeCleanup) &&
           sameProjectWorktreePolicies(settings, lastSettings)
         )
