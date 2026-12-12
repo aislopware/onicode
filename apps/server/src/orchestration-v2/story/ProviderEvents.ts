@@ -181,6 +181,20 @@ export const ProviderEvents = {
       }),
     ),
 
+  providerTurnStatus: (threadId: ThreadId, status: OrchestrationV2ProviderTurn["status"]) =>
+    builder(
+      threadId,
+      `provider turn ${status}`,
+      Effect.fn("Story.Provider.providerTurnStatus")(function* (turn) {
+        const completedAt =
+          status === "running" || status === "pending" ? null : yield* DateTime.now;
+        return {
+          events: [providerTurn(turn, status, completedAt)],
+          ingested: providerTurnIs(turn, status),
+        };
+      }),
+    ),
+
   assistantMessage: (threadId: ThreadId, text: string) =>
     builder(
       threadId,
@@ -879,6 +893,7 @@ export const ProviderEvents = {
         const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(item.id);
+        const existingItem = turnItems.find((candidate) => candidate.id === itemId);
         const turnItem: OrchestrationV2TurnItem = {
           ...item,
           id: itemId,
@@ -890,11 +905,12 @@ export const ProviderEvents = {
           nativeItemRef: null,
           parentItemId: null,
           ordinal:
+            existingItem?.ordinal ??
             turn.runOrdinal * 100 +
-            turnItems.filter((existing) => existing.runId === turn.runId).length +
-            1,
+              turnItems.filter((existing) => existing.runId === turn.runId).length +
+              1,
           title: null,
-          startedAt: now,
+          startedAt: existingItem?.startedAt ?? now,
           completedAt: settledItemStatuses.has(item.status) ? now : null,
           updatedAt: now,
         };

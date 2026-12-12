@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@onicode/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -48,6 +48,9 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.call(Provider.forkThread, { threadId: child }),
         Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
+        Story.projection(child, (p) => {
+          assert.match(p.providerThreads[0]?.nativeThreadRef?.nativeId ?? "", /:fresh:\d+$/);
+        }),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
       );

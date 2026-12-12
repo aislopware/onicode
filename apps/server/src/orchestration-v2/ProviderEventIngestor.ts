@@ -394,9 +394,13 @@ export const layer: Layer.Layer<
     ) {
       const stored = yield* storedProviderTurn(input.threadId, terminal.providerTurnId);
       const promptDropped = terminal.promptDropped === true || stored?.promptDropped === true;
+      const nextStatus =
+        stored !== undefined && isEndedProviderTurn(stored.status)
+          ? stored.status
+          : terminal.status;
       if (
         stored === undefined ||
-        (stored.status === terminal.status &&
+        (stored.status === nextStatus &&
           stored.completedAt !== null &&
           promptDropped === (stored.promptDropped === true))
       ) {
@@ -408,7 +412,7 @@ export const layer: Layer.Layer<
           nodeId: stored.nodeId,
           payload: {
             ...stored,
-            status: terminal.status,
+            status: nextStatus,
             completedAt: stored.completedAt ?? (yield* DateTime.now),
             ...(promptDropped ? { promptDropped: true } : {}),
           },

@@ -245,9 +245,12 @@ describe("Regressions: Provider Event Ingestion", () => {
           const item = p.turnItems.find((candidate) => candidate.id === id);
           return item?.type === "file_change" ? item.diffStr : undefined;
         };
-        const bounded = diffOf("large-diff") ?? "";
+        const bounded = diffOf("large-diff");
+        assert.isDefined(bounded);
+        const prefix = bounded.split("\n…")[0] ?? "";
+        assert.isAbove(prefix.length, 0);
         assert.isBelow(bounded.length, 40_000);
-        assert.isTrue(largeDiff.startsWith(bounded.split("\n…")[0] ?? "-"));
+        assert.isTrue(largeDiff.startsWith(prefix));
         assert.equal(diffOf("small-diff"), smallDiff);
       }),
       Story.emit(Provider.turnCompleted(t1)),
@@ -453,6 +456,24 @@ describe("Regressions: Provider Event Ingestion", () => {
             p.runtimeRequests.find((request) => request.id === id)?.status;
           assert.equal(status("q-child"), "pending");
           assert.equal(status("q-own"), "cancelled");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[PR #1108] preserves a completed provider turn when turn.terminal settles the run as interrupted",
+    () => {
+      const t1 = Thread.ref("completed-turn-interrupted-run");
+      return story(
+        Story.runningTurn(t1, "work on goal"),
+        // Mirrors Codex stopping a held goal after its native turn already completed.
+        Story.emit(Provider.providerTurnStatus(t1, "completed")),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns[0]?.status, "completed");
+          assert.isNotNull(p.providerTurns[0]?.completedAt);
         }),
       );
     },

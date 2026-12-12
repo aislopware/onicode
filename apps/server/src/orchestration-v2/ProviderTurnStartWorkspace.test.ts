@@ -433,6 +433,7 @@ it.effect(
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
+      yield* git(workspaceRoot, ["config", "core.hooksPath", hooks]);
       const failed = yield* Effect.flip(restore.restore(thread));
       assert.equal(failed._tag, "WorktreeRecreateError");
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);

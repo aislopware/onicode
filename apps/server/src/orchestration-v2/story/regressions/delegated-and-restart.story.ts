@@ -55,10 +55,12 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
       // Restart with continuation disabled cancels child -> child settles and wakes parent.
       Story.reconcile("startup"),
+      Story.runs(child, ["cancelled"]),
       Story.turnStarts(parent),
       Story.emit(Provider.turnCompleted(parent)),
       Story.projection(parent, (p) => {
-        assert.notEqual(p.subagents[0]?.status, "running");
+        assert.isDefined(p.subagents[0]);
+        assert.equal(p.subagents[0]?.status, "cancelled");
       }),
     );
   });

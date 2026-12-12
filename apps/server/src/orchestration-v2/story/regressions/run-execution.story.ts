@@ -13,14 +13,33 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#25715] Stop wins over a provider start that is still in flight", () => {
     const t1 = Thread.ref("stop-during-start");
+    let lateProviderTurnId: string | undefined;
     return story(
       Story.when(Thread.create(t1)),
       Story.when(Thread.send(t1, "first")),
       Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+      Story.succeed(Provider.startTurn),
 
-      // Stop commits while the provider is still accepting the prompt.
+      // Stop commits after startTurn succeeded but before the provider emits provider_turn.updated.
       Story.when(Thread.stop(t1)),
       Story.runs(t1, ["interrupted"]),
+
+      // Provider delivers the late-accepted turn -> server must interrupt that specific turn.
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, (p) => {
+        lateProviderTurnId = p.providerTurns[0]?.id;
+        assert.isDefined(lateProviderTurnId);
+      }),
+      Story.call(Provider.interruptTurn, {
+        threadId: t1,
+        providerTurnId: /^provider-turn:/,
+      }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.noWait(Provider.turnInterrupted(t1))),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.id, lateProviderTurnId);
+        assert.equal(p.runs[0]?.status, "interrupted");
+      }),
     );
   });
 

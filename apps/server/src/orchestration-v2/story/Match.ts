@@ -25,7 +25,12 @@ const show = (value: unknown): string =>
 
 /** Object fields match partially, arrays element-wise, regexes test strings, the rest by value. */
 export const partial = (expected: unknown, actual: unknown): boolean => {
-  if (expected instanceof RegExp) return typeof actual === "string" && expected.test(actual);
+  if (expected instanceof RegExp) {
+    if (typeof actual !== "string") return false;
+    const pattern =
+      expected.global || expected.sticky ? new RegExp(expected.source, expected.flags) : expected;
+    return pattern.test(actual);
+  }
   const e = normalize(expected);
   const a = normalize(actual);
   if (Array.isArray(e)) {

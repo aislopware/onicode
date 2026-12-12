@@ -159,6 +159,11 @@ describe("Regressions: Onicode orchestration", () => {
           Story.when(Thread.send(thread, "Turn two")),
           Story.call(Provider.resumeThread, { threadId: thread }),
           Story.runs(thread, ["completed", "starting"]),
+          Story.projection(thread, (p) => {
+            // Confirm rollback target 1 is valid and ready so only the active starting run rejects it.
+            assert.equal(p.checkpoints.find((c) => c.ordinalWithinScope === 1)?.status, "ready");
+            assert.lengthOf(p.providerTurns, 1);
+          }),
 
           Story.when(Thread.rollback(thread, 1, { restoreFiles: false })),
           Story.runs(thread, ["completed", "starting"]),
@@ -171,6 +176,7 @@ describe("Regressions: Onicode orchestration", () => {
       );
       assert.include(failure.reason, "provider-thread.rollback");
       assert.include(failure.reason, "CheckpointRollbackExecutionError");
+      assert.include(failure.reason, "is incomplete or invalid.");
     }),
   );
 });

@@ -43,8 +43,8 @@ describe("Regressions: Provider turn startup", () => {
         Story.when(Thread.send(thread, "Start my work")),
         Story.call(Provider.openSession, { threadId: thread }),
         openError(true),
-        Story.advance("2 seconds"),
         assertStartupFailure(thread, "Provider session failed to open"),
+        Story.advance("2 seconds"),
       );
     },
   );
