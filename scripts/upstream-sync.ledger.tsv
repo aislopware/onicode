@@ -8748,3 +8748,4 @@ b335e59b20	take	kept isImeKeyDown import and deduplicated 3 new i18n keys across
 b01a2ad401	take	clean
 f639d5ce38	take	omitted removed apps/mobile-nitro hunk; classic RN apps/mobile uses deriveThreadActivityRun with serverConfig.providers
 453345fbd9	skip	removed surface: T3 Relay (RelayClientInstallDialog.tsx absent)
+5769aab5fc	take	preserved onicodeRange compatibility entries in model-manifest.json
