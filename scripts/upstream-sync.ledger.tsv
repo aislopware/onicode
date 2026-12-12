@@ -8988,3 +8988,4 @@ e322372189	take	added 'children past native slots' to oni.tasks.delegate guidanc
 4b1030cc8b	take	remapped missed-tap recovery rule to Code Mode deviceSurface.ts DEVICE_TYPINGS (0 B budget delta), ported device-grading input/screenshot checks preserving Code Mode grading, added scrubbed TAP-01/TAP-02 cases & unit test; omitted evals README
 0e0418a3c7	take	fix(web): a right-to-left saved view name reads in order while naming it (#54437)
 8d9ce4e746	take	fix(web): a right-to-left action name reads in order while editing it (#54438)
+171f2c2e0e	take	fix(web): respect RTL in workflow run detail titles (#54440)
