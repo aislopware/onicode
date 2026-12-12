@@ -112,7 +112,7 @@ function measureSlack(head: HTMLElement) {
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
+  fits = graphemeFloor(text.data, fits);
   return Math.max(0, width - widthTo(fits)) / scale;
 }
 

@@ -8495,3 +8495,4 @@ af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-ob
 5429f36c6a	take	fix(web): start video previews at frame 0 instead of 0.1s (#53191)
 6c277d076a	skip	removed Relay Postgres migration (infra/relay/migrations/postgres)
 0ed0eca0d7	take	fix(web): the timeline minimap tooltip leaves out a GitHub alert marker (#53204)
+9468890d55	take	kept Onicode's @onicode/shared/String graphemeFloor over local snapToGraphemeStart/Intl.Segmenter in measureSlack
