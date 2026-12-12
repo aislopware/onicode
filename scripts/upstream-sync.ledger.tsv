@@ -8697,3 +8697,4 @@ d46bf4d428	take	preserved tailscaleServeProblem, !promptedResume, & oni-create- 
 00788552c8	take	applied to classic RN threadListV2, omitted mobile-nitro & share-guest, merged mobile 11-locale i18n
 048060a11a	take	preserved snapshot parameter in readMenu & omitted canShareWithGuest
 1afc29bef5	take	clean
+9f49fdc79b	take	migrated Areas 1-3 to stories, preserved Onicode CodeMode/DeviceFarm/PR-close/hub-exec/title-push tests & SharedCheckoutGuard.layerAllowAll

@@ -204,3 +204,11 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(SharedCheckoutGuard, make);
+
+export const layerAllowAll: Layer.Layer<SharedCheckoutGuard> = Layer.succeed(
+  SharedCheckoutGuard,
+  SharedCheckoutGuard.of({
+    assertIdle: Effect.fn("SharedCheckoutGuard.assertIdle")(() => Effect.void),
+    busyThreads: Effect.fn("SharedCheckoutGuard.busyThreads")(() => Effect.succeed([])),
+  }),
+);
