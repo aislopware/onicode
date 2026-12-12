@@ -8515,3 +8515,4 @@ f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriv
 26169b7d13	take	fix(web): search highlight reads Unicode patterns like ripgrep (#53242)
 7de84b18a3	take	clean port; kept oni_thread_send tool name
 7a9e8a290c	take	fix(web): screen readers name the model, branch and font search fields again (#53237)
+83dec14a7c	take	fix(web): pending review comment follows right-to-left text (#53241)
