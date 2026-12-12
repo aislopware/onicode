@@ -8523,3 +8523,4 @@ d0ca53eec5	take	fix(web): the browser shortcut no longer opens an agent's backgr
 cab0882d79	take	fix(web): copied images with an empty source and a title paste back as images (#53258)
 60e2657487	take	bumped agent-device 0.21.48->0.22.0 keeping expo-device-hub 0.27.0 and e2e 0.26.1; bumped apps/server/package.json and updated Code Mode AgentDeviceClients types/test for 0.22.0; skipped removed mobile-showcase workflow and Simlock docs
 b60efc8df5	take	fix(server): Expo cloud simulators run the agent-device version Onicode bundles (#46144)
+f084a7f95a	take	fix(web): screen readers name the new-thread project picker (#53271)
