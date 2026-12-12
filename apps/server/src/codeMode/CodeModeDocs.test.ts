@@ -210,8 +210,9 @@ describe("CodeModeDocs", () => {
     const listed = new Set<string>();
     let namespace = "";
     for (const line of signatures.split("\n")) {
-      if (!line.startsWith(" ")) namespace = line.slice(0, -1);
-      else if (namespace.startsWith("oni.")) {
+      if (!line.startsWith(" ")) {
+        namespace = line.slice(0, -1).replace(/ \(environmentId\?\)$/, "");
+      } else if (namespace.startsWith("oni.")) {
         listed.add(`${namespace}.${/^\s+([\w.]+)\(/.exec(line)?.[1]}`);
       }
     }
@@ -219,13 +220,17 @@ describe("CodeModeDocs", () => {
       (op) => op.op.startsWith("oni.") && !op.directOnly,
     ).map((op) => op.op);
     assert.sameMembers([...listed], scriptOps);
+    assert.include(signatures, "\noni.pullRequests (environmentId?):\n");
+    assert.include(signatures, "\noni.threads:\n");
+    assert.include(signatures, "environmentId?");
+    assert.notInclude(signatures, "\noni.memory (environmentId?):");
     assert.include(
       signatures,
       '  update({ name, scope?: "project" | "global", type?: "user" | "feedback" | "project" | "reference", title?, description?, body? }) → {scope, name, created, revisionId?, updatedAt?}',
     );
     assert.include(
       signatures,
-      '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, writer, originThreadId?, updatedAt?, body}[], missing}',
+      '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, writer, originThreadId?, updatedAt?, body}[], missing, foundInOtherScope?: {name, scope}[]}',
     );
     assert.notInclude(signatures, "clientRequestId");
     assert.include(signatures, "  unlink({ environmentId }) →");

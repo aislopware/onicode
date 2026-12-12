@@ -288,6 +288,19 @@ describe("scoreNote", () => {
     assert.isAbove(scoreNote(cjk, noteSearchTokens("部署")), 0);
     assert.isAbove(scoreNote(cjk, noteSearchTokens("部署说明")), 0);
     assert.isAbove(scoreNote(cjk, noteSearchTokens("설정")), 0);
+    // 2-char technical tokens match exact words (no prefix false-positives) and Vietnamese đ folds to d.
+    assert.deepStrictEqual(noteSearchTokens("PR review in CI for db"), [
+      "pr",
+      "review",
+      "ci",
+      "db",
+    ]);
+    assert.isAbove(scoreNote({ ...base, title: "Auto PR workflow" }, noteSearchTokens("PR")), 0);
+    assert.strictEqual(scoreNote({ ...base, title: "Preview panel" }, noteSearchTokens("PR")), 0);
+    assert.isAbove(
+      scoreNote({ ...base, title: "Điều chỉnh quy trình" }, noteSearchTokens("dieu chinh")),
+      0,
+    );
   });
 });
 
@@ -1040,5 +1053,48 @@ describe("MemoryService", () => {
         assert.strictEqual(liveConflict.code, "conflict");
       }),
     ),
+  );
+
+  it.effect(
+    "reports foundInOtherScope when explicit scope misses and does not silently fall back on project scope without a project",
+    () =>
+      withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          yield* memory.agentSave(agent(), { ...note({ name: "global-only" }), scope: "global" });
+          yield* memory.agentSave(agent(), note({ name: "project-only" }));
+
+          const explicitProjectMiss = yield* memory.agentRead(agent(), {
+            names: ["global-only"],
+            scope: "project",
+          });
+          assert.deepStrictEqual(explicitProjectMiss.notes, []);
+          assert.deepStrictEqual(explicitProjectMiss.missing, ["global-only"]);
+          assert.deepStrictEqual(explicitProjectMiss.foundInOtherScope, [
+            { name: "global-only", scope: GLOBAL_SCOPE },
+          ]);
+
+          const explicitGlobalMiss = yield* memory.agentRead(agent(), {
+            names: ["project-only"],
+            scope: "global",
+          });
+          assert.deepStrictEqual(explicitGlobalMiss.notes, []);
+          assert.deepStrictEqual(explicitGlobalMiss.missing, ["project-only"]);
+          assert.deepStrictEqual(explicitGlobalMiss.foundInOtherScope, [
+            { name: "project-only", scope: repo },
+          ]);
+
+          // Explicit scope: "project" in a thread without a project must not silently return global.
+          const noProject = yield* memory.agentRead(agent({ projectId: undefined }), {
+            names: ["global-only"],
+            scope: "project",
+          });
+          assert.deepStrictEqual(noProject.notes, []);
+          assert.deepStrictEqual(noProject.missing, ["global-only"]);
+          assert.deepStrictEqual(noProject.foundInOtherScope, [
+            { name: "global-only", scope: GLOBAL_SCOPE },
+          ]);
+        }),
+      ),
   );
 });

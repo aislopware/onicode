@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never, never>>(
@@ -18,14 +19,14 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
   };
 };
 
-const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-
-const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
+const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string, parseOptions) => {
   const withoutBom = input.startsWith("\uFEFF") ? input.slice(1) : input;
-  // Match comments together so URLs stay inside blocks; whitespace keeps adjacent tokens apart.
+  // Preserve newlines and character lengths so JSON.parse line/column positions match the input.
+  const blankKeepingNewlines = (text: string) => text.replace(/[^\r\n]/g, " ");
   let stripped = withoutBom.replace(
     /("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (match, stringLiteral: string | undefined) => (stringLiteral ? match : " "),
+    (match, stringLiteral: string | undefined) =>
+      stringLiteral ? match : blankKeepingNewlines(match),
   );
 
   // A comma right after an opener trails nothing, so leave it for JSON.parse to reject.
@@ -36,10 +37,22 @@ const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
       stringLiteral: string | undefined,
       leadingComma: string | undefined,
       bracket: string | undefined,
-    ) => (stringLiteral || leadingComma ? match : (bracket ?? "")),
+    ) => (stringLiteral || leadingComma ? match : ` ${bracket ?? ""}`),
   );
 
-  return decodeJsonString(stripped).pipe(Effect.mapError((error) => error.issue));
+  return Effect.try({
+    // @effect-diagnostics-next-line globalJsonInEffect:off - surfaces JSON.parse line/column after offset-preserving stripping.
+    try: () => JSON.parse(stripped) as unknown,
+    catch: (error) =>
+      new SchemaIssue.InvalidValue(
+        {
+          expected: "a valid JSON string",
+          ...(error instanceof Error ? { message: error.message } : {}),
+        },
+        input,
+        parseOptions,
+      ),
+  });
 });
 
 const fromLenientJsonString = new SchemaTransformation.Transformation(

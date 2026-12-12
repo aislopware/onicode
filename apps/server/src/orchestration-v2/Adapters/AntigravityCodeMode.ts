@@ -88,6 +88,10 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
   },
 );
 
-/** The session's appended instructions with code mode's index and signatures; byte-stable per build. */
-export const antigravityCodeModeSystemPrompt = (index: string, signatures: string) =>
-  `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\n\n${signatures}`;
+/**
+ * The session's appended instructions with code mode's signatures; byte-stable per build.
+ * The `run_code` tool declaration carries `index` via `antigravity/alwaysLoad`, so repeating it
+ * here would duplicate ~3 KB on every session.
+ */
+export const antigravityCodeModeSystemPrompt = (signatures: string) =>
+  `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${signatures}`;

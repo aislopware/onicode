@@ -56,4 +56,22 @@ Done.`),
     expect(decodeLenientJson('{"list":["x,}"]}')).toEqual({ list: ["x,}"] });
     expect(decodeLenientJson('{"values":[1, 2,],}')).toEqual({ values: [1, 2] });
   });
+
+  it("preserves original line and column offsets when reporting syntax errors after comments and trailing commas", () => {
+    const broken = [
+      "{",
+      "  // header comment",
+      '  "a": [1, 2,], /* multi-line',
+      "     block comment */",
+      '  "b": 1 "c": 2',
+      "}",
+    ].join("\n");
+    let message = "";
+    try {
+      decodeLenientJson(broken);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain("line 5 column 10");
+  });
 });

@@ -257,7 +257,9 @@ const unsavedSpills = CodeModeSpills.CodeModeSpills.of({
   writeText: Effect.fn("evalSpills.writeText")(function* () {
     return yield* oniError("unavailable", "The eval saves no spills.");
   }),
-  purge: Effect.fn("evalSpills.purge")(function* () {}),
+  writeTextWithValue: Effect.fn("evalSpills.writeTextWithValue")(function* () {
+    return yield* oniError("unavailable", "The eval saves no spills.");
+  }),
 });
 
 /**

@@ -231,10 +231,10 @@ describe("jsonSchemaEmitter fuzz", () => {
         ] as never;
       });
       const signatures = serverSignatures(servers);
-      expect(signatures.text.length).toBeLessThanOrEqual(6_000 + servers.length);
+      expect(signatures.text.length).toBeLessThanOrEqual(12_000 + servers.length + 1);
       expect(HIDDEN.test(signatures.text)).toBe(false);
       for (const line of signatures.text.split("\n").filter((each) => each !== "")) {
-        expect(line).toMatch(/^(mcp[.[]|  \S)/);
+        expect(line).toMatch(/^(mcp[.[]|  \S|Other servers:)/);
       }
       expect(mcpDocsNote("/docs", signatures)).toContain("/docs");
     });

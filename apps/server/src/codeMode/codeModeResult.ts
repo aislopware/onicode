@@ -86,8 +86,16 @@ const withoutTrailingNewline = (text: string) => (text.endsWith("\n") ? text.sli
 const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
   typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
 
-/** Error data the result text already shows: the log and stack, or the header's exit. */
-const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
+/** Error data the result text already shows: the log, stack, codeframe, shell output, diagnosis, or exit. */
+const SHOWN_IN_TEXT: ReadonlySet<string> = new Set([
+  "log",
+  "stack",
+  "logTail",
+  "codeframe",
+  "stderr",
+  "stdout",
+  "diagnosis",
+]);
 const SHOWN_IN_HEADER: ReadonlySet<string> = new Set(["exitCode", "signal"]);
 const STACK_FRAME = /^\s*at /;
 
@@ -101,16 +109,39 @@ const failedStatus = (error: OniError) => {
   return "error";
 };
 
+const shellOutputAlreadyLogged = (output: string, logText: string) => {
+  if (logText.length === 0) return false;
+  const probe = output.slice(-120).trim();
+  return probe.length > 0 && logText.includes(probe);
+};
+
 /**
  * A thrown error as Bun printed it; an `OniError` as its code, reason, message, hint and the
  * data it carries, then the frames of its stack at the script's lines.
  */
-const errorText = (error: OniError) => {
+const errorText = (error: OniError, logText = "") => {
   const data = recordOf(error.data);
   const stack = typeof data.stack === "string" ? withoutTrailingNewline(data.stack) : "";
   if (error.reason === "script_threw") {
-    if (stack.length > 0) return stack;
-    return `${typeof data.name === "string" ? data.name : "Error"}: ${error.message}`;
+    const base =
+      stack.length > 0
+        ? stack
+        : `${typeof data.name === "string" ? data.name : "Error"}: ${error.message}`;
+    const shellLines: Array<string> = [];
+    if (
+      typeof data.stderr === "string" &&
+      data.stderr.length > 0 &&
+      !shellOutputAlreadyLogged(data.stderr, logText)
+    ) {
+      shellLines.push(`stderr:\n${data.stderr}`);
+    } else if (
+      typeof data.stdout === "string" &&
+      data.stdout.length > 0 &&
+      !shellOutputAlreadyLogged(data.stdout, logText)
+    ) {
+      shellLines.push(`stdout:\n${data.stdout}`);
+    }
+    return shellLines.length === 0 ? base : `${base}\n${shellLines.join("\n")}`;
   }
   const lines = [
     `OniError ${error.code}${error.reason === undefined ? "" : ` (${error.reason})`}: ${error.message}`,
@@ -127,6 +158,9 @@ const errorText = (error: OniError) => {
   if (Object.keys(rest).length > 0) {
     const json = JSON.stringify(rest);
     if (json !== undefined) lines.push(`data: ${json}`);
+  }
+  if (typeof data.codeframe === "string" && data.codeframe.length > 0) {
+    lines.push(data.codeframe);
   }
   lines.push(...stack.split("\n").filter((line) => STACK_FRAME.test(line)));
   return lines.join("\n");
@@ -206,15 +240,16 @@ const scriptText = (execId: ExecId, result: ExecResult) => {
   // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
   const log = recordOf(data.log);
   const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
+  const logText = typeof log.text === "string" ? log.text : "";
   return {
     ...assemble(
       formatRunCodeHeader({ status: failedStatus(error), durationMs: result.durationMs, execId }),
       {
-        text: typeof log.text === "string" ? log.text : "",
+        text: logText,
         path: log.path,
         cut: log.cut === true,
       },
-      errorText(error),
+      errorText(error, logText),
     ),
     error: oniError(error.code, error.message, {
       ...(error.reason === undefined ? {} : { reason: error.reason }),
@@ -276,10 +311,12 @@ export const cutText = (
     readonly chars?: number | undefined;
     readonly lines?: number | undefined;
   },
+  valuePath?: string,
 ) => {
   const headMax = inner?.start ?? text.length;
   const tailMin = inner?.end ?? 0;
   let budget = maxChars;
+  const valueSuffix = valuePath === undefined ? "" : `; value: ${valuePath}`;
   for (;;) {
     const half = Math.floor(budget / 2);
     const headEnd = text.lastIndexOf("\n", Math.min(half, headMax));
@@ -301,7 +338,7 @@ export const cutText = (
       chars += inner.chars - replaced.length;
       lines += inner.lines - newlines(replaced);
     }
-    const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}\n${tail}`;
+    const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}${valueSuffix}\n${tail}`;
     if (byteLength(cut) <= maxBytes || budget < 64) {
       return { text: cut, tailStart: text.length - tail.length };
     }
@@ -409,17 +446,29 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
       body = merged.text;
       cut = true;
     } else {
-      const fullPath = yield* spills
-        .writeText({ threadId: input.threadId, execId: input.execId }, body)
+      // Only write a companion raw value file when the script succeeded and the cut actually clipped the returned value.
+      const innerCut = logCut === undefined ? undefined : { start: logCut.start, end: logCut.end };
+      const valueClipped =
+        input.result._tag === "Returned" &&
+        input.result.outcome.value !== undefined &&
+        cutText(body, RESULT_TEXT_CHARS, maxBytes, "", innerCut).tailStart > restStart;
+      const returnedValue = valueClipped
+        ? typeof input.result.outcome.value === "string"
+          ? { kind: "text" as const, content: input.result.outcome.value }
+          : { kind: "json" as const, content: valueText(input.result.outcome.value) }
+        : undefined;
+      const saved = yield* spills
+        .writeTextWithValue({ threadId: input.threadId, execId: input.execId }, body, returnedValue)
         .pipe(Effect.option);
       body = cutText(
         body,
         RESULT_TEXT_CHARS,
         maxBytes,
-        fullPath._tag === "Some" ? fullPath.value : "(not saved)",
-        logCut === undefined ? undefined : { start: logCut.start, end: logCut.end },
+        saved._tag === "Some" ? saved.value.text : "(not saved)",
+        innerCut,
+        saved._tag === "Some" ? saved.value.value : undefined,
       ).text;
-      cut ||= fullPath._tag === "Some";
+      cut ||= saved._tag === "Some";
     }
   }
   const text = trailer.length === 0 ? body : `${body}\n${trailer}`;

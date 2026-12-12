@@ -190,6 +190,77 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
         }).pipe(Effect.orDie),
     );
   });
+
+  it.effect(
+    "delivers Antigravity skills as real files, refreshes native edits, and isolates symlink cycles",
+    () =>
+      withDelivery((delivery, home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nativeDir = path.join(home, "native-unslop");
+          yield* fs.makeDirectory(nativeDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(nativeDir, "SKILL.md"),
+            "---\nname: unslop\n---\nv1\n",
+          );
+          const nativeSkill = {
+            slug: "unslop",
+            name: "unslop",
+            directory: nativeDir,
+            contentHash: `native:${nativeDir}`,
+          };
+
+          const cyclicDir = path.join(home, "cyclic-skill");
+          yield* fs.makeDirectory(cyclicDir, { recursive: true });
+          yield* fs.writeFileString(path.join(cyclicDir, "SKILL.md"), "---\nname: cyclic\n---\n");
+          yield* fs.symlink(cyclicDir, path.join(cyclicDir, "loop"));
+          const cyclicSkill = {
+            slug: "cyclic",
+            name: "cyclic",
+            directory: cyclicDir,
+            contentHash: "cyclic-1",
+          };
+
+          const first = yield* delivery.antigravity({
+            skills: [nativeSkill, cyclicSkill],
+            disabled: [],
+          });
+          assert.isDefined(first);
+          assert.deepStrictEqual(first!.deliveredSlugs, ["unslop"]);
+          const deliveredSkillMd = path.join(
+            first!.directory,
+            ".agents",
+            "skills",
+            "unslop",
+            "SKILL.md",
+          );
+          const stat = yield* fs.stat(deliveredSkillMd);
+          assert.strictEqual(stat.type, "File");
+          assert.include(yield* fs.readFileString(deliveredSkillMd), "v1");
+
+          // Editing a native skill changes its fingerprint and produces a fresh view with updated content.
+          yield* fs.writeFileString(
+            path.join(nativeDir, "SKILL.md"),
+            "---\nname: unslop\n---\nv2 updated content\n",
+          );
+          const second = yield* delivery.antigravity({
+            skills: [nativeSkill],
+            disabled: [],
+          });
+          assert.isDefined(second);
+          assert.notStrictEqual(second!.directory, first!.directory);
+          const secondSkillMd = path.join(
+            second!.directory,
+            ".agents",
+            "skills",
+            "unslop",
+            "SKILL.md",
+          );
+          assert.include(yield* fs.readFileString(secondSkillMd), "v2 updated content");
+        }),
+      ),
+  );
 });
 
 describe("claudeSkillListingFraction", () => {

@@ -15,6 +15,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { hiddenOpHint, isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
+import { rewriteFlatToolNames } from "./CodeModeDocs.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import { CodeModeLiveProgress } from "./CodeModeLiveProgress.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
@@ -197,7 +198,19 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) => {
         const failure = cause.reasons.find(Cause.isFailReason);
         if (failure !== undefined && isOniError(failure.error)) {
-          return Effect.fail(failure.error);
+          const err = failure.error;
+          const message = rewriteFlatToolNames(err.message);
+          const hint = err.hint === undefined ? undefined : rewriteFlatToolNames(err.hint);
+          return Effect.fail(
+            message === err.message && hint === err.hint
+              ? err
+              : oniError(err.code, message, {
+                  ...(err.reason === undefined ? {} : { reason: err.reason }),
+                  ...(err.tool === undefined ? {} : { tool: err.tool }),
+                  ...(hint === undefined ? {} : { hint }),
+                  ...(err.data === undefined ? {} : { data: err.data }),
+                }),
+          );
         }
         if (Cause.hasInterrupts(cause)) return Effect.failCause(cause);
         return Effect.logError("code mode op defect", { cause }).pipe(
@@ -320,6 +333,14 @@ const make = Effect.gen(function* () {
         : undefined);
     if (op === undefined) {
       if (parsed !== undefined) {
+        if (Option.isSome(upstream) && upstream.value.describeMissing !== undefined) {
+          const missing = yield* upstream.value.describeMissing(
+            ctx.threadId,
+            parsed.server,
+            parsed.tool,
+          );
+          if (missing !== undefined) return yield* missing;
+        }
         return yield* oniError(
           "unavailable",
           `${parsed.server} offers no ${parsed.tool} in this thread.`,

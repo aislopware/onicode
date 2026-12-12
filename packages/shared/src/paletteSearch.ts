@@ -55,15 +55,21 @@ const STROKE_LETTERS: Readonly<Record<string, string>> = {
   ı: "i",
 };
 
+/** Folds stroked / dotless Latin letters (`đ`→`d`, `ł`→`l`, `ø`→`o`, etc.) after lowercasing. */
+export function foldStrokeLetters(text: string): string {
+  return text.replace(/[łøđðħı]/g, (letter) => STROKE_LETTERS[letter]!);
+}
+
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
-  return character
-    .normalize("NFKD")
-    .replace(COMBINING_MARKS, "")
-    .toLowerCase()
-    .replace("ς", "σ")
-    .replace(/[‘’]/, "'")
-    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
+  return foldStrokeLetters(
+    character
+      .normalize("NFKD")
+      .replace(COMBINING_MARKS, "")
+      .toLowerCase()
+      .replace("ς", "σ")
+      .replace(/[‘’]/, "'"),
+  );
 }
 
 /**

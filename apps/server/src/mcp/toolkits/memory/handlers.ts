@@ -151,31 +151,49 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
   ),
   oni_memory_read: McpToolAccess.reads((input) =>
     withAgent(false, (memory, agent) => memory.agentRead(agent, input)).pipe(
-      Effect.map(({ notes, missing }) => ({
+      Effect.map(({ notes, missing, foundInOtherScope }) => ({
         notes: notes.map((note) => ({ ...noteFields(note), body: note.body })),
         missing,
+        ...(foundInOtherScope === undefined
+          ? {}
+          : {
+              foundInOtherScope: foundInOtherScope.map((entry) => ({
+                name: entry.name,
+                scope: scopeChoice(entry.scope),
+              })),
+            }),
       })),
     ),
   ),
   oni_memory_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_LIMIT;
-      const found = yield* withAgent(false, (memory, agent) =>
-        memory.agentSearch(agent, { query: input.query, limit }),
-      );
+      const memory = yield* MemoryService.MemoryService;
+      const agent = yield* memoryAgent(false);
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const search = yield* ThreadSearch.ThreadSearch;
-      const threads =
+      const notesEffect = memory
+        .agentSearch(agent, { query: input.query, limit, includeProjectIds: false })
+        .pipe(Effect.mapError(failure));
+      const threadsEffect =
         input.threads === false
-          ? []
-          : yield* search
-              .recall({
-                query: input.query,
-                projectIds: found.projectIds,
-                limit,
-                callerThreadId: scope.thread?.threadId,
-              })
-              .pipe(Effect.mapError(unavailable));
+          ? Effect.succeed([] as ReadonlyArray<ThreadSearch.ThreadRecallHit>)
+          : memory.agentRecallProjectIds(agent).pipe(
+              Effect.mapError(failure),
+              Effect.flatMap((projectIds) =>
+                search
+                  .recall({
+                    query: input.query,
+                    projectIds,
+                    limit,
+                    callerThreadId: scope.thread?.threadId,
+                  })
+                  .pipe(Effect.mapError(unavailable)),
+              ),
+            );
+      const [found, threads] = yield* Effect.all([notesEffect, threadsEffect], {
+        concurrency: "unbounded",
+      });
       return {
         notes: found.notes.map(noteFields),
         threads: threads.map((hit) => ({

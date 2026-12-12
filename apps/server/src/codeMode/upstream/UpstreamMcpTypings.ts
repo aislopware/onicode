@@ -229,7 +229,8 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
     "",
   ].join("\n");
 
-const SIGNATURES_MAX_CHARS = 6000;
+const SIGNATURES_MAX_CHARS = 12_000;
+const NAMES_ONLY_MAX_TOOLS = 40;
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** A tool's input on one line; a schema the compact form can't read shows as `…`. */
@@ -250,7 +251,7 @@ const toolResult = (tool: McpSchema.Tool) => {
   }
 };
 
-/** One listed server's tools for the turn note, one line each. */
+/** One listed server's tools for the turn note, one line each (tier 1: with brief descriptions). */
 const signatureBlock = (server: string, listing: UpstreamListing) =>
   [
     `${accessOf(server)}:`,
@@ -264,26 +265,71 @@ const signatureBlock = (server: string, listing: UpstreamListing) =>
       }),
   ].join("\n");
 
+/** Tier 2: compact input/output signatures without descriptions when a server overflows tier 1. */
+const compactSignatureBlock = (server: string, listing: UpstreamListing) =>
+  [
+    `${accessOf(server)} (${serverFileName(server)}):`,
+    ...listing.tools
+      .filter((tool) => !tool.name.startsWith("$"))
+      .map((tool) => {
+        const name = memberOf(tool.name).replace(/^\./, "");
+        return `  ${name}(${toolInput(tool)})${toolResult(tool)}`;
+      }),
+  ].join("\n");
+
+/** Tier 3: tool names + typing file pointer so a large server is never silently dropped. */
+const namesOnlyBlock = (server: string, listing: UpstreamListing, split: boolean) => {
+  const names = listing.tools.filter((tool) => !tool.name.startsWith("$")).map((tool) => tool.name);
+  const shown = names.slice(0, NAMES_ONLY_MAX_TOOLS);
+  const extra = names.length > shown.length ? `, … (+${names.length - shown.length} more)` : "";
+  const where = split ? `${serverDirName(server)}/<tool>.d.ts` : serverFileName(server);
+  return `${accessOf(server)} (${where}): ${shown.join(", ")}${extra}`;
+};
+
 /**
- * Listed servers' tools, one line each, so a script can be written without reading the files.
- * Servers past the budget, and those still loading, are left to their files.
+ * Degrades listed servers across 3 tiers (full → compact → names+path) within budget.
+ * Sorted by name so loading flaps do not re-tier earlier servers.
  */
 export const serverSignatures = (servers: ReadonlyArray<readonly [string, ServerState]>) => {
+  const sorted = [...servers].toSorted(([left], [right]) => left.localeCompare(right));
   const blocks: Array<string> = [];
+  const unlisted: Array<string> = [];
   let size = 0;
   let omitted = false;
-  for (const [server, state] of servers) {
+  for (const [server, state] of sorted) {
     if (state.kind !== "listed") {
       omitted = true;
+      unlisted.push(`${server} (${state.kind === "loading" ? "loading" : "unavailable"})`);
       continue;
     }
-    const block = state.signatures ?? signatureBlock(server, state.listing);
-    if (size + block.length > SIGNATURES_MAX_CHARS) {
+    const full = state.signatures ?? signatureBlock(server, state.listing);
+    if (size + full.length <= SIGNATURES_MAX_CHARS) {
+      size += full.length;
+      blocks.push(full);
+      continue;
+    }
+    const compact = compactSignatureBlock(server, state.listing);
+    if (size + compact.length <= SIGNATURES_MAX_CHARS) {
+      size += compact.length;
+      blocks.push(compact);
       omitted = true;
       continue;
     }
-    size += block.length;
-    blocks.push(block);
+    const summary = namesOnlyBlock(server, state.listing, state.split === true);
+    omitted = true;
+    if (size + summary.length <= SIGNATURES_MAX_CHARS) {
+      size += summary.length;
+      blocks.push(summary);
+    } else {
+      unlisted.push(`${server} (${serverFileName(server)})`);
+    }
+  }
+  if (unlisted.length > 0) {
+    const remaining = SIGNATURES_MAX_CHARS - size;
+    if (remaining > 20) {
+      const footer = `Other servers: ${unlisted.join(", ")}`;
+      blocks.push(footer.length <= remaining ? footer : `${footer.slice(0, remaining - 1)}…`);
+    }
   }
   return { text: blocks.join("\n"), omitted };
 };

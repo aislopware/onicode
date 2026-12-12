@@ -125,6 +125,7 @@ const makeLayer = (options: {
       Layer.mergeAll(
         Layer.mock(UpstreamMcpPool)({
           listed: () => LISTED,
+          serversForThread: () => Effect.succeed([...LISTED.keys()]),
           call: (input) =>
             Effect.suspend(() => {
               harness.calls.push(input);
@@ -254,6 +255,14 @@ describe("UpstreamMcpAdapter ops", () => {
       assert.isUndefined(adapter.op(testThreadId, "mcp.linear.$resources.list"));
       assert.isUndefined(adapter.op(testThreadId, "mcp.linear.$secret"));
       assert.isUndefined(adapter.op(testThreadId, "mcp.gone.list_issues"));
+      // Missing tool and unknown server produce actionable not_found suggestions.
+      const missingTool = yield* adapter.describeMissing!(testThreadId, "linear", "list_issue");
+      assert.strictEqual(missingTool?.code, "not_found");
+      assert.include(missingTool?.hint ?? "", "list_issues");
+      const missingServer = yield* adapter.describeMissing!(testThreadId, "gone", "anything");
+      assert.strictEqual(missingServer?.code, "not_found");
+      assert.include(missingServer?.message ?? "", "linear");
+      assert.include(missingServer?.message ?? "", "docs");
     }).pipe(Effect.provide(layer));
   });
 
@@ -283,6 +292,26 @@ describe("UpstreamMcpAdapter ops", () => {
       case: "one plain text block",
       result: new McpSchema.CallToolResult({ content: [{ type: "text", text: "hello" }] }),
       value: "hello",
+    },
+    {
+      case: "multiple JSON object text blocks become an array",
+      result: new McpSchema.CallToolResult({
+        content: [
+          { type: "text", text: '{"id":1}' },
+          { type: "text", text: '{"id":2}' },
+        ],
+      }),
+      value: [{ id: 1 }, { id: 2 }],
+    },
+    {
+      case: "multiple mixed/prose text blocks join with newline (primitives stay text)",
+      result: new McpSchema.CallToolResult({
+        content: [
+          { type: "text", text: "42" },
+          { type: "text", text: "second paragraph" },
+        ],
+      }),
+      value: "42\nsecond paragraph",
     },
     {
       case: "an image among other blocks",

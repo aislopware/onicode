@@ -361,6 +361,7 @@ const shownInThreadCondition = (sql: SqlClient.SqlClient) => sql`
               runs.status = 'cancelled'
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
                 -- Seeks the turn items' message ordinal index rather than reading every item of
                 -- the run; + drops the column's affinity, which would stop the seek.
                 WHERE items.thread_id = messages.thread_id

@@ -567,6 +567,16 @@ const make = Effect.gen(function* () {
       errorCode: input.error?.code,
       reason: isOniErrorReason(reason) ? reason : undefined,
     });
+    const errorData =
+      input.error?.data !== null && typeof input.error?.data === "object"
+        ? (input.error.data as Readonly<Record<string, unknown>>)
+        : undefined;
+    if (typeof errorData?.diagnosis === "string") {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeJsonParseErrors, {
+        provider,
+        diagnosis: errorData.diagnosis as FeatureMetrics.JsonDiagnosisKind,
+      });
+    }
     const annotations: Record<string, number | boolean> = { "code_mode.ended": input.ended };
     if (input.ended) {
       const durationMs = (yield* Clock.currentTimeMillis) - input.arrivedAt;

@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeMcpApps } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
@@ -74,8 +75,65 @@ export class UpstreamMcpAdapter extends Context.Service<
     ) => Effect.Effect<OpSpec | undefined, OniError>;
     /** The thread's upstream ops, or one server's, from the last listings. */
     readonly ops: (threadId: ThreadId, server?: string) => ReadonlyArray<OpMeta>;
+    /** Explains a missing `mcp.<server>.<tool>` op with closest tool names or available servers. */
+    readonly describeMissing?: (
+      threadId: ThreadId,
+      server: string,
+      tool: string,
+    ) => Effect.Effect<OniError | undefined>;
   }
 >()("onicode/codeMode/upstream/UpstreamMcpAdapter") {}
+
+const splitWords = (name: string): ReadonlySet<string> =>
+  new Set(
+    name
+      .replace(/([a-z])([A-Z])/g, "$1_$2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/u)
+      .filter((word) => word.length > 0),
+  );
+
+const levenshtein = (a: string, b: string): number => {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diag = dp[0]!;
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const prev = dp[j]!;
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, diag + cost);
+      diag = prev;
+    }
+  }
+  return dp[b.length]!;
+};
+
+const closestToolNames = (query: string, candidates: ReadonlyArray<string>, limit = 5) => {
+  const lower = query.toLowerCase();
+  const queryWords = splitWords(query);
+  return candidates
+    .map((name) => {
+      const candidateLower = name.toLowerCase();
+      const substringScore =
+        candidateLower.includes(lower) || lower.includes(candidateLower) ? 100 : 0;
+      const candWords = splitWords(name);
+      let overlap = 0;
+      for (const word of queryWords) {
+        if (candWords.has(word)) overlap += 1;
+      }
+      const distance = levenshtein(lower, candidateLower);
+      return { name, substringScore, overlap, distance };
+    })
+    .toSorted(
+      (left, right) =>
+        right.substringScore - left.substringScore ||
+        right.overlap - left.overlap ||
+        left.distance - right.distance ||
+        left.name.localeCompare(right.name),
+    )
+    .slice(0, limit)
+    .map((entry) => entry.name);
+};
 
 const make = Effect.gen(function* () {
   const pool = yield* Effect.serviceOption(UpstreamMcpPool);
@@ -182,10 +240,41 @@ const make = Effect.gen(function* () {
         data: { text: textOf(result.content) },
       });
     }
-    if (result.structuredContent !== undefined) return result.structuredContent;
+    if (result.structuredContent !== undefined) {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "structured" });
+      return result.structuredContent;
+    }
     const [only, ...rest] = result.content;
     if (only !== undefined && rest.length === 0 && only.type === "text") {
-      return Option.getOrElse(decodeJsonText(only.text), () => only.text);
+      const decoded = decodeJsonText(only.text);
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+        shape: Option.isSome(decoded) ? "single_json" : "single_text",
+      });
+      return Option.getOrElse(decoded, () => only.text);
+    }
+    if (
+      result.content.length >= 2 &&
+      result.content.every((block): block is McpSchema.TextContent => block.type === "text")
+    ) {
+      const parsedObjects: Array<unknown> = [];
+      let allJsonContainers = true;
+      for (const block of result.content) {
+        const decoded = decodeJsonText(block.text);
+        if (Option.isSome(decoded) && typeof decoded.value === "object" && decoded.value !== null) {
+          parsedObjects.push(decoded.value);
+        } else {
+          allJsonContainers = false;
+          break;
+        }
+      }
+      if (allJsonContainers) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, {
+          shape: "json_array",
+        });
+        return parsedObjects;
+      }
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "joined_text" });
+      return result.content.map((block) => block.text).join("\n");
     }
     const content = yield* Effect.forEach(
       result.content,
@@ -196,6 +285,7 @@ const make = Effect.gen(function* () {
             )
           : Effect.succeed(jsonNative(block)),
     );
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeMcpResultShapes, { shape: "content" });
     return { content };
   });
 
@@ -407,11 +497,44 @@ const make = Effect.gen(function* () {
     return op(threadId, name);
   });
 
+  const describeMissing = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    server: string,
+    tool: string,
+  ) {
+    if (Option.isNone(pool)) return undefined;
+    const servers = yield* pool.value.serversForThread(threadId);
+    const fullOp = `mcp.${server}.${tool}`;
+    if (!servers.includes(server)) {
+      const sorted = [...servers].toSorted();
+      const suffix =
+        sorted.length === 0 ? " No MCP servers are enabled." : ` Servers: ${sorted.join(", ")}.`;
+      return oniError("not_found", `No MCP server "${server}" in this thread.${suffix}`, {
+        tool: fullOp,
+        data: { server, tool },
+      });
+    }
+    const listing = pool.value.listed(threadId).get(server);
+    if (listing === undefined) return undefined;
+    const names = listing.tools.map((entry) => entry.name).filter((name) => !name.startsWith("$"));
+    const closest = closestToolNames(tool, names);
+    const hint =
+      closest.length > 0
+        ? `Closest tools on ${server} (${names.length} total): ${closest.join(", ")}.`
+        : `${server} lists ${names.length} tools.`;
+    return oniError("not_found", `${server} has no tool "${tool}" in this thread.`, {
+      tool: fullOp,
+      hint,
+      data: { server, tool },
+    });
+  });
+
   return UpstreamMcpAdapter.of({
     op,
     resolve,
     ops: (threadId, server) =>
       Option.isNone(pool) ? [] : upstreamOpMetas(pool.value.listed(threadId), server),
+    describeMissing,
   });
 });
 

@@ -455,17 +455,85 @@ describe("buildRunCodeResult", () => {
         assert.isTrue(built.cut);
       }
 
-      // A value too long to stay whole is in a file of its own, which the one line names.
+      // A value too long to stay whole is in a file of its own, plus a raw value sidecar.
       const fs = yield* FileSystem.FileSystem;
       const long = { text: "y".repeat(9_000) };
       const agy = yield* build(ranCut(long), "antigravity");
       const text = agy.envelope.text ?? "";
       assert.lengthOf(text.match(/ cut; full output: /g) ?? [], 1);
       assert.isAtMost(new TextEncoder().encode(text).byteLength, 8_000);
-      const full = /cut; full output: (.+)\n/.exec(text)![1]!;
+      const match = /cut; full output: ([^;\n]+); value: ([^\n]+)\n/.exec(text);
+      assert.isNotNull(match);
+      const full = match![1]!;
+      const valueFile = match![2]!;
       assert.notStrictEqual(full, path);
+      assert.isTrue(valueFile.endsWith(".value.json"));
       assert.include(yield* fs.readFileString(full), JSON.stringify(long, null, 2));
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(valueFile)), long);
+
+      // String returns write a `.value.txt` sidecar with the raw string (no header line).
+      const longStr = "s".repeat(9_000);
+      const strResult = yield* build(returned(longStr), "antigravity");
+      const strMatch = /cut; full output: ([^;\n]+); value: ([^\n]+)\n/.exec(
+        strResult.envelope.text ?? "",
+      );
+      assert.isNotNull(strMatch);
+      assert.isTrue(strMatch![2]!.endsWith(".value.txt"));
+      assert.strictEqual(yield* fs.readFileString(strMatch![2]!), longStr);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "renders compile_error codeframe raw and deduplicates ShellError stderr against log",
+    () =>
+      Effect.gen(function* () {
+        const compiled = yield* build({
+          _tag: "Failed",
+          error: oniError("invalid_arguments", "Expected `,` or `}`", {
+            reason: "compile_error",
+            tool: "run_code",
+            data: { line: 2, column: 3, codeframe: "script.ts:2:3\n2 |   baz: 1\n  |   ^" },
+          }),
+        });
+        assert.include(compiled.envelope.text, "\nscript.ts:2:3\n2 |   baz: 1\n  |   ^");
+        assert.notInclude(compiled.envelope.text, '"codeframe"');
+
+        // Quiet ShellError: log is empty, so stderr appears in result text.
+        const quietShell = yield* build({
+          _tag: "Failed",
+          durationMs: 25,
+          error: oniError("internal", "Failed with exit code 1", {
+            reason: "script_threw",
+            tool: "run_code",
+            data: {
+              name: "ShellError",
+              message: "Failed with exit code 1",
+              stack: "ShellError: Failed with exit code 1\n    at <anonymous> (script.ts:1:1)",
+              stderr: "fatal: not a git repository",
+              log: { text: "", path: "/spills/1.log", cut: false },
+            },
+          }),
+        });
+        assert.include(quietShell.envelope.text, "stderr:\nfatal: not a git repository");
+
+        // Non-quiet ShellError: stderr is already in log, so it is not duplicated.
+        const loudShell = yield* build({
+          _tag: "Failed",
+          durationMs: 25,
+          error: oniError("internal", "Failed with exit code 1", {
+            reason: "script_threw",
+            tool: "run_code",
+            data: {
+              name: "ShellError",
+              message: "Failed with exit code 1",
+              stack: "ShellError: Failed with exit code 1\n    at <anonymous> (script.ts:1:1)",
+              stderr: "fatal: not a git repository",
+              log: { text: "fatal: not a git repository\n", path: "/spills/2.log", cut: false },
+            },
+          }),
+        });
+        assert.notInclude(loudShell.envelope.text, "stderr:\nfatal: not a git repository");
+      }).pipe(Effect.provide(layer)),
   );
 });
 

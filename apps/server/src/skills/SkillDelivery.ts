@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a view's folder name is a sha256 of what it holds,
 // and Effect's symlink has no type argument for Windows junctions.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import { SkillsError } from "@onicode/contracts";
@@ -101,6 +102,8 @@ export interface ClaudeSkillDelivery {
 export interface AntigravitySkillDelivery {
   /** Passed as `--add-dir`; holds `.agents/skills/<slug>` and `.agents/skills.json`. */
   readonly directory: string;
+  /** Slugs successfully materialized into `.agents/skills/<slug>` for this view. */
+  readonly deliveredSlugs: ReadonlyArray<string>;
 }
 
 /**
@@ -145,6 +148,119 @@ const encodeSkillsJson = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
 );
 
+/** Bounds for dereferenced Antigravity skill copies so symlink loops or linked deps cannot bloat views. */
+const MAX_SKILL_COPY_FILES = 1_024;
+const MAX_SKILL_COPY_BYTES = 32 * 1024 * 1024;
+const MAX_SKILL_FINGERPRINT_DEPTH = 16;
+
+/**
+ * Cheap tree fingerprint (`relPath`, `size`, `mtimeMs`) for `native:` skills whose `contentHash`
+ * only encodes their path, so mid-run edits to native skills produce a fresh Antigravity view.
+ */
+async function fingerprintSkillTree(rootDir: string): Promise<string> {
+  const realRoot = await NodeFSP.realpath(rootDir);
+  const visited = new Set<string>([realRoot]);
+  const entries: Array<string> = [];
+  let fileCount = 0;
+
+  async function walk(dir: string, relPrefix: string, depth: number): Promise<void> {
+    if (depth > MAX_SKILL_FINGERPRINT_DEPTH || fileCount >= MAX_SKILL_COPY_FILES) return;
+    const dirents = await NodeFSP.readdir(dir, { withFileTypes: true });
+    dirents.sort((a, b) => a.name.localeCompare(b.name));
+    for (const dirent of dirents) {
+      if (fileCount >= MAX_SKILL_COPY_FILES) break;
+      const full = `${dir}/${dirent.name}`;
+      const rel = relPrefix === "" ? dirent.name : `${relPrefix}/${dirent.name}`;
+      let stat: NodeFS.Stats;
+      try {
+        stat = await NodeFSP.stat(full);
+      } catch {
+        continue;
+      }
+      if (stat.isDirectory()) {
+        let realSub: string;
+        try {
+          realSub = await NodeFSP.realpath(full);
+        } catch {
+          continue;
+        }
+        if (visited.has(realSub)) continue;
+        visited.add(realSub);
+        await walk(full, rel, depth + 1);
+      } else if (stat.isFile()) {
+        fileCount += 1;
+        entries.push(`${rel}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+      }
+    }
+  }
+
+  await walk(realRoot, "", 0);
+  return NodeCrypto.createHash("sha256").update(entries.join("\0")).digest("hex").slice(0, 16);
+}
+
+/**
+ * Copies one skill into `destDir` with dereferenced symlinks, cycle detection, and file/byte caps
+ * using copy-on-write (`COPYFILE_FICLONE`) when supported by the filesystem.
+ */
+async function copySkillTree(srcDir: string, destDir: string): Promise<void> {
+  const realRoot = await NodeFSP.realpath(srcDir);
+  const visitedDirs = new Set<string>([realRoot]);
+  let files = 0;
+  let bytes = 0;
+
+  async function walkCopy(src: string, dst: string, depth: number): Promise<void> {
+    if (depth > MAX_SKILL_FINGERPRINT_DEPTH) {
+      throw new Error(`Skill directory depth exceeded ${MAX_SKILL_FINGERPRINT_DEPTH}.`);
+    }
+    await NodeFSP.mkdir(dst, { recursive: true });
+    const dirents = await NodeFSP.readdir(src, { withFileTypes: true });
+    for (const dirent of dirents) {
+      const srcChild = `${src}/${dirent.name}`;
+      const dstChild = `${dst}/${dirent.name}`;
+      const stat = await NodeFSP.stat(srcChild);
+      if (stat.isDirectory()) {
+        const realSub = await NodeFSP.realpath(srcChild);
+        if (visitedDirs.has(realSub)) {
+          throw new Error(`Symlink cycle detected in skill at ${dirent.name}.`);
+        }
+        visitedDirs.add(realSub);
+        await walkCopy(srcChild, dstChild, depth + 1);
+      } else if (stat.isFile()) {
+        files += 1;
+        bytes += stat.size;
+        if (files > MAX_SKILL_COPY_FILES) {
+          throw new Error(`Skill exceeded ${MAX_SKILL_COPY_FILES} files.`);
+        }
+        if (bytes > MAX_SKILL_COPY_BYTES) {
+          throw new Error(`Skill exceeded ${MAX_SKILL_COPY_BYTES} bytes.`);
+        }
+        await NodeFSP.copyFile(srcChild, dstChild, NodeFS.constants.COPYFILE_FICLONE);
+      }
+    }
+  }
+
+  await walkCopy(realRoot, destDir, 0);
+}
+
+/** Hardlinks files from a cached skill tree into a view with real directories (CoW copy fallback on EXDEV). */
+async function hardlinkTree(srcDir: string, dstDir: string): Promise<void> {
+  await NodeFSP.mkdir(dstDir, { recursive: true });
+  const dirents = await NodeFSP.readdir(srcDir, { withFileTypes: true });
+  for (const dirent of dirents) {
+    const srcChild = `${srcDir}/${dirent.name}`;
+    const dstChild = `${dstDir}/${dirent.name}`;
+    if (dirent.isDirectory()) {
+      await hardlinkTree(srcChild, dstChild);
+    } else if (dirent.isFile()) {
+      try {
+        await NodeFSP.link(srcChild, dstChild);
+      } catch {
+        await NodeFSP.copyFile(srcChild, dstChild, NodeFS.constants.COPYFILE_FICLONE);
+      }
+    }
+  }
+}
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -155,7 +271,7 @@ const make = Effect.gen(function* () {
   // Views from an earlier run serve no live session: providers end with the server.
   yield* fs.remove(paths.delivery, { recursive: true, force: true }).pipe(Effect.ignore);
 
-  /** Builds `<delivery>/<provider>/<key>` once: a temp folder renamed into place, then made read-only. */
+  /** Builds `<delivery>/<provider>/<key>` once: a temp folder renamed into place. */
   const ensureView = Effect.fn("SkillDelivery.ensureView")(function* (
     provider: string,
     key: string,
@@ -245,6 +361,51 @@ const make = Effect.gen(function* () {
     } satisfies ClaudeSkillDelivery;
   });
 
+  /**
+   * Ensures one skill copy exists in `<delivery>/antigravity-cache/<key>` and hardlinks it into
+   * `skillsDir/<slug>`. Isolated per skill so one unreadable/cyclic skill cannot drop the whole view.
+   */
+  const materializeAntigravitySkill = Effect.fn("SkillDelivery.materializeAntigravitySkill")(
+    function* (skillsDir: string, skill: OnicodeSessionSkill, fingerprint: string) {
+      const cacheKey = viewKey([skill.slug, fingerprint, skill.directory]);
+      const cacheRoot = path.join(paths.delivery, "antigravity-cache");
+      const cacheDir = path.join(cacheRoot, cacheKey);
+      const ready = yield* Effect.gen(function* () {
+        if (!(yield* fs.exists(cacheDir).pipe(Effect.orElseSucceed(() => false)))) {
+          yield* fs.makeDirectory(cacheRoot, { recursive: true });
+          const temp = path.join(cacheRoot, `.${cacheKey}.${yield* randomUuidV4}`);
+          yield* Effect.tryPromise({
+            try: () => copySkillTree(skill.directory, temp),
+            catch: (cause) => new Cause.UnknownError(cause, "Could not copy a skill folder."),
+          }).pipe(
+            Effect.andThen(fs.rename(temp, cacheDir)),
+            Effect.onError(() =>
+              fs.remove(temp, { recursive: true, force: true }).pipe(Effect.ignore),
+            ),
+          );
+        }
+        yield* Effect.tryPromise({
+          try: () => hardlinkTree(cacheDir, path.join(skillsDir, skill.slug)),
+          catch: (cause) => new Cause.UnknownError(cause, "Could not materialize a skill view."),
+        });
+        return true;
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Skipped a skill that could not be copied for Antigravity.", {
+            slug: skill.slug,
+            cause,
+          }).pipe(
+            Effect.andThen(
+              FeatureMetrics.count(FeatureMetrics.skillsCopyFailed, { provider: "antigravity" }),
+            ),
+            Effect.as(false),
+          ),
+        ),
+      );
+      return { copied: ready };
+    },
+  );
+
   const antigravity = Effect.fn("SkillDelivery.antigravity")(function* (input: {
     readonly skills: ReadonlyArray<OnicodeSessionSkill>;
     readonly disabled: ReadonlyArray<string>;
@@ -256,14 +417,34 @@ const make = Effect.gen(function* () {
     const exclude = [...new Set(input.disabled)].toSorted();
     yield* recordCatalog("antigravity", skills);
     if (skills.length === 0 && exclude.length === 0) return undefined;
+    const fingerprinted = yield* Effect.forEach(skills, (skill) =>
+      skill.contentHash.startsWith("native:")
+        ? Effect.tryPromise({
+            try: () => fingerprintSkillTree(skill.directory),
+            catch: () => skill.contentHash,
+          }).pipe(
+            Effect.orElseSucceed(() => skill.contentHash),
+            Effect.map((treeHash) => ({ skill, fingerprint: `${skill.contentHash}#${treeHash}` })),
+          )
+        : Effect.succeed({ skill, fingerprint: skill.contentHash }),
+    );
     const key = viewKey([
-      ...skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
+      ...fingerprinted.map(
+        ({ skill, fingerprint }) => `${skill.slug}@${fingerprint}@${skill.directory}`,
+      ),
       "--exclude--",
       ...exclude,
     ]);
     const directory = yield* ensureView("antigravity", key, (temp) =>
       Effect.gen(function* () {
-        yield* linkSkills(path.join(temp, ".agents", "skills"), skills);
+        const skillsDir = path.join(temp, ".agents", "skills");
+        yield* fs.makeDirectory(skillsDir, { recursive: true });
+        const seen = new Set<string>();
+        for (const { skill, fingerprint } of fingerprinted) {
+          if (seen.has(lower(skill.slug))) continue;
+          seen.add(lower(skill.slug));
+          yield* materializeAntigravitySkill(skillsDir, skill, fingerprint);
+        }
         // A top-level exclude in an added folder's skills.json hides repo, user and skills.json
         // skills for this process; agy 1.5.25 matches the folder name exactly, never a pattern.
         if (exclude.length > 0) {
@@ -274,7 +455,10 @@ const make = Effect.gen(function* () {
         }
       }),
     );
-    return { directory } satisfies AntigravitySkillDelivery;
+    const deliveredSlugs = yield* fs
+      .readDirectory(path.join(directory, ".agents", "skills"))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    return { directory, deliveredSlugs } satisfies AntigravitySkillDelivery;
   });
 
   const codex = Effect.fn("SkillDelivery.codex")(function* (

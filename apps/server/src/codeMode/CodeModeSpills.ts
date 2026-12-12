@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
-import { codeModeExecTag, codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeExecTag, codeModeThreadDirs } from "./codeModePaths.ts";
 
 const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
 const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
@@ -127,8 +127,16 @@ export class CodeModeSpills extends Context.Service<
     readonly spill: (owner: SpillOwner, value: unknown) => Effect.Effect<RunCodeSpill, OniError>;
     /** Writes a script's whole result text, cut from what the model reads; returns its path. */
     readonly writeText: (owner: SpillOwner, text: string) => Effect.Effect<string, OniError>;
-    /** Deletes the thread's spill dir. */
-    readonly purge: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * Writes a script's whole result text and, when `value` is given, a companion raw value file
+     * (`.value.json` or `.value.txt`) under the same base name so scripts can parse it without the
+     * `[ok · ...]` header line.
+     */
+    readonly writeTextWithValue: (
+      owner: SpillOwner,
+      text: string,
+      value?: { readonly kind: "json" | "text"; readonly content: string },
+    ) => Effect.Effect<{ readonly text: string; readonly value?: string }, OniError>;
   }
 >()("onicode/codeMode/CodeModeSpills") {}
 
@@ -166,28 +174,41 @@ const make = Effect.gen(function* () {
     Effect.mapError((error) => (isOniError(error) ? error : writeFailed(error))),
   );
 
+  const writeTextWithValue = Effect.fn("CodeModeSpills.writeTextWithValue")(function* (
+    owner: SpillOwner,
+    text: string,
+    value?: { readonly kind: "json" | "text"; readonly content: string },
+  ) {
+    const dir = dirOf(owner.threadId);
+    const base = nextBase(owner);
+    const textName = `${base}.txt`;
+    const textFile = path.join(dir, textName);
+    const keep = new Set<string>([textName]);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* fs.writeFileString(textFile, text);
+    let valueFile: string | undefined;
+    if (value !== undefined) {
+      const valueName = `${base}.value.${value.kind === "json" ? "json" : "txt"}`;
+      valueFile = path.join(dir, valueName);
+      keep.add(valueName);
+      yield* fs.writeFileString(valueFile, value.content);
+    }
+    yield* enforceQuota(dir, keep);
+    return valueFile === undefined ? { text: textFile } : { text: textFile, value: valueFile };
+  }, Effect.mapError(writeFailed));
+
   const writeText = Effect.fn("CodeModeSpills.writeText")(function* (
     owner: SpillOwner,
     text: string,
   ) {
-    const dir = dirOf(owner.threadId);
-    const name = `${nextBase(owner)}.txt`;
-    const file = path.join(dir, name);
-    yield* fs.makeDirectory(dir, { recursive: true });
-    yield* fs.writeFileString(file, text);
-    yield* enforceQuota(dir, new Set([name]));
-    return file;
-  }, Effect.mapError(writeFailed));
+    return (yield* writeTextWithValue(owner, text)).text;
+  });
 
   return CodeModeSpills.of({
     admit: admitReply,
     spill,
     writeText,
-    purge: Effect.fn("CodeModeSpills.purge")(function* (threadId) {
-      const legacyDir = legacyCodeModeThreadDirs(config.stateDir, threadId).spills;
-      yield* fs.remove(dirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
-      yield* fs.remove(legacyDir, { recursive: true, force: true }).pipe(Effect.ignore);
-    }),
+    writeTextWithValue,
   });
 });
 
