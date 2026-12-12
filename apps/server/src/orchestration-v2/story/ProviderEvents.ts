@@ -942,7 +942,7 @@ export const ProviderEvents = {
         const { messages, runs, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         if (input.notification === true) {
           const notificationMessage = messages.findLast(
-            (message) => message.delegatedCompletion !== undefined && message.runId !== null,
+            (message) => message.delegatedCompletion !== undefined && message.runId === turn.runId,
           );
           const notificationItem =
             notificationMessage === undefined
@@ -990,8 +990,9 @@ export const ProviderEvents = {
             ),
         );
         const steer = turnItems.findLast((item) => {
+          if (item.runId !== turn.runId) return false;
           if (item.type === "user_message" && item.inputIntent === "steer") return true;
-          if (item.type !== "notification" || item.runId === null) return false;
+          if (item.type !== "notification") return false;
           const messageId = messageIdByTurnItemId.get(item.id);
           const ownerRun = runById.get(item.runId);
           return (
