@@ -1535,7 +1535,34 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           // No run carries this failure, so the next message must not start in the checkout.
           runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
-            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
+            ? Effect.gen(function* () {
+                const detail = failureDetail(Cause.squash(cause));
+                const shouldRecord = (
+                  shell: {
+                    readonly projectId: ProjectId;
+                    readonly deletedAt: unknown;
+                    readonly worktreePath: unknown;
+                  } | null,
+                ) =>
+                  shell !== null &&
+                  shell.projectId === input.projectId &&
+                  shell.deletedAt === null &&
+                  shell.worktreePath === null;
+                const before = yield* threads.getThreadShell(threadId).pipe(
+                  Effect.map(shouldRecord),
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+                if (!before) return;
+                yield* setupTracker.failWorkspace(threadId, detail);
+                // Re-check after recording to close any TOCTOU race with concurrent thread.delete or bind.
+                const stillActive = yield* threads.getThreadShell(threadId).pipe(
+                  Effect.map(shouldRecord),
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+                if (!stillActive) {
+                  yield* setupTracker.clearWorkspaceFailure(threadId);
+                }
+              })
             : Effect.void,
           failPreparedRun(
             input,

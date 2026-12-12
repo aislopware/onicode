@@ -153,6 +153,7 @@ import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -4192,7 +4193,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
         ),
       );
-    if (thread.worktreePath !== null) return;
+    if (thread.worktreePath !== null) {
+      yield* worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+      return;
+    }
     return yield* new OrchestratorCommandRejectedError({
       commandId: command.commandId,
       commandType: command.type,
@@ -20376,6 +20380,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         for (const { event } of committed.storedEvents) {
           if (event.type === "thread.archived" || event.type === "thread.deleted")
             queueStartsAwaitingCapture.delete(event.threadId);
+          if (
+            event.type === "thread.deleted" ||
+            (event.type === "thread.metadata-updated" &&
+              (event.payload.worktreePath !== null || command.type === "thread.workspace.move"))
+          ) {
+            yield* worktreeSetupTracker.clearWorkspaceFailure(event.threadId);
+          }
         }
         if (command.type === "queue.resume" || command.type === "queued-run.start") {
           yield* startNextQueuedRunAfterCommit(
@@ -21849,6 +21860,7 @@ export const layer: Layer.Layer<
   | ProjectionStoreV2
   | RuntimePolicyV2
   | ServerSettings.ServerSettingsService
+  | SqlClient.SqlClient
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
