@@ -8775,3 +8775,4 @@ d22f2ec1a2	skip	kept Onicode's O(n) backward-scanning detectComposerPathTrigger 
 fd5a7849cb	take	SecretRequestCard single-line header + inner box; kept border-border, ~/icons KeyRoundIcon, and destination/phoneAlertedOnInput footer notes
 a2a50b2c48	take	secretRequestReasonParts + inline HostLink tooltip; preserved trimCitation, ~/icons ArrowUpRightIcon, and Onicode destination/phone notes
 bd020c4086	take	fix(web): a secret request named like an environment variable shows that name before the value (#53632)
+f2779224f0	take	fix(web): a finished secret request with a long name wraps, so its outcome stays visible (#53633)
