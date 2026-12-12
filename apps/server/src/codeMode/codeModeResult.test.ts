@@ -221,7 +221,7 @@ describe("buildRunCodeResult", () => {
       const log = Array.from({ length: 4_000 }, (_, n) => `line ${n}`).join("\n");
       const agy = yield* build(returned(undefined, log), "antigravity", { memory });
       const text = agy.envelope.text ?? "";
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8_000);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 10_000);
       assert.isTrue(text.endsWith("\nline 3999\nMemory saved: ci (global)"));
     }).pipe(Effect.provide(layer)),
   );
@@ -405,9 +405,9 @@ describe("buildRunCodeResult", () => {
       assert.isAtMost(text.length - note![0].length, 24_000);
       assert.strictEqual(yield* fs.readFileString(note![3]!), `${HEADER}\n${log}`);
 
-      // Antigravity reads at most 8_000 bytes (matching AntigravityProtocol's TOOL_TEXT_LIMIT).
+      // Antigravity keeps inline results at <= 10_000 bytes (agy 1.5.29 spills >= 12 KB to disk).
       const agy = yield* build(returned(undefined, log), "antigravity");
-      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 8_000);
+      assert.isAtMost(new TextEncoder().encode(agy.envelope.text ?? "").byteLength, 10_000);
       assert.isTrue(agy.cut);
     }).pipe(Effect.provide(layer)),
   );
@@ -438,7 +438,7 @@ describe("buildRunCodeResult", () => {
       });
       const whole = `${HEADER}\n${log}${JSON.stringify(value, null, 2)}`;
       for (const [provider, maxBytes] of [
-        ["antigravity", 8_000],
+        ["antigravity", 10_000],
         ["claude", 32 * 1024],
       ] as const) {
         const built = yield* build(ranCut(value), provider);
@@ -457,11 +457,11 @@ describe("buildRunCodeResult", () => {
 
       // A value too long to stay whole is in a file of its own, plus a raw value sidecar.
       const fs = yield* FileSystem.FileSystem;
-      const long = { text: "y".repeat(9_000) };
+      const long = { text: "y".repeat(12_000) };
       const agy = yield* build(ranCut(long), "antigravity");
       const text = agy.envelope.text ?? "";
       assert.lengthOf(text.match(/ cut; full output: /g) ?? [], 1);
-      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8_000);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 10_000);
       const match = /cut; full output: ([^;\n]+); value: ([^\n]+)\n/.exec(text);
       assert.isNotNull(match);
       const full = match![1]!;
@@ -472,7 +472,7 @@ describe("buildRunCodeResult", () => {
       assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(valueFile)), long);
 
       // String returns write a `.value.txt` sidecar with the raw string (no header line).
-      const longStr = "s".repeat(9_000);
+      const longStr = "s".repeat(12_000);
       const strResult = yield* build(returned(longStr), "antigravity");
       const strMatch = /cut; full output: ([^;\n]+); value: ([^\n]+)\n/.exec(
         strResult.envelope.text ?? "",

@@ -3666,9 +3666,18 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          const inheritedDowngrade =
+            (input.runtimeMode === undefined || input.runtimeMode === "inherit") &&
+            runtimeMode !== parent.thread.runtimeMode;
+          if (!inheritedDowngrade) return taskResult;
+          const downgradeNote = `Target provider does not advertise ${parent.thread.runtimeMode}; child runs in ${runtimeMode} and may require approval for shell or script calls.`;
+          return {
+            ...taskResult,
+            next: taskResult.next ? `${taskResult.next} ${downgradeNote}` : downgradeNote,
+          };
         }),
       );
     }),

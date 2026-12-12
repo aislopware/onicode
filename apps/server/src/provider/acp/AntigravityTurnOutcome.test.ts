@@ -807,4 +807,89 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "classifies Gemini corrupted thought signature as broken, unknown model key as non-retryable, and wrapped 500 stream idle timeouts as resumable transport errors",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "d2e4f6a8-1b3c-4d5e-9f0a-123456789abc";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        let nextIndex = 0;
+        const checkSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, 0, ?)");
+              for (const [type, status, payload] of steps) {
+                insert.run(nextIndex++, type, status, payload);
+              }
+            } finally {
+              database.close();
+            }
+            return yield* check({ stopReason: "end_turn" });
+          });
+
+        const expectOutcome = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const outcome = yield* checkSteps(steps);
+            if (!outcome || outcome === "completed") {
+              assert.fail(`expected structured failure outcome, got ${String(outcome)}`);
+            }
+            return outcome;
+          });
+
+        const corrupted = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            Buffer.from(
+              '{"error":{"code":400,"message":"Corrupted thought signature in conversation history","status":"INVALID_ARGUMENT"}}',
+            ),
+          ],
+        ]);
+        assert.equal(corrupted.threadDisposition, "broken");
+        assert.equal(corrupted.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.isUndefined(corrupted.resumeWith);
+
+        const unknownModel = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [
+            ERROR_MESSAGE,
+            4,
+            Buffer.from(
+              '{"error":{"code":400,"message":"unknown model key MODEL_PLACEHOLDER_M99","status":"INVALID_ARGUMENT"}}',
+            ),
+          ],
+        ]);
+        assert.equal(unknownModel.threadDisposition, "reusable");
+        assert.equal(unknownModel.failure.code, "UNKNOWN_MODEL");
+        assert.equal(unknownModel.failure.retryable, false);
+
+        const wrappedTimeout = yield* expectOutcome([
+          [USER_INPUT, 3, Buffer.from("hello")],
+          [PLANNER_RESPONSE, 3, Buffer.from("thinking")],
+          [
+            ERROR_MESSAGE,
+            4,
+            Buffer.from(
+              '{"error":{"code":500,"message":"request failed: stream idle timeout","status":"INTERNAL"}}',
+            ),
+          ],
+        ]);
+        assert.equal(wrappedTimeout.failure.class, "transport_error");
+        assert.equal(wrappedTimeout.failure.code, "STREAM_IDLE_TIMEOUT");
+        assert.equal(wrappedTimeout.resumeWith, "continue");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

@@ -43,6 +43,8 @@ import {
 
 const TOOL_TEXT_LIMIT = 8_000;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+const RUN_CODE_PREVIEW_TRUNCATED = "\n\n… [output truncated in preview] …\n\n";
+const RUN_CODE_HEADER = /^\[(?:ok|error|running) · [^\n]{1,120}\](?:\n|$)/;
 const COMPARED_CUT_TAIL = TOOL_TEXT_LIMIT - 64;
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
@@ -286,12 +288,29 @@ export function makeAntigravityUserInputResponse(
   return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined;
 }
 
+function boundRunCodeText(text: string, limit = TOOL_TEXT_LIMIT): string {
+  if (text.length <= limit) return text;
+  const headerEnd = text.indexOf("\n");
+  const header =
+    headerEnd < 0
+      ? text.slice(0, graphemeFloor(text, Math.min(200, limit)))
+      : text.slice(0, headerEnd);
+  const available = limit - header.length - RUN_CODE_PREVIEW_TRUNCATED.length;
+  if (available <= 64) {
+    return copyBoundedText(text.slice(0, graphemeFloor(text, limit)));
+  }
+  const tail = text.slice(graphemeCeil(text, text.length - available));
+  return copyBoundedText(`${header}${RUN_CODE_PREVIEW_TRUNCATED}${tail}`);
+}
+
 function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
-  return text.length <= limit
-    ? text
-    : copyBoundedText(
-        `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
-      );
+  if (text.length <= limit) return text;
+  if (RUN_CODE_HEADER.test(text)) {
+    return boundRunCodeText(text, limit);
+  }
+  return copyBoundedText(
+    `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
+  );
 }
 
 function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
@@ -300,6 +319,9 @@ function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
     (text.length <= limit + TOOL_TEXT_TRUNCATED.length && text.startsWith(TOOL_TEXT_TRUNCATED))
   ) {
     return text;
+  }
+  if (RUN_CODE_HEADER.test(text)) {
+    return boundRunCodeText(text, limit);
   }
   const tail = text.slice(graphemeCeil(text, text.length - limit));
   return copyBoundedText(`${TOOL_TEXT_TRUNCATED}${tail}`);

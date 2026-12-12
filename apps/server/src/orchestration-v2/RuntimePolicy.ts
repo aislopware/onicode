@@ -79,15 +79,35 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "onicode/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
+const RUNTIME_MODES_ASCENDING: ReadonlyArray<RuntimeMode> = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+];
+
+/**
+ * Picks the highest-ranked supported mode at or below `runtimeMode` (never escalating above it),
+ * falling back to `"approval-required"` when no supported mode fits.
+ */
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
 ): RuntimeMode {
-  return supportedRuntimeModes === undefined ||
+  if (
+    supportedRuntimeModes === undefined ||
     supportedRuntimeModes.length === 0 ||
     supportedRuntimeModes.includes(runtimeMode)
-    ? runtimeMode
-    : "approval-required";
+  ) {
+    return runtimeMode;
+  }
+  for (let i = RUNTIME_MODES_ASCENDING.length - 1; i >= 0; i--) {
+    const candidate = RUNTIME_MODES_ASCENDING[i]!;
+    if (!isRuntimeModeAbove(candidate, runtimeMode) && supportedRuntimeModes.includes(candidate)) {
+      return candidate;
+    }
+  }
+  return "approval-required";
 }
 
 const refuseAboveCeiling = (

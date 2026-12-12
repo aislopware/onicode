@@ -25,8 +25,10 @@ import * as CodeModeSpills from "./CodeModeSpills.ts";
 /** Design §5: a larger final text is cut, its whole kept in a file, and the call still succeeds. */
 const RESULT_TEXT_MAX_BYTES: Readonly<Record<CodeModeProvider, number>> = {
   claude: 32 * 1024,
-  // Matches AntigravityProtocol's 8_000-char cap so tool payload bounding never strips the header.
-  antigravity: 8_000,
+  // Measured on agy 1.5.29: MCP text results <= 10_000 bytes stay inline (matching
+  // AGY_INLINE_IMAGE_MAX_BYTES = 10_240); >= 12_000 bytes are spilled by agy to a file, hiding
+  // inline content. AntigravityProtocol keeps the `[ok · …]` header when bounding UI preview text.
+  antigravity: 10_000,
   generic: 16 * 1024,
 };
 /** Design §7: agy shows an image inline only up to this size; larger ones are read from disk. */

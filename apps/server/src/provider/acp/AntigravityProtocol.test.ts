@@ -93,6 +93,14 @@ describe("native Antigravity subagent tools", () => {
     expect(boundAntigravityToolText(launch)).toBe(
       `[Earlier output truncated]\n\n${"x".repeat(7_998)}`,
     );
+    const runCodeHeader = "[ok · 0.42 s · exec-1234]";
+    const runCodeBody = `${runCodeHeader}\n${"a".repeat(20_000)}\nEND_MARKER`;
+    const boundedRunCode = boundAntigravityToolText(runCodeBody);
+    expect(
+      boundedRunCode.startsWith(`${runCodeHeader}\n\n… [output truncated in preview] …\n\n`),
+    ).toBe(true);
+    expect(boundedRunCode.endsWith("END_MARKER")).toBe(true);
+    expect(boundedRunCode.length).toBeLessThanOrEqual(8_000);
     expect(
       comparableAntigravityToolText(`[Earlier output truncated]\n\n🏽${"x".repeat(7_998)}`),
     ).toBe(comparableAntigravityToolText(boundAntigravityToolText(launch)));
