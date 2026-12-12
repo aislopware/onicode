@@ -826,7 +826,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
       includePartialMessages: false,
       cwd,
       env: claudeCliEnvironment(configDir, nativeMemory),
-      ...(nativeMemory ? { settings: nativeMemorySettings(launch.settings) } : {}),
+      ...(nativeMemory
+        ? { settingsDelivery: "argv" as const, settings: nativeMemorySettings(launch.settings) }
+        : {}),
       settingSources: [],
       strictMcpConfig: true,
       permissionMode: "bypassPermissions",

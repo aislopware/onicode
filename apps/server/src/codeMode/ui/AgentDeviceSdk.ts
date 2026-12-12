@@ -16,6 +16,12 @@ import * as ProcessRunner from "../../processRunner.ts";
 /** The agent-device SDK, imported from the installed tool so it matches the daemon it attaches to. */
 export type AgentDeviceModule = typeof AgentDevice;
 
+/** Derived from the exported functions since agent-device 0.22+ trims internal helper type exports. */
+export type AgentDeviceNormalizedError = ReturnType<AgentDeviceModule["normalizeAgentDeviceError"]>;
+export type AgentDeviceDaemonTransport = NonNullable<
+  NonNullable<Parameters<AgentDeviceModule["createAgentDeviceClient"]>[1]>["transport"]
+>;
+
 export class AgentDeviceSdkError extends Schema.TaggedError<AgentDeviceSdkError>()(
   "AgentDeviceSdkError",
   { step: Schema.Literals(["install", "import"]), cause: Schema.Defect() },

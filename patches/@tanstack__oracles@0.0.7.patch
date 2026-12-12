@@ -1,21 +1,33 @@
 diff --git a/dist/esm/oracle-property.js b/dist/esm/oracle-property.js
-index 0e903fb..66a6611 100644
+index c032a19ed8d..dbe76a797f0 100644
 --- a/dist/esm/oracle-property.js
 +++ b/dist/esm/oracle-property.js
-@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
- import { appendFileSync } from "node:fs";
+@@ -3,8 +3,8 @@ import { appendFileSync, existsSync } from "node:fs";
+ import { dirname, join, relative } from "node:path";
  import { isDeepStrictEqual, inspect, types } from "node:util";
  import fc from "fast-check";
+-import * as vitestApi from "vitest";
 -import { describe, it, vi, expect } from "vitest";
++import * as vitestApi from "vite-plus/test";
 +import { describe, it, vi, expect } from "vite-plus/test";
  import { assertRegisteredOracleProperty, oracleReplayTest, oracleRuns, oraclePropertyOptions, withOracleFixedHistories } from "./oracle-config.js";
  import { replayConfig, oracleEnvName } from "./oracle-environment.js";
  import { recordOracleReplay } from "./oracle-replay-witness.js";
+diff --git a/dist/esm/oracle-test-file.js b/dist/esm/oracle-test-file.js
+index 9a98665a32b..4436ce270cb 100644
+--- a/dist/esm/oracle-test-file.js
++++ b/dist/esm/oracle-test-file.js
+@@ -1,4 +1,4 @@
+-import { expect } from "vitest";
++import { expect } from "vite-plus/test";
+ function runningTestFile() {
+   try {
+     return expect.getState().testPath ?? void 0;
 diff --git a/oracle-gaps/capture-setup.mjs b/oracle-gaps/capture-setup.mjs
-index 62ba8df..e49c92b 100644
+index c1778d6904e..7cc24dc5c9f 100644
 --- a/oracle-gaps/capture-setup.mjs
 +++ b/oracle-gaps/capture-setup.mjs
-@@ -47,7 +47,7 @@ import {
+@@ -48,7 +48,7 @@ import {
  } from 'node:path'
  import { fileURLToPath, pathToFileURL } from 'node:url'
  import { threadId } from 'node:worker_threads'
@@ -25,7 +37,7 @@ index 62ba8df..e49c92b 100644
    inputHash,
    keepProperties,
 diff --git a/oracle-gaps/check.mjs b/oracle-gaps/check.mjs
-index 4fc3635..1415374 100644
+index 9a06301a3a7..d8f6ea11089 100644
 --- a/oracle-gaps/check.mjs
 +++ b/oracle-gaps/check.mjs
 @@ -450,10 +450,15 @@ export async function workspaceBundles(pkg) {
@@ -48,7 +60,7 @@ index 4fc3635..1415374 100644
    // A package's one ESM entry: its `exports` for `.`, under `import`, else
    // `node` or `default`. A package with no `exports`, or one that also
    // exports a subpath (other than its manifest), has none.
-@@ -692,7 +697,7 @@ export async function openSession(pkg, pause = noPause) {
+@@ -701,7 +706,7 @@ export async function openSession(pkg, pause = noPause) {
    let createVitest
    let resolved
    try {
@@ -57,7 +69,7 @@ index 4fc3635..1415374 100644
      ;({ createVitest } = await warming(() => import(moduleUrlOf(resolved))))
    } catch (error) {
      // Where Vitest resolved and whether that is a real path (a symbolic link's
-@@ -769,7 +774,7 @@ export async function openSession(pkg, pause = noPause) {
+@@ -789,7 +794,7 @@ export async function openSession(pkg, pause = noPause) {
      writeFileSync(
        wrapper,
        `import { realpathSync } from 'node:fs'
@@ -66,7 +78,7 @@ index 4fc3635..1415374 100644
  // The path rule beside this wrapper, by which copies are keyed.
  import { posix } from './paths.mjs'
  ${
-@@ -1015,7 +1020,7 @@ export default async (env) => {
+@@ -1066,7 +1071,7 @@ export default async (env) => {
      let esbuild
      try {
        const requireVite = createRequire(
@@ -76,11 +88,11 @@ index 4fc3635..1415374 100644
        esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
      } catch {
 diff --git a/package.json b/package.json
-index b007478..c82fa28 100644
+index f04c6aaf5a3..19010c4d7e4 100644
 --- a/package.json
 +++ b/package.json
-@@ -63,8 +63,7 @@
-     "!oracle-gaps/.scratch-*/**"
+@@ -67,8 +67,7 @@
+     "!oracle-gaps/vitest.fast-self.config.mjs"
    ],
    "peerDependencies": {
 -    "fast-check": "^4.0.0",
@@ -90,15 +102,27 @@ index b007478..c82fa28 100644
    "devDependencies": {
      "@fast-check/vitest": "^0.5.0",
 diff --git a/src/oracle-property.ts b/src/oracle-property.ts
-index 7de708e..e795a0d 100644
+index bb3675244f3..a98f8e10ee6 100644
 --- a/src/oracle-property.ts
 +++ b/src/oracle-property.ts
-@@ -296,7 +296,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
- import { appendFileSync } from 'node:fs'
+@@ -302,8 +302,8 @@ import { appendFileSync, existsSync } from 'node:fs'
+ import { dirname, join, relative } from 'node:path'
  import { inspect, isDeepStrictEqual, types } from 'node:util'
  import fc from 'fast-check'
+-import * as vitestApi from 'vitest'
 -import { describe, expect, it, vi } from 'vitest'
++import * as vitestApi from 'vite-plus/test'
 +import { describe, expect, it, vi } from 'vite-plus/test'
  import {
    assertRegisteredOracleProperty,
    oraclePropertyOptions,
+diff --git a/src/oracle-test-file.ts b/src/oracle-test-file.ts
+index 1ab4370a315..efab55fbd57 100644
+--- a/src/oracle-test-file.ts
++++ b/src/oracle-test-file.ts
+@@ -1,4 +1,4 @@
+-import { expect } from 'vitest'
++import { expect } from 'vite-plus/test'
+ 
+ /**
+  * The running test file, as Vitest names it, or none outside a test file. A

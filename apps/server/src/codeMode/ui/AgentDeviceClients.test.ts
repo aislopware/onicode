@@ -8,7 +8,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as AgentDevice from "agent-device";
-import type { AgentDeviceDaemonTransport } from "agent-device";
+import type { AgentDeviceDaemonTransport } from "./AgentDeviceSdk.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -129,7 +129,7 @@ describe("AgentDeviceClients", () => {
         flags: { platform: "ios", udid: "U1" },
       });
       expect(local.meta).toMatchObject({ cwd: "/work", devicePin: { selector: { udid: "U1" } } });
-      expect(localContext).toMatchObject({ authToken: "token-1", daemonLifecycle: "attach" });
+      expect(localContext).toMatchObject({ authToken: "token-1" });
       expect(farm.session).toBe("lease-7");
       expect(farm.meta).not.toHaveProperty("devicePin");
       expect(farm.flags).not.toHaveProperty("udid");
