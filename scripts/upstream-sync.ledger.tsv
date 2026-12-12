@@ -8562,3 +8562,4 @@ c38e044a32	skip	removed apps/mobile-nitro surface; classic RN NewTaskDraftScreen
 d33531669d	take	ported 7 Effect LS rules + 3 oxlint-plugin-onicode rules (no-unbounded-retry, prefer-redacted-config, require-error-cause); skipped @effect/tsgo bump (already 0.76.2) and 9 removed files; fixed all Onicode-only lint & Effect LS hits across all 49 packages
 e73c0efe2e	take	fix(web): copied image alt text keeps its literal dollar signs (#53346)
 9a770d338c	take	fix(web): lay a linked right-to-left comment excerpt out right to left (#53348)
+ac2fe75c4d	take	fix(web): project action shortcuts record the layout's key, like the Keybindings settings (#53345)
