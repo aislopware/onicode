@@ -9017,3 +9017,4 @@ e5cf241fec	take	preserve leading file filters in case-insensitive regex search
 f6eb980099	skip	Onicode uses a single-channel desktop release model (no Beta/Nightly channel switching)
 39f7073d3f	take	fix(web): keep right-to-left source control instructions in reading order (#54527)
 344483e7d1	take	ported forked Claude skill subagent result handling keeping Onicode tools-used test
+d264d9ce06	take	ported persistent pending-worktree-setup marker; kept core.hooksPath & Onicode test layers
