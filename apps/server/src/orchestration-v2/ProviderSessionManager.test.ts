@@ -2,15 +2,19 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   type AgentBrowserUseTarget,
   EnvironmentId,
   EventId,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -53,6 +57,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
 import * as ComputerService from "../computer/ComputerService.ts";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
+import * as PluginService from "../plugins/PluginService.ts";
+import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import {
   CodexProviderCapabilitiesV2,
@@ -415,6 +422,8 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    /** While true, `getCapabilities` fails. */
+    readonly capabilityReadFails?: Ref.Ref<boolean>;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -475,7 +484,17 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities: () =>
+      (options.capabilityReadFails === undefined
+        ? Effect.succeed(false)
+        : Ref.get(options.capabilityReadFails)
+      ).pipe(
+        Effect.flatMap((fails) =>
+          fails
+            ? unimplemented("capabilities unreadable")
+            : Effect.succeed(options.capabilities ?? CodexCapabilities),
+        ),
+      ),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -618,6 +637,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly capabilityReadFails?: Ref.Ref<boolean>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -663,12 +683,17 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
     readonly resume: Deferred.Deferred<void>;
   };
-  readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly serverSettingsLayer?: Layer.Layer<
+    ServerSettings.ServerSettingsService,
+    ServerSettingsError
+  >;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly computerServiceLayer?: Layer.Layer<ComputerService.ComputerService>;
   readonly browserUseServiceLayer?: Layer.Layer<BrowserUseService.BrowserUseService>;
   readonly upstreamMcpPoolLayer?: Layer.Layer<UpstreamMcpPool.UpstreamMcpPool>;
+  readonly pluginServiceLayer?: Layer.Layer<PluginService.PluginService>;
+  readonly skillStoreLayer?: Layer.Layer<SkillStore.SkillStore>;
   readonly commandOutputAppend?: (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
@@ -694,6 +719,9 @@ function layerTest(input: {
                 : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.capabilityReadFails === undefined
+        ? {}
+        : { capabilityReadFails: input.capabilityReadFails }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -783,6 +811,8 @@ function layerTest(input: {
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
     ThreadCommandExecutor.layer,
+    layerProviderEventIngestorTest,
+    ...(input.pluginServiceLayer === undefined ? [] : [input.pluginServiceLayer]),
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
@@ -815,6 +845,8 @@ function layerTest(input: {
           ...(input.computerServiceLayer === undefined ? [] : [input.computerServiceLayer]),
           ...(input.browserUseServiceLayer === undefined ? [] : [input.browserUseServiceLayer]),
           ...(input.upstreamMcpPoolLayer === undefined ? [] : [input.upstreamMcpPoolLayer]),
+          ...(input.pluginServiceLayer === undefined ? [] : [input.pluginServiceLayer]),
+          ...(input.skillStoreLayer === undefined ? [] : [input.skillStoreLayer]),
         ),
       ),
     ),
@@ -946,11 +978,13 @@ const layerTestBrowserUseServiceReady = Layer.succeed(
   }),
 );
 
-function makeTestUpstreamMcpPoolLayer(primed: Ref.Ref<ReadonlyArray<ThreadId>>) {
+function makeTestUpstreamMcpPoolLayer(
+  overrides: Partial<UpstreamMcpPool.UpstreamMcpPool["Service"]> = {},
+) {
   return Layer.succeed(
     UpstreamMcpPool.UpstreamMcpPool,
     UpstreamMcpPool.UpstreamMcpPool.of({
-      prime: (threadId) => Ref.update(primed, (all) => [...all, threadId]),
+      prime: () => Effect.void,
       tools: () => Effect.succeed([]),
       serversForThread: () => Effect.succeed([]),
       fingerprint: () => Effect.undefined,
@@ -966,6 +1000,64 @@ function makeTestUpstreamMcpPoolLayer(primed: Ref.Ref<ReadonlyArray<ThreadId>>) 
       threadChanged: () => Effect.succeed(false),
       signInTarget: () => Effect.undefined,
       statusForThread: () => Effect.succeed([]),
+      ...overrides,
+    }),
+  );
+}
+
+function makeTestPluginServiceLayer(sessionTools: PluginToolsSnapshot) {
+  return Layer.succeed(
+    PluginService.PluginService,
+    PluginService.PluginService.of({
+      list: Effect.die("unused in test"),
+      get: () => Effect.die("unused in test"),
+      changes: Stream.empty,
+      revision: Effect.succeed(0),
+      inspect: () => Effect.die("unused in test"),
+      install: () => Effect.die("unused in test"),
+      checkUpdate: () => Effect.die("unused in test"),
+      applyUpdate: () => Effect.die("unused in test"),
+      setEnabled: () => Effect.die("unused in test"),
+      setConfig: () => Effect.die("unused in test"),
+      uninstall: () => Effect.die("unused in test"),
+      discardStaging: () => Effect.void,
+      rescanNative: Effect.die("unused in test"),
+      importNative: () => Effect.die("unused in test"),
+      setShareWithMachines: () => Effect.die("unused in test"),
+      clearRemovedSecretProviderReferences: () => Effect.succeed(0),
+      exportSyncablePlugin: () => Effect.die("unused in test"),
+      applyApprovedSyncedPlugin: () => Effect.die("unused in test"),
+      removeSyncedPlugin: () => Effect.die("unused in test"),
+      sessionTools: Effect.succeed(sessionTools),
+      rules: Effect.succeed([]),
+    }),
+  );
+}
+
+function makeTestSkillStoreLayer(skills: ReadonlyArray<SkillStore.StoredSkill>, revision = 1) {
+  return Layer.succeed(
+    SkillStore.SkillStore,
+    SkillStore.SkillStore.of({
+      list: Effect.succeed(skills),
+      get: (slug) =>
+        Effect.succeed(Option.fromNullishOr(skills.find((skill) => skill.slug === slug))),
+      read: () => Effect.die("unused in test"),
+      preview: () => Effect.die("unused in test"),
+      install: () => Effect.die("unused in test"),
+      checkUpdate: () => Effect.die("unused in test"),
+      applyUpdate: () => Effect.die("unused in test"),
+      remove: () => Effect.die("unused in test"),
+      importNative: () => Effect.die("unused in test"),
+      registerPluginSkills: () => Effect.die("unused in test"),
+      unregisterPluginSkills: () => Effect.void,
+      linkNative: () => Effect.void,
+      reloadFromDisk: () => Effect.succeed(false),
+      applySyncedSkill: () => Effect.die("unused in test"),
+      removeSyncedSkill: () => Effect.die("unused in test"),
+      exportSyncableSkills: () => Effect.succeed([]),
+      subscribeSyncChanges: Effect.succeed(Stream.empty),
+      revision: Effect.succeed(revision),
+      changes: Stream.empty,
     }),
   );
 }
@@ -995,6 +1087,8 @@ function runBrowserAccessScenario(input: {
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
   readonly disabledAgentMcpServers?: ReadonlyArray<string>;
+  readonly upstreamMcpPoolLayer?: Layer.Layer<UpstreamMcpPool.UpstreamMcpPool>;
+  readonly skillStoreLayer?: Layer.Layer<SkillStore.SkillStore>;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1045,6 +1139,12 @@ function runBrowserAccessScenario(input: {
           ...(input.browserUse === undefined
             ? {}
             : { browserUseServiceLayer: layerTestBrowserUseServiceReady }),
+          ...(input.upstreamMcpPoolLayer === undefined
+            ? {}
+            : { upstreamMcpPoolLayer: input.upstreamMcpPoolLayer }),
+          ...(input.skillStoreLayer === undefined
+            ? {}
+            : { skillStoreLayer: input.skillStoreLayer }),
           serverSettingsLayer: (input.settingsUnreadable === true ||
             input.settingsReadsBeforeFailure !== undefined
             ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
@@ -2591,7 +2691,9 @@ it.effect(
               idleTimeoutMs: 24 * 60 * 60 * 1_000,
               capabilities: ClaudeProviderCapabilitiesV2,
               serverSettingsLayer: settingsLayer,
-              upstreamMcpPoolLayer: makeTestUpstreamMcpPoolLayer(primed),
+              upstreamMcpPoolLayer: makeTestUpstreamMcpPoolLayer({
+                prime: (threadId) => Ref.update(primed, (all) => [...all, threadId]),
+              }),
             }),
             settingsLayer,
           ),
@@ -2684,5 +2786,909 @@ it.effect(
         driver: undefined,
         drivesPanel: false,
       });
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 issues code-mode from adapter support, through flaky reads, and routes the user's servers through its hub",
+  () =>
+    Effect.gen(function* () {
+      const docs = {
+        enabled: true,
+        transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+      } as const;
+      const notes = {
+        enabled: true,
+        transport: { type: "http", url: "https://notes.example/mcp", headers: [] },
+      } as const;
+      const tracker = {
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "tracker-mcp",
+          args: [],
+          env: [{ name: "TOKEN", value: "${TRACKER_TOKEN}", sensitive: false }],
+        },
+      } as const;
+      interface Primed {
+        readonly threadId: ThreadId;
+        readonly servers: ReadonlyArray<string>;
+        readonly cwd: string;
+        readonly current:
+          | Effect.Effect<ReadonlyArray<{ readonly name: string }>, Cause.YieldableError>
+          | undefined;
+      }
+      const pluginLayer = makeTestPluginServiceLayer({
+        ...EMPTY_PLUGIN_TOOLS,
+        servers: { plugin_kit_files: docs },
+        plugins: [
+          {
+            id: "kit",
+            name: "kit",
+            format: "claude",
+            root: "/plugins/kit",
+            viewsRoot: "/plugins/views",
+            dataDir: "/plugins/data/kit",
+            contentHash: "0".repeat(64),
+            files: [],
+            mcpFiles: [],
+            ruleFiles: [],
+            mcpServerNames: ["plugin_kit_files"],
+            manifestHasMcp: false,
+            skills: [],
+            commands: [],
+            hookFormat: null,
+            claudeHooks: {},
+          },
+        ],
+      });
+      const scenario = (options: {
+        /** An installed plugin with one server. */
+        readonly plugin?: boolean;
+        readonly steps: (helpers: {
+          readonly open: (threadId: ThreadId) => Effect.Effect<{
+            readonly providerSessionId: ProviderSessionId;
+            readonly credential: string;
+            readonly codeMode: boolean;
+            /** The user's servers the provider was given. */
+            readonly servers: ReadonlyArray<string>;
+          }>;
+          readonly readFails: Ref.Ref<boolean>;
+          readonly settingsFail: Ref.Ref<boolean>;
+          readonly settings: ServerSettings.ServerSettingsService["Service"];
+          readonly primed: Ref.Ref<ReadonlyArray<Primed>>;
+          readonly forgotten: Ref.Ref<ReadonlyArray<ThreadId>>;
+          readonly release: (providerSessionId: ProviderSessionId) => Effect.Effect<void>;
+          /** Each thread whose session the pool was told ended, with that session's credential. */
+          readonly ended: Ref.Ref<ReadonlyArray<readonly [ThreadId, string | undefined]>>;
+          readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
+        }) => Effect.Effect<void>;
+      }) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const readFails = yield* Ref.make(false);
+          const settingsFail = yield* Ref.make(false);
+          const primed = yield* Ref.make<ReadonlyArray<Primed>>([]);
+          const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+          const ended = yield* Ref.make<ReadonlyArray<readonly [ThreadId, string | undefined]>>([]);
+          const settingsLayer = Layer.effect(
+            ServerSettings.ServerSettingsService,
+            Effect.map(ServerSettings.ServerSettingsService, (real) =>
+              ServerSettings.ServerSettingsService.of({
+                ...real,
+                getSettings: Effect.flatMap(Ref.get(settingsFail), (fails) =>
+                  fails
+                    ? Effect.fail(
+                        new ServerSettingsError({
+                          settingsPath: "settings.json",
+                          operation: "read-secret",
+                        }),
+                      )
+                    : real.getSettings,
+                ),
+              }),
+            ),
+          ).pipe(
+            Layer.provide(
+              ServerSettings.layerTest({
+                enableAgentBrowserAccess: true,
+                // The old Labs switch is ignored: every provider session runs code mode.
+                codeMode: false,
+                mcpServers: { docs },
+              }).pipe(Layer.orDie),
+            ),
+          );
+          const poolLayer = makeTestUpstreamMcpPoolLayer({
+            prime: (threadId, servers, cwd, primeOptions) =>
+              Ref.update(primed, (all) => [
+                ...all,
+                {
+                  threadId,
+                  servers: servers.map((server) => server.name),
+                  cwd,
+                  current: primeOptions?.current,
+                },
+              ]),
+            forgetThread: (threadId) => Ref.update(forgotten, (all) => [...all, threadId]),
+            sessionEnded: (threadId, session) =>
+              Ref.update(ended, (all) => [...all, [threadId, session] as const]),
+          });
+          const effect = Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            const created = new Set<ThreadId>();
+            const open = (threadId: ThreadId) =>
+              Effect.gen(function* () {
+                if (!created.has(threadId)) {
+                  created.add(threadId);
+                  yield* eventSink.write({
+                    events: [
+                      yield* makeThreadCreatedEvent({
+                        idAllocator,
+                        threadId,
+                        now: yield* DateTime.now,
+                      }),
+                    ],
+                  });
+                }
+                const providerSessionId = yield* idAllocator.allocate.providerSession({
+                  providerInstanceId: modelSelection.instanceId,
+                  threadId,
+                });
+                yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+                const config = (yield* mcpSessions.read(threadId))!;
+                const scope = yield* registry.resolve(
+                  config.authorizationHeader.replace(/^Bearer\s+/, ""),
+                );
+                return {
+                  providerSessionId,
+                  credential: config.providerSessionId,
+                  codeMode: scope?.capabilities.has("code-mode") === true,
+                  servers: (config.tools?.servers ?? []).map((server) => server.name),
+                };
+              }).pipe(Effect.orDie);
+            const release = (providerSessionId: ProviderSessionId) =>
+              manager.release({ providerSessionId, reason: "idle_timeout" }).pipe(Effect.orDie);
+            yield* options.steps({
+              open,
+              readFails,
+              settingsFail,
+              settings,
+              primed,
+              forgotten,
+              release,
+              ended,
+              mcpSessions,
+            });
+          });
+          yield* effect.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilityReadFails: readFails,
+                  capabilities: CodexCapabilities,
+                  serverSettingsLayer: settingsLayer,
+                  upstreamMcpPoolLayer: poolLayer,
+                  ...(options.plugin === true ? { pluginServiceLayer: pluginLayer } : {}),
+                }),
+                settingsLayer,
+              ),
+            ),
+          );
+        });
+
+      yield* scenario({
+        steps: ({
+          open,
+          readFails,
+          settingsFail,
+          settings,
+          primed,
+          forgotten,
+          release,
+          ended,
+          mcpSessions,
+        }) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
+            const first = yield* open(threadId);
+            assert.isTrue(first.codeMode);
+            // One route per server: the hub gets the user's servers, the provider none.
+            assert.deepEqual(first.servers, []);
+            const [hub] = yield* Ref.get(primed);
+            assert.deepEqual(
+              { threadId: hub?.threadId, servers: hub?.servers, cwd: hub?.cwd },
+              { threadId, servers: ["docs"], cwd: runtimePolicy.cwd },
+            );
+            // A settings change re-reads the thread's servers the same way.
+            yield* settings.updateSettings({ mcpServers: { docs: null, notes } });
+            assert.deepEqual(
+              (yield* hub!.current!).map((server) => server.name),
+              ["notes"],
+            );
+            // A settings read that fails fails the re-read, so the pool keeps the live set rather
+            // than taking the withheld one a session being opened gets.
+            yield* Ref.set(settingsFail, true);
+            assert.instanceOf(yield* Effect.flip(hub!.current!), ServerSettingsError);
+            yield* Ref.set(settingsFail, false);
+            // The re-read also moves the session's left-out servers, which `/mcp` lists.
+            yield* settings.updateSettings({ mcpServers: { tracker } });
+            yield* hub!.current!.pipe(
+              Effect.provideService(HostProcess.Environment, {}),
+              // No login shell to read on Windows, so only the environment counts.
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+            assert.deepEqual(
+              (yield* mcpSessions.read(threadId))?.tools?.leftOut?.map((left) => left.name),
+              ["tracker"],
+            );
+            yield* settings.updateSettings({ mcpServers: { tracker: null } });
+            // A failed read cannot tell that the live credential is wrong: no re-issue.
+            yield* Ref.set(readFails, true);
+            const reused = yield* open(threadId);
+            assert.equal(reused.credential, first.credential);
+            assert.deepEqual(reused.servers, []);
+            assert.deepEqual((yield* Ref.get(primed)).at(-1)?.servers, ["notes"]);
+            // A re-issue for another reason keeps code mode, whatever the read says.
+            yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+            const carried = yield* open(threadId);
+            assert.notEqual(carried.credential, first.credential);
+            assert.isTrue(carried.codeMode);
+            assert.deepEqual(carried.servers, []);
+            // So does a new thread whose read fails: its servers go to the hub too.
+            const freshThreadId = ThreadId.make("thread-provider-session-manager-code-mode-new");
+            const fresh = yield* open(freshThreadId);
+            assert.isTrue(fresh.codeMode);
+            assert.deepEqual(fresh.servers, []);
+            // Writing the old switch changes nothing either.
+            yield* Ref.set(readFails, false);
+            yield* settings.updateSettings({ codeMode: false });
+            const still = yield* open(threadId);
+            assert.equal(still.credential, carried.credential);
+            assert.isTrue(still.codeMode);
+            assert.deepEqual(still.servers, []);
+            assert.deepEqual(yield* Ref.get(forgotten), []);
+            const hubs = yield* Ref.get(primed);
+            assert.deepEqual(hubs.at(-1)?.servers, ["notes"]);
+            assert.deepEqual(hubs.find((entry) => entry.threadId === freshThreadId)?.servers, [
+              "notes",
+            ]);
+            // A released session lets the pool drop its thread, under the credential it primed.
+            const loneThreadId = ThreadId.make("thread-provider-session-manager-code-mode-release");
+            const lone = yield* open(loneThreadId);
+            yield* release(lone.providerSessionId);
+            assert.deepEqual(
+              (yield* Ref.get(ended)).filter(([endedThreadId]) => endedThreadId === loneThreadId),
+              [[loneThreadId, lone.credential]],
+            );
+          }).pipe(Effect.orDie),
+      });
+
+      // A plugin's servers reach agents through the hub beside the user's.
+      yield* scenario({
+        plugin: true,
+        steps: ({ open, primed }) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-provider-session-manager-plugin");
+            const opened = yield* open(threadId);
+            assert.isTrue(opened.codeMode);
+            assert.deepEqual(opened.servers, []);
+            const [hub] = yield* Ref.get(primed);
+            assert.deepEqual(
+              [hub?.threadId, hub?.servers],
+              [threadId, ["docs", "plugin_kit_files"]],
+            );
+            assert.deepEqual(
+              (yield* hub!.current!).map((server) => server.name),
+              ["docs", "plugin_kit_files"],
+            );
+          }).pipe(Effect.orDie),
+      });
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 puts browser use in the credential and re-issues when it changes",
+  () =>
+    Effect.gen(function* () {
+      // An agent-owned Chrome by default, so turning browser use off leaves preview-driver as is.
+      const run = (target: AgentBrowserUseTarget = "isolated") =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-browser");
+          const settingsLayer = ServerSettings.layerTest({
+            enableAgentBrowserAccess: true,
+            enableAgentBrowserUse: true,
+            agentBrowserUseTarget: target,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                browserUse: scope?.capabilities.has("browser-use") === true,
+                previewDriver: scope?.capabilities.has("preview-driver") === true,
+                target: config.browserUse?.target,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: false });
+            const off = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: true });
+            const back = yield* open;
+            return { on, off, back };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: CodexCapabilities,
+                  browserUseServiceLayer: layerTestBrowserUseServiceReady,
+                  serverSettingsLayer: settingsLayer,
+                }),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+
+      const code = yield* run();
+      const { credential: _on, ...onFields } = code.on;
+      assert.deepEqual(onFields, {
+        browserUse: true,
+        previewDriver: false,
+        target: "isolated",
+      });
+      // Off re-issues, so run_code's browser ops leave with the credential; on brings them back.
+      const { credential: offCredential, ...offFields } = code.off;
+      assert.notEqual(offCredential, code.on.credential);
+      assert.deepEqual(offFields, {
+        browserUse: false,
+        previewDriver: false,
+        target: undefined,
+      });
+      assert.notEqual(code.back.credential, offCredential);
+      assert.isTrue(code.back.browserUse);
+      // On the panel target the page tools stay withheld: the panel is still driven.
+      const { credential: _panel, ...panelFields } = (yield* run("panel")).on;
+      assert.deepEqual(panelFields, {
+        browserUse: true,
+        previewDriver: true,
+        target: "panel",
+      });
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 drives desktops through computer.* in code mode only where roles are final",
+  () =>
+    Effect.gen(function* () {
+      const run = (platform: NodeJS.Platform) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-computer");
+          const settingsLayer = ServerSettings.layerTest({
+            enableAgentComputerAccess: true,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                computer: scope?.capabilities.has("computer") === true,
+                server: config.computerMcpServer?.command,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentComputerAccess: false });
+            const off = yield* open;
+            return { on, off };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: CodexCapabilities,
+                  computerServiceLayer: layerTestComputerServiceReady,
+                  serverSettingsLayer: settingsLayer,
+                }).pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+      const fields = ({ credential: _, ...rest }: { readonly credential: string }) => rest;
+
+      // macOS's table is final: the grant replaces the direct server.
+      const mac = yield* run("darwin");
+      assert.deepEqual(fields(mac.on), {
+        computer: true,
+        server: undefined,
+      });
+      // Off re-issues, so run_code's computer ops leave with the credential.
+      assert.notEqual(mac.off.credential, mac.on.credential);
+      assert.deepEqual(fields(mac.off), {
+        computer: false,
+        server: undefined,
+      });
+
+      // Provisional tables keep the direct server, and the server swaps in place as before.
+      for (const platform of ["linux", "win32"] as const) {
+        const { on, off } = yield* run(platform);
+        assert.strictEqual(off.credential, on.credential, platform);
+        assert.deepEqual(
+          [fields(on), fields(off)],
+          [
+            { computer: false, server: TEST_COMPUTER_MCP_SERVER.command },
+            { computer: false, server: undefined },
+          ],
+          platform,
+        );
+      }
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 fills MCP servers' environment variables, sends them to the hub, and keeps left-out servers and store skills in the session's tools",
+  () =>
+    Effect.gen(function* () {
+      const hub = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        mcpServers: {
+          linear: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/${LINEAR_PATH:-mcp}",
+              headers: [
+                { name: "Authorization", value: "Bearer ${LINEAR_TOKEN}", sensitive: false },
+              ],
+            },
+          },
+          tracker: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "tracker-mcp",
+              args: [],
+              env: [{ name: "TOKEN", value: "${env:TRACKER_TOKEN}", sensitive: false }],
+            },
+          },
+        },
+        // The user's servers reach the agent only through code mode's hub.
+        upstreamMcpPoolLayer: makeTestUpstreamMcpPoolLayer({
+          prime: (_threadId, servers) => Ref.set(hub, servers),
+        }),
+        skillStoreLayer: makeTestSkillStoreLayer([
+          {
+            slug: "deploy",
+            name: "deploy",
+            directory: "/state/skills/deploy",
+            source: { _tag: "git", url: "https://example.com/acme/skills.git" },
+            installedAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            contentHash: "abc",
+          },
+        ]),
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { LINEAR_TOKEN: "lin-123" }),
+        // No login shell to read on Windows, so only the environment counts.
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+      assert.deepEqual(captured?.tools?.servers, []);
+      // Skill delivery and the session's MCP list read these, so splitting the servers off keeps them.
+      assert.deepEqual(
+        captured?.tools?.onicodeSkills?.map((skill) => skill.slug),
+        ["deploy"],
+      );
+      assert.deepEqual(yield* Ref.get(hub), [
+        {
+          name: "linear",
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: [{ name: "Authorization", value: "Bearer lin-123", sensitive: false }],
+          },
+        },
+      ]);
+      // Kept for the session's MCP server list, which says why it's missing.
+      assert.deepEqual(captured?.tools?.leftOut, [
+        { name: "tracker", missingVariables: ["TRACKER_TOKEN"] },
+      ]);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 preserves a late session-scoped command result when queued earlier updates drain afterward",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-late-order",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-late-order",
+          projectId,
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make("message:provider-session-manager-late-order"),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "running",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        const nodeId = idAllocator.derive.nodeFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-race",
+        });
+        const turnItemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-race",
+        });
+        const makeNode = (
+          status: OrchestrationV2ExecutionNode["status"],
+        ): OrchestrationV2ExecutionNode => ({
+          id: nodeId,
+          threadId,
+          runId,
+          parentNodeId: rootNodeId,
+          rootNodeId,
+          kind: "tool_call",
+          status,
+          countsForRun: false,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: { driver: CODEX_DRIVER, nativeId: "cmd-race", strength: "strong" },
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+        });
+        const makeItem = (
+          status: "running" | "cancelled" | "completed",
+          extra?: { readonly exitCode: number; readonly output: string },
+        ): OrchestrationV2TurnItem => ({
+          id: turnItemId,
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: { driver: CODEX_DRIVER, nativeId: "cmd-race", strength: "strong" },
+          parentItemId: null,
+          ordinal: 1,
+          status,
+          title: null,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "echo race",
+          ...extra,
+        });
+        const afterSequence = yield* eventSink.latestSequence({ threadId });
+        const completedPersisted = yield* eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            (stored) =>
+              (stored.event.type === "node.updated" &&
+                stored.event.payload.id === nodeId &&
+                stored.event.payload.status === "completed") ||
+              (stored.event.type === "turn-item.updated" &&
+                stored.event.payload.id === turnItemId &&
+                stored.event.payload.status === "completed"),
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterEvents);
+        const runningNodeEvent = {
+          type: "node.updated" as const,
+          driver: CODEX_DRIVER,
+          node: makeNode("running"),
+        };
+        const runningItemEvent = {
+          type: "turn_item.updated" as const,
+          driver: CODEX_DRIVER,
+          turnItem: makeItem("running"),
+        };
+        // Reported before the raced command, so it must stay ahead of it.
+        const earlierItemEvent = {
+          type: "turn_item.updated" as const,
+          driver: CODEX_DRIVER,
+          turnItem: {
+            ...makeItem("running"),
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver: CODEX_DRIVER,
+              nativeItemId: "cmd-earlier",
+            }),
+            nodeId: null,
+            nativeItemRef: { driver: CODEX_DRIVER, nativeId: "cmd-earlier", strength: "strong" },
+          } satisfies OrchestrationV2TurnItem,
+        };
+        yield* Queue.offerAll(adapterEvents!, [
+          earlierItemEvent,
+          runningNodeEvent,
+          runningItemEvent,
+          {
+            type: "node.updated",
+            driver: CODEX_DRIVER,
+            node: makeNode("cancelled"),
+            sessionScoped: true,
+          },
+          {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: makeItem("cancelled"),
+            sessionScoped: true,
+          },
+          {
+            type: "node.updated",
+            driver: CODEX_DRIVER,
+            node: makeNode("completed"),
+            sessionScoped: true,
+          },
+          {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: makeItem("completed", { exitCode: 0, output: "done\n" }),
+            sessionScoped: true,
+          },
+        ]);
+        yield* Fiber.join(completedPersisted);
+        // Drain the run subscription after the session-scoped result already committed.
+        const received = Array.from(
+          yield* subscription.events.pipe(Stream.take(7), Stream.runCollect),
+        );
+        assert.deepEqual(
+          received.map((event) =>
+            event.type === "node.updated"
+              ? ["node", event.node.status, event.sessionScoped === true]
+              : event.type === "turn_item.updated"
+                ? ["item", event.turnItem.status, event.sessionScoped === true]
+                : [event.type],
+          ),
+          [
+            ["item", "running", false],
+            ["node", "running", false],
+            ["item", "running", false],
+            ["node", "cancelled", true],
+            ["item", "cancelled", true],
+            ["node", "completed", true],
+            ["item", "completed", true],
+          ],
+        );
+        // Simulate a lagging subscriber flushing earlier running/cancelled updates after completed.
+        for (const staleEvent of [
+          earlierItemEvent,
+          runningNodeEvent,
+          runningItemEvent,
+          { type: "node.updated" as const, driver: CODEX_DRIVER, node: makeNode("cancelled") },
+          {
+            type: "turn_item.updated" as const,
+            driver: CODEX_DRIVER,
+            turnItem: makeItem("cancelled"),
+          },
+        ]) {
+          yield* ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            runId,
+            event: staleEvent,
+          });
+        }
+        // A session-scoped running update for a recovered shell must still overwrite recovery-cancelled state.
+        const recoveredNodeId = idAllocator.derive.nodeFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-recovered",
+        });
+        const recoveredItemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-recovered",
+        });
+        const makeRecoveredNode = (
+          status: OrchestrationV2ExecutionNode["status"],
+        ): OrchestrationV2ExecutionNode => ({
+          ...makeNode(status),
+          id: recoveredNodeId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: recoveredNodeId,
+          nativeItemRef: { driver: CODEX_DRIVER, nativeId: "cmd-recovered", strength: "strong" },
+        });
+        const makeRecoveredItem = (
+          status: "running" | "cancelled",
+          extra?: { readonly output: string },
+        ): OrchestrationV2TurnItem => ({
+          id: recoveredItemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: { driver: CODEX_DRIVER, nativeId: "cmd-recovered", strength: "strong" },
+          parentItemId: null,
+          ordinal: 2,
+          status,
+          title: null,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "sleep 60",
+          ...extra,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "node.updated",
+              threadId,
+              nodeId: recoveredNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeRecoveredNode("cancelled"),
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "turn-item.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeRecoveredItem("cancelled"),
+            },
+          ],
+        });
+        const recoveredSubscription = yield* runtime.subscribeEvents!;
+        yield* Queue.offerAll(adapterEvents!, [
+          {
+            type: "node.updated",
+            driver: CODEX_DRIVER,
+            node: makeRecoveredNode("running"),
+            sessionScoped: true,
+          },
+          {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: makeRecoveredItem("running", { output: "still live\n" }),
+            sessionScoped: true,
+          },
+        ]);
+        const recoveredReceived = Array.from(
+          yield* recoveredSubscription.events.pipe(Stream.take(2), Stream.runCollect),
+        );
+        assert.equal(recoveredReceived.length, 2);
+        yield* recoveredSubscription.close;
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepInclude(
+          projection.turnItems.find((item) => item.id === turnItemId),
+          { status: "completed", exitCode: 0, output: "done\n" },
+        );
+        // The session-scoped result committed first, yet each item keeps the place it was reported at.
+        assert.deepStrictEqual(
+          [earlierItemEvent.turnItem.id, turnItemId].map(
+            (id) => projection.turnItems.find((item) => item.id === id)?.ordinal,
+          ),
+          [1_000_001, 1_000_002],
+        );
+        assert.equal(
+          projection.nodes.find((candidate) => candidate.id === nodeId)?.status,
+          "completed",
+        );
+        assert.deepInclude(
+          projection.turnItems.find((item) => item.id === recoveredItemId),
+          { status: "running", output: "still live\n" },
+        );
+        assert.equal(
+          projection.nodes.find((candidate) => candidate.id === recoveredNodeId)?.status,
+          "running",
+        );
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
     }),
 );
