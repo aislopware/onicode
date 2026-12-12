@@ -23377,23 +23377,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             browserToolsAvailable: true,
             hasPendingWake: Effect.succeed(true),
           });
-          const stop = Effect.forEach(
-            (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
-            (hook) =>
-              Effect.promise(() =>
-                hook(
-                  {
-                    hook_event_name: "Stop",
-                    stop_hook_active: true,
-                    session_id: WAKE_NATIVE_SESSION,
-                    transcript_path: "/transcript.jsonl",
-                    cwd: "/workspace",
-                  },
-                  undefined,
-                  { signal: new AbortController().signal },
+          const stop = Effect.suspend(() =>
+            Effect.forEach(
+              (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
+              (hook) =>
+                Effect.promise(() =>
+                  hook(
+                    {
+                      hook_event_name: "Stop",
+                      stop_hook_active: true,
+                      session_id: WAKE_NATIVE_SESSION,
+                      transcript_path: "/transcript.jsonl",
+                      cwd: "/workspace",
+                    },
+                    undefined,
+                    { signal: new AbortController().signal },
+                  ),
                 ),
-              ),
-            { concurrency: "unbounded" },
+              { concurrency: "unbounded" },
+            ),
           );
           const condition = "the delegated review is addressed";
           yield* harness.runtime.startTurn(
