@@ -8593,3 +8593,4 @@ a23353625d	take	Adopt-vs-Keep: implemented normalizeThreadSearchQuery with Onico
 2cdc46c69a	take	preserved addOpenCodeTokens overflow-safe accounting and @onicode/shared/HostProcess; removed superseded duplicate readModels; resolved adjacent test conflict
 6d1ae09c3c	take	fix(shared): open .localhost subdomain addresses with spaces from the Browser address bar (#53403)
 c3c092e1ea	take	fix(web): expanded tool lists stop toggling their height after a resize (#48266)
+47127772e6	take	preserved Onicode text-sidebar-foreground while adding dir={textDirection(group.displayName)}
