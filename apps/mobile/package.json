@@ -125,7 +125,7 @@
     "uniwind": "1.14.1"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.19",
+    "@babel/core": "^7.29.17",
     "@e2e-dev/mobile": "0.13.1",
     "@effect/vitest": "catalog:",
     "@generaltranslation/compiler": "2.0.0-samsara.14",
