@@ -458,8 +458,7 @@ function sessionScopedArtifactThreadId(
         ? event.node.threadId
         : undefined;
     case "turn_item.updated":
-      if (event.turnItem.type === "command_execution")
-        return event.sessionScoped === true ? event.turnItem.threadId : undefined;
+      if (event.sessionScoped === true) return event.turnItem.threadId;
       return event.turnItem.runId === null &&
         (event.turnItem.type === "approval_request" || event.turnItem.type === "user_input_request")
         ? event.turnItem.threadId
@@ -4003,8 +4002,7 @@ export const layerWithOptions = (
                     const requiresAttachment =
                       event.type === "provider_thread.updated" ||
                       (event.type === "node.updated" && event.sessionScoped === true) ||
-                      (event.type === "turn_item.updated" &&
-                        event.turnItem.type === "command_execution");
+                      (event.type === "turn_item.updated" && event.sessionScoped === true);
                     if (
                       current === undefined ||
                       current.runtime !== entry.runtime ||

@@ -8600,3 +8600,4 @@ b45be29c1e	skip	already fixed in Onicode documentTextWorker.ts (repeatCount(node
 4763c5f77c	take	resolved 3-way hunk offset in markdownChunks.ts, passing math && mathHtmlBlocks to readLinkDefinitions(textLines, index, ...)
 a5840ea426	take	fix(web): the timeline minimap and turn announcements read Codex citations and follow-ups as the chat shows them (#53407)
 ad17ea38b9	take	fix(shared): command output keeps form feed and vertical tab line breaks (#53425)
+af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; verified onicode.extension_status_reset and brand-clean pi_transcript.ndjson; passed Pi adapter + PiReplayFixtures tests
