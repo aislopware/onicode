@@ -6784,6 +6784,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("event.subscribe"),
         out("model.list", "<any>"),
         reply("model.list", { location: { directory: WORK }, data: [] }),
+        // Empty startup snapshots are not cached, so resumeThread retries model.list once.
+        out("model.list", "<any>"),
+        reply("model.list", { location: { directory: WORK }, data: [] }),
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
