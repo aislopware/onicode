@@ -129,4 +129,14 @@ describe("resolveTimelineMinimapPreview", () => {
     });
     expect(preview?.assistantText).toBe("Term One. Two.");
   });
+
+  it("keeps text separated around horizontal rules inside inline HTML parents", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<dl><dt>Term</dt><dd>One<hr>Two</dd></dl>",
+    });
+    expect(preview?.assistantText).toBe("Term One Two");
+  });
 });

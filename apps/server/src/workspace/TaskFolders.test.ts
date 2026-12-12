@@ -1074,6 +1074,19 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(path.join(unset.taskFolder.root, "web"), "HEAD"),
         yield* head(web, "main"),
       );
+
+      // A tag or non-origin remote ref only one selected repository has still starts that
+      // repository there while siblings without it fall back to their default branch.
+      yield* run(api, "tag", "v1", "release");
+      const fromTag = yield* create("from-tag", undefined, "v1");
+      assert.equal(
+        yield* head(path.join(fromTag.taskFolder.root, "api"), "HEAD"),
+        yield* head(api, "v1"),
+      );
+      assert.equal(
+        yield* head(path.join(fromTag.taskFolder.root, "web"), "HEAD"),
+        yield* head(web, "main"),
+      );
     }),
   ),
 );
