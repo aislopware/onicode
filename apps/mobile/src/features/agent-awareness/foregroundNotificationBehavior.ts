@@ -29,18 +29,18 @@ export interface ForegroundStaleThreadRef {
 export function foregroundNotificationBehavior(
   notification: Notification,
   deepLinkOnScreen: string | null,
-  isThreadStale?: (ref: ForegroundStaleThreadRef) => boolean,
+  isForegroundSuppressed?: (ref: ForegroundStaleThreadRef) => boolean,
 ): NotificationBehavior {
   const target = extractAgentNotificationDeepLink({ notification });
   if (target !== null) {
     if (target === deepLinkOnScreen) {
       return SUPPRESS;
     }
-    if (isThreadStale) {
+    if (isForegroundSuppressed) {
       const ref = parseThreadDeepLink(target);
       if (
         ref !== null &&
-        isThreadStale({ ...ref, deliveredAtMs: notificationDateMs({ notification }) })
+        isForegroundSuppressed({ ...ref, deliveredAtMs: notificationDateMs({ notification }) })
       ) {
         return SUPPRESS;
       }

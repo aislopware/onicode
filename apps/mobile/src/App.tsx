@@ -62,7 +62,12 @@ import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
 import { environmentCatalog } from "./connection/catalog";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
-import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
+import {
+  environmentThreadShells,
+  foregroundReturnsAtom,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import {
@@ -271,19 +276,38 @@ const appServiceDisposers = [
     isThreadStale: ({ environmentId, threadId, deliveredAtMs }) => {
       const envId = environmentId as EnvironmentId;
       const tid = threadId as ThreadId;
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
       const shell = appAtomRegistry.get(
         environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
       );
       if (shell !== null) {
-        return isThreadNotificationStale({
-          ...shell.source,
-          pendingSubagentRequest: shell.pendingSubagentRequest,
-        });
+        return isThreadNotificationStale(
+          {
+            ...shell.source,
+            pendingSubagentRequest: shell.pendingSubagentRequest,
+          },
+          Date.now(),
+          deliveredAtMs,
+        );
       }
-      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
-      if (envShell.status !== "live") return false;
       if (envShell.removedAt.has(tid)) return true;
       return deliveredAtMs != null && Date.now() - deliveredAtMs >= MISSING_THREAD_STALE_GRACE_MS;
+    },
+    isForegroundAlertSuppressed: ({ environmentId, threadId }) => {
+      const envId = environmentId as EnvironmentId;
+      const tid = threadId as ThreadId;
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
+      if (envShell.removedAt.has(tid)) return true;
+      const shell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
+      );
+      return shell !== null && (shell.source.archivedAt != null || shell.source.deletedAt != null);
     },
     subscribeThreadUpdates: (trigger) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -307,12 +331,32 @@ const appServiceDisposers = [
         }
         for (const envId of saved) {
           if (shellSubs.has(envId)) continue;
-          shellSubs.set(
-            envId,
-            appAtomRegistry.subscribe(environmentShell.stateValueAtom(envId), (state) => {
-              if (state.status === "live") schedule();
-            }),
+          const stopShell = appAtomRegistry.subscribe(
+            environmentShell.stateValueAtom(envId),
+            (state) => {
+              if (
+                state.status === "live" &&
+                !appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))
+              ) {
+                schedule();
+              }
+            },
           );
+          const stopUnconfirmed = appAtomRegistry.subscribe(
+            unconfirmedEnvironmentAtom(envId),
+            (unconfirmed) => {
+              if (
+                !unconfirmed &&
+                appAtomRegistry.get(environmentShell.stateValueAtom(envId)).status === "live"
+              ) {
+                schedule();
+              }
+            },
+          );
+          shellSubs.set(envId, () => {
+            stopShell();
+            stopUnconfirmed();
+          });
         }
       };
       const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, syncSubs, {

@@ -103,6 +103,8 @@ interface SteadyShell {
   readonly shown: OrchestrationV2ShellSnapshot | null;
   readonly shownSequence: number | null;
   readonly shownGeneration: number;
+  /** The input's `generation` at the last step (moves even while rows are held). */
+  readonly seenGeneration: number;
   readonly held: HeldRows | null;
   readonly mode: SteadyShellMode;
   /** A server snapshot came while the connection synchronizes, so the rows are current. */
@@ -148,6 +150,7 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
     a.shown === b.shown &&
     a.shownSequence === b.shownSequence &&
     a.shownGeneration === b.shownGeneration &&
+    a.seenGeneration === b.seenGeneration &&
     a.held === b.held &&
     a.mode === b.mode &&
     a.caughtUp === b.caughtUp &&
@@ -292,6 +295,7 @@ export function stepSteadyShells(
       | "shown"
       | "shownSequence"
       | "shownGeneration"
+      | "seenGeneration"
       | "held"
       | "confirmedResumes"
       | "synchronizedSession"
@@ -301,6 +305,7 @@ export function stepSteadyShells(
     ...view,
     shownSequence: input.serverSequence,
     shownGeneration: input.generation,
+    seenGeneration: input.generation,
     confirmedResumes: input.confirmedResumes,
     synchronizedSession: input.synchronizedSession,
     ...rest,
@@ -329,11 +334,11 @@ export function stepSteadyShells(
       continue;
     }
     const newSnapshot = input.generation > current.shownGeneration;
-    // A replacement socket synchronizes on a new session or authoritative snapshot. Recognizing
-    // that directly handles resumes where no list observed the intermediate synchronizing state
-    // (for example, returning from a notification-opened thread after a dead socket was replaced).
+    // A replacement socket synchronizes on a new session or authoritative snapshot. Comparing
+    // against `seenGeneration` (rather than `shownGeneration`) ensures a held snapshot's earlier
+    // generation bump cannot falsely confirm an unconfirmed socket on a subsequent resume.
     const replacedSession =
-      newSnapshot ||
+      input.generation > current.seenGeneration ||
       (input.synchronizedSession !== undefined &&
         input.synchronizedSession !== current.synchronizedSession);
     // Only the probe's answer or a replacement session confirms a socket after a resume.
@@ -395,6 +400,7 @@ export function stepSteadyShells(
         mode,
         caughtUp,
         unconfirmed,
+        seenGeneration: input.generation,
         confirmedResumes: input.confirmedResumes,
         synchronizedSession: input.synchronizedSession,
       };

@@ -681,6 +681,8 @@ export function installAgentAwareness(): () => void {
 }
 
 export function retryAgentAwarenessEnvironment(environmentId: EnvironmentId): void {
+  if (!readAgentNotificationPreferences()?.enabled) return;
+  if (!connectedEnvironments().connected.includes(environmentId)) return;
   const current = appAtomRegistry.get(agentAwarenessStatusAtom).environments.get(environmentId);
   if (current === undefined || current._tag === "unreachable" || current._tag === "failed") {
     setEnvironmentStatus(environmentId, { _tag: "pending" });

@@ -11,6 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -196,6 +197,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { environmentShell } from "../../state/shell";
 import { threadDetailToShell } from "../../state/use-thread-selection";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
@@ -436,10 +438,21 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     // that passed meanwhile shows only then. A backgrounded phone also skips shell work.
     if (!get(appActiveAtom)) return null;
     const listedShell = get(environmentThreadShells.threadShellAtom(ref));
-    const detail = listedShell === null ? get(environmentThreadDetails.threadAtom(ref)) : null;
-    const shell =
-      listedShell ??
-      (detail === null ? null : threadDetailToShell(ref.environmentId, detail.projection));
+    let shell = listedShell;
+    if (shell === null) {
+      const detail = get(environmentThreadDetails.threadAtom(ref));
+      if (detail !== null) {
+        const synthesized = threadDetailToShell(ref.environmentId, detail.projection);
+        const envSnapshot = Option.getOrNull(
+          get(environmentShell.stateValueAtom(ref.environmentId)).snapshot,
+        );
+        const legacyServer =
+          envSnapshot !== null &&
+          envSnapshot.threads.length > 0 &&
+          envSnapshot.threads.every((thread) => thread.lastVisitedAt === undefined);
+        shell = legacyServer ? { ...synthesized, lastVisitedAt: undefined } : synthesized;
+      }
+    }
     if (shell === null) return null;
     const nowMs = Date.now();
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
@@ -459,6 +472,7 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  hasUnconfirmedVisitAtom: threadEnvironment.hasUnconfirmedVisitAtom,
   // A phone put away stays connected for a while, and a result that lands then has been shown
   // to no one.
   viewingAtom: appActiveAtom,
@@ -1360,12 +1374,9 @@ function ThreadDetailBody(
   };
   const showContent = props.showContent ?? true;
   // Showing the thread counts as viewing it, before its live shell arrives too.
+  // Use selectedThreadDetailRef so pending-creation threads never subscribe to detail early.
   useAtomMount(
-    threadVisitTracker(
-      showContent && !props.draftMode
-        ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
-        : null,
-    ),
+    threadVisitTracker(showContent && !props.draftMode ? props.selectedThreadDetailRef : null),
   );
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant !== "compact";

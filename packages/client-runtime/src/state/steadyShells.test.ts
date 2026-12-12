@@ -748,4 +748,46 @@ describe("createSteadyShellAtoms", () => {
     expect(state.shells.get(A)?.unconfirmed).toBe(false);
     expect(state.releaseAt).toBeNull();
   });
+
+  it("keeps a held replacement socket unconfirmed on a second foreground resume", () => {
+    const [oldA, freshA, oldB] = [
+      rows(1, [thread("a")]),
+      rows(2, [thread("a", "New")]),
+      rows(1, [thread("b")]),
+    ];
+    const s1 = { id: "s1" };
+    const s2 = { id: "s2" };
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [
+        { ...shell(A, oldA, "live", 1), synchronizedSession: s1 },
+        { ...shell(B, oldB, "live", 1), synchronizedSession: s1 },
+      ],
+      0,
+    );
+    // Resume #1: A replaces its socket (gen 2, s2), while B is still connecting so A is held.
+    state = stepSteadyShells(
+      state,
+      [
+        { ...shell(A, freshA, "live", 2), synchronizedSession: s2 },
+        shell(B, oldB, "connecting", 1),
+      ],
+      1_000,
+      signals(1),
+    );
+    expect(shown(state, A)).toBe(oldA);
+    expect(state.shells.get(A)?.unconfirmed).toBe(false);
+
+    // Resume #2 before the release window finishes: s2 is now a pre-background socket and must be unconfirmed.
+    state = stepSteadyShells(
+      state,
+      [
+        { ...shell(A, freshA, "live", 2), synchronizedSession: s2 },
+        shell(B, oldB, "connecting", 1),
+      ],
+      1_500,
+      signals(2),
+    );
+    expect(state.shells.get(A)?.unconfirmed).toBe(true);
+  });
 });

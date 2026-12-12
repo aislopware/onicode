@@ -235,6 +235,9 @@ function toEpochMs(value: unknown): number | null {
   return null;
 }
 
+/** Grace window so a freshly delivered push whose live WS delta is still arriving isn't swept as non-terminal stale. */
+const RECENT_PUSH_RACE_GRACE_MS = 15_000;
+
 /**
  * True when a thread's current shell proves any previously delivered OS alert for it is stale
  * (read/visited on another client, archived, deleted, settled, snoozed, or stopped with no pending request).
@@ -248,6 +251,7 @@ export function isThreadNotificationStale(
     readonly deletedAt?: unknown;
     readonly settledOverride: string | null;
     readonly snoozedUntil?: unknown;
+    readonly snoozedAt?: unknown;
     readonly pendingRuntimeRequest: { readonly kind: string } | null;
     readonly pendingSubagentRequest?: unknown;
     readonly pendingBackgroundTasks?: ReadonlyArray<{
@@ -257,6 +261,7 @@ export function isThreadNotificationStale(
     readonly latestRunCompletedAt?: unknown;
   },
   nowMs = Date.now(),
+  deliveredAtMs?: number | null,
 ): boolean {
   if (shell.archivedAt != null || shell.deletedAt != null) return true;
   if (
@@ -267,14 +272,25 @@ export function isThreadNotificationStale(
     return false;
   }
   if (shell.settledOverride === "settled") return true;
-  const snoozedUntilMs = toEpochMs(shell.snoozedUntil);
-  if (snoozedUntilMs !== null && snoozedUntilMs > nowMs) return true;
   if (shell.latestRunStopRequested === true) return true;
   const status = shell.activityRunStatus ?? shell.status;
+  const completedMs = toEpochMs(shell.latestRunCompletedAt);
+  const snoozedUntilMs = toEpochMs(shell.snoozedUntil);
+  if (snoozedUntilMs !== null && snoozedUntilMs > nowMs) {
+    // A fresh failure after snoozing wakes a snoozed thread early and alerts intentionally.
+    if (status !== "failed") return true;
+    const snoozedAtMs = toEpochMs(shell.snoozedAt);
+    if (snoozedAtMs !== null && completedMs !== null && completedMs <= snoozedAtMs) return true;
+  }
   if (status === "completed" || status === "failed") {
     const visitedMs = toEpochMs(shell.lastVisitedAt);
-    const completedMs = toEpochMs(shell.latestRunCompletedAt);
     return visitedMs !== null && completedMs !== null && visitedMs >= completedMs;
+  }
+  if (status === "interrupted" || status === "cancelled" || status === "rolled_back") {
+    return true;
+  }
+  if (deliveredAtMs != null && nowMs - deliveredAtMs < RECENT_PUSH_RACE_GRACE_MS) {
+    return false;
   }
   return (
     status === "idle" ||
@@ -282,9 +298,6 @@ export function isThreadNotificationStale(
     status === "starting" ||
     status === "queued" ||
     status === "running" ||
-    status === "waiting" ||
-    status === "interrupted" ||
-    status === "cancelled" ||
-    status === "rolled_back"
+    status === "waiting"
   );
 }

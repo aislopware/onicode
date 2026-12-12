@@ -9,6 +9,7 @@ import { threadWokeAt } from "@onicode/client-runtime/state/thread-settled";
 import { createThreadVisitTracker } from "@onicode/client-runtime/state/thread-visits";
 import { type ScopedThreadRef } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -17,6 +18,7 @@ import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/docume
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { userPresentAtom } from "../../lib/userPresence";
 import { useUiStateStore } from "../../uiStateStore";
+import { environmentShell } from "../../state/shell";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -43,12 +45,25 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
             const runtime = deriveThreadRuntime(projection);
             const pendingRequest =
               projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+            const envSnapshot = Option.getOrNull(
+              get(environmentShell.stateValueAtom(ref.environmentId)).snapshot,
+            );
+            const legacyServer =
+              envSnapshot !== null &&
+              envSnapshot.threads.length > 0 &&
+              envSnapshot.threads.every((item) => item.lastVisitedAt === undefined);
             return {
               environmentId: ref.environmentId,
               id: thread.id,
               updatedAt: DateTime.formatIso(thread.updatedAt),
-              lastVisitedAt:
-                thread.lastVisitedAt === null ? null : DateTime.formatIso(thread.lastVisitedAt),
+              ...(legacyServer
+                ? {}
+                : {
+                    lastVisitedAt:
+                      thread.lastVisitedAt === null
+                        ? null
+                        : DateTime.formatIso(thread.lastVisitedAt),
+                  }),
               opens: thread.opens ?? null,
               latestRun,
               runtime,
@@ -99,6 +114,7 @@ function threadVisitTrackerFor(view: Window) {
     threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
     sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
     visit: threadEnvironment.visit,
+    hasUnconfirmedVisitAtom: threadEnvironment.hasUnconfirmedVisitAtom,
     markLocalVisit: (ref, visitedAt) =>
       useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
     viewingAtom,

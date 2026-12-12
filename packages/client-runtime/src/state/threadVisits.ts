@@ -54,6 +54,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * True while any unconfirmed optimistic `visit` overlay is in flight for this thread
+   * (including dispatches from outside this tracker such as Command Palette or sibling windows).
+   */
+  readonly hasUnconfirmedVisitAtom?: (ref: ScopedThreadRef) => Atom.Atom<boolean>;
 }
 
 /**
@@ -81,7 +86,11 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         readonly alreadySeenBefore: boolean;
       } | null = null;
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
+      const unconfirmedVisitAtom = options.hasUnconfirmedVisitAtom?.(ref);
       let lastDispatchGeneration = 0;
+      const isOptimisticVisitInFlight = () =>
+        inFlightDispatches > 0 ||
+        (unconfirmedVisitAtom !== undefined && registry.get(unconfirmedVisitAtom));
       let active = true;
       let lastDispatchAt = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -178,7 +187,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           const currentShell = registry.get(options.threadShellAtom(ref));
           // Optimistic visit overlays have already rolled back on failure, so any watermark
           // still on the shell when nothing else is in flight came from the server (lost ack or peer).
-          if (inFlightDispatches === 0 && currentShell?.lastVisitedAt) {
+          if (!isOptimisticVisitInFlight() && currentShell?.lastVisitedAt) {
             accept(currentShell.lastVisitedAt);
           }
           const baseline = { openedAtBefore, alreadySeenBefore };
@@ -243,8 +252,9 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           options.markLocalVisit?.(ref, visitedAt);
           return;
         }
-        // Ignore optimistic watermarks echoed while our own visit is in flight so a failed RPC still retries.
-        if (inFlightDispatches === 0 && shell.lastVisitedAt) accept(shell.lastVisitedAt);
+        const optimisticVisitInFlight = isOptimisticVisitInFlight();
+        // Ignore optimistic watermarks echoed while any visit is unconfirmed in flight so a failed RPC still retries.
+        if (!optimisticVisitInFlight && shell.lastVisitedAt) accept(shell.lastVisitedAt);
         if (
           openPending &&
           pendingOpenConfirmation !== null &&
@@ -324,9 +334,13 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           return;
         }
         if (!Number.isNaN(lastVisitedAtMs) && lastVisitedAtMs >= updatedAtMs) {
-          // Already seen, so a later mark-unread stays sticky even when no open was sent.
-          if (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
+          // Only record as seen once no unconfirmed optimistic visit could roll this watermark back.
+          if (
+            !optimisticVisitInFlight &&
+            (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
+          ) {
             lastDispatchedUpdatedAt = visitedAt;
+          }
           return;
         }
         if (
@@ -360,6 +374,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       lastDispatchGeneration = registry.get(sessionGenerationAtom);
       if (options.viewingAtom)
         get.subscribe(options.viewingAtom, () =>
+          onShell(registry.get(options.threadShellAtom(ref))),
+        );
+      if (unconfirmedVisitAtom)
+        get.subscribe(unconfirmedVisitAtom, () =>
           onShell(registry.get(options.threadShellAtom(ref))),
         );
       get.subscribe(options.threadShellAtom(ref), onShell, { immediate: true });

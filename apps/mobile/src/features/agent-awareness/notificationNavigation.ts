@@ -40,6 +40,12 @@ export interface ThreadNotificationCheckRef {
 export interface AgentNotificationNavigationOptions {
   /** Reads whether a thread's previously delivered OS alert is stale (visited/archived/resolved). */
   readonly isThreadStale?: (ref: ThreadNotificationCheckRef) => boolean;
+  /**
+   * Authoritative foreground suppression for incoming pushes (e.g. archived/deleted on a
+   * confirmed-live shell). Never suppresses on non-terminal or prior-visit states that could
+   * race ahead of a WebSocket delta.
+   */
+  readonly isForegroundAlertSuppressed?: (ref: ThreadNotificationCheckRef) => boolean;
   /** Fires when synced thread state changes so cross-client dismissals clear OS alerts. */
   readonly subscribeThreadUpdates?: (trigger: () => void) => () => void;
 }
@@ -153,10 +159,11 @@ export function installAgentNotificationNavigation(
   let disposed = false;
   const handledResponseIds = new Set<string>();
   const isThreadStale = options?.isThreadStale;
+  const isForegroundAlertSuppressed = options?.isForegroundAlertSuppressed;
   Notifications.setNotificationHandler({
     handleNotification: (notification) =>
       Promise.resolve(
-        foregroundNotificationBehavior(notification, deepLinkOnScreen, isThreadStale),
+        foregroundNotificationBehavior(notification, deepLinkOnScreen, isForegroundAlertSuppressed),
       ),
   });
 

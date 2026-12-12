@@ -237,8 +237,38 @@ describe("isThreadNotificationStale", () => {
     expect(
       isThreadNotificationStale({ ...baseShell, snoozedUntil: "2026-11-12T12:04:00.000Z" }, nowMs),
     ).toBe(false);
+    // A fresh failure after snoozing wakes a snoozed thread early and stays active; snoozing after failure is stale.
+    expect(
+      isThreadNotificationStale(
+        {
+          ...baseShell,
+          status: "failed",
+          snoozedAt: "2026-11-12T11:55:00.000Z",
+          snoozedUntil: "2026-11-12T13:00:00.000Z",
+        },
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale(
+        {
+          ...baseShell,
+          status: "failed",
+          snoozedAt: "2026-11-12T12:01:00.000Z",
+          snoozedUntil: "2026-11-12T13:00:00.000Z",
+        },
+        nowMs,
+      ),
+    ).toBe(true);
     expect(isThreadNotificationStale({ ...baseShell, latestRunStopRequested: true })).toBe(true);
     expect(isThreadNotificationStale({ ...baseShell, activityRunStatus: "running" })).toBe(true);
+    // A freshly delivered alert within the 15s race grace is not swept while the live WS still says running.
+    expect(
+      isThreadNotificationStale({ ...baseShell, status: "running" }, nowMs, nowMs - 5_000),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale({ ...baseShell, status: "running" }, nowMs, nowMs - 20_000),
+    ).toBe(true);
   });
 });
 

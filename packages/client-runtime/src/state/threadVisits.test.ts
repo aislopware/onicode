@@ -518,3 +518,55 @@ it("does not treat an optimistic in-flight lastVisitedAt echo as server confirma
     vi.useRealTimers();
   }
 });
+
+it("recovers when an external optimistic visit (e.g. Command Palette) fails and rolls back", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+  try {
+    const threadId = ThreadId.make("thread-external-optimistic-rollback");
+    const ref = { environmentId, threadId };
+    // Simulate Command Palette already claiming the open and writing an unconfirmed optimistic lastVisitedAt.
+    const { claimThreadOpen } = await import("./threadSearch.ts");
+    claimThreadOpen(environmentId, threadId, Date.UTC(2026, 0, 1));
+    const unconfirmedVisitAtom = Atom.make(true);
+    const shellAtom = Atom.make<Shell | null>({
+      environmentId,
+      id: threadId,
+      updatedAt: at(10),
+      lastVisitedAt: at(10),
+      latestRun: { completedAt: at(10) },
+    });
+    const sessionGenerationAtom = Atom.make(1);
+    const visits: Array<VisitThreadInput> = [];
+    const tracker = createThreadVisitTracker({
+      threadShellAtom: () => shellAtom,
+      sessionGenerationAtom: () => sessionGenerationAtom,
+      hasUnconfirmedVisitAtom: () => unconfirmedVisitAtom,
+      visit: {
+        label: "tracker-visit",
+        run: (_registry, value) =>
+          Effect.sync(() => {
+            visits.push(value.input);
+          }),
+      },
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(tracker(ref));
+    // While the palette's optimistic visit is in flight, tracker does not duplicate-dispatch.
+    expect(visits).toEqual([]);
+
+    // Palette's RPC fails: optimistic overlay rolls back and unconfirmedVisitAtom clears.
+    registry.set(shellAtom, {
+      environmentId,
+      id: threadId,
+      updatedAt: at(10),
+      lastVisitedAt: null,
+      latestRun: { completedAt: at(10) },
+    });
+    registry.set(unconfirmedVisitAtom, false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(visits).toEqual([{ threadId, visitedAt: at(10) }]);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

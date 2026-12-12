@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
+  ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -9,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
 
+import { parseThreadKey, threadKey } from "./entities.ts";
 import type { AtomCommand } from "./runtime.ts";
 import {
   type EnvironmentShellState,
@@ -20,6 +22,7 @@ interface PendingThreadUpdate {
   readonly threadId: ThreadId;
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
   readonly trackPending: boolean;
+  readonly kind: string | undefined;
   sequence?: number;
 }
 
@@ -71,6 +74,23 @@ export function createOptimisticThreadLifecycle(
     ),
   );
 
+  const unconfirmedByKindAndThread = Atom.family((compositeKey: string) => {
+    const separator = compositeKey.indexOf("\0");
+    const kind = compositeKey.slice(0, separator);
+    const ref = parseThreadKey(compositeKey.slice(separator + 1));
+    return Atom.make((get): boolean =>
+      get(pendingAtom(ref.environmentId)).some(
+        (update) =>
+          update.threadId === ref.threadId && update.kind === kind && update.sequence === undefined,
+      ),
+    );
+  });
+
+  const hasUnconfirmedUpdateAtom =
+    (kind: string) =>
+    (ref: ScopedThreadRef): Atom.Atom<boolean> =>
+      unconfirmedByKindAndThread(`${kind}\0${threadKey(ref)}`);
+
   function wrap<Input extends { readonly threadId: ThreadId }, E>(
     command: AtomCommand<
       { readonly environmentId: EnvironmentId; readonly input: Input },
@@ -83,13 +103,14 @@ export function createOptimisticThreadLifecycle(
       now: DateTime.Utc,
       accepted: boolean,
     ) => OrchestrationV2ThreadShell,
-    options?: { readonly trackPending?: boolean },
+    options?: { readonly trackPending?: boolean; readonly kind?: string },
   ): AtomCommand<
     { readonly environmentId: EnvironmentId; readonly input: Input },
     ShellCommandReceipt["value"],
     E
   > {
     const trackPending = options?.trackPending ?? true;
+    const kind = options?.kind;
     return {
       label: command.label,
       run: (registry, target) =>
@@ -103,6 +124,7 @@ export function createOptimisticThreadLifecycle(
             threadId: target.input.threadId,
             apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
             trackPending,
+            kind,
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
@@ -142,5 +164,5 @@ export function createOptimisticThreadLifecycle(
     };
   }
 
-  return { snapshotAtom, pendingThreadIdsAtom, wrap };
+  return { snapshotAtom, pendingThreadIdsAtom, hasUnconfirmedUpdateAtom, wrap };
 }

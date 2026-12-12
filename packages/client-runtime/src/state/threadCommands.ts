@@ -714,6 +714,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
+    hasUnconfirmedVisitAtom: optimistic.hasUnconfirmedUpdateAtom("visit"),
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
@@ -792,6 +793,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     // Advance/rewind read state immediately so Back navigation and Mark as unread never flash stale badges.
     visit: optimistic.wrap(commands.visit, (thread, input) => applyVisit(thread, input.visitedAt), {
       trackPending: false,
+      kind: "visit",
     }),
     markUnread: optimistic.wrap(
       commands.markUnread,

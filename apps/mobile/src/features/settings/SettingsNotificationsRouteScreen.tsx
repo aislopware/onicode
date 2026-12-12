@@ -1,4 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import type { EnvironmentId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
@@ -157,7 +158,9 @@ export function SettingsNotificationsRouteScreen() {
   const setPermission = useAtomSet(notificationPermissionAtom);
   const status = useAtomValue(agentAwarenessStatusAtom);
   const { environments } = useEnvironments();
-  const saved = new Set(useAtomValue(environmentCatalog.catalogValueAtom).entries.keys());
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const saved = new Set(catalog.entries.keys());
+  const enabledEnvironments = new Set(enabledEnvironmentIds(catalog));
   const [testingEnvironments, setTestingEnvironments] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
@@ -316,9 +319,10 @@ export function SettingsNotificationsRouteScreen() {
               const testing = testingEnvironments.has(environment.environmentId);
               const canTest = environmentStatus?._tag === "registered";
               const canRetry =
-                environmentStatus === undefined ||
-                environmentStatus._tag === "unreachable" ||
-                environmentStatus._tag === "failed";
+                enabledEnvironments.has(environment.environmentId) &&
+                (environmentStatus === undefined ||
+                  environmentStatus._tag === "unreachable" ||
+                  environmentStatus._tag === "failed");
               return (
                 <SettingsRow
                   key={environment.environmentId}
