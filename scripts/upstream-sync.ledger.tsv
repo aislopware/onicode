@@ -8994,3 +8994,4 @@ d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
 3084f50dfa	take	ignore mirrored subagent session_message on parent ACP session
 732941991c	take	RTL dir on issue and PR title editors
 0944ef22b3	take	fix(web): a right-to-left usage source label reads in order while typing it (#54456)
+6254482a51	take	fix(web): a right-to-left provider display name reads in order while editing it (#54455)
