@@ -16,7 +16,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1 as hyper_client_h1;
 use hyper_util::rt::TokioIo;
-use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, IsCa, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, IsCa, Issuer, KeyPair, SanType};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -73,8 +73,7 @@ pub fn build_upstream_tls_config() -> Arc<rustls::ClientConfig> {
 /// Ephemeral RAM-only ECDSA P-256 Root CA for Tier-3 SNI-Selective MITM proxy.
 /// The CA private key NEVER touches disk; only the public PEM certificate is written to the CA bundle.
 pub struct EphemeralCa {
-    ca_cert: rcgen::Certificate,
-    ca_key: KeyPair,
+    issuer: Issuer<'static, KeyPair>,
     pub ca_cert_pem: String,
 }
 
@@ -90,9 +89,9 @@ impl EphemeralCa {
             .self_signed(&ca_key)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
         let ca_cert_pem = ca_cert.pem();
+        let issuer = Issuer::new(params, ca_key);
         Ok(Self {
-            ca_cert,
-            ca_key,
+            issuer,
             ca_cert_pem,
         })
     }
@@ -107,7 +106,7 @@ impl EphemeralCa {
         )];
         let leaf_key = KeyPair::generate().map_err(|e| BrokerError::Crypto(e.to_string()))?;
         let leaf_cert = params
-            .signed_by(&leaf_key, &self.ca_cert, &self.ca_key)
+            .signed_by(&leaf_key, &self.issuer)
             .map_err(|e| BrokerError::Crypto(e.to_string()))?;
 
         let cert_der = leaf_cert.der().clone();
