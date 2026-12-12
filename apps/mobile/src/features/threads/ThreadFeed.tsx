@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -2117,31 +2118,38 @@ function RunFoldButton({
   iconColor: ColorValue;
 }) {
   const gt = useGT();
+  const history = useAtomValue(environmentThreadDetails.historyAtom({ environmentId, threadId }));
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
-  const [failed, setFailed] = useState(false);
-  const load = () => {
+  const anchors = entry.deferredWorkItemIds ?? [];
+  const anchorsKey = anchors.join("\n");
+  const load = (onlyUnloaded: boolean) => {
     if (!anchorsKey) return;
+    const toLoad = anchorsKey.split("\n").filter((anchorId) => {
+      const workState = history.work?.[anchorId];
+      if (workState?.loading === true) return false;
+      if (onlyUnloaded) {
+        return (workState?.pagesLoaded ?? 0) === 0 && workState?.error == null;
+      }
+      return true;
+    });
+    if (toLoad.length === 0) return;
     void Promise.all(
-      anchorsKey
-        .split("\n")
-        .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    ).then((results) =>
-      setFailed(
-        results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
-      ),
+      toLoad.map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
     );
   };
-  const loadOnExpand = useEffectEvent(load);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
+  const loadOnExpand = useEffectEvent(() => load(true));
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Restored or newly expanded folds load their first deferred page on demand.
   useEffect(() => {
     if (entry.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [entry.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt`Couldn't load work. Tap to retry.` : null;
-  const loading = entry.expanded && anchorsKey !== "" && !failed;
+  const hasError = anchors.some((anchorId) => history.work?.[anchorId]?.error != null);
+  const isFetching = anchors.some((anchorId) => history.work?.[anchorId]?.loading === true);
+  const isInitialPageLoad =
+    isFetching && anchors.every((anchorId) => (history.work?.[anchorId]?.pagesLoaded ?? 0) === 0);
+  const error = anchorsKey && hasError ? gt`Couldn't load work. Tap to retry.` : null;
+  const loading = entry.expanded && isInitialPageLoad;
   const toggle = () => {
-    setFailed(false);
-    if (error && entry.expanded) load();
+    if (error && entry.expanded) load(false);
     else onToggle(entry.runId);
   };
 
@@ -2185,6 +2193,89 @@ function RunFoldButton({
         </View>
       ) : null}
     </View>
+  );
+}
+
+function DeferredWorkGroupAutoLoader({
+  environmentId,
+  threadId,
+  anchorsKey,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  anchorsKey: string;
+}) {
+  const history = useAtomValue(environmentThreadDetails.historyAtom({ environmentId, threadId }));
+  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
+  const loadFirstPage = useEffectEvent(() => {
+    const toLoad = anchorsKey.split("\n").filter((anchorId) => {
+      const workState = history.work?.[anchorId];
+      return (
+        workState?.loading !== true &&
+        (workState?.pagesLoaded ?? 0) === 0 &&
+        workState?.error == null
+      );
+    });
+    if (toLoad.length === 0) return;
+    void Promise.all(
+      toLoad.map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
+    );
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Expanding a settled deferred work group loads its first page on demand.
+  useEffect(() => {
+    if (anchorsKey) loadFirstPage();
+  }, [anchorsKey]);
+  return null;
+}
+
+function ThreadWorkGroupToggleWithDeferredLoad({
+  entry,
+  environmentId,
+  threadId,
+  rowSizing,
+  iconSubtleColor,
+  themeAppearance,
+  onToggle,
+}: {
+  entry: Extract<ThreadFeedEntry, { type: "work-toggle" }>;
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+  iconSubtleColor: ColorValue;
+  themeAppearance: "light" | "dark";
+  onToggle: () => void;
+}) {
+  const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
+  return (
+    <>
+      {entry.expanded && anchorsKey ? (
+        <DeferredWorkGroupAutoLoader
+          environmentId={environmentId}
+          threadId={threadId}
+          anchorsKey={anchorsKey}
+        />
+      ) : null}
+      <ThreadWorkGroupToggle
+        environmentId={environmentId}
+        rowSizing={rowSizing}
+        expanded={entry.expanded}
+        hiddenCount={entry.hiddenCount}
+        iconSubtleColor={iconSubtleColor}
+        summary={entry.summary}
+        summaryKind={entry.summaryKind}
+        themeAppearance={themeAppearance}
+        toolSurface={entry.toolSurface}
+        toolIcon={entry.toolIcon}
+        toolSourceKey={entry.toolSourceKey}
+        summaryToolIcon={entry.summaryToolIcon}
+        hasFailure={entry.hasFailure}
+        shimmer={entry.shimmer}
+        thought={entry.thought}
+        thoughtSteps={entry.thoughtSteps}
+        hiddenThoughtSteps={entry.hiddenThoughtSteps}
+        onToggle={onToggle}
+      />
+    </>
   );
 }
 
@@ -2389,24 +2480,13 @@ function renderFeedEntry(
 
   if (entry.type === "work-toggle") {
     return (
-      <ThreadWorkGroupToggle
+      <ThreadWorkGroupToggleWithDeferredLoad
+        entry={entry}
         environmentId={props.environmentId}
+        threadId={props.threadId}
         rowSizing={props.workRowSizing}
-        expanded={entry.expanded}
-        hiddenCount={entry.hiddenCount}
         iconSubtleColor={iconSubtleColor}
-        summary={entry.summary}
-        summaryKind={entry.summaryKind}
         themeAppearance={props.themeAppearance}
-        toolSurface={entry.toolSurface}
-        toolIcon={entry.toolIcon}
-        toolSourceKey={entry.toolSourceKey}
-        summaryToolIcon={entry.summaryToolIcon}
-        hasFailure={entry.hasFailure}
-        shimmer={entry.shimmer}
-        thought={entry.thought}
-        thoughtSteps={entry.thoughtSteps}
-        hiddenThoughtSteps={entry.hiddenThoughtSteps}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />
     );
@@ -3001,6 +3081,7 @@ function renderFeedEntry(
       activities={entry.activities}
       continuesWorkLog={entry.continuesWorkLog}
       environmentId={props.environmentId}
+      threadId={props.threadId}
       workspaceRoot={props.workspaceRoot}
       anchorKey={entry.id}
       copiedRowId={props.copiedRowId}

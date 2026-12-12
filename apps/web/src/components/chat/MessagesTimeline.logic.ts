@@ -37,6 +37,7 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
+  workGroupTotalItemCount,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
@@ -298,6 +299,9 @@ export function workEntryIsVisibleInGroup(
   entry: WorkLogEntry,
   expandedToolGroupEntry = false,
 ): boolean {
+  if (entry.projectedItem?.item.deferredWork !== undefined) {
+    return true;
+  }
   if (entry.itemType === "reasoning") {
     return Boolean(
       entry.detail?.trim() ||
@@ -612,6 +616,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "work-toggle";
+      deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
       runId?: RunId | null;
@@ -1025,12 +1030,16 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
-  // Work cut short by Stop or a restart ends when it stopped, not when it started.
   const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
-  if (!item?.completedAt || (item.status !== "interrupted" && item.status !== "cancelled")) {
-    return entry.createdAt;
+  let end = entry.createdAt;
+  if (item?.deferredWork?.endedAt !== undefined) {
+    end = maxIsoTimestamp(end, DateTime.formatIso(item.deferredWork.endedAt)) ?? end;
   }
-  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
+  // Work cut short by Stop or a restart ends when it stopped, not when it started.
+  if (item?.completedAt && (item.status === "interrupted" || item.status === "cancelled")) {
+    end = maxIsoTimestamp(end, DateTime.formatIso(item.completedAt)) ?? end;
+  }
+  return end;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -1976,9 +1985,14 @@ export function deriveMessagesTimelineRows(
     workEntryIsVisibleInGroup(entry.entry, true),
   );
   const activeWorkAnchor = activeToolEntries[0];
-  const latestVisibleToolEntry = visibleActiveToolEntries.at(-1);
-  const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
-    workEntryIsActiveTurnActivity(entry.entry),
+  const latestVisibleToolEntry =
+    visibleActiveToolEntries.findLast(
+      (entry) => entry.entry.projectedItem?.item.deferredWork === undefined,
+    ) ?? visibleActiveToolEntries.at(-1);
+  const latestRunningToolEntry = visibleActiveToolEntries.findLast(
+    (entry) =>
+      entry.entry.projectedItem?.item.deferredWork === undefined &&
+      workEntryIsActiveTurnActivity(entry.entry),
   );
   const latestToolKeepsActivityLive =
     latestRunningToolEntry !== undefined ||
@@ -1992,7 +2006,10 @@ export function deriveMessagesTimelineRows(
     workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry);
 
   const latestThoughtEntry = visibleActiveToolEntries.findLast(
-    (entry) => entry.entry.itemType === "reasoning" && (entry.entry.detail?.trim() ?? "") !== "",
+    (entry) =>
+      entry.entry.projectedItem?.item.deferredWork === undefined &&
+      entry.entry.itemType === "reasoning" &&
+      (entry.entry.detail?.trim() ?? "") !== "",
   );
   const activeWorkPlacementEntryId = latestVisibleToolEntry?.id;
   const activeWorkRow =
@@ -2155,10 +2172,15 @@ export function deriveMessagesTimelineRows(
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
         const entry = timelineEntryById.get(entryId);
+        const deferred =
+          entry?.kind === "work" ? entry.entry.projectedItem?.item.deferredWork : undefined;
+        // Per-group anchors already have their own inline tail and in-group pagination control,
+        // so expanding a run that settled while open does not fire extra fetches per group.
         return entry?.kind === "work" &&
-          entry.entry.projectedItem?.item.deferredWork &&
-          !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
-          ? [String(entry.entry.projectedItem.sourceItemId)]
+          deferred !== undefined &&
+          deferred.group === undefined &&
+          !supersededWorkItemIds.has(String(entry.entry.projectedItem!.sourceItemId))
+          ? [String(entry.entry.projectedItem!.sourceItemId)]
           : [];
       });
       nextRows.push({
@@ -2366,6 +2388,7 @@ export function deriveMessagesTimelineRows(
           }
         } else if (
           visibleGroupedEntries.length === 1 &&
+          visibleGroupedEntries[0]!.projectedItem?.item.deferredWork?.group === undefined &&
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
@@ -2388,8 +2411,13 @@ export function deriveMessagesTimelineRows(
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
           );
+          const hasDeferredWork = visibleGroupedEntries.some(
+            (entry) => entry.projectedItem?.item.deferredWork !== undefined,
+          );
           const singleEntry =
-            visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
+            !hasDeferredWork && visibleGroupedEntries.length === 1
+              ? (visibleGroupedEntries[0] ?? null)
+              : null;
           const primarySourceKey =
             primarySourceEntry?.toolSource?.key ??
             (singleEntry !== null
@@ -2407,9 +2435,14 @@ export function deriveMessagesTimelineRows(
           const groupToolIcon =
             primarySourceIcon ??
             visibleGroupedEntries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon;
-          const latestToolEntry = visibleGroupedEntries.findLast(workLogEntryIsToolLike);
+          const latestToolEntry =
+            visibleGroupedEntries.findLast(
+              (entry) =>
+                entry.projectedItem?.item.deferredWork === undefined &&
+                workLogEntryIsToolLike(entry),
+            ) ?? visibleGroupedEntries.findLast(workLogEntryIsToolLike);
           const reasoningDurationMs =
-            summaryKind === "reasoning"
+            !hasDeferredWork && summaryKind === "reasoning"
               ? visibleGroupedEntries.reduce<number | null>((total, entry) => {
                   const item = entry.projectedItem?.item ?? entry.structuredPayload;
                   if (!item?.startedAt || !item.completedAt) return total;
@@ -2420,14 +2453,20 @@ export function deriveMessagesTimelineRows(
                   return (total ?? 0) + delta;
                 }, null)
               : null;
+          const deferredWorkItemIds = visibleGroupedEntries.flatMap((entry) =>
+            entry.projectedItem?.item.deferredWork !== undefined
+              ? [String(entry.projectedItem.sourceItemId)]
+              : [],
+          );
           nextRows.push({
             kind: "work-toggle",
+            ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
             id: `work-toggle:${timelineEntry.id}`,
             historyEndOrdinal: visibleGroupedEntries.at(-1)?.projectedItem?.item.ordinal,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
-            hiddenCount: visibleGroupedEntries.length,
+            hiddenCount: workGroupTotalItemCount(visibleGroupedEntries),
             expanded,
             summary:
               summaryKind === "reasoning" &&
@@ -3199,6 +3238,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "work-toggle": {
       const bw = b as typeof a;
+      const anchors = a.deferredWorkItemIds ?? [];
+      const nextAnchors = bw.deferredWorkItemIds ?? [];
       return (
         a.createdAt === bw.createdAt &&
         a.runId === bw.runId &&
@@ -3209,7 +3250,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.summaryKind === bw.summaryKind &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
-        a.hasFailure === bw.hasFailure
+        a.hasFailure === bw.hasFailure &&
+        anchors.length === nextAnchors.length &&
+        anchors.every((id, index) => id === nextAnchors[index])
       );
     }
 

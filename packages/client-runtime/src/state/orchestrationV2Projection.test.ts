@@ -1692,3 +1692,95 @@ describe("code-mode live progress reducer", () => {
     expect(retargetBeforeBg).toBe(withFgProgress);
   });
 });
+
+describe("deferred work gap live-event guard", () => {
+  it("drops late completed deferrable turn-item updates inside an unloaded deferredWork range even when hasMoreHistory is false", () => {
+    const anchorItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-deferred-anchor"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 10,
+      status: "completed",
+      title: "Cmd 10",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "command_execution",
+      input: "echo 10",
+      output: "",
+      exitCode: 0,
+      deferredWork: {
+        cursor: "cursor-gap",
+        itemCount: 40,
+        lastOrdinal: 49,
+        group: { counts: { command_execution: 40 } },
+      },
+    };
+    const { deferredWork: _omittedDeferred, ...baseAnchorItem } = anchorItem;
+    const tailItem: OrchestrationV2TurnItem = {
+      ...baseAnchorItem,
+      id: TurnItemId.make("item-live-tail"),
+      ordinal: 50,
+      title: "Cmd 50",
+    };
+    const base: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      turnItems: [anchorItem, tailItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: anchorItem.id,
+          item: anchorItem,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: tailItem.id,
+          item: tailItem,
+        },
+      ],
+    };
+
+    // Late update for an already-completed deferrable item inside (10, 49] must be dropped.
+    const lateInsideGap: OrchestrationV2TurnItem = {
+      ...tailItem,
+      id: TurnItemId.make("item-late-gap"),
+      ordinal: 25,
+      title: "Cmd 25",
+    };
+    const afterLate = applyOrchestrationV2ProjectionEvent(base, {
+      id: "event-late-gap",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: lateInsideGap,
+    } as OrchestrationV2DomainEvent);
+    expect(afterLate?.visibleTurnItems.map((entry) => entry.item.ordinal)).toEqual([10, 50]);
+
+    // A new live item after the tail (ordinal 51) is still appended normally.
+    const newTail: OrchestrationV2TurnItem = {
+      ...tailItem,
+      id: TurnItemId.make("item-new-tail"),
+      ordinal: 51,
+      status: "running",
+      completedAt: null,
+      title: "Cmd 51",
+    };
+    const afterNew = applyOrchestrationV2ProjectionEvent(afterLate, {
+      id: "event-new-tail",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: newTail,
+    } as OrchestrationV2DomainEvent);
+    expect(afterNew?.visibleTurnItems.map((entry) => entry.item.ordinal)).toEqual([10, 50, 51]);
+  });
+});

@@ -22,6 +22,12 @@ export type ThreadHistoryGap = ThreadHistoryGapSeam & {
   readonly cursor: string;
 };
 
+export type ThreadWorkHistoryState = {
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly pagesLoaded: number;
+};
+
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
   readonly topSeam?: ThreadHistoryGapSeam;
@@ -32,7 +38,39 @@ export type ThreadHistoryMeta = {
   readonly latestLocalTurnOrdinal: number | null;
   /** In timeline order. Only a thread of its own rows has any: their ordinals place a page. */
   readonly gaps?: ReadonlyArray<ThreadHistoryGap>;
+  /** Per-anchor pagination state for on-demand deferred work loading. */
+  readonly work?: Readonly<Record<string, ThreadWorkHistoryState>>;
 };
+
+export function withWorkHistoryState(
+  history: ThreadHistoryMeta,
+  anchorId: string,
+  state: ThreadWorkHistoryState,
+): ThreadHistoryMeta {
+  return {
+    ...history,
+    work: {
+      ...history.work,
+      [anchorId]: state,
+    },
+  };
+}
+
+export function clearWorkHistoryState(
+  history: ThreadHistoryMeta,
+  anchorId: string,
+): ThreadHistoryMeta {
+  if (history.work === undefined || !(anchorId in history.work)) {
+    return history;
+  }
+  const next = { ...history.work };
+  delete next[anchorId];
+  if (Object.keys(next).length === 0) {
+    const { work: _, ...rest } = history;
+    return rest;
+  }
+  return { ...history, work: next };
+}
 
 export function oldestHistorySeam(
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -187,6 +225,7 @@ export function mergeOlderHistoryIntoProjection(
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
   const page: OrchestrationV2ProjectedTurnItem[] = [];
+  let newlyAdded = 0;
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -199,9 +238,10 @@ export function mergeOlderHistoryIntoProjection(
       continue;
     const key = projectedItemKey(pageRow);
     if (pageKeys.has(key)) continue;
+    const alreadyHeld = currentByKey.has(key);
     let row = currentByKey.get(key) ?? pageRow;
     if (
-      !currentByKey.has(key) &&
+      !alreadyHeld &&
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
     ) {
       const currentItem = turnItemById.get(String(row.sourceItemId));
@@ -227,6 +267,7 @@ export function mergeOlderHistoryIntoProjection(
     }
     pageKeys.add(key);
     page.push(row);
+    if (!alreadyHeld) newlyAdded += 1;
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
       !turnItemById.has(String(row.sourceItemId))
@@ -248,9 +289,26 @@ export function mergeOlderHistoryIntoProjection(
       end += 1;
     }
     const item = { ...anchor.item };
-    if (work.nextCursor === null) delete item.deferredWork;
-    else item.deferredWork = { ...deferred, cursor: work.nextCursor };
+    if (work.nextCursor === null) {
+      delete item.deferredWork;
+    } else {
+      const previousRemaining = deferred.remainingCount ?? deferred.itemCount;
+      const remainingCount = Math.max(1, previousRemaining - newlyAdded);
+      item.deferredWork = {
+        ...deferred,
+        cursor: work.nextCursor,
+        remainingCount,
+      };
+    }
     const updated = { ...anchor, item };
+    const pageMinOrdinal = page.reduce(
+      (min, row) => Math.min(min, row.item.ordinal),
+      Number.POSITIVE_INFINITY,
+    );
+    const pageMaxOrdinal = page.reduce(
+      (max, row) => Math.max(max, row.item.ordinal),
+      Number.NEGATIVE_INFINITY,
+    );
     const section = [
       ...page,
       ...projection.visibleTurnItems
@@ -258,7 +316,24 @@ export function mergeOlderHistoryIntoProjection(
         .filter((row) => !pageKeys.has(projectedItemKey(row))),
     ];
     const ordered = section
-      .map((row) => (row.sourceItemId === anchor.sourceItemId ? updated : row))
+      .map((row) => {
+        if (row.sourceItemId === anchor.sourceItemId) return updated;
+        // If a deferred-turn page now covers an older per-group anchor from when the run was live,
+        // clear its stale group deferral marker.
+        const rowDeferred = row.item.deferredWork;
+        if (
+          work.deferredTurn === true &&
+          rowDeferred?.group !== undefined &&
+          row.item.ordinal >= pageMinOrdinal &&
+          rowDeferred.lastOrdinal <= pageMaxOrdinal
+        ) {
+          const clearedItem = { ...row.item };
+          delete clearedItem.deferredWork;
+          if (row.visibility === "local") turnItemById.set(String(clearedItem.id), clearedItem);
+          return { ...row, item: clearedItem };
+        }
+        return row;
+      })
       .sort((left, right) => left.item.ordinal - right.item.ordinal);
     visible = [
       ...projection.visibleTurnItems.slice(0, start),
@@ -605,6 +680,7 @@ export function applyHistoryPageMeta(
     expanded: true,
     latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
     ...(current.gaps === undefined ? {} : { gaps: current.gaps }),
+    ...(current.work === undefined ? {} : { work: current.work }),
   };
 }
 
@@ -700,6 +776,7 @@ export function applyHistoryRangeMeta(
     expanded: true,
     latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
     ...(gaps.length === 0 ? {} : { gaps }),
+    ...(current.work === undefined ? {} : { work: current.work }),
   };
 }
 

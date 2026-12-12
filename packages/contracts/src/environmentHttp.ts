@@ -579,6 +579,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   deferWork: Schema.optionalKey(Schema.String),
   /** "1" (with deferWork="1") also defers folded completed turn replies, older settled subagent items, and checkpoints. */
   deferTurns: Schema.optionalKey(Schema.String),
+  /** "1" (with deferWork="1") defers work per contiguous group across active/stopped/failed/unfolded stretches and uses conversation-first paging. */
+  deferWorkGroups: Schema.optionalKey(Schema.String),
   compactTurnItems: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
@@ -595,6 +597,8 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   deferWork: Schema.optionalKey(Schema.String),
   /** "1" (with deferWork="1") also defers folded completed turn replies, older settled subagent items, and checkpoints. */
   deferTurns: Schema.optionalKey(Schema.String),
+  /** "1" enables per-work-group deferral and smaller paginated work-expansion pages. */
+  deferWorkGroups: Schema.optionalKey(Schema.String),
   /**
    * With `throughEntryId`: the client can hold a page that does not reach `cursor`, so a
    * target far back comes as the page around it, marked `detached`.

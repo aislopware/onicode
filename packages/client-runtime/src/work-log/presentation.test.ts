@@ -9,6 +9,7 @@ import {
 } from "@onicode/shared/oniMcpToolPresentation";
 
 import {
+  deferredWorkHiddenCount,
   liveThoughtLine,
   liveThoughtSteps,
   resolveWorkEntryToolPresentation,
@@ -21,6 +22,7 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
   workEntryViewedImagePath,
+  workGroupTotalItemCount,
 } from "./presentation.js";
 import { oniToolSentence } from "./oniToolSentences.ts";
 
@@ -653,5 +655,91 @@ describe("liveThoughtSteps", () => {
       hiddenCount: 4_998,
       startIndex: 4_998,
     });
+  });
+});
+
+describe("deferredWork group summaries and counts", () => {
+  it("summarizes deferred per-group anchors using group.counts plus inline tail entries", () => {
+    const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+    const anchorItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-anchor"),
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Run check",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "command_execution",
+      input: "vp test",
+      output: "",
+      exitCode: 0,
+      deferredWork: {
+        cursor: "cursor-1",
+        itemCount: 45,
+        remainingCount: 25,
+        lastOrdinal: 45,
+        group: {
+          counts: {
+            command_execution: 40,
+            file_change: 3,
+            reasoning: 2,
+          },
+        },
+      },
+    };
+    const { deferredWork: _omittedDeferred, ...baseAnchorItem } = anchorItem;
+    const tailItem: OrchestrationV2TurnItem = {
+      ...baseAnchorItem,
+      id: TurnItemId.make("item-tail"),
+      ordinal: 46,
+    };
+    const entries: WorkLogPresentationEntry[] = [
+      {
+        id: "anchor",
+        createdAt: "2026-06-20T00:00:00.000Z",
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        structuredPayload: anchorItem,
+      },
+      {
+        id: "tail",
+        createdAt: "2026-06-20T00:00:01.000Z",
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        structuredPayload: tailItem,
+      },
+    ];
+
+    expect(deferredWorkHiddenCount(anchorItem.deferredWork!)).toBe(25);
+    expect(workGroupTotalItemCount(entries)).toBe(26);
+
+    // Partially loaded (remainingCount=25 of 45): scales hidden counts so already-loaded entries aren't double-counted.
+    const partialSummary = summarizeToolGroup(entries, mFallback);
+    expect(partialSummary.summary).toBe("Ran 23 commands and changed 2 files");
+
+    // Unloaded (no remainingCount): uses full group.counts + inline tail (40+1 commands, 3 files).
+    const unloadedAnchor: OrchestrationV2TurnItem = {
+      ...anchorItem,
+      deferredWork: {
+        cursor: "cursor-1",
+        itemCount: 45,
+        lastOrdinal: 45,
+        group: anchorItem.deferredWork!.group!,
+      },
+    };
+    const unloadedSummary = summarizeToolGroup(
+      [{ ...entries[0]!, structuredPayload: unloadedAnchor }, entries[1]!],
+      mFallback,
+    );
+    expect(unloadedSummary.summary).toBe("Ran 41 commands and changed 3 files");
   });
 });

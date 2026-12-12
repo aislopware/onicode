@@ -250,6 +250,8 @@ import {
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
+  THREAD_HISTORY_OUTLINE_PAGE_POLICY,
+  THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./orchestration-v2/threadHistoryPaging.ts";
@@ -1569,6 +1571,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptBoundedSnapshot?: boolean;
     readonly acceptDeferredWork?: boolean;
     readonly acceptDeferredTurns?: boolean;
+    readonly acceptDeferredWorkGroups?: boolean;
     readonly acceptCompactTurnItems?: boolean;
     readonly acceptDedupedBodies?: boolean;
     readonly acceptCompactIds?: boolean;
@@ -1687,18 +1690,27 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
+      const deferWorkGroups =
+        useBoundedSnapshot &&
+        input.acceptDeferredWork === true &&
+        input.acceptDeferredWorkGroups === true;
       const snapshot = yield* (
         useBoundedSnapshot
           ? threadManagement.getThreadSnapshotWindow(input.threadId, {
-              rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-              deferWork:
-                input.acceptDeferredWork === true
+              rowLimit: deferWorkGroups
+                ? THREAD_HISTORY_OUTLINE_SNAPSHOT_ROW_LIMIT
+                : THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+              deferWork: deferWorkGroups
+                ? "groups"
+                : input.acceptDeferredWork === true
                   ? input.acceptDeferredTurns === true
                     ? "turn"
                     : true
                   : false,
               pruneOffWindowMessages,
-              userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+              userTurnLimit: deferWorkGroups
+                ? THREAD_HISTORY_OUTLINE_PAGE_POLICY.maxUserTurns
+                : THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
             })
           : threadManagement.getThreadSnapshot(input.threadId)
       ).pipe(
@@ -1715,6 +1727,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
             ...snapshot,
+            ...(deferWorkGroups ? { policy: THREAD_HISTORY_OUTLINE_PAGE_POLICY } : {}),
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,

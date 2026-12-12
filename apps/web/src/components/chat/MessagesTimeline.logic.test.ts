@@ -4045,3 +4045,167 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+describe("deferredWork per-group anchors on active and stopped turns", () => {
+  it("forces work-toggle with deferredWorkItemIds for lone settled group anchors and preserves live rail on active turns", () => {
+    const runStopped = RunId.make("run-stopped-group");
+    const runActive = RunId.make("run-active-group");
+    const anchorEndedAt = DateTime.makeUnsafe("2026-06-20T00:02:00.000Z");
+    const startedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
+    const stoppedAnchorItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-stopped-anchor"),
+      threadId: ThreadId.make("thread-1"),
+      runId: runStopped,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Run check",
+      startedAt,
+      completedAt: startedAt,
+      updatedAt: startedAt,
+      type: "command_execution",
+      input: "vp test",
+      output: "",
+      exitCode: 0,
+      deferredWork: {
+        cursor: "cursor-stopped",
+        itemCount: 42,
+        lastOrdinal: 42,
+        endedAt: anchorEndedAt,
+        group: { counts: { command_execution: 42 } },
+      },
+    };
+    const stoppedEntries: TimelineEntry[] = [
+      {
+        id: "stopped-anchor",
+        kind: "work",
+        createdAt: DateTime.formatIso(startedAt),
+        entry: {
+          id: "stopped-anchor",
+          createdAt: DateTime.formatIso(startedAt),
+          runId: runStopped,
+          label: "Ran vp test",
+          itemType: "command_execution",
+          tone: "tool",
+          structuredPayload: stoppedAnchorItem,
+          projectedItem: {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: ThreadId.make("thread-1"),
+            sourceItemId: stoppedAnchorItem.id,
+            item: stoppedAnchorItem,
+          },
+        },
+      },
+    ];
+    const stoppedRows = deriveMessagesTimelineRows({
+      timelineEntries: stoppedEntries,
+      latestRun: {
+        runId: runStopped,
+        status: "interrupted",
+        startedAt: DateTime.formatIso(startedAt),
+        completedAt: DateTime.formatIso(anchorEndedAt),
+      },
+      expandedRunIds: new Set([runStopped]),
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const stoppedToggle = stoppedRows.find((row) => row.kind === "work-toggle");
+    expect(stoppedToggle).toMatchObject({
+      kind: "work-toggle",
+      hiddenCount: 42,
+      deferredWorkItemIds: ["item-stopped-anchor"],
+    });
+
+    // Active run with deferred group anchor + live running tool keeps work-live and excludes anchor from live entry.
+    const activeAnchorItem: OrchestrationV2TurnItem = {
+      ...stoppedAnchorItem,
+      id: TurnItemId.make("item-active-anchor"),
+      runId: runActive,
+      deferredWork: {
+        cursor: "cursor-active",
+        itemCount: 80,
+        lastOrdinal: 80,
+        endedAt: anchorEndedAt,
+        group: { counts: { command_execution: 80 } },
+      },
+    };
+    const { deferredWork: _stoppedDeferred, ...baseStoppedItem } = stoppedAnchorItem;
+    const activeLiveItem: OrchestrationV2TurnItem = {
+      ...baseStoppedItem,
+      id: TurnItemId.make("item-active-live"),
+      runId: runActive,
+      ordinal: 81,
+      status: "running",
+      completedAt: null,
+      title: "Running rg",
+    };
+    const activeEntries: TimelineEntry[] = [
+      {
+        id: "active-anchor",
+        kind: "work",
+        createdAt: DateTime.formatIso(startedAt),
+        entry: {
+          id: "active-anchor",
+          createdAt: DateTime.formatIso(startedAt),
+          runId: runActive,
+          label: "Ran vp test",
+          itemType: "command_execution",
+          tone: "tool",
+          projectedItem: {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: ThreadId.make("thread-1"),
+            sourceItemId: activeAnchorItem.id,
+            item: activeAnchorItem,
+          },
+        },
+      },
+      {
+        id: "active-live",
+        kind: "work",
+        createdAt: DateTime.formatIso(anchorEndedAt),
+        entry: {
+          id: "active-live",
+          createdAt: DateTime.formatIso(anchorEndedAt),
+          runId: runActive,
+          label: "Running rg",
+          itemType: "command_execution",
+          tone: "tool",
+          toolLifecycleStatus: "inProgress",
+          projectedItem: {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: ThreadId.make("thread-1"),
+            sourceItemId: activeLiveItem.id,
+            item: activeLiveItem,
+          },
+        },
+      },
+    ];
+    const activeRows = deriveMessagesTimelineRows({
+      timelineEntries: activeEntries,
+      latestRun: {
+        runId: runActive,
+        status: "running",
+        startedAt: DateTime.formatIso(startedAt),
+        completedAt: null,
+      },
+      isWorking: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const liveRow = activeRows.find((row) => row.kind === "work-live");
+    expect(liveRow?.kind).toBe("work-live");
+    if (liveRow?.kind === "work-live") {
+      expect(liveRow.entry.id).toBe("active-live");
+      expect(liveRow.groupedEntries).toHaveLength(2);
+    }
+  });
+});

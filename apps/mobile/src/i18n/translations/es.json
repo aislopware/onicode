@@ -12622,7 +12622,6 @@
   "5e40373706a2f8cd": "Las ejecuciones comparten un hilo, cada una en una sesión nueva sin el contexto de las anteriores. Al eliminarlo también se elimina esta tarea.",
   "77a5ed2fca169850": "Las ejecuciones van a",
   "cdb305d7c5065a39": "Hilo",
-  "9d1b5fc49478c312": "Lo inicia la primera ejecución",
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "a7b5526677a20ae6": "Ejecutar en",
   "688481c7d3782a33": "Nuevo worktree",
@@ -13413,6 +13412,7 @@
   "c3b53d05717c10dd": "Control de versiones",
   "52e452daee895624": "Programación",
   "95dff7744f1a61f7": "Elemento sincronizado",
+  "9d1b5fc49478c312": "Lo inicia la primera ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "652b56316179c8ac": "Cada semana",
   "dfa48ee9d2d04b19": [
@@ -15220,6 +15220,9 @@
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
+  "5ffc4fbf82221159": "Cargando pasos anteriores…",
+  "2c71b5a36e42e0d5": "No se pudieron cargar los pasos anteriores. Toca para reintentar.",
+  "ce0626a44bb97dfd": ["Cargar pasos anteriores (", ["count"], ")"],
   "dcdf040dcbb09692": "Reintentar la preparación del espacio de trabajo",
   "6c7a46304d5a10a9": [
     "Se alcanzó el límite de uso. Vuelve a intentarlo después de ",

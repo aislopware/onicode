@@ -164,6 +164,47 @@ const UNFINISHED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new S
   "waiting",
 ]);
 
+const DEFERRABLE_WORK_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "command_execution",
+  "reasoning",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+]);
+
+/**
+ * Drops late updates for already-completed deferrable work items that belong inside an
+ * unloaded `deferredWork` range so they cannot leak as orphan rows into the gap.
+ */
+function isInsideDeferredWorkGap(
+  projection: OrchestrationV2ThreadProjection,
+  item: OrchestrationV2TurnItem,
+): boolean {
+  if (item.status !== "completed" || !DEFERRABLE_WORK_ITEM_TYPES.has(item.type)) {
+    return false;
+  }
+  if (
+    item.type === "command_execution" &&
+    (item.outputIndicatesFailure === true || (item.exitCode !== undefined && item.exitCode !== 0))
+  ) {
+    return false;
+  }
+  for (const row of projection.visibleTurnItems) {
+    const deferred = row.item.deferredWork;
+    if (deferred === undefined) continue;
+    if (
+      row.sourceThreadId === item.threadId &&
+      row.item.runId === item.runId &&
+      item.ordinal > row.item.ordinal &&
+      item.ordinal <= deferred.lastOrdinal
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
@@ -545,6 +586,9 @@ export function applyOrchestrationV2ProjectionEvent(
       ) {
         // Keep already-streamed text on screen while `textOmitted` triggers the final detail fetch.
         payload = { ...payload, text: previous.text };
+      }
+      if (itemIndex === -1 && isInsideDeferredWorkGap(projection, payload)) {
+        return projection;
       }
       if (
         partialTimeline &&

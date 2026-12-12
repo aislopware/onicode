@@ -3734,3 +3734,100 @@ it("extracts rolling live thoughtSteps with stable monotonic keys and Thought fo
     summary: "Thought for 14s",
   });
 });
+
+it("keeps active deferredWork.group live tail visible without an Earlier work fold and forces work-toggle for lone settled group anchors", () => {
+  const activeRunId = RunId.make("run-mobile-active-group");
+  const stoppedRunId = RunId.make("run-mobile-stopped-group");
+  const t0 = "2026-12-12T04:00:00.000Z";
+  const t60 = "2026-12-12T04:01:00.000Z";
+
+  const activeAnchor: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("mobile-active-anchor"),
+    threadId: ThreadId.make("thread-1"),
+    runId: activeRunId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: "Run check",
+    startedAt: DateTime.makeUnsafe(t0),
+    completedAt: DateTime.makeUnsafe(t0),
+    updatedAt: DateTime.makeUnsafe(t0),
+    type: "command_execution",
+    input: "vp test",
+    output: "",
+    exitCode: 0,
+    deferredWork: {
+      cursor: "cursor-mobile-active",
+      itemCount: 55,
+      lastOrdinal: 55,
+      endedAt: DateTime.makeUnsafe(t60),
+      group: { counts: { command_execution: 55 } },
+    },
+  };
+  const { deferredWork: _activeDeferred, ...baseActiveAnchor } = activeAnchor;
+  const activeLive: OrchestrationV2TurnItem = {
+    ...baseActiveAnchor,
+    id: TurnItemId.make("mobile-active-live"),
+    ordinal: 56,
+    status: "running",
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe(t60),
+    title: "Running rg",
+  };
+
+  const activeFeed = buildThreadFeed([projected(activeAnchor, 0), projected(activeLive, 1)]);
+  const activePresentation = deriveThreadFeedPresentation(
+    activeFeed,
+    { runId: activeRunId, status: "running", startedAt: t0, completedAt: null },
+    new Set(),
+    new Set(),
+    t0,
+    true,
+  );
+  // Must NOT wrap the active group in a collapsed "Earlier work" run-fold that hides the live tail!
+  expect(
+    activePresentation.some((row) => row.type === "run-fold" && row.workingSince === undefined),
+  ).toBe(false);
+  const liveToggle = activePresentation.find((row) => row.type === "work-toggle");
+  expect(liveToggle).toMatchObject({
+    type: "work-toggle",
+    live: true,
+    hiddenCount: 56,
+    hiddenThoughtSteps: 55,
+  });
+  if (liveToggle?.type === "work-toggle") {
+    expect(liveToggle.deferredWorkItemIds).toBeUndefined();
+  }
+
+  // Lone settled per-group anchor on a stopped run forces work-toggle with deferredWorkItemIds.
+  const stoppedAnchor: OrchestrationV2TurnItem = {
+    ...activeAnchor,
+    id: TurnItemId.make("mobile-stopped-anchor"),
+    runId: stoppedRunId,
+    deferredWork: {
+      cursor: "cursor-mobile-stopped",
+      itemCount: 25,
+      lastOrdinal: 25,
+      endedAt: DateTime.makeUnsafe(t60),
+      group: { counts: { command_execution: 25 } },
+    },
+  };
+  const stoppedPresentation = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(stoppedAnchor, 0)]),
+    { runId: stoppedRunId, status: "interrupted", startedAt: t0, completedAt: t60 },
+    new Set([stoppedRunId]),
+    new Set(),
+    null,
+  );
+  const stoppedToggle = stoppedPresentation.find((row) => row.type === "work-toggle");
+  expect(stoppedToggle).toMatchObject({
+    type: "work-toggle",
+    live: false,
+    hiddenCount: 25,
+    deferredWorkItemIds: ["mobile-stopped-anchor"],
+  });
+});

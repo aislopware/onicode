@@ -126,26 +126,26 @@ const LONG_TURN_PAGE_BUDGET = {
   rows: 845,
 };
 
-// About 11% above the observed 103 KB. The window holds 75 rows and prunes off-window completed
-// assistant prose from running turns; without pruning it is 290 KB (357 KB without dedupe/IDs).
+// About 10% above the observed 531-538 KB. Conversation-first deferral (`deferWorkGroups=1`)
+// folds tool stretches inside the running turn instead of truncating to 75 raw tool rows, so
+// the cold open retains all 3 prior turns, the user prompt, and all 112 mid-turn replies (434 rows).
 const LONG_TURN_RUNNING_BUDGET = {
-  decodedBytes: 115_000,
-  rows: 75,
+  decodedBytes: 590_000,
+  rows: 450,
 };
 
-// About 18% above the observed 84 KB. A finished turn defers its work rows, intermediate
-// replies, and mid-turn checkpoints while keeping earlier turns, latest-run subagents,
-// and the terminal answer inline: 30 rows on both transports (down from 151 / 393 KB).
+// About 40% above the observed 35 KB. A finished turn defers its work rows, intermediate
+// replies, and mid-turn checkpoints (inline limit 4 in `groups` mode) while keeping earlier
+// turns, latest-run subagents, and the terminal answer inline: 30 rows on both transports.
 const LONG_TURN_FINISHED_BUDGET = {
-  decodedBytes: 100_000,
+  decodedBytes: 50_000,
   rows: 35,
 };
 
-// About 9% above the observed 220 KB: one older page of deferred turn expansion (150 rows
-// including restored intermediate replies and their backing message records).
+// About 30% above the observed 53-54 KB: one on-demand work-group page (60 rows).
 const LONG_TURN_WORK_PAGE_BUDGET = {
-  decodedBytes: 240_000,
-  rows: 150,
+  decodedBytes: 70_000,
+  rows: 60,
 };
 
 const SOCKET_BUDGETS = {
@@ -173,19 +173,18 @@ const FLEET_SHELL_RESUME_BUDGET = {
   rows: 0,
 };
 
-// About 14% above the observed 75 KB. The window holds the working run only: 2 nodes, 2 subagents,
-// 1 plan, 1 provider turn and the last finished turn's checkpoint. When finished runs ride along
-// it holds 82 nodes, 82 subagents, 41 plans, 41 provider turns, 40 checkpoints and 740 KB.
-// The working run's ready handoff ships without its 256 KB history; with it the open is 339 KB.
+// About 12% above observed 346-350 KB: `deferWorkGroups=1` collapses the 600-row live turn so cold
+// open keeps 30 turns + live turn (135 rows, ~30 KiB gzipped) while excluding the 10 older settled
+// runs outside the 30-turn window (vs 82 nodes/subagents, 41 plans/turns, 40 checkpoints, 740 KB).
 const STALE_TODO_BUDGET = {
-  decodedBytes: 85_000,
-  rows: 75,
+  decodedBytes: 390_000,
+  rows: 145,
   records: {
-    nodes: 4,
-    subagents: 4,
-    plans: 2,
-    providerTurns: 2,
-    checkpoints: 2,
+    nodes: 68,
+    subagents: 68,
+    plans: 34,
+    providerTurns: 34,
+    checkpoints: 33,
   } satisfies StaleTodoRecordCounts,
 };
 

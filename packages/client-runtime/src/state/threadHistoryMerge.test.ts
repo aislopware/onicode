@@ -2191,4 +2191,54 @@ describe("threadHistoryAutoLoad", () => {
       expect(topRebound.state.continueDirection).toBe("up");
     }
   });
+
+  it("decrements deferredWork.remainingCount accurately per newly added item and clears covered group anchors on deferredTurn merge", () => {
+    const anchorRow: OrchestrationV2ProjectedTurnItem = {
+      ...row(1),
+      sourceItemId: "item-group-anchor" as never,
+      item: {
+        ...row(1).item,
+        id: "item-group-anchor" as never,
+        ordinal: 1,
+        deferredWork: {
+          cursor: "cursor-page-1",
+          itemCount: 100,
+          lastOrdinal: 100,
+          group: { counts: { command_execution: 100 } },
+        },
+      },
+    };
+    const tailRow = row(101);
+    const initial: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      visibleTurnItems: [anchorRow, tailRow],
+    };
+
+    // Page 1 returns 3 new items (ordinals 98..100, indices 97..99) plus a duplicate of tail (101) which was already held.
+    const afterPage1 = mergeOlderHistoryIntoProjection(
+      initial,
+      [row(97), row(98), row(99), tailRow],
+      { anchorId: anchorRow.sourceItemId, nextCursor: "cursor-page-2" },
+    );
+    const updatedAnchor = afterPage1.visibleTurnItems.find(
+      (entry) => entry.sourceItemId === anchorRow.sourceItemId,
+    );
+    expect(updatedAnchor?.item.deferredWork).toMatchObject({
+      cursor: "cursor-page-2",
+      itemCount: 100,
+      remainingCount: 97,
+      lastOrdinal: 100,
+      group: { counts: { command_execution: 100 } },
+    });
+
+    // Final page clears deferredWork completely.
+    const afterFinalPage = mergeOlderHistoryIntoProjection(afterPage1, [row(1), row(2)], {
+      anchorId: anchorRow.sourceItemId,
+      nextCursor: null,
+    });
+    const clearedAnchor = afterFinalPage.visibleTurnItems.find(
+      (entry) => entry.sourceItemId === anchorRow.sourceItemId,
+    );
+    expect(clearedAnchor?.item.deferredWork).toBeUndefined();
+  });
 });

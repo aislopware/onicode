@@ -10,6 +10,7 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2DeferredWork,
   type ThreadId,
 } from "@onicode/contracts";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
@@ -17,6 +18,7 @@ import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@onicode/client-runtime/state/thread-execution";
 import {
+  deferredWorkHiddenCount,
   resolveViewedImageAsset,
   threadReadSentence,
   threadReadStatus,
@@ -62,12 +64,14 @@ import * as DateTime from "effect/DateTime";
 import {
   CheckIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   CircleAlertIcon,
   CopyIcon,
   ExternalLinkIcon,
   XIcon,
   RotateCcwIcon,
 } from "~/icons";
+import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -79,7 +83,9 @@ import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
-import { useThreadShellTitle, useTurnItemOutput } from "../../state/entities";
+import { useThreadHistory, useThreadShellTitle, useTurnItemOutput } from "../../state/entities";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -533,8 +539,63 @@ type WorkEntryRowProps = {
   groupAnchorKey?: string;
 };
 
+function DeferredWorkLoadMoreRow({
+  anchorId,
+  deferredWork,
+}: {
+  anchorId: string;
+  deferredWork: OrchestrationV2DeferredWork;
+}) {
+  const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const history = useThreadHistory(ctx.threadRef);
+  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
+  const workState = history.work?.[anchorId];
+  const loading = workState?.loading === true;
+  const error = workState?.error ?? null;
+  const remaining = deferredWorkHiddenCount(deferredWork);
+  const handleLoadMore = () => {
+    if (loading || ctx.threadRef === null) return;
+    void loadWork({
+      environmentId: ctx.threadRef.environmentId,
+      input: { threadId: ctx.threadRef.threadId, workAnchorId: anchorId },
+    });
+  };
+  return (
+    <div className="flex min-h-6 items-center py-0.5">
+      <button
+        type="button"
+        disabled={loading}
+        onClick={handleLoadMore}
+        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70"
+      >
+        {loading ? (
+          <Spinner className="size-3 shrink-0" />
+        ) : (
+          <ChevronUpIcon aria-hidden="true" className="size-3 shrink-0 text-icon-muted" />
+        )}
+        <span className="truncate tabular-nums">
+          {loading
+            ? gt`Loading earlier steps…`
+            : error
+              ? gt`Couldn't load earlier steps. Click to retry.`
+              : gt`Load earlier steps (${{ count: remaining }})`}
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
+  if (item?.deferredWork !== undefined) {
+    return (
+      <DeferredWorkLoadMoreRow
+        anchorId={String(props.workEntry.projectedItem!.sourceItemId)}
+        deferredWork={item.deferredWork}
+      />
+    );
+  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
