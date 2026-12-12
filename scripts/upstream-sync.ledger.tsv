@@ -8839,3 +8839,4 @@ b202ad0b2a	take	Port dev app single-instance cleanup & backoff (remapped Desktop
 1e7b9f4637	take	Port distinct provider counting across machines + 11-locale plural key (preserved single-channel updater imports, updated updateEverything.logic.test.ts)
 4da26d0149	take	fix(web): an issue title in the detail panel reads right to left (#54012)
 8099508415	take	fix(shared): preview XML external entity attachments as text (#53810)
+f301016c74	take	Port thread pop-outs full workspace (retargeted @pierre/diffs@1.7.3 shadow-root sheet patch + vp i; added SquareArrowDownLeftIcon to ~/icons; omitted GuestShareControls/guestShareDialogState/docs/internals; preserved onicode.json, ONICODE_FILE_ICON_SPRITE, oni-thread-popout, fallbackProjects, per-document bundled terminal fonts, and 11-locale i18n)

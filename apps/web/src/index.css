@@ -831,7 +831,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
       transparent
     );
   }
-  :root[data-citation-comment-highlights] ::highlight(oni-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(oni-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   * {

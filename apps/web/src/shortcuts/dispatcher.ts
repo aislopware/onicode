@@ -3,6 +3,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/cont
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isImeKeyDown } from "../lib/imeKeyDown";
+import { eventDocument } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -52,11 +53,12 @@ const observerScopes: CommandScope[] = [];
 const sharedContexts: Array<(event: KeyboardEvent) => Partial<ShortcutMatchContext>> = [];
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
+  const doc = eventDocument(event);
   return {
-    terminalFocus: isTerminalFocused(),
-    previewFocus: isPreviewFocused(),
+    terminalFocus: isTerminalFocused(doc),
+    previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
-    modelPickerOpen: isModelPickerOpen(),
+    modelPickerOpen: isModelPickerOpen(doc),
   };
 }
 
@@ -184,6 +186,20 @@ export function registerShortcutContext(
     const index = sharedContexts.lastIndexOf(read);
     if (index !== -1) sharedContexts.splice(index, 1);
   };
+}
+
+/**
+ * Runs this page's handler for an app-wide command whose key was pressed in a thread pop-out.
+ * The caller names the command, so a key never reaches a command of the main window's own thread.
+ */
+export function runMainWindowCommand(command: KeybindingCommand, event: KeyboardEvent): boolean {
+  for (let index = globalScopes.length - 1; index >= 0; index -= 1) {
+    const scope = globalScopes[index];
+    const handler = scope?.options.view === undefined ? scope?.commands[command] : undefined;
+    if (!handler || (scope?.options.when && !scope.options.when(event))) continue;
+    if (handler(event) !== false) return true;
+  }
+  return false;
 }
 
 type MenuActionHandler = () => void;
