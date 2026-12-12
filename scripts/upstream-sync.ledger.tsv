@@ -9060,3 +9060,4 @@ c16ce2cd14	take	clean port
 035c796c62	take	adapted AuthorizedClientsSettings.tsx to preserve useFormattingLocale() and bot deviceType branch
 9d40ec64f8	take	resolved withheldTokens conflict; summary retains withheldTokens redaction
 97e2fa51f3	take	preserved FarmDeviceHostConfigs, SettingsPatchKeyOverlap guard, and updated PR #1139 settings.test.ts disjointness test
+adb10ec32b	take	kept export on isUnconfiguredDefaultInstanceEnabled in packages/contracts/src/settings.ts for Onicode's packages/shared/src/projectSettings.ts
