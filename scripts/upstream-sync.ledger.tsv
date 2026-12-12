@@ -8509,3 +8509,4 @@ a7c1766c68	take	preserved clientSessionLabel, locale, bot tooltip, and omitted r
 572ecac841	take	fix(web): a section you collapse during Find in Thread stays collapsed (#53233)
 1c3b856183	take	fix(shared): words with a colon like std::vector in the Browser address bar search instead of failing (#53223)
 a716b513a4	take	fix(shared): preview CoffeeScript attachments as text (#53195)
+f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriverCore.test.ts
