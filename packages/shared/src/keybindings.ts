@@ -21,6 +21,7 @@ export {
   normalizeEventKey,
   resolveEventKeys,
   shortcutKeyFromEvent,
+  shortcutKeyMatchRank,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,

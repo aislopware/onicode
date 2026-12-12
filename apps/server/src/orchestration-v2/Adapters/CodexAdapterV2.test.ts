@@ -69,7 +69,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
@@ -9839,7 +9839,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ProviderReplayHarness.layerWithRegistry(
               { name: `codex-background-late-result-${arrival}`, runtimePolicyOverride: { cwd } },
               CodexAdapterV2Testkit.layer({ transcript: localTranscript, driver: replayDriver }),
-              { runEffectWorker: false },
+              {
+                runEffectWorker: false,
+                continuationRequests: Layer.succeed(
+                  ProviderContinuationRequests.ProviderContinuationRequests,
+                  { offer: () => Effect.void, take: Effect.never },
+                ),
+              },
             ),
           ),
         );
