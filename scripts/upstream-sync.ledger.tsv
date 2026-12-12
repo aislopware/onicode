@@ -8653,3 +8653,4 @@ dca7dca53b	take	Ported embedded EPUB clip mediaFragment preservation on OfficeAr
 dca0a88f02	take	fix(web): thread context chip lays an RTL title out right to left (#53505)
 1af53402f4	take	Ported trimmed sidebar thread menu (17->11), dropped removed share-guest/hand-off submenu, preserved Sidebar React Compiler hook order and 11-locale i18n parity
 7a2f70e263	take	Adapted Windows forced-colors chosen provider indicator to Onicode ModelPickerProviderTabs Tabs.Indicator
+038f19cc93	take	Ported 15-min watchdog swarm background activity tracking; seeded lastBackgroundProgressTokens at all 3 watchPromptInactivity sites and preserved Onicode replacementScope/steer guards
