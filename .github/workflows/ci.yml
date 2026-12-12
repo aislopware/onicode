@@ -39,7 +39,6 @@ jobs:
       id-token: write
     outputs:
       runners: ${{ steps.route.outputs.runners }}
-      typecheck: ${{ steps.detect.outputs.typecheck }}
       build: ${{ steps.detect.outputs.build }}
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
@@ -88,8 +87,8 @@ jobs:
           node .github/scripts/route-runners.cjs "${jobs[@]}" --mac mobile_native_ios
 
   # Lint and the desktop build each get a runner so they run side by side.
-  # Typecheck shares the build's install. Lint always runs: it formats every
-  # file, docs included. The `Check` job at the end of this file passes only
+  # Lint always runs: it formats every file, docs included, and type checks
+  # the whole workspace. The `Check` job at the end of this file passes only
   # when every other job passes or was skipped by `changes`.
   lint:
     name: Lint
@@ -151,7 +150,7 @@ jobs:
             vp run --filter onicode generate --check
             vp run --filter @onicode/issue-tracker-linear generate --check
           '
-          run_bg check vp check
+          run_bg check vp run check
           checks=(knip graphql i18n docs check)
           if [ -n "${PR_BASE_SHA:-}" ]; then
             run_bg model-manifest bash -euo pipefail -c '
@@ -175,9 +174,9 @@ jobs:
           exit "$failed"
 
   build:
-    name: Build and Typecheck
+    name: Build
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -211,18 +210,6 @@ jobs:
       - name: Ensure Electron runtime is installed
         id: electron
         run: vp run --filter @onicode/desktop ensure:electron
-
-      # Runs in the background while the build runs, and reports in the last
-      # step: neither result hides the other.
-      - name: Start typecheck
-        id: typecheck
-        if: ${{ !cancelled() && steps.electron.outcome == 'success' && needs.changes.outputs.typecheck != 'false' }}
-        run: |
-          (
-            set +e
-            vpr typecheck
-            echo "$?" > "$RUNNER_TEMP/typecheck-status"
-          ) > "$RUNNER_TEMP/typecheck.log" 2>&1 < /dev/null &
 
       - name: Finish installing browser secret helper build libraries
         id: apt
@@ -280,14 +267,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
         timeout-minutes: 3
         run: node apps/web/scripts/verify-built-boot.ts
-
-      - name: Typecheck
-        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
-        timeout-minutes: 5
-        run: |
-          until test -s "$RUNNER_TEMP/typecheck-status"; do sleep 1; done
-          cat "$RUNNER_TEMP/typecheck.log"
-          exit "$(cat "$RUNNER_TEMP/typecheck-status")"
 
   # Everything except `onicode` (apps/server) and the web app, which have their own jobs
   # below. One runner ran all of it at 4 tasks on 4 vCPUs and took 4 to 10 minutes, twice
@@ -917,7 +896,7 @@ jobs:
           # not needed, or when `mobile_native_ios` is gated to nightly/dispatch.
           # Gates are keyed by job name, except merged Build and the mobile native jobs.
           echo "$RESULTS" | jq -e --arg event "$EVENT_NAME" '.changes.outputs as $gates
-            | {build: ["build", "typecheck"], mobile_native_lint: ["mobile_native"], mobile_native_ios: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
+            | {build: ["build"], mobile_native_lint: ["mobile_native"], mobile_native_ios: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

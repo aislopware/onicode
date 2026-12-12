@@ -8,9 +8,6 @@
       "import": "./src/registry.ts"
     }
   },
-  "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit"
-  },
   "dependencies": {
     "@onicode/secret-provider-bitwarden": "workspace:*",
     "@onicode/secret-provider-core": "workspace:*",

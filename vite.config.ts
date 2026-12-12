@@ -326,6 +326,8 @@ export default defineConfig({
       "typescript/no-floating-promises": "off",
       "typescript/no-implied-eval": "off",
       "typescript/no-meaningless-void-operator": "off",
+      "typescript/no-misused-spread": "off",
+      "typescript/no-unsafe-class-instance-assignment": "off",
       "typescript/no-redundant-type-constituents": "off",
       "typescript/no-unnecessary-boolean-literal-compare": "off",
       "typescript/no-unnecessary-type-conversion": "off",
@@ -1235,8 +1237,8 @@ export default defineConfig({
     ],
     options: {
       reportUnusedDisableDirectives: "error",
-      typeAware: false,
-      typeCheck: false,
+      typeAware: true,
+      typeCheck: true,
     },
   },
 });
