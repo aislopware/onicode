@@ -8824,3 +8824,4 @@ c9412447f0	take	Port Pi & OpenCode 1.x background compaction (brand-adapted OPEN
 9188b0524e	take	Port high-contrast outline on highlighted ComposerStashMenu entry
 28b10a3a49	take	Port delegated child default starred model resolution (preserved sameDriverInheritance and replaysAcceptedCommand)
 2aebaf3766	take	Port mobile Android layout/search/toggle/archive polish (omitted mobile-nitro and removed CloudEnvironmentRows.tsx; preserved font-oni-bold/font-oni-medium)
+a5199e2c6e	take	Port sidebar & PullRequestsPage sweep drag out-of-list cancel (Sidebar.browser.test.tsx 35/35 green)
