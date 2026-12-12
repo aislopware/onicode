@@ -9001,3 +9001,4 @@ e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#544
 7a084aa6a1	take	fix(web): cancel a sent video's download when its preview closes (#54464)
 93dba8261b	take	fix(web): a right-to-left thread group name reads in order while naming it (#54474)
 42b24acdbd	take	ported hedgeIdempotentRequest; kept /.well-known/onicode/environment and omitted dead DPoP/ClientCapabilities references
+7ab46c976b	take	applied 6 zh.json terminology refinements via JSON key merge
