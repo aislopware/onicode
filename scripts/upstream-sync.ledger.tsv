@@ -8585,3 +8585,4 @@ a7e6e4cc77	take	fix(web): offline banner buttons no longer shift under the curso
 ab51840952	take	fix(web): a right-to-left pull request title reads right to left (#53377)
 285c370e48	take	adapted docs/user/cli.md to onicode, ~/.onicode/userdata, and no --channel nightly
 0a0600934a	take	fix(web): theme editor Inspect reads switches and toggles by their state colors (#53375)
+b2b382bec7	take	clean port; verified WorktreeMcpService.test.ts
