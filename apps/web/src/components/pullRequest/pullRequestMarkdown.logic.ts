@@ -175,7 +175,8 @@ const EMOJI_PREVIEW_MARKDOWN = {
   extensions: { githubEmoji: true },
 };
 
-const PREVIEW_BLOCK_TAGS = new Set([
+/** Tags whose text a one-line preview keeps apart from its neighbours. */
+export const PREVIEW_BLOCK_TAGS = new Set([
   "blockquote",
   "br",
   "dd",
