@@ -258,8 +258,8 @@ function resetIdleSetupStore(store: SpeechSetupStore, ownerKey: string): void {
 
 function registerSetupHost(store: SpeechSetupStore, host: SpeechSetupHost): () => void {
   store.hosts.set(host.id, host);
-  // If a destination-wide inline failure arrived while no composer was mounted, hand it to the first mount.
-  if (store.state.open && store.state.dialogHostId === null && store.state.ownerKey === null) {
+  // If a destination-wide download or failure was left without a mounted host, hand it to the first mount.
+  if (store.state.open && store.state.dialogHostId === null) {
     updateSetupStore(store, (current) => ({ ...current, dialogHostId: host.id }));
   }
   return () => {
@@ -501,10 +501,24 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     grantedPressRef.current = null;
     press.settle();
   };
-  const latestRef = useRef({ input, clientSettings, cleanupPrepared, projectWords, session });
+  const latestRef = useRef({
+    input,
+    clientSettings,
+    cleanupPrepared,
+    prepared,
+    projectWords,
+    session,
+  });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
-    latestRef.current = { input, clientSettings, cleanupPrepared, projectWords, session };
+    latestRef.current = {
+      input,
+      clientSettings,
+      cleanupPrepared,
+      prepared,
+      projectWords,
+      session,
+    };
   });
   const mountedRef = useRef(false);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- resolves any pending first-consent press only when the editor unmounts, not when its initial session attaches
@@ -683,7 +697,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         const next = await statusProbe.promise;
         if (!stillActive()) return;
         publishSetupStatus(store, next, statusProbe.seq);
-        if (mountedRef.current)
+        if (mountedRef.current && latestRef.current.prepared === targetPrepared)
           setStatus((current) =>
             current?.prepared === targetPrepared && current.seq > statusProbe.seq
               ? current
@@ -878,6 +892,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const stillCurrent = () =>
       request === startRequestRef.current &&
       latestRef.current.session === session &&
+      latestRef.current.prepared === prepared &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus, seq: number) => {
