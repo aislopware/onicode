@@ -225,6 +225,7 @@ const EFFECT_RULES = {
   "effecttsgo/nested-effect-gen-yield": "error",
   "effecttsgo/new-promise": "off",
   "effecttsgo/new-schema-class": "off",
+  "effecttsgo/no-static-layer-on-service": "off",
   "effecttsgo/node-builtin-import": "error",
   "effecttsgo/non-object-effect-service-type": "error",
   "effecttsgo/obsolete-match-import": "error",
