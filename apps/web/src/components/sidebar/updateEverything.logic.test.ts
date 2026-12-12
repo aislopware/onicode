@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type ServerSelfUpdateCapability,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -133,9 +137,24 @@ describe("describeUpdateEverything", () => {
         },
       ],
       providerMachines: [
-        { environmentId: id("npm"), label: "bb-1", providers: ["Codex", "Claude"] },
-        { environmentId: id("local"), label: "Mainbook", providers: ["Codex"] },
-        { environmentId: id("manual"), label: "alvin", providers: ["Claude"] },
+        {
+          environmentId: id("npm"),
+          label: "bb-1",
+          candidates: [
+            { driver: ProviderDriverKind.make("codex") },
+            { driver: ProviderDriverKind.make("claudeAgent") },
+          ],
+        },
+        {
+          environmentId: id("local"),
+          label: "Mainbook",
+          candidates: [{ driver: ProviderDriverKind.make("codex") }],
+        },
+        {
+          environmentId: id("manual"),
+          label: "alvin",
+          candidates: [{ driver: ProviderDriverKind.make("claudeAgent") }],
+        },
       ],
       skipped: [
         { environmentId: id("manual"), label: "alvin", reason: "needs a manual update" },

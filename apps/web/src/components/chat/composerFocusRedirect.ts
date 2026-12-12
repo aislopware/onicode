@@ -1,4 +1,5 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { eventDocument } from "~/lib/ownerWindow";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -72,7 +73,7 @@ const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 // mounts. When the panel opens after page load that listener runs after ours,
 // so we must leave its letters alone or the composer takes them first.
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
-  const launcherKeys = document
+  const launcherKeys = eventDocument(event)
     .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
@@ -84,7 +85,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 // shortcuts, so leave active option digits alone instead of typing into the composer.
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
-  const rawCount = document
+  const rawCount = eventDocument(event)
     .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
@@ -114,13 +115,14 @@ export function shouldRedirectInputToComposer(event: Event, pane?: Element | nul
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
-  if (hasFloatingLayerOver(pane)) return false;
-  if (!pane && document.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  const doc = eventDocument(event);
+  if (hasFloatingLayerOver(pane, doc)) return false;
+  if (!pane && doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 
-function hasFloatingLayerOver(pane?: Element | null): boolean {
-  return [...document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(
+function hasFloatingLayerOver(pane?: Element | null, doc: Document = document): boolean {
+  return [...doc.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)].some(
     (layer) => !pane || !layer.contains(pane),
   );
 }

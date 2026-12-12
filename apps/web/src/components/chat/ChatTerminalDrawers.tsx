@@ -7,11 +7,13 @@ import {
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { TerminalContextSelection } from "../../lib/terminalContext";
 import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimations";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadRefs } from "../../state/entities";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { useThreadPopoutStore } from "../../threadPopoutStore";
 import {
   MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
   reconcileMountedTerminalThreadIds,
@@ -36,9 +38,9 @@ interface ChatTerminalDrawersProps {
 }
 
 /**
- * Keeps terminal drawers mounted for recently open threads, so switching back
- * to one finds its sessions as they were. Every thread's terminal and draft
- * state feeds the reconcile, so it subscribes here instead of in ChatView.
+ * Keeps terminal drawers mounted for recently open threads, so switching back to one finds its
+ * sessions as they were. A terminal has one view: a thread in its own window is mounted there
+ * only, so the main window drops its drawer and a pop-out keeps no drawer but its own.
  */
 export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   const { activeThreadKey } = props;
@@ -79,10 +81,17 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     panelAnimationDurationMs,
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
-  const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
-  const existingOpenTerminalThreadKeys = openTerminalThreadKeys.filter((nextThreadKey) =>
-    existingThreadKeys.has(nextThreadKey),
+  const inMainWindow = useOwnerWindow() === window;
+  const poppedOutThreadKeys = useThreadPopoutStore(
+    useShallow((state) => state.popouts.map((popout) => popout.key)),
   );
+  const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
+  const existingOpenTerminalThreadKeys = inMainWindow
+    ? openTerminalThreadKeys.filter(
+        (nextThreadKey) =>
+          existingThreadKeys.has(nextThreadKey) && !poppedOutThreadKeys.includes(nextThreadKey),
+      )
+    : [];
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({
     currentThreadIds: mountedTerminalThreadKeys,
     openThreadIds: existingOpenTerminalThreadKeys,
@@ -104,13 +113,19 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   });
 
   // Every thread with local terminal tabs follows the server, so closes seen while away are not missed.
-  const reconciledThreadKeys = [
-    ...new Set([
-      ...terminalStateThreadKeys,
-      ...panelTerminalThreadKeys,
-      ...(activeThreadKey === null ? [] : [activeThreadKey]),
-    ]),
-  ].filter((threadKey) => existingThreadKeys.has(threadKey));
+  const reconciledThreadKeys = (
+    inMainWindow
+      ? [
+          ...new Set([
+            ...terminalStateThreadKeys,
+            ...panelTerminalThreadKeys,
+            ...(activeThreadKey === null ? [] : [activeThreadKey]),
+          ]),
+        ]
+      : activeThreadKey === null
+        ? []
+        : [activeThreadKey]
+  ).filter((threadKey) => existingThreadKeys.has(threadKey));
 
   return [
     ...reconciledThreadKeys.map((threadKey) => (

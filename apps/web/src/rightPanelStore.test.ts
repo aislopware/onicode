@@ -201,7 +201,7 @@ describe("rightPanelStore", () => {
       choose: () => useRightPanelStore.getState().activateSurface(refA, "diff"),
     },
     { choice: "hide", choose: () => useRightPanelStore.getState().close(refA) },
-    { choice: "toggle", choose: () => useRightPanelStore.getState().toggle(refA, "diff") },
+    { choice: "toggle", choose: () => useRightPanelStore.getState().toggleVisibility(refA) },
     { choice: "close all", choose: () => useRightPanelStore.getState().closeAllSurfaces(refA) },
     {
       choice: "terminal close",

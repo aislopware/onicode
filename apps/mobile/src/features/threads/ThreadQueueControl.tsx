@@ -12,11 +12,18 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import {
   type QueuedRunSendNow,
+  queuedRunMoves,
   resolveQueuedRunSendNow,
 } from "@onicode/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
 import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
-import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ChatAttachment,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -45,6 +52,7 @@ import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
@@ -63,7 +71,7 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type QueueAction = "steer" | "edit" | "remove";
+type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -191,6 +199,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   );
   const sendQueuedRunNow = useSendQueuedRunNow();
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -200,6 +209,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -245,19 +256,33 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       navigation.goBack();
       return;
     }
-    if (action !== "steer" && action !== "remove") return;
+    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
+    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     const sendNow = workspaceMissing || !workflow ? null : resolveQueuedRunSendNow(workflow, runId);
     if (action === "steer" && sendNow === null) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
-    if (action === "remove") {
+    let reorderResult = null;
+    if (beforeRunId !== undefined) {
+      reorderResult = await reorder({
+        ...target,
+        input: { threadId: target.threadId, runId, beforeRunId },
+      });
+    } else if (action === "remove") {
       await cancel(buildCancelQueuedRunCommand({ ...target, runId }));
     } else if (sendNow !== null) {
       await sendQueuedRunNow(target, runId, sendNow);
     }
     busyRef.current = false;
     setBusyRunId(null);
+    if (reorderResult?._tag === "Failure" && !isAtomCommandInterrupted(reorderResult)) {
+      const error = squashAtomCommandFailure(reorderResult);
+      Dialog.alert(
+        m(msg("Could not save the queued message")),
+        errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+      );
+    }
   };
 
   const content = (
@@ -365,6 +390,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             },
                           ]
                         : []),
+                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                      id,
+                      title,
+                      image: id === "moveUp" ? "chevron.up" : "chevron.down",
+                      attributes: {
+                        disabled: resuming || busyRunId !== null || beforeRunId === undefined,
+                      },
+                    })),
                     {
                       id: "edit",
                       title: gt({ context: "verb, menu action" })`Edit`,

@@ -27,6 +27,8 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  SquareArrowDownLeftIcon,
+  SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
 } from "~/icons";
@@ -62,6 +64,8 @@ const ICONS: Record<string, IconComponent> = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  "square-arrow-down-left": SquareArrowDownLeftIcon,
+  "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
 };
@@ -78,6 +82,10 @@ const supportsProjectFromScratch = (config: EnvironmentServerConfig | undefined)
   config?.environment.capabilities.threadProjectFromScratch === true;
 const selectScratchWorkspaceRoot = (config: EnvironmentServerConfig | undefined) =>
   config?.scratchWorkspaceRoot ?? null;
+
+const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
+  popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
+};
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -123,7 +131,7 @@ export function useCommandPaletteThreadActions(input: {
     const Icon = item.icon ? ICONS[item.icon] : undefined;
     const shared = {
       value: `thread-action:${item.id}`,
-      searchTerms: [],
+      searchTerms: [...(SEARCH_TERMS[item.id] ?? [])],
       title: item.label,
       icon: Icon ? <Icon className={ITEM_ICON_CLASS} /> : null,
       ...(item.detail ? { description: item.detail } : {}),

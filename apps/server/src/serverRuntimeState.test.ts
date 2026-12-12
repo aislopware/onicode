@@ -12,7 +12,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { renderBootServicePlist, renderBootServiceUnit } from "./service/bootService.ts";
 import { ServiceLauncherHostProcess } from "./service/serviceLauncherClient.ts";
-import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./service/serviceProtocol.ts";
+import {
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+  type SupportedLauncherProtocol,
+} from "./service/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
@@ -22,6 +26,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   readonly outputs: Readonly<Record<string, { readonly code: number; readonly stdout?: string }>>;
   readonly unitServesOtherHome?: boolean;
   readonly restartPending?: boolean;
+  readonly pendingUpdateProtocol?: SupportedLauncherProtocol;
   readonly activeVersion?: string;
   readonly npmRuntime?: boolean;
   readonly missingServiceState?: boolean;
@@ -41,7 +46,20 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   if (!input.missingServiceState) {
     yield* fs.writeFileString(
       path.join(serviceHome, "runtime", "service-state.json"),
-      JSON.stringify({ protocol: input.npmRuntime ? 2 : 3, activeVersion }),
+      JSON.stringify({
+        protocol: input.pendingUpdateProtocol ?? (input.npmRuntime ? 2 : 3),
+        activeVersion,
+        update:
+          input.pendingUpdateProtocol !== undefined
+            ? {
+                id: "handoff",
+                fromVersion: activeVersion,
+                targetVersion: "0.1.15",
+                dbPath: path.join(serviceHome, "userdata", "statev2.sqlite"),
+                status: "pending",
+              }
+            : undefined,
+      }),
     );
   }
   if (input.npmRuntime) {
@@ -234,6 +252,21 @@ describe("server ownership", () => {
   );
 
   describe("beside an installed boot service", () => {
+    it.effect("keeps an updating service's home reserved between server processes", () =>
+      Effect.gen(function* () {
+        const { result } = yield* startBesideBootService({
+          platform: "linux",
+          activeVersion: "0.1.14",
+          pendingUpdateProtocol: 3,
+          outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
+        });
+        assert.equal(result._tag, "Failure");
+        if (result._tag !== "Failure") return;
+        assert.equal(Runtime.getErrorExitCode(result.failure), 78);
+        assert.equal(result.failure._tag, "BootServiceUpdatingError");
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    );
+
     it.effect("refuses an old active or scheduled service even without its runtime record", () =>
       Effect.gen(function* () {
         for (const fixture of [
@@ -289,6 +322,11 @@ describe("server ownership", () => {
       Effect.gen(function* () {
         for (const fixture of [
           {
+            platform: "linux",
+            pendingUpdateProtocol: SERVICE_LAUNCHER_PROTOCOL,
+            outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
+          },
+          {
             platform: "darwin",
             outputs: {
               "launchctl print": { code: 0 },
@@ -320,6 +358,7 @@ describe("server ownership", () => {
             outputs,
             environment: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" },
             connected: true,
+            pendingUpdateProtocol: 3,
           },
           {
             platform: "darwin",

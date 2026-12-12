@@ -132,6 +132,7 @@ function layerExecutorFor(input: {
         retireThread: () => Effect.die("unused retireThread"),
         forgetLoadedProviderThread: () => Effect.void,
         refreshThreadMcpServers: () => Effect.succeed(false),
+        holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
         prewarmThread: () => Effect.void,
       }),

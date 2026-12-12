@@ -388,7 +388,7 @@ patchedDependencies:
   '@ff-labs/fff-node@0.11.0': febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0
   '@legendapp/list@3.9.4': 931462e51622dfe8554a32264cdae9229f686b3803862613319cea9b41fdba2f
   '@opencode-ai/sdk@1.19.6': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
-  '@pierre/diffs@1.7.3': dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b
+  '@pierre/diffs@1.7.3': 1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14
   '@react-native-menu/menu@2.4.0': 367e70993b48e98d8212f1ab08e6537de3f49672d61ac4b7c5baa96323af1e3e
   '@react-native/normalize-colors@0.88.2': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.2': 9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae
@@ -624,7 +624,7 @@ importers:
         version: link:../../packages/shared
       '@pierre/diffs':
         specifier: 1.7.3
-        version: 1.7.3(patch_hash=dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 1.7.3(patch_hash=1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@pierre/highlights':
         specifier: 'catalog:'
         version: 0.7.0
@@ -1208,7 +1208,7 @@ importers:
         version: link:../../packages/shared
       '@pierre/diffs':
         specifier: 1.7.3
-        version: 1.7.3(patch_hash=dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 1.7.3(patch_hash=1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@pierre/trees':
         specifier: 'catalog:'
         version: 1.3.0(@pierre/theme@2.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
@@ -1593,7 +1593,7 @@ importers:
         version: link:../source-control-definitions
       '@pierre/diffs':
         specifier: 1.7.3
-        version: 1.7.3(patch_hash=dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 1.7.3(patch_hash=1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@zip.js/zip.js':
         specifier: 2.25.1
         version: 2.25.1(patch_hash=cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36)
@@ -16156,7 +16156,7 @@ snapshots:
     transitivePeerDependencies:
       - asn1js
 
-  '@pierre/diffs@1.7.3(patch_hash=dec85c332c3a21dbab782463f76b2dc433022e614c75868226665821ede1499b)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@pierre/diffs@1.7.3(patch_hash=1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@pierre/highlights': 0.7.0
       '@pierre/patches': 0.0.1

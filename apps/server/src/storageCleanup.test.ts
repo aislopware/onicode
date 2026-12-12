@@ -17,6 +17,9 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as CheckpointRefCleanup from "./orchestration-v2/CheckpointRefCleanup.ts";
+import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
+import { STALE_CLAUDE_COMPACTION_GRACE_MS } from "./orchestration-v2/Adapters/claudeCompactionCleanup.ts";
+import { CLAUDE_COMPACTION_TITLE } from "./orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -54,6 +57,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -385,9 +389,22 @@ const cleanupFixture = (
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
     const activated = yield* Deferred.make<void>();
+    const homeDir = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-home-" }),
+    );
+    const isolatedEnv = Object.fromEntries(
+      Object.entries(yield* HostProcess.Environment).filter(
+        ([key]) => key.toUpperCase() !== "CLAUDE_CONFIG_DIR",
+      ),
+    );
     const context = yield* Layer.build(
-      StorageCleanup.layer.pipe(Layer.provide(CheckpointRefCleanup.layer)),
+      StorageCleanup.layer.pipe(
+        Layer.provide(CheckpointRefCleanup.layer),
+        Layer.provideMerge(BackgroundCompactionService.layer),
+      ),
     ).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, homeDir),
+      Effect.provideService(HostProcess.Environment, isolatedEnv),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
         execute: (input) =>
@@ -575,6 +592,8 @@ const cleanupFixture = (
     );
     return {
       service: Context.get(context, StorageCleanup.StorageCleanup),
+      compactions: Context.get(context, BackgroundCompactionService.BackgroundCompactions),
+      homeDir,
       repo,
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
@@ -3991,6 +4010,101 @@ describe("settled worktree rechecks", () => {
           );
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
         }),
+      ),
+  );
+});
+
+describe("orphaned Claude background compaction cleanup", () => {
+  it.effect(
+    "sweeps stale orphaned Claude compaction transcripts during StorageCleanup and counts freed bytes",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const sql = yield* SqlClient.SqlClient;
+          const path = yield* Path.Path;
+          const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+          const projectDir = path.join(fixture.homeDir, ".claude", "projects", "-workspace");
+          yield* fixture.fs.makeDirectory(projectDir, { recursive: true });
+
+          const orphanId = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+          const orphanPath = path.join(projectDir, `${orphanId}.jsonl`);
+          const orphanSiblingDir = path.join(projectDir, orphanId);
+          const orphanSiblingFile = path.join(orphanSiblingDir, "subagents", "agent-1.jsonl");
+          const orphanText = `${[
+            JSON.stringify({
+              type: "user",
+              uuid: "u-1",
+              parentUuid: null,
+              sessionId: orphanId,
+              forkedFrom: { sessionId: "src-1", messageUuid: "m-1" },
+              message: { role: "user", content: "hi" },
+            }),
+            JSON.stringify({
+              type: "custom-title",
+              sessionId: orphanId,
+              customTitle: CLAUDE_COMPACTION_TITLE,
+            }),
+            JSON.stringify({
+              type: "system",
+              subtype: "compact_boundary",
+              uuid: "cb-1",
+              parentUuid: null,
+              sessionId: orphanId,
+            }),
+            JSON.stringify({
+              type: "user",
+              uuid: "sum-1",
+              parentUuid: "cb-1",
+              isCompactSummary: true,
+              sessionId: orphanId,
+              message: { role: "user", content: "summary" },
+            }),
+          ].join("\n")}\n`;
+          const siblingText = '{"sub":true}\n';
+          yield* fixture.fs.writeFileString(orphanPath, orphanText);
+          yield* fixture.fs.makeDirectory(path.dirname(orphanSiblingFile), { recursive: true });
+          yield* fixture.fs.writeFileString(orphanSiblingFile, siblingText);
+
+          const staleStamp = DateTime.toDateUtc(
+            DateTime.makeUnsafe(NOW_MS - STALE_CLAUDE_COMPACTION_GRACE_MS - 60_000),
+          );
+          for (const target of [
+            orphanPath,
+            orphanSiblingFile,
+            path.dirname(orphanSiblingFile),
+            orphanSiblingDir,
+          ]) {
+            yield* fixture.fs.utimes(target, staleStamp, staleStamp);
+          }
+
+          // While a compaction is reserved/preparing, StorageCleanup leaves the orphan alone.
+          const start = {
+            appThreadId: ThreadId.make("thread-bg-cleanup"),
+            providerThreadId: ProviderThreadId.make("pt-bg-cleanup"),
+          };
+          expect(yield* fixture.compactions.reserve(start)).toBe(true);
+          const skipped = yield* fixture.service.runNow;
+          expect(skipped.bytesFreed).toBe(0);
+          expect(skipped.claudeCompactions).toBeUndefined();
+          expect(yield* fixture.fs.exists(orphanPath)).toBe(true);
+
+          // Once preparing completes/drops, the next sweep removes both the transcript and sibling dir.
+          yield* fixture.compactions.dropWhere(() => true);
+          const cleaned = yield* fixture.service.runNow;
+          const expectedBytes = Buffer.byteLength(orphanText) + Buffer.byteLength(siblingText);
+          expect(cleaned.bytesFreed).toBe(expectedBytes);
+          expect(cleaned.claudeCompactions).toEqual({
+            sessions: 1,
+            files: 2,
+            bytes: expectedBytes,
+          });
+          expect(yield* fixture.fs.exists(orphanPath)).toBe(false);
+          expect(yield* fixture.fs.exists(orphanSiblingDir)).toBe(false);
+
+          const secondPass = yield* fixture.service.runNow;
+          expect(secondPass.claudeCompactions).toBeUndefined();
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );
 });
