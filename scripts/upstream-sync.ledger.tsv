@@ -8783,3 +8783,4 @@ e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-se
 945f7001ef	take	drop thread on project folder to move; kept guest links removed and adapted thread-sidebar.md to desktop-only; Sidebar.browser.test.tsx 37/37 pass
 4c2c6e9ed1	take	active sidebar row forced-colors outline; kept Onicode flat wash without light:ring-1
 53b686f213	take	fix(shared): the Browser opens a default-port .localhost address with spaces (#53865)
+5a898edb2d	take	trimCommentBody preserving rendersEmptyMarkdown in pullRequestDetail.logic.ts
