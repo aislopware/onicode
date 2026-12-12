@@ -586,10 +586,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   };
 
   // Without code mode the user's MCP servers are the CLI's own: one stub each, listed by name.
-  const userStubs = yield* Effect.promise(() =>
-    Promise.all(
-      (testCase.setup.codeMode === true ? [] : Object.entries(testCase.setup.mcpServers ?? {})).map(
-        async ([server, { tools }]) =>
+  const userStubs = yield* Effect.forEach(
+    testCase.setup.codeMode === true ? [] : Object.entries(testCase.setup.mcpServers ?? {}),
+    ([server, { tools }]) =>
+      Effect.promise(
+        async () =>
           [
             server,
             await startStubServer({
@@ -613,7 +614,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
             }),
           ] as const,
       ),
-    ),
+    { concurrency: "unbounded" },
   );
   // Without code mode the thread's obu is the CLI's own `browser` server, as Onicode attaches it.
   const browserStub =
@@ -954,7 +955,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         deadline.clear();
         finish();
         await stub.close();
-        await Promise.all(userStubs.map(([, userStub]) => userStub.close()));
+        for (const [, userStub] of userStubs) await userStub.close();
         await browserStub?.close();
         for (const path of tmpWrites) NodeFS.rmSync(path, { force: true });
       }),

@@ -2646,10 +2646,11 @@ export const make = Effect.gen(function* () {
                           .removeAgentCreditsOnMerge,
                     ),
                     Effect.mapError(
-                      () =>
+                      (cause) =>
                         new PullRequestOperationError({
                           operation: "runAction",
                           detail: "Could not read merge settings.",
+                          cause,
                         }),
                     ),
                   )

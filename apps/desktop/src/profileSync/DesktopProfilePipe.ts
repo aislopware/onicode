@@ -309,6 +309,9 @@ const make = Effect.gen(function* () {
     input: DesktopProfilePipeConnectInput,
   ) {
     const policy = yield* managedPolicy.read.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("desktop.profilePipe.managed_policy_unreadable", { cause }),
+      ),
       Effect.mapError(
         () =>
           new DesktopProfilePipeError({

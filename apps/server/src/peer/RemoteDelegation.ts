@@ -292,6 +292,7 @@ const make = Effect.gen(function* () {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line onicode/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
             new OrchestratorMcpFailure({
               code: "thread_not_found",
               message: "The calling thread was not found.",

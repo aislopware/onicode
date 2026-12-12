@@ -907,10 +907,16 @@ it.effect("on darwin runs one owner lookup at a time, shared by the clients that
         }),
       };
     });
-    yield* Effect.promise(() => Promise.all(later.map(({ connected }) => connected)));
+    yield* Effect.forEach(later, ({ connected }) => Effect.promise(() => connected), {
+      concurrency: "unbounded",
+    });
     yield* Deferred.succeed(releaseFirst, undefined);
     expect(yield* Fiber.join(first)).toEqual([0xee, 1]);
-    expect(yield* Effect.promise(() => Promise.all(later.map(({ reply }) => reply)))).toEqual([
+    expect(
+      yield* Effect.forEach(later, ({ reply }) => Effect.promise(() => reply), {
+        concurrency: "unbounded",
+      }),
+    ).toEqual([
       [0xee, 2],
       [0xee, 3],
     ]);

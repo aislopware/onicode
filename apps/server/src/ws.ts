@@ -2236,13 +2236,14 @@ export const layerWsRpc = (
             message: "This environment can't read repository MCP servers.",
           });
         }
-        const project = yield* projectService
-          .getById(projectId)
-          .pipe(
-            Effect.mapError(
-              () => new RepositoryMcpServerError({ message: "Couldn't read the project." }),
-            ),
-          );
+        const project = yield* projectService.getById(projectId).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("ws.repository_mcp_servers.read_project_failed", { projectId, cause }),
+          ),
+          Effect.mapError(
+            () => new RepositoryMcpServerError({ message: "Couldn't read the project." }),
+          ),
+        );
         if (Option.isNone(project)) {
           return yield* new RepositoryMcpServerError({ message: "The project was not found." });
         }
@@ -2349,20 +2350,23 @@ export const layerWsRpc = (
       const workflowTriggerControlOpt = yield* Effect.serviceOption(
         WorkflowTriggerControl.WorkflowTriggerControl,
       );
-      const requireProfileSync = Effect.fromOption(profileSyncOpt).pipe(
-        Effect.mapError(
-          () =>
-            new ProfileSyncError({
-              reason: "not_in_profile",
-              detail: "Profile sync is not enabled on this server.",
-            }),
-        ),
-      );
-      const requireRepoBindings = Effect.fromOption(repoBindingsOpt).pipe(
-        Effect.mapError(
-          () => new RepoBindingError({ message: "Repository bindings store is not available." }),
-        ),
-      );
+      const requireProfileSync = Effect.gen(function* () {
+        if (Option.isNone(profileSyncOpt)) {
+          return yield* new ProfileSyncError({
+            reason: "not_in_profile",
+            detail: "Profile sync is not enabled on this server.",
+          });
+        }
+        return profileSyncOpt.value;
+      });
+      const requireRepoBindings = Effect.gen(function* () {
+        if (Option.isNone(repoBindingsOpt)) {
+          return yield* new RepoBindingError({
+            message: "Repository bindings store is not available.",
+          });
+        }
+        return repoBindingsOpt.value;
+      });
       const toSecretProviderLifecycleError = (error: SecretProviderOperationError) =>
         new SecretProviderLifecycleError({
           providerId: error.providerId,

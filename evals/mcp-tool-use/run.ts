@@ -6673,6 +6673,7 @@ const main = Effect.gen(function* () {
     }
     return;
   }
+  // oxlint-disable-next-line onicode/prefer-redacted-config -- the runner strips this key from its own output through privateValues
   const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
   if ((!apiKey && !codex && flags.runner === "api") || out === undefined) {

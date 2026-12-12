@@ -761,6 +761,9 @@ const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(fu
       });
     }
     result[key] = yield* secretRequests.consume({ ref: value.secretRef, projectId }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("mcp.environment.secret_ref_unavailable", { key, cause }),
+      ),
       Effect.mapError(
         () =>
           new OrchestratorMcpFailure({

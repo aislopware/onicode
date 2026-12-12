@@ -323,13 +323,14 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const entries = yield* fileSystem
-    .readDirectoryEntries(root)
-    .pipe(
-      Effect.mapError(
-        () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
-      ),
-    );
+  const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("workspace_folders.scan_read_failed", { root, cause }),
+    ),
+    Effect.mapError(
+      () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
+    ),
+  );
   const names = entries.map((entry) => entry.name).toSorted();
   const links = new Set(
     entries.flatMap((entry) => (entry.type === "SymbolicLink" ? [entry.name] : [])),
@@ -527,13 +528,14 @@ const make = Effect.gen(function* () {
   const { exists, existsWithin, readWithin, realPath } = yield* folderProbes;
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
-    const row = yield* projects
-      .get(projectId)
-      .pipe(
-        Effect.mapError(
-          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
-        ),
-      );
+    const row = yield* projects.get(projectId).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("workspace_folders.read_project_failed", { projectId, cause }),
+      ),
+      Effect.mapError(
+        () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+      ),
+    );
     if (Option.isNone(row)) {
       return yield* new WorkspaceFoldersError({
         operation: "list",

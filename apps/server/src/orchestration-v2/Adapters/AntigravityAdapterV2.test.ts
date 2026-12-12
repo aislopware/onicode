@@ -10563,15 +10563,19 @@ describe("AntigravityAdapterV2 permission denial turn abort recovery", () => {
             yield* session.startTurn(turnInput);
             yield* Deferred.await(prompt1Entered);
             const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
-            const providerTurnId = yield* Effect.gen(function* () {
-              while (true) {
-                const event = yield* Queue.take(events);
-                seen.push(event);
-                if (event.type === "provider_turn.updated") {
-                  return event.providerTurn.id;
-                }
+            let providerTurnId:
+              | Extract<
+                  ProviderAdapter.ProviderAdapterV2Event,
+                  { type: "provider_turn.updated" }
+                >["providerTurn"]["id"]
+              | undefined;
+            while (providerTurnId === undefined) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (event.type === "provider_turn.updated") {
+                providerTurnId = event.providerTurn.id;
               }
-            });
+            }
             yield* session.steerTurn!({
               threadId,
               runId: turnInput.runId,

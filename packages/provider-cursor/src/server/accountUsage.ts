@@ -46,7 +46,11 @@ export interface CursorAccountUsageReadResult {
 
 class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsageInvalidError>()(
   "CursorAccountUsageInvalidError",
-  { reason: Schema.String, rangeTooLarge: Schema.optionalKey(Schema.Boolean) },
+  {
+    reason: Schema.String,
+    rangeTooLarge: Schema.optionalKey(Schema.Boolean),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {}
 
 const isInvalidError = Schema.is(CursorAccountUsageInvalidError);
@@ -226,8 +230,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               .pipe(
                 Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
                 Effect.mapError(
-                  () =>
-                    new CursorAccountUsageInvalidError({ reason: "Account usage request failed" }),
+                  (cause) =>
+                    new CursorAccountUsageInvalidError({
+                      reason: "Account usage request failed",
+                      cause,
+                    }),
                 ),
               );
             if (response.status === 401 || response.status === 403) {
@@ -243,7 +250,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               return yield* invalid("Account usage request failed");
             const parsed: unknown = yield* response.json.pipe(
               Effect.mapError(
-                () => new CursorAccountUsageInvalidError({ reason: "Invalid account usage page" }),
+                (cause) =>
+                  new CursorAccountUsageInvalidError({
+                    reason: "Invalid account usage page",
+                    cause,
+                  }),
               ),
             );
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

@@ -1310,8 +1310,8 @@ const make = Effect.gen(function* () {
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
   yield* manager.registerBeforeClose((snapshots) =>
-    Effect.promise(async () => {
-      await Promise.all(
+    Effect.suspend(() =>
+      Effect.forEach(
         snapshots.map((snapshot) => {
           const key = tabKey(snapshot.threadId, snapshot.tabId);
           const tab = tabs.get(key);
@@ -1334,8 +1334,10 @@ const make = Effect.gen(function* () {
           unloadingTabs.set(tab, unloading);
           return unloading;
         }),
-      );
-    }),
+        (closing) => (closing === undefined ? Effect.void : Effect.promise(() => closing)),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
   );
 
   const dropTab = (tab: ServerTab, closeSession: boolean, reopening = false) => {
@@ -4428,9 +4430,10 @@ const make = Effect.gen(function* () {
           (left, right) =>
             Number(right.own) - Number(left.own) || right.tab.createdAt - left.tab.createdAt,
         );
-      return yield* Effect.promise(() =>
-        Promise.all(
-          live.map(async ({ tab, own }) => ({
+      return yield* Effect.forEach(
+        live,
+        ({ tab, own }) =>
+          Effect.promise(async () => ({
             tabId: tab.tabId,
             url: tab.page.url(),
             // A page blocked by a dialog never answers.
@@ -4440,7 +4443,7 @@ const make = Effect.gen(function* () {
             ),
             own,
           })),
-        ),
+        { concurrency: "unbounded" },
       );
     },
   );

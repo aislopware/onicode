@@ -232,14 +232,15 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
   const path = yield* Path.Path;
   const storage = (detail: string) => (cause: unknown) =>
     new PluginError({ reason: "storage", detail: `${detail}: ${String(cause)}` });
-  const sourceInfo = yield* fs
-    .stat(input.source)
-    .pipe(
-      Effect.mapError(
-        () =>
-          new PluginError({ reason: "invalid_source", detail: `${input.source} does not exist.` }),
-      ),
-    );
+  const sourceInfo = yield* fs.stat(input.source).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("plugin.tree.source_stat_failed", { source: input.source, cause }),
+    ),
+    Effect.mapError(
+      () =>
+        new PluginError({ reason: "invalid_source", detail: `${input.source} does not exist.` }),
+    ),
+  );
   if (sourceInfo.type !== "Directory") {
     return yield* new PluginError({
       reason: "invalid_source",
@@ -311,6 +312,9 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
         const info = yield* fs.lstat(full).pipe(Effect.mapError(storage(`stat ${childRelative}`)));
         if (info.type === "SymbolicLink") {
           const real = yield* fs.realPath(full).pipe(
+            Effect.tapError((cause) =>
+              Effect.logDebug("plugin.tree.symlink_realpath_failed", { childRelative, cause }),
+            ),
             Effect.mapError(
               () =>
                 new PluginError({

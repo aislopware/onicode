@@ -29,9 +29,12 @@ export const attach = Effect.fn("PanelIpcTransport.attach")(function* (
       Effect.suspend(() =>
         buffer.isEnded()
           ? Effect.fail(new CdpClosed())
-          : link
-              .send({ c: "p", a: attachId, f: frame })
-              .pipe(Effect.mapError(() => new CdpClosed())),
+          : link.send({ c: "p", a: attachId, f: frame }).pipe(
+              Effect.tapError((cause) =>
+                Effect.logDebug("obu.panel_ipc.send_failed", { attachId, cause }),
+              ),
+              Effect.mapError(() => new CdpClosed()),
+            ),
       ),
     start: buffer.start,
   };

@@ -640,14 +640,12 @@ export const runConfig = Effect.fn("Agent.runConfig")(function* (
     yield* requestRescan;
     yield* Queue.offer(outbox, { type: "inventory", devices, catalog });
 
-    const initialHealth =
-      lastHostHealth ??
-      (yield* Effect.gen(function* () {
-        const mem = yield* HostHealth.sampleHostMemory();
-        const health = yield* HostHealth.collectHostHealth(mem, "none", config.health_disk_paths);
-        lastHostHealth = health;
-        return health;
-      }));
+    let initialHealth = lastHostHealth;
+    if (initialHealth === undefined) {
+      const mem = yield* HostHealth.sampleHostMemory();
+      initialHealth = yield* HostHealth.collectHostHealth(mem, "none", config.health_disk_paths);
+      lastHostHealth = initialHealth;
+    }
     yield* Queue.offer(outbox, { type: "host_health", ...initialHealth });
 
     for (;;) {

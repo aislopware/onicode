@@ -40,13 +40,16 @@ import noRealTimeWaitInTests from "./rules/no-real-time-wait-in-tests.ts";
 import noTestInLoop from "./rules/no-test-in-loop.ts";
 import noTestTimeoutOrUnreasonedSkip from "./rules/no-test-timeout-or-unreasoned-skip.ts";
 import noRpcPermissionBypass from "./rules/no-rpc-permission-bypass.ts";
+import noUnboundedRetry from "./rules/no-unbounded-retry.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import noWireDefectCause from "./rules/no-wire-defect-cause.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
+import preferRedactedConfig from "./rules/prefer-redacted-config.ts";
 import requireCenteredScrollGutter from "./rules/require-centered-scroll-gutter.ts";
 import requireDisposableRender from "./rules/require-disposable-render.ts";
+import requireErrorCause from "./rules/require-error-cause.ts";
 import requireScriptImportMetaMain from "./rules/require-script-import-meta-main.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 import scenarioConventions from "./rules/scenario-conventions.ts";
@@ -96,13 +99,16 @@ export default definePlugin({
     "no-test-in-loop": noTestInLoop,
     "no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkip,
     "no-rpc-permission-bypass": noRpcPermissionBypass,
+    "no-unbounded-retry": noUnboundedRetry,
     "no-unscoped-has": noUnscopedHas,
     "no-wall-clock-in-tests": noWallClockInTests,
     "no-wire-defect-cause": noWireDefectCause,
     "prefer-catch-tags": preferCatchTags,
     "prefer-effect-fn": preferEffectFn,
+    "prefer-redacted-config": preferRedactedConfig,
     "require-centered-scroll-gutter": requireCenteredScrollGutter,
     "require-disposable-render": requireDisposableRender,
+    "require-error-cause": requireErrorCause,
     "require-script-import-meta-main": requireScriptImportMetaMain,
     "require-suppression-reason": requireSuppressionReason,
     "scenario-conventions": scenarioConventions,

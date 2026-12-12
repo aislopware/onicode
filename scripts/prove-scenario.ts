@@ -248,6 +248,9 @@ const runSide = Effect.fn("prove.runSide")(function* (
       "--",
       "apps/desktop/src/app/DesktopConfig.ts",
     ]).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("prove_scenario.desktop_target_check_failed", { sha, cause }),
+      ),
       Effect.mapError(
         () =>
           new ScenarioError({

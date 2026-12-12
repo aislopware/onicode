@@ -2861,7 +2861,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       },
     };
     const getThreadShell = threads.getThreadShell;
-    const shellFailure = yield* Effect.gen(function* () {
+    let shellFailure;
+    {
       using _shell = vi
         .spyOn(threads, "getThreadShell")
         .mockImplementation((id) =>
@@ -2871,8 +2872,8 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               )
             : getThreadShell(id),
         );
-      return yield* ThreadMessageIntake.launchThread(unread).pipe(Effect.flip);
-    });
+      shellFailure = yield* ThreadMessageIntake.launchThread(unread).pipe(Effect.flip);
+    }
     assert.equal(shellFailure._tag, "ThreadLaunchError");
     const unreadAttachment = (yield* threads.getThreadProjection(unread.threadId)).messages[0]
       ?.attachments[0];

@@ -91,38 +91,46 @@ export const makeWorktreeOfBranch = ({
         env: { LC_ALL: "C", LANGUAGE: "C" },
         allowNonZeroExit: true,
       });
-      const locate = yield* Effect.gen(function* () {
-        if (listed.exitCode === 0) {
-          // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
-          const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
-          const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
-          if (index === -1) return { _tag: "no-branch" as const };
+      let locate:
+        | { readonly _tag: "no-branch" }
+        | { readonly _tag: "not-checked-out" }
+        | { readonly _tag: "candidate"; readonly worktree: string };
+      if (listed.exitCode === 0) {
+        // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
+        const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
+        const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
+        if (index === -1) {
+          locate = { _tag: "no-branch" as const };
+        } else {
           const worktree = fields[index + 1] ?? "";
-          return worktree === ""
-            ? { _tag: "not-checked-out" as const }
-            : { _tag: "candidate" as const, worktree };
+          locate =
+            worktree === ""
+              ? { _tag: "not-checked-out" as const }
+              : { _tag: "candidate" as const, worktree };
         }
-        if (/unknown field name:\s*worktreepath/i.test(listed.stderr)) {
-          const listedRef = yield* gitCore.execute({
-            operation: "GitManager.worktreeOfBranch.ref",
-            cwd: repoCwd,
-            args: ["for-each-ref", "--format=%(refname)", refName],
-          });
-          if (!listedRef.stdout.split(/\r?\n/).includes(refName)) {
-            return { _tag: "no-branch" as const };
-          }
+      } else if (/unknown field name:\s*worktreepath/i.test(listed.stderr)) {
+        const listedRef = yield* gitCore.execute({
+          operation: "GitManager.worktreeOfBranch.ref",
+          cwd: repoCwd,
+          args: ["for-each-ref", "--format=%(refname)", refName],
+        });
+        if (!listedRef.stdout.split(/\r?\n/).includes(refName)) {
+          locate = { _tag: "no-branch" as const };
+        } else {
           const listedWorktrees = yield* gitCore.execute({
             operation: "GitManager.worktreeOfBranch.list",
             cwd: repoCwd,
             args: ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"],
           });
           const worktree = parsePorcelainWorktreeForRef(listedWorktrees.stdout, refName);
-          return worktree === ""
-            ? { _tag: "not-checked-out" as const }
-            : { _tag: "candidate" as const, worktree };
+          locate =
+            worktree === ""
+              ? { _tag: "not-checked-out" as const }
+              : { _tag: "candidate" as const, worktree };
         }
+      } else {
         return yield* fail(`Could not inspect local branch ${branch}. Nothing was pushed.`);
-      });
+      }
       if (locate._tag !== "candidate") return locate;
       // Git keeps the path of a worktree that was moved by hand, and anything may be there now.
       const candidateCommon = yield* commonDir(locate.worktree);

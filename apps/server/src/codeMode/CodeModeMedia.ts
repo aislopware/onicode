@@ -590,30 +590,39 @@ const make = Effect.gen(function* () {
           sizeBytes: bytes.byteLength,
         };
       });
-      const resolved = yield* Effect.gen(function* () {
-        if (
-          cached !== undefined &&
-          cached.path === file &&
-          cached.bytes === ref.bytes &&
-          cached.bytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        ) {
-          const info = yield* Effect.tryPromise({
-            try: () => NodeFS.promises.lstat(cached.path),
-            catch: () => undefined,
-          }).pipe(Effect.option);
-          if (Option.isSome(info) && matchesValidatedStat(info.value, cached)) {
-            return {
-              kind: "link" as const,
-              srcPath: cached.path,
-              expected: cached,
-              mimeType: cached.mimeType,
-              sizeBytes: cached.bytes,
-            };
+      let resolved:
+        | {
+            readonly kind: "link";
+            readonly srcPath: string;
+            readonly expected: NonNullable<typeof cached>;
+            readonly mimeType: NonNullable<typeof cached>["mimeType"];
+            readonly sizeBytes: number;
           }
+        | Effect.Success<typeof readAndValidate>
+        | undefined;
+      if (
+        cached !== undefined &&
+        cached.path === file &&
+        cached.bytes === ref.bytes &&
+        cached.bytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+      ) {
+        const info = yield* Effect.tryPromise({
+          try: () => NodeFS.promises.lstat(cached.path),
+          catch: () => undefined,
+        }).pipe(Effect.option);
+        if (Option.isSome(info) && matchesValidatedStat(info.value, cached)) {
+          resolved = {
+            kind: "link" as const,
+            srcPath: cached.path,
+            expected: cached,
+            mimeType: cached.mimeType,
+            sizeBytes: cached.bytes,
+          };
+        } else {
           entry.validatedRefs.delete(cacheKey);
         }
-        return yield* readAndValidate;
-      });
+      }
+      resolved ??= yield* readAndValidate;
       if (
         entry.attached.length + entry.attaching >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
         entry.attachedBytes + resolved.sizeBytes > ATTACHED_TOTAL_MAX_BYTES

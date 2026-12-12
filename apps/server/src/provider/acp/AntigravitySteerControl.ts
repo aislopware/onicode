@@ -112,7 +112,7 @@ const TrajectoryStep = Schema.Struct({
     }),
   ),
 });
-export type AntigravityTrajectoryStep = Schema.Schema.Type<typeof TrajectoryStep>;
+export type AntigravityTrajectoryStep = typeof TrajectoryStep.Type;
 
 const TrajectoryStepsResponse = Schema.Struct({
   steps: Schema.optionalKey(Schema.Array(TrajectoryStep)),

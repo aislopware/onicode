@@ -11556,11 +11556,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         }),
       );
-      const completed = yield* Effect.gen(function* () {
-        if (runtime !== harness.runtime) return yield* Queue.take(completedInNewRuntime);
+      let completed;
+      if (runtime !== harness.runtime) {
+        completed = yield* Queue.take(completedInNewRuntime);
+      } else {
         assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-        return harness.events.findLast((event) => event.type === "provider_turn.updated");
-      });
+        completed = harness.events.findLast((event) => event.type === "provider_turn.updated");
+      }
       assert.include(completed?.providerTurn.turnTokenUsage ?? {}, {
         inputTokens: ownInput,
         outputTokens: ownOutput,
@@ -13051,24 +13053,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.isTrue(completed.instructionsRestated);
       // The rest of the turn runs on the summary and the kept prompt, which carried only the notes
       // that changed, so the hook gives the turn's notes back whole as well.
-      const restated = yield* Effect.promise(() =>
-        Promise.all(
-          (harness.getOpenedOptions()?.hooks?.SessionStart ?? []).flatMap((matcher) =>
-            matcher.hooks.map((hook) =>
-              hook(
-                {
-                  hook_event_name: "SessionStart",
-                  source: "compact",
-                  session_id: WAKE_NATIVE_SESSION,
-                  transcript_path: "/transcript.jsonl",
-                  cwd: "/workspace",
-                },
-                undefined,
-                { signal: new AbortController().signal },
-              ),
+      const restated = yield* Effect.forEach(
+        (harness.getOpenedOptions()?.hooks?.SessionStart ?? []).flatMap((matcher) => matcher.hooks),
+        (hook) =>
+          Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "SessionStart",
+                source: "compact",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
             ),
           ),
-        ),
+        { concurrency: "unbounded" },
       );
       const restatedText = JSON.stringify(restated);
       assert.include(restatedText, "Use pnpm.");
@@ -15569,25 +15570,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         recurring: false,
         prompt: "Start the overnight task.",
       };
-      yield* Effect.promise(() =>
-        Promise.all(
-          (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
-            matcher.hooks.map((hook) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: WAKE_NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal: new AbortController().signal },
-              ),
+      yield* Effect.forEach(
+        (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
+        (hook) =>
+          Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "Stop",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/tmp/transcript.jsonl",
+                cwd: "/tmp",
+                stop_hook_active: false,
+                session_crons: [cron],
+              },
+              undefined,
+              { signal: new AbortController().signal },
             ),
           ),
-        ),
+        { concurrency: "unbounded" },
       );
       yield* harness.offerAndWait(
         makeResultFrame({ uuid: "00000000-0000-4000-8000-000000013439", result: "Scheduled." }),
@@ -23377,24 +23377,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             browserToolsAvailable: true,
             hasPendingWake: Effect.succeed(true),
           });
-          const stop = Effect.promise(() =>
-            Promise.all(
-              (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
-                matcher.hooks.map((hook) =>
-                  hook(
-                    {
-                      hook_event_name: "Stop",
-                      stop_hook_active: true,
-                      session_id: WAKE_NATIVE_SESSION,
-                      transcript_path: "/transcript.jsonl",
-                      cwd: "/workspace",
-                    },
-                    undefined,
-                    { signal: new AbortController().signal },
-                  ),
+          const stop = Effect.forEach(
+            (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
+            (hook) =>
+              Effect.promise(() =>
+                hook(
+                  {
+                    hook_event_name: "Stop",
+                    stop_hook_active: true,
+                    session_id: WAKE_NATIVE_SESSION,
+                    transcript_path: "/transcript.jsonl",
+                    cwd: "/workspace",
+                  },
+                  undefined,
+                  { signal: new AbortController().signal },
                 ),
               ),
-            ),
+            { concurrency: "unbounded" },
           );
           const condition = "the delegated review is addressed";
           yield* harness.runtime.startTurn(
