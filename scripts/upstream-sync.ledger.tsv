@@ -8978,3 +8978,4 @@ fefb89d409	take	Ported prose-based RTL direction on linked PR comments; preserve
 bb6bb516b6	take	Ported cleared Git remote URL reset; preserved Onicode GIT_WHITESPACE and [ \t]* regex
 1e98bf7983	take	fix(web): a right-to-left project name keeps its start in the settings projects list (#54391)
 5b3203c091	take	decode KOI8-R/KOI8-U RTF attachments; kept Onicode DocumentText versioned sidecars (bumped VERSION 42->43) and omitted GuestShareService
+bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the navigation bar (#54425)
