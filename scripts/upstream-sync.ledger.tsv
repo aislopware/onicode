@@ -8736,3 +8736,4 @@ fd536e1a99	take	adapted forced-colors classes to Onicode's Root-colored Radio de
 cf7f61b7ec	take	preserved Onicode segmented-control classes + SegmentedIndicator while adding forced-colors outline
 db45ccfc86	take	clean
 16e96e2d74	take	spliced shiftKey {/} fallback into Onicode BOOTSTRAP_SCRIPT preserving Alt layout map L/k and oni-* names
+34e99851eb	take	preserved pinStdioMcpServers in CodexAdapterV2.ts; test layer fixed in #3061
