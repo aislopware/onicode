@@ -3973,6 +3973,30 @@ describe("AcpRegistryAdapterV2", () => {
             event.turnItem.status === "interrupted",
         ),
       );
+      const lostEvents = exited.some((event) => event.type === "background_work.lost")
+        ? exited.filter((event) => event.type === "background_work.lost")
+        : (yield* settled.until((event) => event.type === "background_work.lost")).filter(
+            (event) => event.type === "background_work.lost",
+          );
+      assert.lengthOf(lostEvents, 1);
+      const failedSubagent = exited.find(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "failed",
+      );
+      if (failedSubagent?.type !== "subagent.updated") {
+        throw new Error("Missing failed subagent update");
+      }
+      assert.deepEqual(lostEvents[0]?.tasks, [
+        {
+          taskId:
+            failedSubagent.subagent.nativeTaskRef?.nativeId ?? String(failedSubagent.subagent.id),
+          kind: "subagent",
+          description: failedSubagent.subagent.title ?? failedSubagent.subagent.prompt ?? "",
+          providerInstanceId: failedSubagent.subagent.providerInstanceId,
+          ...(failedSubagent.subagent.childThreadId === null
+            ? {}
+            : { childThreadId: failedSubagent.subagent.childThreadId }),
+        },
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 

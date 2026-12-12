@@ -4579,8 +4579,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
         });
+        const lostSubagentTask = (
+          subagent: ActiveAcpSubagent,
+        ): OrchestrationV2PendingBackgroundTask => {
+          const taskId = (subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)).trim();
+          const description = (subagent.task.title ?? subagent.task.prompt ?? "").trim();
+          return {
+            taskId,
+            kind: "subagent",
+            ...(description.length > 0 ? { description } : {}),
+            providerInstanceId: subagent.task.providerInstanceId,
+            childThreadId: subagent.childThreadId,
+          };
+        };
         // Ends the work an exited agent left behind, reporting it lost when no turn would.
-        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (reportLost = false) {
+        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (
+          reportLost = false,
+          extraLostTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [],
+        ) {
           pendingWirePrompts.clear();
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
@@ -4650,20 +4666,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (carryover !== null) {
             for (const subagent of carryover.subagents) {
               if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) {
-                const taskId = (
-                  subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)
-                ).trim();
-                const description = (subagent.task.title ?? subagent.task.prompt ?? "").trim();
-                addLostTask({
-                  taskId,
-                  kind: "subagent",
-                  ...(description.length > 0 ? { description } : {}),
-                  providerInstanceId: subagent.task.providerInstanceId,
-                  childThreadId: subagent.childThreadId,
-                });
+                addLostTask(lostSubagentTask(subagent));
               }
             }
             yield* terminalizeCarryoverSubagents(carryover, "failed");
+          }
+          for (const task of extraLostTasks) {
+            addLostTask(task);
           }
           for (const [taskId, owner] of detached) {
             const toolCallId = owner.toolCallIdsByBackgroundTaskId.get(taskId);
@@ -4812,17 +4821,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 child.status = "failed";
                 child.result = null;
               }
+              const context = yield* Ref.get(activeTurn);
+              const lostNativeChildren: Array<OrchestrationV2PendingBackgroundTask> = [];
               for (const child of nativeChildren.values()) {
                 if (
                   child.subagent === undefined ||
                   acpSubagentStatusIsTerminal(child.subagent.task.status)
                 )
                   continue;
+                if (acpSubagentStatusBlocksTurnSettlement(child.subagent.task.status)) {
+                  lostNativeChildren.push(lostSubagentTask(child.subagent));
+                }
                 child.result = null;
                 yield* publishNativeChildStatus(child, "failed");
               }
-              const context = yield* Ref.get(activeTurn);
-              yield* clearTerminatedBackgroundWork(context === null || context.finalized);
+              yield* clearTerminatedBackgroundWork(
+                context === null || context.finalized,
+                lostNativeChildren,
+              );
               if (context !== null) {
                 if (!context.finalized && !context.interrupted) {
                   yield* terminalizeOpenForegroundTools(context, "failed");
