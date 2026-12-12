@@ -8628,3 +8628,4 @@ ce4877b74a	take	kept syncEnvironments & ~/icons; fixed prompt: messages(template
 8a580490aa	take	fix(web): an empty thread shows an icon and a title over its prompt to start (#53226)
 0244187c6c	take	preserved CodeMode, InstructionsProposal, PushHooksByCwd, canManageProviders inside single-card layout
 efa3785f19	take	fix(web): an issue's description comes before its labels and assignees (#53312)
+7d2a45de74	take	fix(web): palette settings results name only their section (#53311)
