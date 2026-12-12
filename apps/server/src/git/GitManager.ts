@@ -790,7 +790,7 @@ function isCommitAction(
 }
 
 function formatCommitMessage(subject: string, body: string): string {
-  const trimmedBody = body.trim();
+  const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
   if (trimmedBody.length === 0) {
     return subject;
   }
@@ -811,7 +811,11 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 
   return {
     subject,
-    body: rest.join("\n").trim(),
+    // Drop blank lines around the body, but keep its first line's indentation (indented code).
+    body: rest
+      .join("\n")
+      .replace(/^(?:[ \t]*\n)+/, "")
+      .trimEnd(),
   };
 }
 
