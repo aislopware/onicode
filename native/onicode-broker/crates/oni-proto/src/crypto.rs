@@ -10,6 +10,7 @@ use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
 use p256::elliptic_curve::scalar::IsHigh as _;
+use rand::{SeedableRng as _, rngs::{StdRng, SysRng}};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -132,12 +133,16 @@ pub fn hpke_aad(desc_hash: &[u8; 32], field_idx: u32, appr_key_id: &[u8]) -> Vec
     aad
 }
 
-/// Generate an X25519 HPKE keypair `(secret_bytes, public_bytes)`.
-pub fn generate_hpke_keypair() -> (Zeroizing<[u8; 32]>, [u8; 32]) {
-    let (sk, pk) = <X25519HkdfSha256 as hpke::Kem>::gen_keypair();
-    let sk_bytes: [u8; 32] = sk.to_bytes().as_slice().try_into().expect("32-byte X25519 sk");
-    let pk_bytes: [u8; 32] = pk.to_bytes().as_slice().try_into().expect("32-byte X25519 pk");
-    (Zeroizing::new(sk_bytes), pk_bytes)
+/// Generate an X25519 HPKE keypair `(secret_bytes, public_bytes)` using fallible OS entropy.
+pub fn generate_hpke_keypair() -> ProtoResult<(Zeroizing<[u8; 32]>, [u8; 32])> {
+    let mut rng = StdRng::try_from_rng(&mut SysRng)
+        .map_err(|e| ProtoError::Hpke(format!("os rng failed: {e}")))?;
+    let (sk, pk) = <X25519HkdfSha256 as hpke::Kem>::gen_keypair_with_rng(&mut rng);
+    let mut sk_bytes = Zeroizing::new([0u8; 32]);
+    sk.write_exact(&mut *sk_bytes);
+    let mut pk_bytes = [0u8; 32];
+    pk.write_exact(&mut pk_bytes);
+    Ok((sk_bytes, pk_bytes))
 }
 
 /// HPKE Base seal (RFC 9180: X25519-HKDF-SHA256 / HKDF-SHA256 / ChaCha20-Poly1305)
@@ -151,12 +156,16 @@ pub fn hpke_seal_value(
 ) -> ProtoResult<SealedValue> {
     let recipient_pk = <X25519HkdfSha256 as hpke::Kem>::PublicKey::from_bytes(recipient_pk_bytes)
         .map_err(|e| ProtoError::Hpke(e.to_string()))?;
-    let (enc, mut sender_ctx) = hpke::setup_sender::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-        &OpModeS::Base,
-        &recipient_pk,
-        HPKE_INFO,
-    )
-    .map_err(|e| ProtoError::Hpke(e.to_string()))?;
+    let mut rng = StdRng::try_from_rng(&mut SysRng)
+        .map_err(|e| ProtoError::Hpke(format!("os rng failed: {e}")))?;
+    let (enc, mut sender_ctx) =
+        hpke::setup_sender_with_rng::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+            &OpModeS::Base,
+            &recipient_pk,
+            HPKE_INFO,
+            &mut rng,
+        )
+        .map_err(|e| ProtoError::Hpke(e.to_string()))?;
 
     let pt_bytes = Zeroizing::new(encode_canonical(plaintext)?);
     let aad = hpke_aad(desc_hash, field_idx, appr_key_id);
@@ -338,7 +347,7 @@ mod tests {
     fn ed25519_descriptor_and_hpke_roundtrip() {
         let ed_sk = EdSigningKey::generate(&mut UnwrapErr(SysRng));
         let ed_vk = ed_sk.verifying_key();
-        let (kem_sk, kem_pk) = generate_hpke_keypair();
+        let (kem_sk, kem_pk) = generate_hpke_keypair().unwrap();
         let desc = sample_descriptor(kem_pk);
 
         let signed = sign_descriptor(&ed_sk, &desc).unwrap();
@@ -366,7 +375,7 @@ mod tests {
     #[test]
     fn dev_tag_rejected_by_production_approver() {
         let ed_sk = EdSigningKey::generate(&mut UnwrapErr(SysRng));
-        let (_, kem_pk) = generate_hpke_keypair();
+        let (_, kem_pk) = generate_hpke_keypair().unwrap();
         let mut desc = sample_descriptor(kem_pk);
         desc.tag = TAG_DESCRIPTOR_DEV.into();
         let signed = sign_descriptor(&ed_sk, &desc).unwrap();
@@ -423,7 +432,9 @@ mod tests {
         assert_eq!(sig.to_bytes().as_slice(), expected_sig.as_slice());
         vk.verify(b"", &sig).unwrap();
 
-        // Independently generated Apple CryptoKit Curve25519.Signing signature for the same key & b""
+        // Independently generated Apple CryptoKit Curve25519.Signing signature for the same key & b"".
+        // CryptoKit uses hedged/randomized Ed25519 signing, so the bytes differ from RFC 8032's
+        // deterministic `expected_sig` while still verifying under the same RFC 8032 public key.
         let cryptokit_sig_bytes: [u8; 64] = hex::decode(
             "c7bc3b6c8ac76697b353171190be5546bfd4301bd47204b7289c21306fcca007\
              dbee12baa37d6b35a65481261a6c1a91a84255190c97a31307c9637d97bc0106",

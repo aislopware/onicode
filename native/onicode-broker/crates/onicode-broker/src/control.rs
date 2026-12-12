@@ -368,7 +368,7 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                 let store = rt.store.lock().await;
                 (store.static_kem_pk.to_vec(), None, 1u8)
             } else {
-                let (sk, pk) = generate_hpke_keypair();
+                let (sk, pk) = generate_hpke_keypair()?;
                 (pk.to_vec(), Some(sk), if lifetime_mode == 3 { 2u8 } else { 0u8 })
             };
 
@@ -536,7 +536,7 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                 }
                 let pt = hpke_open_value(&kem_sk, &desc_hash, &decision.appr_key_id, env)?;
                 let is_secret = pt.kind != 4; // 4 = text field (visible), others = secret placeholder
-                let placeholder = generate_placeholder();
+                let placeholder = generate_placeholder()?;
                 let var_name = pt
                     .env_name
                     .clone()
@@ -561,7 +561,7 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                 });
             }
 
-            let grant_id = generate_id("g");
+            let grant_id = generate_id("g")?;
             let max_secs = decision.narrowed.lifetime.max_secs.max(60);
             let expires_at = now + max_secs;
             let unattended = matches!(decision.narrowed.lifetime.mode, 2 | 3);
@@ -822,7 +822,7 @@ async fn dispatch(rt: &Arc<BrokerRuntime>, method: &str, params: Value) -> Resul
                         "unattended grants are suspended by security tripwire; clear via admin CLI".into(),
                     ));
                 }
-                let pass_id = mgr.create_overnight_pass(max_secs);
+                let pass_id = mgr.create_overnight_pass(max_secs)?;
                 let expires_at = mgr
                     .overnight_passes
                     .get(&pass_id)
@@ -883,7 +883,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_e2e_hpke_wysiwys_replay_protection_and_honey_secret_tripwire() {
-        let tmp = std::env::temp_dir().join(format!("oni-broker-e2e-{}", generate_id("t")));
+        let tmp = std::env::temp_dir().join(format!("oni-broker-e2e-{}", generate_id("t").unwrap()));
         let store = BrokerStore::open(&tmp).unwrap();
         let broker_ed_vk = store.ed_verifying_key();
         let _ca = EphemeralCa::generate().unwrap();

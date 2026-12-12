@@ -20,7 +20,6 @@ hex.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 oni-proto = { path = "../oni-proto" }
-p256.workspace = true
 pbkdf2.workspace = true
 rand.workspace = true
 rsa.workspace = true
@@ -32,3 +31,6 @@ subtle.workspace = true
 thiserror.workspace = true
 url.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+p256.workspace = true
