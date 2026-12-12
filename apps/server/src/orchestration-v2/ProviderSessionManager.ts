@@ -765,6 +765,13 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      // Labs flag, read live: Codex picks it up when a thread loads.
+      const backgroundCompactionEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.backgroundCompactionEnabled),
+            Effect.orElseSucceed(() => false),
+          );
       const repositoryMcp = yield* Effect.serviceOption(RepositoryMcpServers.RepositoryMcpServers);
       const path = yield* Effect.serviceOption(Path.Path);
       /**
@@ -5130,6 +5137,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

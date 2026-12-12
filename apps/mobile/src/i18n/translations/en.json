@@ -16338,5 +16338,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "bfe8496c33b2169d": "Background compaction",
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "356b52cd742988fa": "background compaction"
 }

@@ -16570,5 +16570,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
-  "a8edc9a3b31cf829": "¿Quitar de la cola?"
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
+  "356b52cd742988fa": "compactación en segundo plano"
 }

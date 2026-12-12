@@ -8810,3 +8810,4 @@ f0b0b976f4	take	fix(server): one-line setup scripts complete in zsh with line-ed
 6f0548e995	take	fix(web): Cite Selection shortcut works while the composer keeps focus (#53962)
 02860cd975	take	forced-colors highlight on active wizard step preserving Onicode shadow-raised
 fb6d888cd8	take	fold settled subagent wakes under launching turn (remapped threadFeed to apps/mobile/src/lib/threadActivity.{ts,test.ts}, preserved countSubagentsBlockingRun)
+b06748386b	take	add Labs switch for Codex native background compaction (omitted mobile-nitro, preserved pinnedStdioMcpServers/pinnedNativeMcpOff, Onicode Labs UI, and 11-locale i18n)
