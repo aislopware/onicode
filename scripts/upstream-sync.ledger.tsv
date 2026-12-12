@@ -8660,3 +8660,4 @@ dca0a88f02	take	fix(web): thread context chip lays an RTL title out right to lef
 e67464b51d	take	Ported same-origin thread link handling across shared, web, and classic RN mobile; dropped mobile-nitro and hosted-app surfaces, using exact: true and preserving remote-desktop in NON_THREAD_SEGMENTS
 3b7cae88d8	take	Ported container-mounted I/O pressure preference and test
 e82f9db23f	take	fix(shared): writer replies notify the checkpoint worker once per 50 ms (#45709)
+20c78f75a3	take	Ported trailing-slash sidebar utility page matching while preserving /remote-desktop/ route
