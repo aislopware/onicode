@@ -197,6 +197,77 @@ describe("command dispatcher", () => {
     expect(main).toHaveBeenCalledOnce();
   });
 
+  it("isolates shared when-clause context between the main window and a pop-out", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const main = vi.fn();
+    const other = vi.fn();
+    let mainEmpty = false;
+    let popoutEmpty = true;
+    const rule = compileResolvedKeybindingRule({
+      key: "k",
+      command: "chat.new",
+      when: "composerEmpty",
+    })!;
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.defer(registerShortcutContext(() => ({ composerEmpty: mainEmpty })));
+    const disposePopoutContext = registerShortcutContext(
+      () => ({ composerEmpty: popoutEmpty }),
+      popout,
+    );
+    stack.defer(disposePopoutContext);
+    stack.defer(registerCommands({ "chat.new": main }, { keybindings: () => [rule] }));
+    stack.defer(
+      registerCommands({ "chat.new": other }, { keybindings: () => [rule], view: popout }),
+    );
+
+    press("k");
+    expect(main).not.toHaveBeenCalled();
+
+    popout.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true }),
+    );
+    expect(other).toHaveBeenCalledOnce();
+
+    mainEmpty = true;
+    popoutEmpty = false;
+    press("k");
+    expect(main).toHaveBeenCalledOnce();
+
+    const popoutEvent = new popout.KeyboardEvent("keydown", {
+      key: "k",
+      view: popout,
+      cancelable: true,
+      bubbles: true,
+    });
+    expect(hasCommandForKeyDown(popoutEvent)).toBe(false);
+    popout.dispatchEvent(popoutEvent);
+    expect(other).toHaveBeenCalledOnce();
+
+    // When the pop-out unmounts and its context unregisters, main window still keeps its own.
+    popoutEmpty = true;
+    disposePopoutContext();
+    popout.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true }),
+    );
+    expect(other).toHaveBeenCalledOnce();
+    press("k");
+    expect(main).toHaveBeenCalledTimes(2);
+
+    // After full teardown, neither window retains a shared context.
+    stack.dispose();
+    const afterCleanup = vi.fn();
+    const cleanupMain = registerCommands(
+      { "chat.new": afterCleanup },
+      { keybindings: () => [rule] },
+    );
+    press("k");
+    cleanupMain();
+    expect(afterCleanup).not.toHaveBeenCalled();
+  });
+
   it("runs only the named main-window command for a key pressed in a pop-out", () => {
     const frame = document.createElement("iframe");
     document.body.append(frame);

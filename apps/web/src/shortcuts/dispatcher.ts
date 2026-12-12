@@ -46,11 +46,13 @@ interface CommandScope {
   readonly options: CommandScopeOptions;
 }
 
+type SharedShortcutContext = (event: KeyboardEvent) => Partial<ShortcutMatchContext>;
+
 // Within each list the newest scope wins.
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
-const sharedContexts: Array<(event: KeyboardEvent) => Partial<ShortcutMatchContext>> = [];
+const sharedContexts = new WeakMap<Window, SharedShortcutContext[]>();
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   const doc = eventDocument(event);
@@ -79,13 +81,14 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
   if (isImeKeyDown(event)) return undefined;
   const { commands, options } = scope;
+  const view = options.view ?? (typeof window === "undefined" ? undefined : window);
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
       matchCommand: (candidate) => commands[candidate] !== undefined,
       readContext: () => ({
-        ...sharedContexts.at(-1)?.(event),
+        ...(view ? sharedContexts.get(view)?.at(-1)?.(event) : undefined),
         ...readFocusContext(event),
         ...options.context?.(),
       }),
@@ -176,15 +179,21 @@ export function registerCommands(
 
 /**
  * When-clause context a mounted view owns (the chat's composerEmpty, turnRunning), seen by
- * every scope. The newest provider wins; focus keys and a scope's own context override it.
+ * every scope in the same window. The newest provider wins; focus keys and a scope's own
+ * context override it.
  */
-export function registerShortcutContext(
-  read: (event: KeyboardEvent) => Partial<ShortcutMatchContext>,
-): () => void {
-  sharedContexts.push(read);
+export function registerShortcutContext(read: SharedShortcutContext, view?: Window): () => void {
+  const target = view ?? (typeof window === "undefined" ? undefined : window);
+  if (!target) return () => {};
+  const contexts = sharedContexts.get(target) ?? [];
+  contexts.push(read);
+  sharedContexts.set(target, contexts);
   return () => {
-    const index = sharedContexts.lastIndexOf(read);
-    if (index !== -1) sharedContexts.splice(index, 1);
+    const index = contexts.lastIndexOf(read);
+    if (index !== -1) contexts.splice(index, 1);
+    if (contexts.length === 0 && sharedContexts.get(target) === contexts) {
+      sharedContexts.delete(target);
+    }
   };
 }
 

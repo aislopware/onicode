@@ -288,8 +288,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- lends this chat's when-clause context (composerEmpty, turnRunning) to the app's global shortcut scopes
   useEffect(() => {
     if (embedded || !input.enabled) return;
-    return registerShortcutContext((event) => readShortcutContext(event));
-  }, [embedded, input.enabled]);
+    return registerShortcutContext((event) => readShortcutContext(event), view);
+  }, [embedded, input.enabled, view]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- attaches window capture shortcut/popup-owner listeners and pane/window bubble find-dismissal listeners
   useEffect(() => {
     const pane = embedded
