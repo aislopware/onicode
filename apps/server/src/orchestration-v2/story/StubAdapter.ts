@@ -29,6 +29,13 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
+  readonly sessionCapabilities?: Partial<
+    Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
+  > & {
+    readonly turns?: Partial<OrchestrationV2ProviderCapabilities["turns"]>;
+    readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
+    readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
+  };
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
@@ -77,6 +84,10 @@ export const make = (input: {
   const instanceId = ProviderInstanceId.make(input.key);
   const driver = ProviderDriverKind.make(input.config.driver ?? input.key);
   const capabilities = capabilitiesOf(input.config);
+  const sessionCapabilities =
+    input.config.sessionCapabilities === undefined
+      ? capabilities
+      : capabilitiesOf({ capabilities: input.config.sessionCapabilities });
   const providerThreadIdOf = (threadId: ThreadId) =>
     ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
   let freshNativeSeq = 0;
@@ -169,7 +180,7 @@ export const make = (input: {
           status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
-          capabilities,
+          capabilities: sessionCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -233,7 +244,13 @@ export const make = (input: {
               text: steer.message.text,
               raw: steer,
             })
-            .pipe(Effect.asVoid),
+            .pipe(
+              Effect.as(
+                sessionCapabilities.turns.activeSteeringConfirmsRead === true
+                  ? ({ awaitsRead: true } as const)
+                  : undefined,
+              ),
+            ),
         interruptTurn: (interrupt) =>
           calls
             .suspend("interruptTurn", {

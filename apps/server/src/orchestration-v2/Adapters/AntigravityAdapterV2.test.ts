@@ -11972,4 +11972,31 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "advertises activeSteeringConfirmsRead on static capabilities when profileDirectory is configured",
+    () =>
+      Effect.gen(function* () {
+        const selfInvocation = yield* resolveSelfInvocation();
+        const baseOptions = {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          selfInvocation,
+          makeRuntime: () => Effect.die("unused"),
+          withProcess: <A, E, R>(_stop: Effect.Effect<void>, task: Effect.Effect<A, E, R>) => task,
+          defaultModel: Effect.undefined,
+        };
+        const withProfile = yield* makeAntigravityAdapterV2({
+          ...baseOptions,
+          profileDirectory: "/tmp/antigravity-profile",
+        });
+        const withProfileCaps = yield* withProfile.getCapabilities();
+        assert.isTrue(withProfileCaps.turns.supportsActiveSteering);
+        assert.isTrue(withProfileCaps.turns.activeSteeringConfirmsRead);
+
+        const withoutProfile = yield* makeAntigravityAdapterV2(baseOptions);
+        const withoutProfileCaps = yield* withoutProfile.getCapabilities();
+        assert.isTrue(withoutProfileCaps.turns.supportsActiveSteering);
+        assert.isUndefined(withoutProfileCaps.turns.activeSteeringConfirmsRead);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });

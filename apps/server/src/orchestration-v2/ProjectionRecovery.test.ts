@@ -943,6 +943,79 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       },
     });
 
+    // An orphaned pending terminal subagent with no active delivery object still needs recovery,
+    // while an archived thread with the same state must be excluded.
+    const orphanedPending = yield* createThread("orphaned-pending");
+    const orphanedPendingRunId = yield* createRun(orphanedPending, "completed", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:orphaned-pending-task"),
+      type: "subagent.updated",
+      threadId: orphanedPending,
+      runId: orphanedPendingRunId,
+      nodeId: NodeId.make("task:recovery:orphaned-pending"),
+      occurredAt: now,
+      payload: {
+        id: NodeId.make("task:recovery:orphaned-pending"),
+        threadId: orphanedPending,
+        runId: orphanedPendingRunId,
+        parentNodeId: NodeId.make(`node:${orphanedPendingRunId}`),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Orphaned pending task",
+        title: "Orphaned pending",
+        model: null,
+        completionWake: "always",
+        completionDelivery: { state: "pending", observedByRunId: null },
+        status: "completed",
+        result: "done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    const archivedPending = yield* createThread("archived-pending", { archivedAt: now });
+    const archivedPendingRunId = yield* createRun(archivedPending, "completed", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:archived-pending-task"),
+      type: "subagent.updated",
+      threadId: archivedPending,
+      runId: archivedPendingRunId,
+      nodeId: NodeId.make("task:recovery:archived-pending"),
+      occurredAt: now,
+      payload: {
+        id: NodeId.make("task:recovery:archived-pending"),
+        threadId: archivedPending,
+        runId: archivedPendingRunId,
+        parentNodeId: NodeId.make(`node:${archivedPendingRunId}`),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Archived pending task",
+        title: "Archived pending",
+        model: null,
+        completionWake: "always",
+        completionDelivery: { state: "pending", observedByRunId: null },
+        status: "completed",
+        result: "done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+
     yield* sql`
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
       WHERE thread_id = ${ThreadId.make("thread:recovery:settled-599")}
@@ -956,11 +1029,15 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       [
         "runtime",
         [queued, archived, blocked, background, outboxOnly, requestOnly],
-        "nodes_live_idx",
+        ["nodes_live_idx"],
       ],
-      ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
-      ["unread-delegated-steers", [unreadDelegated, retriedAfterStop], "notification_unread_idx"],
-      ["subagent-results", [], "threads_subagent_result_idx"],
+      [
+        "delegated-completions",
+        [delivery, orphanedPending],
+        ["runs_delegated_delivery_idx", "subagents_pending_completion_idx"],
+      ],
+      ["unread-delegated-steers", [unreadDelegated, retriedAfterStop], ["notification_unread_idx"]],
+      ["subagent-results", [], ["threads_subagent_result_idx"]],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
       const observe: Statement.Transformer = (statement) => {
@@ -977,10 +1054,12 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       );
       const [query, params] = statements[0]!;
       const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
-      assert.isTrue(
-        plan.some((row) => row.detail.includes(index)),
-        JSON.stringify(plan),
-      );
+      for (const expectedIndex of index) {
+        assert.isTrue(
+          plan.some((row) => row.detail.includes(expectedIndex)),
+          `${expectedIndex} missing from ${JSON.stringify(plan)}`,
+        );
+      }
     }
     assert.deepEqual(
       new Set(

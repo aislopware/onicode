@@ -743,6 +743,24 @@ export const providerCrashContinueUptime = distribution(
   { provider: PROVIDER_KINDS },
 );
 
+export const providerIdlePool = counter(
+  "provider.idle_pool",
+  "Idle provider session evictions by cause (TTL, global pool cap, or host memory pressure).",
+  {
+    provider: PROVIDER_KINDS,
+    event: ["evict_ttl", "evict_cap", "evict_pressure_elevated", "evict_pressure_severe"],
+  },
+);
+
+export const providerPrewarm = counter(
+  "provider.prewarm",
+  "Single-slot provider session prewarm lifecycle outcomes.",
+  {
+    provider: PROVIDER_KINDS,
+    outcome: ["started", "hit", "miss_options", "cancelled_pressure", "expired_ttl", "superseded"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -792,6 +810,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   providerCorruptedMedia,
   providerCrashContinue,
   providerCrashContinueUptime,
+  providerIdlePool,
+  providerPrewarm,
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
   browserUsePanelCaptures,

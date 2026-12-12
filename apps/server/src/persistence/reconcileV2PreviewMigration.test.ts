@@ -136,7 +136,8 @@ describe("V2 preview upgrade", () => {
         [155, "RefreshLinkLabelSearchText"],
         [156, "ScheduledTaskGateScript"],
         [157, "WorktreeSetupFailures"],
-        [158, "DeferredSecretRequests"],
+        [158, "PendingDelegatedCompletionRecoveryIndex"],
+        [159, "DeferredSecretRequests"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

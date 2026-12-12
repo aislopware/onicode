@@ -5641,7 +5641,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (allowUnverifiedCompletedFallback || steer.deliveryConfirmed)
             ) {
               yield* steer.recordAppContextDelivery;
-              if (steer.pendingEmitted) {
+              if (steer.pendingEmitted || steer.deliveryConfirmed) {
+                steer.released = true;
                 yield* emitSteerStatus(context, steer.messageId, "completed");
               }
               continue;

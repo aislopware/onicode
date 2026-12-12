@@ -79,7 +79,7 @@ import { useCanManageInstructions } from "../../state/instructions";
 import { openSettings as openSettingsPage } from "../settings/settings-navigation";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { reportDraftActivity } from "../../state/providerSession";
+import { reportDraftActivity, reportPrewarmThread } from "../../state/providerSession";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
@@ -694,6 +694,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     setIsFocused(true);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
+    if (
+      !props.isDraft &&
+      !props.activeThreadBusy &&
+      selectedProviderStatus?.driver === "claudeAgent"
+    ) {
+      reportPrewarmThread(scopeThreadRef(props.environmentId, props.selectedThread.id));
+    }
   };
 
   const handleBlur = () => {
@@ -1202,15 +1209,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           inputRef.current?.setSelection({ start: end, end }),
                         );
                       }
-                      if (
-                        !props.isDraft &&
-                        !props.activeThreadBusy &&
-                        nextText.length > 0 &&
-                        selectedProviderStatus?.acceptsDraftActivity === true
-                      ) {
-                        reportDraftActivity(
-                          scopeThreadRef(props.environmentId, props.selectedThread.id),
+                      if (!props.isDraft && !props.activeThreadBusy && nextText.length > 0) {
+                        const threadRef = scopeThreadRef(
+                          props.environmentId,
+                          props.selectedThread.id,
                         );
+                        if (selectedProviderStatus?.driver === "claudeAgent") {
+                          reportPrewarmThread(threadRef);
+                        }
+                        if (selectedProviderStatus?.acceptsDraftActivity === true) {
+                          reportDraftActivity(threadRef);
+                        }
                       }
                     }}
                     onSelectionChange={composerMenu.onSelectionChange}
