@@ -8942,3 +8942,4 @@ c388040174	take	fix(web): right-to-left workflow thread titles keep their start 
 535974969d	take	fix(web): right-to-left names in the chat header read in order (#54254)
 c1d7461b67	take	Ported thoughtPreviewMarkdown(..., 'text') onto Onicode PR #1105 LiveRecentStepsRail & updated scenario
 bf03d61ac9	take	fix(web): a long right-to-left project name in sidebar rows keeps its start (#54247)
+62ee656310	take	Ported RTL direction on automation tooltip label; preserved Onicode description prop and locale arg
