@@ -9021,3 +9021,4 @@ d264d9ce06	take	ported persistent pending-worktree-setup marker; kept core.hooks
 609fcc4b0d	take	RTL dir/bdi on voice dictionary terms and aliases preserving ~/icons and border-border
 e03dcba6b4	take	fix(web): long next-prompt suggestions wrap inside the composer (#54547)
 c4ee2abc32	take	Remapped client-runtime threadListV2 exports to threadList.ts, mapped list.bullet.indent to Hugeicons ListTreeIcon on Android, adapted ThreadRowOutlineFrame preserving snoozedWakeText, kept guest links omitted and offersThreadHandoff, scrubbed desktop-only docs, regenerated 11-locale mobile i18n
+ccfb322ea2	take	Ported cleanly
