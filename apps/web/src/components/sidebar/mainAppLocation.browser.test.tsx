@@ -61,6 +61,16 @@ describe("main app return location", () => {
     expect(go.mock.calls).toEqual([[-1]]);
   });
 
+  // Client navigation drops the trailing slash; only a page load keeps it in the pathname.
+  it("closes Usage loaded at its trailing-slash URL", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/usage/" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/usage\/?$/));
+  });
+
   it.each(["/environment-one/thread-two", "/usage"])(
     "keeps a navigation to %s made while Settings was closing",
     async (destination) => {
