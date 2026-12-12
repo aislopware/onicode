@@ -153,14 +153,20 @@ export const make = Effect.gen(function* () {
   let failuresHydrated = true;
   if (Option.isSome(sql)) {
     const db = sql.value;
-    // Prune rows whose thread was deleted or already bound a worktree before a crash.
+    // Prune orphan rows and rows whose thread was deleted or already bound a worktree before a crash.
     yield* db`
       DELETE FROM worktree_setup_failures
-      WHERE thread_id IN (
-        SELECT thread_id
-        FROM orchestration_v2_projection_threads
-        WHERE deleted_at IS NOT NULL
-           OR json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM orchestration_v2_projection_threads AS t
+        WHERE t.thread_id = worktree_setup_failures.thread_id
+          AND t.deleted_at IS NULL
+          AND (
+            CASE
+              WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.worktreePath')
+              ELSE NULL
+            END
+          ) IS NULL
       )
     `.pipe(Effect.ignore({ log: true }));
     const rows = yield* db<{ readonly threadId: string; readonly detail: string }>`
@@ -385,7 +391,15 @@ export const make = Effect.gen(function* () {
       : sql.value`
           DELETE FROM worktree_setup_failures
           WHERE thread_id = ${threadId}
-        `.pipe(Effect.ignore({ log: true }));
+        `.pipe(
+          Effect.catchCause((cause) => {
+            failuresHydrated = false;
+            return Effect.logWarning("clearing failed worktree setup failed", {
+              threadId,
+              cause,
+            });
+          }),
+        );
 
   const clearWorkspaceFailure: WorktreeSetupTracker["Service"]["clearWorkspaceFailure"] = (
     threadId,

@@ -1005,9 +1005,18 @@ export const make = Effect.gen(function* () {
         }
         const read = readThreadWatches(threadId, keys).pipe(Effect.ensuring(done));
         if (activeAgentReads !== null) {
-          yield* FiberMap.run(activeAgentReads, `handler:${token}`)(read);
+          yield* FiberMap.run(
+            activeAgentReads,
+            `handler:${token}`,
+          )(read).pipe(
+            Effect.onError(() => done),
+            Effect.ignoreCause,
+          );
         } else {
-          yield* restore(read);
+          yield* restore(readThreadWatches(threadId, keys)).pipe(
+            Effect.ignoreCause,
+            Effect.ensuring(done),
+          );
         }
         return exit.value;
       }),

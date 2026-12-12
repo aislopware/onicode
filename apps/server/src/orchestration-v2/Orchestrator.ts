@@ -20382,7 +20382,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queueStartsAwaitingCapture.delete(event.threadId);
           if (
             event.type === "thread.deleted" ||
-            (event.type === "thread.metadata-updated" && event.payload.worktreePath !== null)
+            (event.type === "thread.metadata-updated" &&
+              (event.payload.worktreePath !== null || command.type === "thread.workspace.move"))
           ) {
             yield* worktreeSetupTracker.clearWorkspaceFailure(event.threadId);
           }
