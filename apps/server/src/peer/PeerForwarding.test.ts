@@ -939,6 +939,62 @@ it.effect.each([
   }),
 );
 
+it.effect("strips caller-local notifyOnCompletion before forwarding oni_thread_launch", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
+      sent.push(args);
+      if ("notifyOnCompletion" in (args as object)) {
+        return Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Invalid parameters for tool 'oni_thread_launch': Unknown argument \"notifyOnCompletion\". Accepted arguments: message, title.",
+          }),
+        );
+      }
+      if ("generateTitle" in (args as object)) {
+        return Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Invalid parameters for tool 'oni_thread_launch': Unknown argument \"generateTitle\". Accepted arguments: message, title.",
+          }),
+        );
+      }
+      return Effect.succeed("sent");
+    };
+
+    const plainInput = {
+      message: "Run tests",
+      title: "Run tests",
+      notifyOnCompletion: true,
+    };
+    expect(yield* PeerForwarding.launchOrRetryWithoutGeneratedTitle(olderPeer, plainInput)).toBe(
+      "sent",
+    );
+    // Caller's input object stays untouched so afterForwarding still sees notifyOnCompletion.
+    expect(plainInput.notifyOnCompletion).toBe(true);
+    expect(sent).toEqual([{ message: "Run tests", title: "Run tests" }]);
+
+    sent.length = 0;
+    const withTitleInput = {
+      message: "Fix build",
+      title: "Fix build",
+      generateTitle: true,
+      notifyOnCompletion: true,
+    };
+    expect(
+      yield* PeerForwarding.launchOrRetryWithoutGeneratedTitle(olderPeer, withTitleInput),
+    ).toBe("sent");
+    expect(withTitleInput.notifyOnCompletion).toBe(true);
+    expect(sent).toEqual([
+      { message: "Fix build", title: "Fix build", generateTitle: true },
+      { message: "Fix build", title: "Fix build" },
+    ]);
+  }),
+);
+
 it.effect("fails a read that must not acknowledge on a peer without acknowledge", () =>
   Effect.gen(function* () {
     const sent: Array<unknown> = [];

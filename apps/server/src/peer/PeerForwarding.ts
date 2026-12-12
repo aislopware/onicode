@@ -180,18 +180,30 @@ export const readOrRetryWithoutAcknowledge = Effect.fn(
   );
 });
 
-/** A launch asking for a generated title, retried with its given title on a peer without the option. */
+/**
+ * A launch asking for a generated title, retried with its given title on a peer without the option.
+ * Caller-local `notifyOnCompletion` is handled here after forwarding, never on the remote peer.
+ */
 export const launchOrRetryWithoutGeneratedTitle = Effect.fn(
   "PeerForwarding.launchOrRetryWithoutGeneratedTitle",
 )(function* <A>(
   read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
   params: unknown,
 ) {
-  if (typeof params !== "object" || params === null || !("generateTitle" in params)) {
+  if (typeof params !== "object" || params === null) {
     return yield* read(params);
   }
-  const { generateTitle: _generateTitle, ...withGivenTitle } = params;
-  return yield* read(params).pipe(Effect.catchIf(refusesGenerateTitle, () => read(withGivenTitle)));
+  const forwarded =
+    "notifyOnCompletion" in params
+      ? (({ notifyOnCompletion: _notifyOnCompletion, ...rest }) => rest)(params)
+      : params;
+  if (!("generateTitle" in forwarded)) {
+    return yield* read(forwarded);
+  }
+  const { generateTitle: _generateTitle, ...withGivenTitle } = forwarded;
+  return yield* read(forwarded).pipe(
+    Effect.catchIf(refusesGenerateTitle, () => read(withGivenTitle)),
+  );
 });
 
 /** A Stop that cancels the caller's queued messages, retried as a plain Stop on an older peer. */

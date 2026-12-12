@@ -889,6 +889,68 @@ it.effect("notifies the checkpoint worker once per 50 ms window, including the t
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("unrefs and clears the checkpoint notify timer when the client scope closes", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+      () => Effect.sync(() => vi.useRealTimers()),
+    );
+    const unrefSpy = vi.fn();
+    const realSetTimeout = globalThis.setTimeout;
+    using setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: (...args: Array<unknown>) => void,
+      ms?: number,
+      ...args: Array<unknown>
+    ) => {
+      // oxlint-disable-next-line effecttsgo/global-timers -- spying on the timer scheduled by startCheckpointWorker.
+      const handle = realSetTimeout(callback, ms, ...args);
+      if (ms === 50) {
+        const originalUnref = handle.unref.bind(handle);
+        handle.unref = () => {
+          unrefSpy();
+          return originalUnref();
+        };
+      }
+      return handle;
+    }) as typeof globalThis.setTimeout);
+    using clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+    let checkpointer: NodeWorkerThreads.Worker | undefined;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        checkpointer = checkpointWorkers.at(-1)!;
+        yield* sql`UPDATE counters SET value = 1 WHERE id = 1`;
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true }))),
+    );
+
+    assert.isAbove(
+      setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 50).length,
+      0,
+      "expected a 50 ms checkpoint notify timer",
+    );
+    assert.isAbove(
+      unrefSpy.mock.calls.length,
+      0,
+      "expected the checkpoint notify timer to be unref'd",
+    );
+    assert.isAbove(
+      clearTimeoutSpy.mock.calls.length,
+      0,
+      "expected the checkpoint notify timer to be cleared on scope close",
+    );
+    assert.equal(
+      vi.getTimerCount(),
+      0,
+      "expected no pending checkpoint notify timer after client disposal",
+    );
+    using postMessageSpy = vi.spyOn(checkpointer!, "postMessage");
+    vi.advanceTimersByTime(100);
+    assert.equal(postMessageSpy.mock.calls.length, 0);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("commits on the worker writer after a returning write timed out on a lock", () =>
   Effect.gen(function* () {
     const { filename, other } = yield* makeTempDatabase;
