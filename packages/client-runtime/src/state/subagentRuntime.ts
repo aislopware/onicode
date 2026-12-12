@@ -2,11 +2,13 @@ import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
   ModelSelection,
+  NodeId,
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
   RunId,
+  ThreadId,
 } from "@onicode/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@onicode/contracts";
 import { firstLineTitle } from "@onicode/shared/firstLineTitle";
@@ -185,6 +187,36 @@ function isDelegateLaunch(item: OrchestrationV2TurnItem): boolean {
     resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate" &&
     compactDynamicToolOutput(item.output)?.isError !== true
   );
+}
+
+/** A child can finish after another prompt. Only join a wake to a known launching turn. */
+export function createSubagentWakeMatcher() {
+  const tasks = new Map<NodeId, RunId>();
+  const threads = new Map<ThreadId, RunId>();
+  return {
+    record(item: OrchestrationV2TurnItem, runId: RunId) {
+      if (item.type !== "subagent") return;
+      tasks.set(item.subagentId, runId);
+      if (item.childThreadId != null) threads.set(item.childThreadId, runId);
+    },
+    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+      if (
+        item?.type !== "notification" ||
+        item.outcome === "updated" ||
+        item.outcome === "unknown"
+      ) {
+        return false;
+      }
+      const { source } = item;
+      if (source.kind === "delegated_task") {
+        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
+      }
+      return (
+        source.kind === "subagent" &&
+        (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId))) === runId
+      );
+    },
+  };
 }
 
 export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
