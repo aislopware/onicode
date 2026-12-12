@@ -14,6 +14,9 @@ import { McpSchema, McpServer } from "effect/ai";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { HubExecControl } from "../codeMode/HubExecControl.ts";
+import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
+import { isWithheld } from "../mcp/McpToolExposure.ts";
+import { antigravityCodeModeSystemPrompt } from "../orchestration-v2/Adapters/AntigravityCodeMode.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -136,7 +139,24 @@ const toolHandlerServices = Layer.mergeAll(
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
-const claudeSystemAppend = () => {
+const FIXED_CODE_MODE_DOCS_DIR = "/state/code-mode-docs/0123456789abcdef";
+
+const claudeSystemAppend = (overrides?: {
+  readonly cwd?: string | null;
+  readonly workspace?: {
+    readonly folders: ReadonlyArray<{
+      readonly name: string;
+      readonly path: string;
+      readonly isGitRepository: boolean;
+    }>;
+    readonly extraRoots: ReadonlyArray<string>;
+  };
+  readonly codeMode?: {
+    readonly hooks: Record<string, never>;
+    readonly directories: ReadonlyArray<string>;
+    readonly systemAppend?: string;
+  };
+}) => {
   const { systemPrompt } = makeClaudeQueryOptions({
     modelSelection: {
       instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
@@ -144,7 +164,9 @@ const claudeSystemAppend = () => {
     },
     nativeThreadId: "context-budget",
     resume: false,
-    cwd: null,
+    cwd: overrides?.cwd ?? null,
+    ...(overrides?.workspace === undefined ? {} : { workspace: overrides.workspace }),
+    ...(overrides?.codeMode === undefined ? {} : { codeMode: overrides.codeMode }),
     mcpServers: { onicode: { type: "http", url: "http://127.0.0.1/mcp" } },
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
@@ -215,8 +237,13 @@ it.effect("agy's eager tools are the delegation and messaging core, under 10 KB 
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
+    const { files } = CodeModeDocs.buildDocFiles();
+    const coreSignatures = CodeModeDocs.buildCoreSignatureSection(FIXED_CODE_MODE_DOCS_DIR);
     const measured = {
       claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
+      codeModeSignaturesBytes: utf8Bytes(coreSignatures),
+      runCodeIndexBytes: utf8Bytes(CodeModeDocs.buildIndex(FIXED_CODE_MODE_DOCS_DIR, files)),
+      antigravitySystemAppendBytes: utf8Bytes(antigravityCodeModeSystemPrompt(coreSignatures)),
       codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
       // The model sees these fields. outputSchema and annotations are protocol metadata.
       mcpToolListJsonBytes: utf8Bytes(
@@ -243,5 +270,75 @@ it.effect("agent context matches the committed budget", () =>
       measured,
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
     ).toEqual(budget);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+it.effect(
+  "keeps Claude systemPrompt.append byte-identical across cwd, workspace folders, and capability sets",
+  () =>
+    Effect.gen(function* () {
+      const docs = yield* CodeModeDocs.CodeModeDocs;
+      const minimal = yield* docs.ensure(new Set(["code-mode"]));
+      const full = yield* docs.ensure(
+        new Set(["code-mode", "preview-driver", "browser-use", "device", "computer"]),
+      );
+      expect(full.coreSignatures).toBe(minimal.coreSignatures);
+      const baseline = claudeSystemAppend({
+        cwd: "/work/repo-a",
+        codeMode: { hooks: {}, directories: [], systemAppend: minimal.coreSignatures },
+      });
+      const multiFolderWithSurfaces = claudeSystemAppend({
+        cwd: "/work/repo-b",
+        workspace: {
+          folders: [
+            { name: "web", path: "/work/repo-b", isGitRepository: true },
+            { name: "api", path: "/work/api", isGitRepository: true },
+          ],
+          extraRoots: ["/work/api"],
+        },
+        codeMode: { hooks: {}, directories: [], systemAppend: full.coreSignatures },
+      });
+      expect(multiFolderWithSurfaces).toBe(baseline);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        CodeModeDocs.layer.pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-budget-docs-" }).pipe(
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect("keeps code-mode advertised direct tool list identical across capability toggles", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const serializeFor = (capabilities: ReadonlySet<string>) =>
+      JSON.stringify(
+        mcp.tools
+          .filter(({ tool, annotations }) => {
+            const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+            if (
+              enabledWhen === McpInvocationContext.hiddenFromThreads ||
+              enabledWhen === McpInvocationContext.linkedCallersOnly
+            ) {
+              return false;
+            }
+            return !isWithheld(capabilities, tool.name);
+          })
+          .map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+      );
+    const minimal = serializeFor(new Set(["code-mode"]));
+    const full = serializeFor(
+      new Set(["code-mode", "preview-driver", "browser-use", "device", "computer"]),
+    );
+    expect(full).toBe(minimal);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
