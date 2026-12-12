@@ -115,6 +115,7 @@ export async function removeWorktreeContents(
     const aside = fs.mkdtempSync(`${targetPath}.removing-`);
     try {
       await moveTree(targetPath, aside);
+      throwIfCancelled();
     } catch (cause) {
       try {
         restoreTree(aside, targetPath);
@@ -126,8 +127,12 @@ export async function removeWorktreeContents(
       }
       throw cause;
     }
-    // `targetPath` is already gone. Clear read-only bits on failure and treat a still-locked
-    // staging folder (e.g., transient Windows AV lock) as best-effort so Git metadata still cleans up.
+    // `targetPath` is already gone, so release signal traps before best-effort staging cleanup
+    // so cancellation during deletion exits immediately instead of waiting on the rollback window.
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGINT", onSigint);
+    // Clear read-only bits on failure and treat a still-locked staging folder (e.g., transient
+    // Windows AV lock) as best-effort so Git metadata still cleans up.
     try {
       await fsp.rm(aside, { recursive: true, force: true, maxRetries: 3 });
     } catch {
