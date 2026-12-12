@@ -142,7 +142,6 @@ export const make = Effect.gen(function* () {
               NodeFS.unlinkSync(appImagePath);
               appImagePath = migration.stablePath;
               // Later services and the next update's installer read the AppImage path from here.
-              // oxlint-disable-next-line effecttsgo/process-env-in-effect
               process.env.APPIMAGE = appImagePath;
             } catch {}
             if (migration.replacedPath !== null) {
