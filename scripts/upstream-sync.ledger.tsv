@@ -8758,3 +8758,4 @@ dfe784a08f	take	clean
 c5a126d350	take	fix(shared): a usage limit in its last minute no longer resets in 0m (#53822)
 dc87ace9f0	take	fix(server): pull_request_create leaves an open PR into another base alone (#53814)
 be97dbc73d	take	moveMissingEntries in CheckpointRollbackService; added settleIndexRefresh stub in CheckpointRestoreSafety.test.ts
+7b8f7bb9a3	take	fix(web): a right-to-left pull request title in the checkout dialog keeps its opening words (#53851)
