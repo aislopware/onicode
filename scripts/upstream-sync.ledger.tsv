@@ -8569,3 +8569,4 @@ cfdceea152	take	resolved ServerBrowser.ts keeping TITLE_REPORT_INTERVAL_MS throt
 af5a0aa288	take	fix(mobile): disabled secondary buttons no longer look enabled (#35362)
 44576f6fff	skip	t3-connect/clerk/relay removed in Onicode
 e0f5734121	take	fix(web): the keyboard-highlighted menu item shows in Windows contrast themes (#53341)
+6b1005d8b9	take	fix(pi): slow extension model_select hooks no longer fail the turn (#53371)
