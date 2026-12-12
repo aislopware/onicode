@@ -1723,6 +1723,8 @@ describe("buildThreadFeed", () => {
       messageId: MessageId.make("status"),
       text: "Subagents launched; waiting for them to report back.",
     };
+    expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
+    expect(thinkingLabel(present([], true))).toBe("Waiting on 2 subagents");
     expect(thinkingLabel(present([status]))).toBe("Waiting on 2 subagents");
     // Zen hides the status row and the children, so the live row carries the status.
     expect(thinkingLabel(present([status], true))).toBe(
