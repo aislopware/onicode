@@ -8641,3 +8641,4 @@ ef6c597456	skip	kept Onicode's toast.tsx motion-reduce:[transition:opacity_.2s]:
 1a4545a1b6	take	kept fallbackProjects and text-foreground/80; added dir={textDirection(...)}
 8248858ea4	skip	kept Onicode's AudioPreview.logic.ts canPlayAudioWith: already handles audio/wave and unknown aliases plus extensionless aliases, misnamed AIFF refusal, and query/hash paths
 5c322d7832	take	kept Onicode cross-thread focus tests alongside upstream mid-save table
+30283a6791	take	Ported Antigravity post-reply background command detach, preserving Onicode endReleasedTools/background_work.lost, delivery metadata, and runtimeCallbackPermit wake drain
