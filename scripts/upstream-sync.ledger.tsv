@@ -8892,3 +8892,4 @@ dd43d31703	take	clean port
 8d704755b9	take	preserved Onicode wording in htmlRender.ts, kept 6-key agentContextBudget.json (mcpToolListJsonBytes -3B to 84195), omitted already-present claude-haiku-5-5 in evals/run.ts
 a7abd45208	take	omitted 8 removed apps/mobile-nitro files (incl. 4 Android drawables); classic RN uses ENVIRONMENT_MACHINE_SYMBOLS + sfSymbolIcon
 4975551eee	take	preserved Capy radio tokens while appending forced-colors utilities
+9e221ceea5	take	clean port
