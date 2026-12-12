@@ -3,7 +3,6 @@ import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@onicode/c
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";
-import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
 declare global {
   interface Window {
@@ -39,6 +38,7 @@ test(
       state: "downloadable",
     } satisfies EnvironmentSpeechModel;
     let installed = false;
+    let downloadAttempts = 0;
     await browser.route(/\/api\/voice\/status$/, (route) => {
       const status = {
         supported: true,
@@ -61,6 +61,14 @@ test(
       }),
     );
     await browser.route(/\/api\/voice\/models\/download$/, (route) => {
+      downloadAttempts += 1;
+      // Fail the first inline setup download so the VoiceInputSetup dialog opens for retry.
+      if (downloadAttempts === 1) {
+        return route.fulfill({
+          status: 500,
+          json: { error: "Temporary voice model download failure" },
+        });
+      }
       installed = true;
       return route.fulfill({
         json: { models: [{ ...model, active: true, state: "installed" }] },
@@ -68,6 +76,8 @@ test(
     });
 
     await browser.addInitScript(() => {
+      const media = navigator.mediaDevices;
+      if (!media) return;
       const oldMicrophone = { kind: "audioinput", deviceId: "desk", label: "Desk microphone" };
       const newMicrophone = { kind: "audioinput", deviceId: "usb", label: "USB microphone" };
       const { promise: held, resolve: markHeld } = Promise.withResolvers<void>();
@@ -75,7 +85,6 @@ test(
         Promise.withResolvers<Array<typeof oldMicrophone>>();
       let holdNext = false;
       let current = oldMicrophone;
-      const media = navigator.mediaDevices;
       Object.defineProperty(media, "enumerateDevices", {
         configurable: true,
         value: () => {
@@ -107,23 +116,14 @@ test(
     await onicode.open(thread);
     const voice = screen.getByRole("button", "Start voice input");
     await voice.tap();
-    const destination = screen.getByRole("combobox", "Transcribe with");
-    await destination.tap();
-    await screen
-      .getByRole("group", "On an environment")
-      .getByRole("option", ENVIRONMENT_LABEL, { exact: true })
-      .tap();
-    // The desktop window routes through the URL hash, so reopen the thread rather than its pathname.
-    await onicode.open(thread);
-    await voice.tap();
 
-    const download = screen.getByRole("button", "Download model", { exact: true });
-    await download.waitFor();
+    const retryDownload = screen.getByRole("button", "Try again", { exact: true });
+    await retryDownload.waitFor();
     await browser.evaluate(() => {
       window.voiceSetupDevices.holdNext();
       return null;
     });
-    await download.tap();
+    await retryDownload.tap();
     await screen.getByText("Voice input is ready", { exact: true }).waitFor();
     await browser.evaluate(async () => {
       await window.voiceSetupDevices.held;
