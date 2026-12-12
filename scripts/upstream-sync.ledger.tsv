@@ -8626,3 +8626,4 @@ ed27d43421	take	kept canEditScripts, onicode.json, settingFieldPaths, wholeScope
 447c084656	take	kept ArrowRightLeftIcon, SCOPE_SUMMARY_TEMPLATES string call, divide-border
 ce4877b74a	take	kept syncEnvironments & ~/icons; fixed prompt: messages(template.description)
 8a580490aa	take	fix(web): an empty thread shows an icon and a title over its prompt to start (#53226)
+0244187c6c	take	preserved CodeMode, InstructionsProposal, PushHooksByCwd, canManageProviders inside single-card layout
