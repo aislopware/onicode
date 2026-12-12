@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import type { OrchestrationV2TurnItem } from "@onicode/contracts";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
@@ -10,6 +11,20 @@ import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
+
+/** Overlay a live streamed tool item onto a structurally held TimelineWorkEntry so labels/icons stay current. */
+export function withLiveToolItem(
+  entry: TimelineWorkEntry,
+  liveItem: OrchestrationV2TurnItem | null,
+): TimelineWorkEntry {
+  const current = entry.projectedItem?.item;
+  if (liveItem === null || liveItem === current) return entry;
+  return {
+    ...entry,
+    structuredPayload: liveItem,
+    ...(entry.projectedItem ? { projectedItem: { ...entry.projectedItem, item: liveItem } } : {}),
+  };
+}
 
 export function toolGroupSummaryIconName(
   kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],

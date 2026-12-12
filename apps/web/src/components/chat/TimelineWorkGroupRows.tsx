@@ -62,8 +62,10 @@ import {
 import {
   thoughtPreviewMarkdown,
   toolGroupSummaryIconName,
+  withLiveToolItem,
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
+import { useTurnItemOutput } from "../../state/entities";
 import {
   deriveLiveRecentSteps,
   formatWorkingTimerNow,
@@ -622,34 +624,41 @@ export function LiveWorkEntryTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const rawItem = row.entry.projectedItem?.item;
+  const isStreamingTool =
+    rawItem !== undefined &&
+    rawItem.status === "running" &&
+    (rawItem.type === "command_execution" || rawItem.type === "dynamic_tool");
+  const liveToolItem = useTurnItemOutput(isStreamingTool ? ctx.threadRef : null, rawItem?.id);
+  const entry = withLiveToolItem(row.entry, liveToolItem);
   const liveRailId = useId();
-  const liveStatus = liveActivityToolStatus(row.entry.toolLifecycleStatus, row.active);
+  const liveStatus = liveActivityToolStatus(entry.toolLifecycleStatus, row.active);
   const livePresentation = resolveWorkEntryToolPresentation(
-    { ...row.entry, toolLifecycleStatus: liveStatus },
+    { ...entry, toolLifecycleStatus: liveStatus },
     undefined,
     m,
   );
-  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key ?? livePresentation?.mcpServerKey);
+  const serverIcon = useMcpServerIcon(entry.toolSource?.key ?? livePresentation?.mcpServerKey);
   const threadTarget = useThreadReadTarget(
-    row.entry,
+    entry,
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
-  const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
+  const label = liveWorkEntryLabel(entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const threadLabel = threadReadLabel(label, entry, threadTarget, m);
 
-  const item = row.entry.projectedItem?.item;
+  const item = entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
-  const failed = workEntryDisplayIndicatesToolFailure(row.entry);
-  const isReasoningActive = row.entry.itemType === "reasoning";
+  const failed = workEntryDisplayIndicatesToolFailure(entry);
+  const isReasoningActive = entry.itemType === "reasoning";
   const recentWindow =
     !row.expanded && isReasoningActive
       ? deriveLiveRecentSteps({
           groupedEntries: row.groupedEntries,
-          activeEntry: row.entry,
+          activeEntry: entry,
           active: row.active,
           workspaceRoot: ctx.workspaceRoot,
           resolve: m,
@@ -675,7 +684,7 @@ export function LiveWorkEntryTimelineRow({
     row.expanded ||
     row.groupedEntries.length > 1 ||
     showRecentStepsRail ||
-    workEntryIsVisibleInGroup(row.entry);
+    workEntryIsVisibleInGroup(entry);
 
   const liveButtonAriaLabel = failed
     ? gt`${{ label: threadLabel?.text ?? label }}, tool call failed`
@@ -700,8 +709,8 @@ export function LiveWorkEntryTimelineRow({
       <div className="flex min-h-6 min-w-0 items-center gap-1">
         <LiveActivityRow
           label={headerLabel}
-          iconName={livePresentation?.icon ?? workEntryIconName(row.entry)}
-          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+          iconName={livePresentation?.icon ?? workEntryIconName(entry)}
+          toolIcon={entry.toolIcon ?? entry.toolSource?.icon ?? serverIcon}
           failed={failed}
           active={row.active}
           shimmer={row.active && isReasoningActive}

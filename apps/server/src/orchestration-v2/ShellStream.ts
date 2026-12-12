@@ -574,6 +574,8 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      /** True only when every coalesced event in this batch was a streaming assistant text delta. */
+      readonly streamingOnly?: true;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -641,6 +643,9 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
         sequence: stored.sequence,
         event: { threadId: stored.event.threadId },
         ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
+        ...(stored.event.type === "message.updated" &&
+          stored.event.payload.role === "assistant" &&
+          stored.event.payload.streaming === true && { streamingOnly: true }),
       };
 }
 
@@ -654,12 +659,35 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
         ? `project:${stored.aggregateId}`
         : `thread:${stored.event.threadId}`;
     const previous = latestByAggregate.get(key);
-    latestByAggregate.set(
-      key,
-      previous && "acknowledgesCommand" in previous
-        ? { ...stored, acknowledgesCommand: true }
-        : stored,
-    );
+    if ("aggregateKind" in stored) {
+      latestByAggregate.set(key, stored);
+      continue;
+    }
+    const acknowledgesCommand =
+      ("acknowledgesCommand" in stored && stored.acknowledgesCommand === true) ||
+      (previous !== undefined &&
+        "acknowledgesCommand" in previous &&
+        previous.acknowledgesCommand === true);
+    // Combine streamingOnly with AND across the batch so any other event clears it.
+    const streamingOnly =
+      !acknowledgesCommand &&
+      "streamingOnly" in stored &&
+      stored.streamingOnly === true &&
+      (previous === undefined || ("streamingOnly" in previous && previous.streamingOnly === true));
+    const base = {
+      ...stored,
+      ...(acknowledgesCommand ? { acknowledgesCommand: true as const } : {}),
+    };
+    if (streamingOnly) {
+      latestByAggregate.set(key, { ...base, streamingOnly: true as const } as A);
+    } else if ("streamingOnly" in base) {
+      const { streamingOnly: _drop, ...withoutStreamingOnly } = base as A & {
+        readonly streamingOnly?: true;
+      };
+      latestByAggregate.set(key, withoutStreamingOnly as A);
+    } else {
+      latestByAggregate.set(key, base as A);
+    }
   }
   return Array.from(latestByAggregate.values()).sort(
     (left, right) => left.sequence - right.sequence,
@@ -969,9 +997,30 @@ export function diffThreadShell(
   return patch as OrchestrationV2ThreadShellPatch;
 }
 
-interface TrackedShellEntry {
+export interface TrackedShellEntry {
   readonly thread: OrchestrationV2ThreadShell;
   readonly sentAt: number;
+}
+
+/**
+ * Whether a coalesced thread event is guaranteed to be masked out by downstream dedupe
+ * (`skipUnchangedThreadShells` or `applyShellStreamWireOptions`), so reading `getThreadShell`
+ * from SQLite can be skipped with an identical wire sequence.
+ */
+export function canSkipStreamingShellRead(
+  lastSent: ReadonlyMap<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
+  stored: Extract<ShellApplicationEvent, { readonly event: unknown }>,
+  now: number,
+): boolean {
+  if (stored.streamingOnly !== true || stored.acknowledgesCommand === true) return false;
+  const previous = lastSent.get(stored.event.threadId);
+  if (previous === undefined) return false;
+  return (
+    previous.thread.activeRunId !== null &&
+    previous.thread.itemCount > 0 &&
+    previous.thread.visibleItemCount > 0 &&
+    now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS
+  );
 }
 
 function rememberSentThread(
@@ -991,6 +1040,7 @@ interface ShellStreamWireOptions {
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
   readonly acceptShellDeltas?: boolean;
+  readonly lastSent?: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>;
 }
 
 /**
@@ -1009,7 +1059,7 @@ export function applyShellStreamWireOptions<E, R>(
   // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
   return stream.pipe(
     Stream.mapAccumArrayEffect(
-      () => new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
+      () => options.lastSent ?? new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
       (lastSent, items) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
           const sent: Array<OrchestrationV2ShellStreamItem> = [];
@@ -1103,12 +1153,11 @@ export function applyShellStreamWireOptions<E, R>(
 /** Resend unchanged shells after their resend interval so skipped deltas cannot leave resume cursors behind. */
 export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+  sharedLastSent?: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent = new Map<
-      OrchestrationV2ThreadShell["id"],
-      { readonly thread: OrchestrationV2ThreadShell; readonly sentAt: number }
-    >();
+    const lastSent =
+      sharedLastSent ?? new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {

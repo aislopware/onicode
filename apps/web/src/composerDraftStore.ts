@@ -4983,10 +4983,65 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
   composerDebouncedStorage.flush();
 }
 
+export type ComposerThreadDraftMeta = Omit<ComposerThreadDraftState, "prompt">;
+
+const EMPTY_THREAD_DRAFT_META: ComposerThreadDraftMeta = Object.freeze({
+  images: EMPTY_IMAGES,
+  files: EMPTY_FILES,
+  nonPersistedImageIds: EMPTY_IDS,
+  persistedAttachments: EMPTY_PERSISTED_ATTACHMENTS,
+  terminalContexts: EMPTY_TERMINAL_CONTEXTS,
+  previewAnnotations: EMPTY_PREVIEW_ANNOTATIONS,
+  reviewComments: EMPTY_REVIEW_COMMENTS,
+  threadContexts: EMPTY_THREAD_CONTEXTS,
+  environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+  replyTo: null,
+  modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
+  activeProvider: null,
+  runtimeMode: null,
+  interactionMode: null,
+});
+
 export function useComposerThreadDraft(threadRef: ComposerThreadTarget): ComposerThreadDraftState {
   return useComposerDraftStore((state) => {
     return getComposerDraftState(state, threadRef) ?? EMPTY_THREAD_DRAFT;
   });
+}
+
+/** Subscribes to a draft's attachments, contexts, and metadata without waking up on prompt keystrokes. */
+export function useComposerThreadDraftMeta(
+  threadRef: ComposerThreadTarget,
+): ComposerThreadDraftMeta {
+  return useComposerDraftStore(
+    useShallow((state) => {
+      const draft = getComposerDraftState(state, threadRef);
+      if (!draft) return EMPTY_THREAD_DRAFT_META;
+      return {
+        images: draft.images,
+        files: draft.files,
+        nonPersistedImageIds: draft.nonPersistedImageIds,
+        persistedAttachments: draft.persistedAttachments,
+        terminalContexts: draft.terminalContexts,
+        previewAnnotations: draft.previewAnnotations,
+        reviewComments: draft.reviewComments,
+        threadContexts: draft.threadContexts,
+        environmentContexts: draft.environmentContexts,
+        replyTo: draft.replyTo,
+        modelSelectionByProvider: draft.modelSelectionByProvider,
+        ...(draft.modelSelectionExplicit === undefined
+          ? {}
+          : { modelSelectionExplicit: draft.modelSelectionExplicit }),
+        activeProvider: draft.activeProvider,
+        runtimeMode: draft.runtimeMode,
+        interactionMode: draft.interactionMode,
+      };
+    }),
+  );
+}
+
+/** Reads only the draft prompt so meta/attachment slices stay referentially stable across keystrokes. */
+export function useComposerThreadPrompt(threadRef: ComposerThreadTarget): string {
+  return useComposerDraftStore((state) => getComposerDraftState(state, threadRef)?.prompt ?? "");
 }
 
 export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): boolean {

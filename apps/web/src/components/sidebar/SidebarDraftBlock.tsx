@@ -347,19 +347,25 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
 }) {
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  // Active route draft content stays frozen while open (from `props.routeDraftComposer`), so skip
+  // subscribing to live prompt updates on `props.routeDraftId` to avoid per-keystroke re-renders.
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(
-        props.draftIds.map((draftId) => [draftId, store.draftsByThreadKey[draftId]] as const),
+        props.draftIds.flatMap((draftId) =>
+          draftId === props.routeDraftId
+            ? []
+            : [[draftId, store.draftsByThreadKey[draftId]] as const],
+        ),
       ),
     ),
   );
   const drafts = props.draftIds.flatMap((draftId) => {
     const session = draftThreadsByThreadKey[draftId];
     const composer =
-      (draftId === props.routeDraftId ? props.routeDraftComposer : null) ??
-      draftsByThreadKey[draftId] ??
-      null;
+      draftId === props.routeDraftId
+        ? props.routeDraftComposer
+        : (draftsByThreadKey[draftId] ?? null);
     return session ? [{ draftId, session, composer }] : [];
   });
   if (drafts.length === 0) {

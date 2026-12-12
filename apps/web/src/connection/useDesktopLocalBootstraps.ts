@@ -13,11 +13,46 @@ const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
  * nothing changed, so an unchanged poll notifies no one.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const interval = setInterval(
-    () => get.setSelf(readDesktopSecondaryBootstraps()),
-    DESKTOP_LOCAL_BOOTSTRAP_POLL_MS,
-  );
-  get.addFinalizer(() => clearInterval(interval));
+  const isHidden = () => typeof document !== "undefined" && document.hidden;
+  const refresh = () => {
+    if (isHidden()) return;
+    get.setSelf(readDesktopSecondaryBootstraps());
+  };
+  let interval: ReturnType<typeof setInterval> | null = null;
+  const startInterval = () => {
+    if (interval !== null || isHidden()) return;
+    interval = setInterval(refresh, DESKTOP_LOCAL_BOOTSTRAP_POLL_MS);
+  };
+  const stopInterval = () => {
+    if (interval === null) return;
+    clearInterval(interval);
+    interval = null;
+  };
+  startInterval();
+  const onVisibilityChange = () => {
+    if (isHidden()) {
+      stopInterval();
+    } else {
+      refresh();
+      startInterval();
+    }
+  };
+  const onFocus = () => refresh();
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", onFocus);
+  }
+  get.addFinalizer(() => {
+    stopInterval();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", onFocus);
+    }
+  });
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 
