@@ -465,8 +465,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState<ModelPickerTab>("all");
   const [stripChoiceByPoolId, setStripChoiceByPoolId] = useState<
-    Readonly<Record<string, AccountStripValue>>
-  >({});
+    ReadonlyMap<string, AccountStripValue>
+  >(() => new Map());
   const [highlightedModelSlug, setHighlightedModelSlug] = useState<string | undefined>(undefined);
   const nowMs = Date.parse(useNowMinute());
   const modelListRef = useRef<LegendListRef | null>(null);
@@ -608,7 +608,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!props.onAccountRoutingChange || !hasEligibleAutoMember(poolItem, isEntryLockedOut)) {
       return false;
     }
-    const stripChoice = stripChoiceByPoolId[poolItem.poolId];
+    const stripChoice = stripChoiceByPoolId.get(poolItem.poolId);
     if (stripChoice === "auto") return true;
     if (stripChoice !== undefined) return false;
     return props.accountRouting?.mode === "auto" && props.accountRouting.poolId === poolItem.poolId;
@@ -636,7 +636,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       item.poolId,
       resolvePoolTargetInstanceId({
         poolItem: item,
-        stripChoice: stripChoiceByPoolId[item.poolId],
+        stripChoice: stripChoiceByPoolId.get(item.poolId),
         activeInstanceId: props.activeInstanceId,
         accountRouting: props.accountRouting,
         model: poolContainsActive ? activeModelSlug || undefined : undefined,
@@ -1020,7 +1020,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     : false;
   const activePoolStripValue: AccountStripValue = (() => {
     if (!activePoolForStrip) return props.activeInstanceId;
-    const explicit = stripChoiceByPoolId[activePoolForStrip.poolId];
+    const explicit = stripChoiceByPoolId.get(activePoolForStrip.poolId);
     if (explicit === "auto") {
       if (!activePoolAutoDisabled) return "auto";
     } else if (explicit !== undefined) {
@@ -1046,7 +1046,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (nextValue === "auto" && !hasEligibleAutoMember(poolItem, isEntryLockedOut)) {
       return;
     }
-    setStripChoiceByPoolId((current) => ({ ...current, [poolItem.poolId]: nextValue }));
+    setStripChoiceByPoolId((current) => {
+      const next = new Map(current);
+      next.set(poolItem.poolId, nextValue);
+      return next;
+    });
     const poolContainsActive = poolItem.members.some(
       (member) => member.instanceId === props.activeInstanceId,
     );

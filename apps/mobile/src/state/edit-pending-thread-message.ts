@@ -55,8 +55,11 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }
     updateComposerDraftSettings(draftKey, {
-      ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
-      ...(message.accountRouting !== undefined ? { accountRouting: message.accountRouting } : {}),
+      ...(message.modelSelection
+        ? { modelSelection: message.modelSelection, accountRouting: message.accountRouting }
+        : message.accountRouting !== undefined
+          ? { accountRouting: message.accountRouting }
+          : {}),
       ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
       ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
       ...(message.freshContext ? { freshContext: true } : {}),

@@ -8,6 +8,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   isManagedDriverAllowed,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -33,7 +34,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -279,9 +280,15 @@ function AddGoogleAccountRow({
       MOBILE_ANTIGRAVITY_SWATCHES[
         antigravityProviders.length % MOBILE_ANTIGRAVITY_SWATCHES.length
       ]!;
-    const existingAgPoolEntry = Object.entries(
-      environment.serverConfig.settings.providerPools ?? {},
-    ).find(([, config]) => config.driver === "antigravity");
+    const canWriteSettings = readEnvironmentScope(
+      environment.environmentId,
+      AuthSettingsWriteScope,
+    );
+    const existingAgPoolEntry = canWriteSettings
+      ? Object.entries(environment.serverConfig.settings.providerPools ?? {}).find(
+          ([, config]) => config.driver === "antigravity",
+        )
+      : undefined;
     const poolPatch =
       existingAgPoolEntry &&
       !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)

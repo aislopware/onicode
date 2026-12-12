@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { UnifiedSettings } from "@onicode/contracts";
+import * as Equal from "effect/Equal";
 import { useGT, useMessages } from "gt-react";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import type { Dispatch } from "react";
@@ -206,17 +207,25 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.model === resolvedModel)
     ) {
       if (resolvedModel && options?.accountRouting !== undefined) {
-        setComposerDraftAccountRouting(composerDraftTarget, options.accountRouting);
+        const submittedRouting = options.accountRouting;
+        setComposerDraftAccountRouting(composerDraftTarget, submittedRouting);
         if (!isLocalDraftThread && instanceId === activeThread.modelSelection.instanceId) {
           void setThreadModelSelection({
             environmentId,
             input: {
               threadId: activeThread.id,
               modelSelection: shownSelection,
-              accountRouting: options.accountRouting,
+              accountRouting: submittedRouting,
             },
           }).then((result) => {
-            if (result._tag === "Success") {
+            if (
+              result._tag === "Success" &&
+              Equal.equals(
+                useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+                  ?.accountRouting,
+                submittedRouting,
+              )
+            ) {
               setComposerDraftAccountRouting(composerDraftTarget, undefined);
             }
           });
@@ -310,7 +319,15 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         },
       }).then((result) => {
         if (result._tag === "Success") {
-          setComposerDraftAccountRouting(composerDraftTarget, undefined);
+          if (
+            Equal.equals(
+              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+                ?.accountRouting,
+              routing,
+            )
+          ) {
+            setComposerDraftAccountRouting(composerDraftTarget, undefined);
+          }
           return;
         }
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

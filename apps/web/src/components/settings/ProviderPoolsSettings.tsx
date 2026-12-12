@@ -20,9 +20,9 @@ import {
   resolveEffectiveProviderPools,
   type ResolvedProviderPool,
 } from "@onicode/shared/providerPools";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T, part, plural, useGT } from "gt-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RefreshCwIcon } from "~/icons";
 import { m as resolveNow } from "~/i18n/messages";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -92,6 +92,7 @@ export function ProviderPoolsSettings(props: {
   readonly onSelectInstance: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
+  const registry = useContext(RegistryContext);
   const nowMs = Date.parse(useNowMinute());
   const [syncingManaged, setSyncingManaged] = useState(false);
   const [addingGoogle, setAddingGoogle] = useState(false);
@@ -233,23 +234,29 @@ export function ProviderPoolsSettings(props: {
       setAddingGoogle(false);
       return;
     }
-    // If the user already saved an explicit Antigravity pool, enroll the new account in it too.
-    const existingAgPoolEntry = Object.entries(props.settings.providerPools ?? {}).find(
-      ([, config]) => config.driver === "antigravity",
-    );
-    if (
-      existingAgPoolEntry &&
-      !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
-    ) {
-      const [poolId, poolConfig] = existingAgPoolEntry;
-      props.onUpdateSettings({
-        providerPools: {
-          [ProviderPoolId.make(poolId)]: {
-            ...poolConfig,
-            members: [...poolConfig.members, { instanceId, role: "primary" as const }],
+    // If the user already saved an explicit Antigravity pool and this session can write settings,
+    // enroll the new account using the latest stored pool config so concurrent pool edits survive.
+    if (props.canWriteSettings) {
+      const latestPools =
+        registry.get(serverEnvironment.configValueAtom(props.environmentId))?.settings
+          .providerPools ?? props.settings.providerPools;
+      const existingAgPoolEntry = Object.entries(latestPools ?? {}).find(
+        ([, config]) => config.driver === "antigravity",
+      );
+      if (
+        existingAgPoolEntry &&
+        !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
+      ) {
+        const [poolId, poolConfig] = existingAgPoolEntry;
+        props.onUpdateSettings({
+          providerPools: {
+            [ProviderPoolId.make(poolId)]: {
+              ...poolConfig,
+              members: [...poolConfig.members, { instanceId, role: "primary" as const }],
+            },
           },
-        },
-      });
+        });
+      }
     }
     props.onSelectInstance(instanceId);
     let lastFailure: unknown = null;

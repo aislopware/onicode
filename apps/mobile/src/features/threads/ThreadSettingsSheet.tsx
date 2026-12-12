@@ -28,6 +28,7 @@ import {
   findPoolForInstance,
   isProviderEligibleForAutoPool,
   providerHeadroom,
+  providerSupportsModel,
   rankPoolMembers,
   resolveEffectiveProviderPools,
 } from "@onicode/shared/providerPools";
@@ -1831,13 +1832,33 @@ export function ExistingThreadSettingsRouteScreen({
           ? draftSettings.accountRouting
           : (selectedThread.accountRouting ?? null)
       }
-      onSelectPoolAccount={(instanceId, accountRouting) => {
-        const nextSelection: ModelSelection = {
-          ...modelSelection,
-          instanceId,
-        };
-        updateModelSelection(nextSelection, accountRouting);
-      }}
+      {...(draftKey === threadKey
+        ? {
+            onSelectPoolAccount: (
+              instanceId: ProviderInstanceId,
+              accountRouting: ThreadAccountRouting | null,
+            ) => {
+              const targetProvider = serverConfig?.providers.find(
+                (provider) => provider.instanceId === instanceId,
+              );
+              const nextModel =
+                targetProvider && !providerSupportsModel(targetProvider, modelSelection.model)
+                  ? (modelOptions.find(
+                      (option) => option.selection.instanceId === instanceId && !option.isLegacy,
+                    )?.selection.model ??
+                    modelOptions.find((option) => option.selection.instanceId === instanceId)
+                      ?.selection.model ??
+                    modelSelection.model)
+                  : modelSelection.model;
+              const nextSelection: ModelSelection = {
+                ...modelSelection,
+                instanceId,
+                model: nextModel,
+              };
+              updateModelSelection(nextSelection, accountRouting);
+            },
+          }
+        : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
       prompt={prompt}

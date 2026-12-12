@@ -567,9 +567,23 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
+    const supportsCurrent = modelOptions.some(
+      (option) =>
+        option.selection.instanceId === instanceId &&
+        option.selection.model === selectedModel.model,
+    );
+    const nextModel = supportsCurrent
+      ? selectedModel.model
+      : (modelOptions.find(
+          (option) => option.selection.instanceId === instanceId && !option.isLegacy,
+        )?.selection.model ??
+        modelOptions.find((option) => option.selection.instanceId === instanceId)?.selection
+          .model ??
+        selectedModel.model);
     const nextSelection: ModelSelection = {
       ...selectedModel,
       instanceId,
+      model: nextModel,
     };
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,

@@ -422,8 +422,11 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
-        ...(kept.accountRouting !== undefined ? { accountRouting: kept.accountRouting } : {}),
+        ...(kept.modelSelection !== undefined
+          ? { modelSelection: kept.modelSelection, accountRouting: kept.accountRouting }
+          : kept.accountRouting !== undefined
+            ? { accountRouting: kept.accountRouting }
+            : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -529,10 +532,14 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
-        ...(queuedMessage.accountRouting !== undefined
-          ? { accountRouting: queuedMessage.accountRouting }
-          : {}),
+        ...(queuedMessage.modelSelection
+          ? {
+              modelSelection: queuedMessage.modelSelection,
+              accountRouting: queuedMessage.accountRouting,
+            }
+          : queuedMessage.accountRouting !== undefined
+            ? { accountRouting: queuedMessage.accountRouting }
+            : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }

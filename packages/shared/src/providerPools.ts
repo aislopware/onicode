@@ -632,7 +632,8 @@ export function resolveLimitRecoveryPoolSuggestion(input: {
       ? pools.find(
           (entry) =>
             entry.poolId === input.accountRouting?.poolId &&
-            (currentProvider === undefined || entry.driver === currentProvider.driver),
+            (currentProvider === undefined || entry.driver === currentProvider.driver) &&
+            entry.members.some((member) => member.instanceId === input.currentSelection.instanceId),
         )
       : undefined) ?? findPoolForInstance(pools, input.currentSelection.instanceId);
   if (pool === undefined || pool.members.length < 2) return null;
