@@ -233,6 +233,292 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
 }
 
+export interface CachedFileBlobCodec {
+  readonly encode: (entry: CachedFile) => string;
+  readonly decode: (raw: string, expectedProvider?: UsageProviderKind) => CachedFile | null;
+}
+
+function decodeSerializedRecords(
+  rows: readonly unknown[],
+  provider: UsageProviderKind,
+  version: number,
+  models: readonly string[],
+  sessions: readonly string[],
+): UsageRecord[] | null {
+  const records: UsageRecord[] = [];
+  const isClaude = provider === "claude";
+  const isLegacyGrok = provider === "grok" && version < 17;
+  const supportsUnresolvedTier = version >= 7;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length < 11) return null;
+    const timestampMs = row[0];
+    const modelIndex = row[1];
+    const sessionIndex = row[2];
+    const uncached = row[3];
+    const cached = row[4];
+    const cacheCreation = row[5];
+    const output = row[6];
+    const reasoning = row[7];
+    const dedupeKey = row[8];
+    const reportedCostUsd = row[9];
+    const speedIndex = row[10];
+    const rateModelIndex = row[11];
+    const unresolvedServiceTierTurnId = row[12];
+    const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
+    const modelCalls = row.length > 14 && row[14] !== undefined ? row[14] : 1;
+
+    const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
+    const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
+    const rateModel = typeof rateModelIndex === "number" ? models[rateModelIndex] : undefined;
+    if (
+      typeof timestampMs !== "number" ||
+      !Number.isFinite(timestampMs) ||
+      model === undefined ||
+      (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
+      typeof cacheCreation1h !== "number" ||
+      !Number.isFinite(cacheCreation1h) ||
+      typeof modelCalls !== "number" ||
+      !Number.isFinite(modelCalls) ||
+      modelCalls < 0 ||
+      (rateModelIndex != null && rateModel === undefined) ||
+      typeof uncached !== "number" ||
+      !Number.isFinite(uncached) ||
+      typeof cached !== "number" ||
+      !Number.isFinite(cached) ||
+      typeof cacheCreation !== "number" ||
+      !Number.isFinite(cacheCreation) ||
+      typeof output !== "number" ||
+      !Number.isFinite(output) ||
+      typeof reasoning !== "number" ||
+      !Number.isFinite(reasoning) ||
+      speed === undefined
+    ) {
+      return null;
+    }
+
+    // Unchanged and deleted transcripts may only exist in the cache, so the
+    // parser cannot remove their previously saved local placeholders.
+    if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
+
+    const calls = Math.trunc(modelCalls);
+    const record: {
+      provider: UsageProviderKind;
+      timestampMs: number;
+      model: string;
+      rateModel?: string;
+      sessionId: string;
+      totals: {
+        uncachedInputTokens: number;
+        cachedInputTokens: number;
+        cacheCreationTokens: number;
+        outputTokens: number;
+        reasoningTokens: number;
+      };
+      cacheCreation1hTokens?: number;
+      reportedCostUsd: number | null;
+      speed: UsageSpeed;
+      modelCalls?: number;
+      unresolvedServiceTierTurnId?: string;
+      dedupeKey: string | null;
+    } = {
+      provider,
+      timestampMs,
+      model,
+      sessionId: (typeof sessionIndex === "number" ? sessions[sessionIndex] : undefined) ?? "",
+      totals: {
+        uncachedInputTokens: uncached,
+        cachedInputTokens: cached,
+        cacheCreationTokens: cacheCreation,
+        outputTokens: output,
+        reasoningTokens: reasoning,
+      },
+      reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
+      speed,
+      dedupeKey:
+        typeof dedupeKey !== "string"
+          ? null
+          : // Saved copies of moved transcripts must still match the re-parsed v17 key.
+            isLegacyGrok &&
+              dedupeKey.endsWith(`:${model}`) &&
+              !dedupeKey.endsWith(`:${timestampMs}:${model}`)
+            ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
+            : dedupeKey,
+    };
+    if (rateModel !== undefined) record.rateModel = rateModel;
+    if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
+    if (calls > 1) record.modelCalls = calls;
+    if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
+      record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
+    }
+    records.push(record);
+  }
+  return records;
+}
+
+function decodeSerializedFile(
+  raw: unknown,
+  version: number,
+  models: readonly string[],
+  sessions: readonly string[],
+  formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
+  isValidState: ReadonlyMap<UsageProviderKind, (value: unknown) => boolean>,
+  inState: StateMalformedReaders,
+): CachedFile | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const entry = raw as Partial<SerializedFile>;
+  if (typeof entry.s !== "number" || typeof entry.m !== "number") return null;
+  if (entry.p === undefined) return null;
+  const format = formats.get(entry.p);
+  if (format === undefined) return null;
+  if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) return null;
+  const malformedCount = entry.mr === undefined ? 0 : entry.mr;
+  if (!Number.isSafeInteger(malformedCount) || malformedCount < 0) return null;
+  const after = entry.mt === undefined && Array.isArray(entry.mx) ? entry.mx : undefined;
+  const held = after === undefined ? undefined : inState.get(entry.p)?.(entry.cs);
+  const malformedRecords =
+    entry.mt ??
+    (held === undefined || after === undefined ? undefined : [...held, ...after]) ??
+    (malformedCount === 0 ? [] : undefined);
+  if (
+    malformedRecords !== undefined &&
+    (!Array.isArray(malformedRecords) ||
+      malformedRecords.length !== malformedCount ||
+      !malformedRecords.every(Number.isFinite))
+  ) {
+    return null;
+  }
+  // A count saved without dates cannot be limited to a window, so the file re-parses whole.
+  const undated = malformedRecords === undefined;
+  // Position fields feed byte offsets and a Buffer allocation in the reader,
+  // so anything outside their real ranges must reject the entry: a bogus
+  // guard length would otherwise fail every parse of the file, silently
+  // dropping its usage instead of costing the documented cold re-parse.
+  if (
+    typeof entry.o !== "number" ||
+    !Number.isSafeInteger(entry.o) ||
+    entry.o < 0 ||
+    typeof entry.gl !== "number" ||
+    !Number.isSafeInteger(entry.gl) ||
+    entry.gl < 0 ||
+    entry.gl > GUARD_LENGTH ||
+    entry.gl > entry.o ||
+    typeof entry.gh !== "number" ||
+    !Number.isFinite(entry.gh)
+  ) {
+    return null;
+  }
+  // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 Claude 1h
+  // cache writes, v17 time-keyed Grok turns, v19 Grok modelCalls. A v15 Codex reducer billed
+  // re-emitted snapshots twice; v16 and v17 kept its unchanged entries without their state.
+  const legacy =
+    (entry.p === "claude" && version < 13) ||
+    (entry.p === "grok" && version < 19) ||
+    (format.state !== undefined &&
+      (version < 6 ||
+        (entry.p === "codex" && (version < 16 || (version < 18 && entry.cs === null)))));
+  // A corrupt state disqualifies the entry: resuming with it would attach
+  // appended usage to the wrong model or replay fork-copied history.
+  if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) return null;
+  const resumable = !legacy && !undated;
+
+  const provider = entry.p;
+  const records = decodeSerializedRecords(entry.r, provider, version, models, sessions);
+  const tailRecords = decodeSerializedRecords(entry.t, provider, version, models, sessions);
+  if (records === null || tailRecords === null) return null;
+
+  return {
+    size: legacy || undated ? -1 : entry.s,
+    mtimeMs: entry.m,
+    provider,
+    records,
+    tailRecords,
+    malformedRecords: malformedRecords ?? [],
+    position: resumable
+      ? {
+          ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
+          resumeOffset: entry.o,
+          guardLength: entry.gl,
+          guardHash: entry.gh,
+          state: entry.cs,
+        }
+      : { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+  };
+}
+
+/** Per-file JSON codec with local string interning, stored zstd-compressed in usage-cache.sqlite. */
+export function makeCachedFileBlobCodec(
+  formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>> = new Map(),
+): CachedFileBlobCodec {
+  const isValidState = makeStateValidators(formats);
+  const inState = makeStateMalformedReaders(formats);
+  return {
+    encode: (entry) => {
+      const tables = makeInternTables();
+      const file = serializeFile(entry, tables, inState);
+      return JSON.stringify({
+        version: USAGE_SCAN_CACHE_VERSION,
+        models: tables.models,
+        sessions: tables.sessions,
+        file,
+      });
+    },
+    decode: (raw, expectedProvider) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return null;
+      }
+      if (typeof parsed !== "object" || parsed === null) return null;
+      const doc = parsed as {
+        readonly version?: unknown;
+        readonly models?: unknown;
+        readonly sessions?: unknown;
+        readonly file?: unknown;
+      };
+      if (
+        typeof doc.version !== "number" ||
+        doc.version < SPEED_COMPATIBLE_SINCE_VERSION ||
+        doc.version > USAGE_SCAN_CACHE_VERSION ||
+        !isRecordArray(doc.models) ||
+        !isRecordArray(doc.sessions) ||
+        !doc.models.every((value): value is string => typeof value === "string") ||
+        !doc.sessions.every((value): value is string => typeof value === "string")
+      ) {
+        return null;
+      }
+      const decoded = decodeSerializedFile(
+        doc.file,
+        doc.version,
+        doc.models,
+        doc.sessions,
+        formats,
+        isValidState,
+        inState,
+      );
+      if (decoded === null) return null;
+      if (expectedProvider !== undefined && decoded.provider !== expectedProvider) return null;
+      return decoded;
+    },
+  };
+}
+
+export function encodeCachedFilePayload(
+  entry: CachedFile,
+  formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>> = new Map(),
+): string {
+  return makeCachedFileBlobCodec(formats).encode(entry);
+}
+
+export function decodeCachedFilePayload(
+  raw: string,
+  formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
+  expectedProvider?: UsageProviderKind,
+): CachedFile | null {
+  return makeCachedFileBlobCodec(formats).decode(raw, expectedProvider);
+}
+
 export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
@@ -259,201 +545,17 @@ export function decodeScanCache(
   const models = root.models as readonly string[];
   const sessions = root.sessions as readonly string[];
 
-  // Reject entire corrupt entries; partial survivors would appear warm and hide usage until the file changes.
-  const decodeRecords = (
-    rows: readonly unknown[],
-    provider: UsageProviderKind,
-  ): UsageRecord[] | null => {
-    const records: UsageRecord[] = [];
-    const isClaude = provider === "claude";
-    const isLegacyGrok = provider === "grok" && version < 17;
-    const supportsUnresolvedTier = version >= 7;
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      if (!Array.isArray(row) || row.length < 11) return null;
-      const timestampMs = row[0];
-      const modelIndex = row[1];
-      const sessionIndex = row[2];
-      const uncached = row[3];
-      const cached = row[4];
-      const cacheCreation = row[5];
-      const output = row[6];
-      const reasoning = row[7];
-      const dedupeKey = row[8];
-      const reportedCostUsd = row[9];
-      const speedIndex = row[10];
-      const rateModelIndex = row[11];
-      const unresolvedServiceTierTurnId = row[12];
-      const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
-      const modelCalls = row.length > 14 && row[14] !== undefined ? row[14] : 1;
-
-      const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
-      const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
-      const rateModel = typeof rateModelIndex === "number" ? models[rateModelIndex] : undefined;
-      if (
-        typeof timestampMs !== "number" ||
-        !Number.isFinite(timestampMs) ||
-        model === undefined ||
-        (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
-        typeof cacheCreation1h !== "number" ||
-        !Number.isFinite(cacheCreation1h) ||
-        typeof modelCalls !== "number" ||
-        !Number.isFinite(modelCalls) ||
-        modelCalls < 0 ||
-        (rateModelIndex != null && rateModel === undefined) ||
-        typeof uncached !== "number" ||
-        !Number.isFinite(uncached) ||
-        typeof cached !== "number" ||
-        !Number.isFinite(cached) ||
-        typeof cacheCreation !== "number" ||
-        !Number.isFinite(cacheCreation) ||
-        typeof output !== "number" ||
-        !Number.isFinite(output) ||
-        typeof reasoning !== "number" ||
-        !Number.isFinite(reasoning) ||
-        speed === undefined
-      ) {
-        return null;
-      }
-
-      // Unchanged and deleted transcripts may only exist in the cache, so the
-      // parser cannot remove their previously saved local placeholders.
-      if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
-
-      const calls = Math.trunc(modelCalls);
-      const record: {
-        provider: UsageProviderKind;
-        timestampMs: number;
-        model: string;
-        rateModel?: string;
-        sessionId: string;
-        totals: {
-          uncachedInputTokens: number;
-          cachedInputTokens: number;
-          cacheCreationTokens: number;
-          outputTokens: number;
-          reasoningTokens: number;
-        };
-        cacheCreation1hTokens?: number;
-        reportedCostUsd: number | null;
-        speed: UsageSpeed;
-        modelCalls?: number;
-        unresolvedServiceTierTurnId?: string;
-        dedupeKey: string | null;
-      } = {
-        provider,
-        timestampMs,
-        model,
-        sessionId: (typeof sessionIndex === "number" ? sessions[sessionIndex] : undefined) ?? "",
-        totals: {
-          uncachedInputTokens: uncached,
-          cachedInputTokens: cached,
-          cacheCreationTokens: cacheCreation,
-          outputTokens: output,
-          reasoningTokens: reasoning,
-        },
-        reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
-        speed,
-        dedupeKey:
-          typeof dedupeKey !== "string"
-            ? null
-            : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-              isLegacyGrok &&
-                dedupeKey.endsWith(`:${model}`) &&
-                !dedupeKey.endsWith(`:${timestampMs}:${model}`)
-              ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
-              : dedupeKey,
-      };
-      if (rateModel !== undefined) record.rateModel = rateModel;
-      if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
-      if (calls > 1) record.modelCalls = calls;
-      if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
-        record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
-      }
-      records.push(record);
-    }
-    return records;
-  };
-
   for (const [path, raw] of Object.entries(root.files)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as Partial<SerializedFile>;
-    if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
-    if (entry.p === undefined) continue;
-    const format = formats.get(entry.p);
-    if (format === undefined) continue;
-    if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) continue;
-    const malformedCount = entry.mr === undefined ? 0 : entry.mr;
-    if (!Number.isSafeInteger(malformedCount) || malformedCount < 0) continue;
-    const after = entry.mt === undefined && Array.isArray(entry.mx) ? entry.mx : undefined;
-    const held = after === undefined ? undefined : inState.get(entry.p)?.(entry.cs);
-    const malformedRecords =
-      entry.mt ??
-      (held === undefined || after === undefined ? undefined : [...held, ...after]) ??
-      (malformedCount === 0 ? [] : undefined);
-    if (
-      malformedRecords !== undefined &&
-      (!Array.isArray(malformedRecords) ||
-        malformedRecords.length !== malformedCount ||
-        !malformedRecords.every(Number.isFinite))
-    )
-      continue;
-    // A count saved without dates cannot be limited to a window, so the file re-parses whole.
-    const undated = malformedRecords === undefined;
-    // Position fields feed byte offsets and a Buffer allocation in the reader,
-    // so anything outside their real ranges must reject the entry: a bogus
-    // guard length would otherwise fail every parse of the file, silently
-    // dropping its usage instead of costing the documented cold re-parse.
-    if (
-      typeof entry.o !== "number" ||
-      !Number.isSafeInteger(entry.o) ||
-      entry.o < 0 ||
-      typeof entry.gl !== "number" ||
-      !Number.isSafeInteger(entry.gl) ||
-      entry.gl < 0 ||
-      entry.gl > GUARD_LENGTH ||
-      entry.gl > entry.o ||
-      typeof entry.gh !== "number" ||
-      !Number.isFinite(entry.gh)
-    ) {
-      continue;
-    }
-    // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 Claude 1h
-    // cache writes, v17 time-keyed Grok turns, v19 Grok modelCalls. A v15 Codex reducer billed
-    // re-emitted snapshots twice; v16 and v17 kept its unchanged entries without their state.
-    const legacy =
-      (entry.p === "claude" && version < 13) ||
-      (entry.p === "grok" && version < 19) ||
-      (format.state !== undefined &&
-        (version < 6 ||
-          (entry.p === "codex" && (version < 16 || (version < 18 && entry.cs === null)))));
-    // A corrupt state disqualifies the entry: resuming with it would attach
-    // appended usage to the wrong model or replay fork-copied history.
-    if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
-    const resumable = !legacy && !undated;
-
-    const provider = entry.p;
-    const records = decodeRecords(entry.r, provider);
-    const tailRecords = decodeRecords(entry.t, provider);
-    if (records === null || tailRecords === null) continue;
-
-    cache.set(path, {
-      size: legacy || undated ? -1 : entry.s,
-      mtimeMs: entry.m,
-      provider,
-      records,
-      tailRecords,
-      malformedRecords: malformedRecords ?? [],
-      position: resumable
-        ? {
-            ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
-            resumeOffset: entry.o,
-            guardLength: entry.gl,
-            guardHash: entry.gh,
-            state: entry.cs,
-          }
-        : { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-    });
+    const decoded = decodeSerializedFile(
+      raw,
+      version,
+      models,
+      sessions,
+      formats,
+      isValidState,
+      inState,
+    );
+    if (decoded !== null) cache.set(path, decoded);
   }
 
   return cache;

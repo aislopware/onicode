@@ -838,6 +838,69 @@ export const providerPoolActions = counter(
   },
 );
 
+export const usageCacheMigration = counter(
+  "usage.cache_migration",
+  "Legacy JSON usage cache migrations into usage-cache.sqlite by verification outcome.",
+  {
+    outcome: ["migrated", "mismatch", "failed", "skipped"],
+  },
+);
+
+export const usageCacheBytes = distribution(
+  "usage.cache_bytes",
+  "byte",
+  "On-disk and stored blob sizes for usage-cache.sqlite.",
+  {
+    kind: ["sqlite", "retired_blobs", "agy_blobs"],
+  },
+);
+
+export const usageRetiredFiles = counter(
+  "usage.retired_files",
+  "Deleted usage transcript files evaluated for retirement into rollups or blob purge.",
+  {
+    outcome: ["retired", "purged", "skipped_unmounted", "skipped_ineligible"],
+  },
+);
+
+const STORAGE_COLD_TABLES = ["turn_items", "nodes"] as const;
+
+export const storageColdBytes = distribution(
+  "storage.cold_bytes",
+  "byte",
+  "Payload sizes moved to cold storage before and after compression.",
+  {
+    table: STORAGE_COLD_TABLES,
+    stage: ["raw", "compressed"],
+  },
+);
+
+export const storageColdBatches = counter(
+  "storage.cold_batches",
+  "Cold-storage compaction batches by commit and verification outcome.",
+  {
+    outcome: ["committed", "changed", "verify_failed"],
+  },
+);
+
+export const storageColdHydrateMs = distribution(
+  "storage.cold_hydrate_ms",
+  "millisecond",
+  "Latency to hydrate compressed cold-storage rows back into memory.",
+  {
+    table: STORAGE_COLD_TABLES,
+  },
+);
+
+export const storageReclaimedBytes = distribution(
+  "storage.reclaimed_bytes",
+  "byte",
+  "Database bytes reclaimed by scheduled maintenance or cold-storage backfill.",
+  {
+    trigger: ["scheduled", "backfill"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -898,6 +961,13 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
   browserUsePanelCaptures,
+  usageCacheMigration,
+  usageCacheBytes,
+  usageRetiredFiles,
+  storageColdBytes,
+  storageColdBatches,
+  storageColdHydrateMs,
+  storageReclaimedBytes,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

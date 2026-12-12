@@ -30,6 +30,7 @@ import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
@@ -709,5 +710,100 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
     );
     assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "completed");
     assert.equal(projection.turnItems.find((entry) => entry.id === item.id)?.status, "completed");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("writeIfTurnItemUnchanged hydrates cold stubs before comparing payloads", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:cold-cas");
+    const itemId = TurnItemId.make("item:cold-cas:1");
+
+    const originalItem: OrchestrationV2TurnItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Original command",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "command_execution",
+      input: "echo cas-test",
+      output: "payload-line\n".repeat(120),
+      exitCode: 0,
+    };
+
+    yield* sink.write({
+      events: [
+        threadCreated(threadId, now),
+        {
+          id: EventId.make("evt:cold-cas:item"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: originalItem,
+        },
+      ],
+    });
+
+    const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+      coldPayloadsAfterDays: 7,
+      now: DateTime.add(now, { days: 10 }),
+    });
+    assert.strictEqual(compacted.compactedTurnItems, 1);
+
+    const [stubRow] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}
+    `;
+    assert.isTrue(ColdPayloadStore.isColdStubJson(stubRow!.payload_json));
+
+    // Mismatched expected payload must NOT commit.
+    const mismatched = yield* sink.writeIfTurnItemUnchanged({
+      expected: { ...originalItem, title: "Wrong title" },
+      events: [
+        {
+          id: EventId.make("evt:cold-cas:reject"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...originalItem, title: "Should not land" },
+        },
+      ],
+    });
+    assert.isFalse(mismatched.committed);
+
+    // Matching expected payload MUST hydrate the cold stub, match, commit, and thaw the row.
+    const matched = yield* sink.writeIfTurnItemUnchanged({
+      expected: originalItem,
+      events: [
+        {
+          id: EventId.make("evt:cold-cas:accept"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...originalItem, title: "Updated after CAS" },
+        },
+      ],
+    });
+    assert.isTrue(matched.committed);
+
+    const [thawedRow] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}
+    `;
+    assert.isFalse(ColdPayloadStore.isColdStubJson(thawedRow!.payload_json));
+    assert.strictEqual(
+      (yield* projections.getTurnItem({ threadId, itemId }))?.title,
+      "Updated after CAS",
+    );
   }).pipe(Effect.provide(layer)),
 );

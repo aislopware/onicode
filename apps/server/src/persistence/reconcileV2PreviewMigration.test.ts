@@ -141,6 +141,7 @@ describe("V2 preview upgrade", () => {
         [160, "ShellPendingIndexExcludeIdle"],
         [161, "TurnItemFailedCommandInlineWorkOutput"],
         [162, "ThreadTouchIndexes"],
+        [163, "ColdPayloads"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

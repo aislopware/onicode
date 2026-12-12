@@ -9,8 +9,17 @@ import type {
   UsageTokenTotals,
 } from "@onicode/contracts";
 
-import { EMPTY_TOTALS, type UsageRecord } from "@onicode/provider-core/server/usage";
-import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
+import {
+  EMPTY_TOTALS,
+  type UsageRecord,
+  type UsageSpeed,
+} from "@onicode/provider-core/server/usage";
+import {
+  lookupRate,
+  priceUsageWithCacheSavings,
+  type PricedRecord,
+  type RateTable,
+} from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
 function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
@@ -49,8 +58,28 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
 }
 
 const MAX_DATE_MS = 8_640_000_000_000_000;
-const QUARTER_HOUR_MS = 15 * 60 * 1000;
+export const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+
+export function retiredSlotForTimestamp(timestampMs: number): number | null {
+  if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) return null;
+  return Math.floor(timestampMs / QUARTER_HOUR_MS);
+}
+
+export interface RetiredRollupEntry {
+  readonly slot: number;
+  readonly provider: UsageRecord["provider"];
+  readonly model: string;
+  readonly rateModel?: string;
+  readonly speed: UsageSpeed;
+  readonly promptBand: number;
+  readonly sessionId: string;
+  readonly totals: UsageTokenTotals;
+  readonly cacheCreation1hTokens?: number;
+  readonly reportedCostUsd: number | null;
+  readonly records: number;
+  readonly modelCalls: number;
+}
 
 interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
@@ -125,7 +154,10 @@ export function resolveModelAliases(
 }
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
-function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
+function keepsUsageRecord(
+  filter: UsageModelFilter | undefined,
+  record: Pick<UsageRecord, "provider" | "model">,
+): boolean {
   if (filter === undefined) return true;
   const model = record.model.trim();
   const matches = (selector: UsageModelSelector) =>
@@ -278,9 +310,10 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
 
 function accumulateRecord(
   bucket: MutableBucket,
-  record: UsageRecord,
+  record: PricedRecord,
   rates: RateTable,
   priceOverrides?: RateTable,
+  recordCount = 1,
 ): void {
   const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
 
@@ -308,16 +341,16 @@ function accumulateRecord(
   if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
   bucket.speedPremiumUsd += priced.speedPremiumUsd;
   bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
-  bucket.records += 1;
+  bucket.records += recordCount;
   if (priced.costSource === "unpriced") {
-    bucket.unpricedRecords += 1;
+    bucket.unpricedRecords += recordCount;
     bucket.unpricedTokens +=
       record.totals.uncachedInputTokens +
       record.totals.cachedInputTokens +
       record.totals.cacheCreationTokens +
       record.totals.outputTokens;
   }
-  if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  if (priced.costSource === "providerReported") bucket.providerReportedRecords += recordCount;
 }
 
 export interface AggregateResult {
@@ -375,7 +408,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
  * Grok reports each turn once, complete, so real copies are equal. A larger one is a deleted
  * transcript's pre-v17 maximum over turns that shared a prompt id, whichever source it came from.
  */
-function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
+export function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
   const a = held.totals;
   const b = copy.totals;
   const reportedCostUsd =
@@ -510,16 +543,62 @@ export class UsageAggregator {
     return true;
   }
 
+  addRetiredRollup(entry: RetiredRollupEntry, sourcePath?: string): boolean {
+    if (!keepsUsageRecord(this.#options.modelFilter, entry)) return false;
+    const mapped = this.#resolveAliasedModel(entry.provider, entry.model, entry.rateModel);
+    const timestampMs = entry.slot * QUARTER_HOUR_MS;
+    const bucket = this.#placeTimestampInWindow(
+      timestampMs,
+      entry.provider,
+      mapped.model,
+      sourcePath ?? "",
+    );
+    if (bucket === null) {
+      this.#outOfWindow += entry.records;
+      return false;
+    }
+    const pricedRecord: PricedRecord = {
+      model: mapped.model,
+      ...(mapped.rateModel === undefined ? {} : { rateModel: mapped.rateModel }),
+      totals: entry.totals,
+      ...(entry.cacheCreation1hTokens !== undefined && entry.cacheCreation1hTokens > 0
+        ? { cacheCreation1hTokens: entry.cacheCreation1hTokens }
+        : {}),
+      reportedCostUsd: entry.reportedCostUsd,
+      speed: entry.speed,
+      modelCalls: entry.modelCalls,
+      promptBand: entry.promptBand,
+    };
+    accumulateRecord(
+      bucket,
+      pricedRecord,
+      this.#options.rates,
+      this.#options.priceOverrides,
+      entry.records,
+    );
+    if (entry.sessionId.length > 0) bucket.sessions.add(entry.sessionId);
+    return true;
+  }
+
   #placeInWindow(record: UsageRecord, source: string): MutableBucket | null {
+    return this.#placeTimestampInWindow(record.timestampMs, record.provider, record.model, source);
+  }
+
+  #placeTimestampInWindow(
+    timestampMs: number,
+    provider: UsageRecord["provider"],
+    model: string,
+    source: string,
+  ): MutableBucket | null {
     if (
       this.#hourlyWindow !== null &&
-      (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
-        record.timestampMs >= this.#hourlyWindow.untilTimeMs)
+      (timestampMs < this.#hourlyWindow.sinceTimeMs ||
+        timestampMs >= this.#hourlyWindow.untilTimeMs)
     ) {
       return null;
     }
 
-    const day = this.#toDay(record.timestampMs);
+    const day = this.#toDay(timestampMs);
     if (
       day === null ||
       (this.#hourlyWindow === null &&
@@ -531,8 +610,8 @@ export class UsageAggregator {
     const hourIndex =
       this.#hourlyWindow === null
         ? -1
-        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
-    return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
+        : Math.floor((timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
+    return this.#bucketFor(day, hourIndex, provider, model, source);
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
@@ -540,6 +619,24 @@ export class UsageAggregator {
   }
 
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
+  #resolveAliasedModel(
+    provider: UsageRecord["provider"],
+    rawModel: string,
+    rawRateModel: string | undefined,
+  ): { readonly model: string; readonly rateModel?: string } {
+    const model = this.#options.modelAliases?.get(rawModel);
+    if (model === undefined) {
+      return rawRateModel === undefined
+        ? { model: rawModel }
+        : { model: rawModel, rateModel: rawRateModel };
+    }
+    const rateModel =
+      lookupRate(this.#options.rates, model) === null
+        ? this.#options.rateModel?.(provider, model)
+        : undefined;
+    return rateModel === undefined ? { model } : { model, rateModel };
+  }
+
   #mapModel(record: UsageRecord): UsageRecord {
     const model = this.#options.modelAliases?.get(record.model);
     if (model === undefined) return record;

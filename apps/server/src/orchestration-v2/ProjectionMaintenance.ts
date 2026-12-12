@@ -13,6 +13,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -26,17 +27,38 @@ export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMai
 export interface ProjectionMaintenanceV2Shape {
   /**
    * Deletes events the projections already cover once they are older than the retained history,
-   * then purges any deleted thread that still holds conversation content.
+   * purges any deleted thread that still holds conversation content, compacts cold payloads for
+   * idle threads, and sweeps unreferenced cold payload chunks.
    */
-  readonly pruneEventStore: (betweenPages?: Effect.Effect<void>) => Effect.Effect<
+  readonly pruneEventStore: (
+    betweenPages?: Effect.Effect<void>,
+    options?: {
+      readonly coldPayloadsAfterDays?: number | null | undefined;
+    },
+  ) => Effect.Effect<
     {
       readonly deletedEventCount: number;
       readonly deletedReceiptCount: number;
       readonly purgedRowCount: number;
+      readonly compactedColdTurnItemCount: number;
+      readonly compactedColdNodeCount: number;
+      readonly deletedOrphanColdChunkCount: number;
       readonly reclaimableBytes: number;
     },
     ProjectionMaintenanceError
   >;
+  /**
+   * Compacts eligible `turn_items` and `nodes` payloads of idle threads into verified zstd chunks.
+   */
+  readonly compactColdPayloads: (
+    options?: ColdPayloadStore.CompactColdPayloadsOptions,
+  ) => Effect.Effect<ColdPayloadStore.CompactColdPayloadsResult, ProjectionMaintenanceError>;
+  /**
+   * Deletes cold payload chunks no longer referenced by any `$cold` stub in `turn_items` or `nodes`.
+   */
+  readonly sweepOrphanColdChunks: (
+    betweenPages?: Effect.Effect<void>,
+  ) => Effect.Effect<{ readonly deletedChunkCount: number }, ProjectionMaintenanceError>;
   /**
    * Removes a deleted thread's conversation, and that of deleted run-fork sources it alone kept.
    * `purged` is false when a live fork, a live parent, or queued teardown still keeps the thread.
@@ -84,6 +106,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_turn_items",
   "orchestration_v2_projection_messages",
   "orchestration_v2_projection_nodes",
+  "orchestration_v2_cold_payloads",
   "orchestration_v2_projection_runs",
   "orchestration_v2_projection_subagents",
   "orchestration_v2_projection_context_handoffs",
@@ -639,10 +662,32 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
+    const compactColdPayloads: ProjectionMaintenanceV2Shape["compactColdPayloads"] = (options) =>
+      ColdPayloadStore.compactColdPayloads(sql, options).pipe(
+        Effect.withSpan("ProjectionMaintenance.compactColdPayloads"),
+        Effect.mapError(
+          (cause) => new ProjectionMaintenanceError({ operation: "compact cold payloads", cause }),
+        ),
+      );
+
+    const sweepOrphanColdChunks: ProjectionMaintenanceV2Shape["sweepOrphanColdChunks"] = (
+      betweenPages,
+    ) =>
+      ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
+        Effect.withSpan("ProjectionMaintenance.sweepOrphanColdChunks"),
+        Effect.mapError(
+          (cause) =>
+            new ProjectionMaintenanceError({ operation: "sweep orphan cold chunks", cause }),
+        ),
+      );
+
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
-      function* (betweenPages: Effect.Effect<void> = Effect.void) {
+      function* (
+        betweenPages: Effect.Effect<void> = Effect.void,
+        options?: { readonly coldPayloadsAfterDays?: number | null | undefined },
+      ) {
         const now = yield* DateTime.now;
         const metadata = yield* sql<MetadataRow>`
           SELECT projection_name, last_sequence, updated_at
@@ -695,6 +740,37 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
         }
 
+        const coldCompaction = yield* ColdPayloadStore.compactColdPayloads(sql, {
+          betweenPages,
+          now,
+          ...(options?.coldPayloadsAfterDays === undefined
+            ? {}
+            : { coldPayloadsAfterDays: options.coldPayloadsAfterDays }),
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Cold payload compaction failed during maintenance pass", {
+              cause,
+            }).pipe(
+              Effect.as({
+                compactedTurnItems: 0,
+                compactedNodes: 0,
+                chunksWritten: 0,
+                rawBytesCompacted: 0,
+                compressedBytesWritten: 0,
+                skippedChangedCount: 0,
+                verifyFailedCount: 0,
+              } satisfies ColdPayloadStore.CompactColdPayloadsResult),
+            ),
+          ),
+        );
+        const orphanSweep = yield* ColdPayloadStore.sweepOrphanColdChunks(sql, betweenPages).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Orphan cold chunk sweep failed during maintenance pass", {
+              cause,
+            }).pipe(Effect.as({ deletedChunkCount: 0 })),
+          ),
+        );
+
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
         const reclaimableBytes =
@@ -704,6 +780,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           deletedEventCount,
           deletedReceiptCount: legacy.deletedReceiptCount,
           purgedRowCount,
+          compactedColdTurnItemCount: coldCompaction.compactedTurnItems,
+          compactedColdNodeCount: coldCompaction.compactedNodes,
+          deletedOrphanColdChunkCount: orphanSweep.deletedChunkCount,
           reclaimableBytes,
         };
       },
@@ -714,6 +793,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
     return ProjectionMaintenanceV2.of({
       pruneEventStore,
+      compactColdPayloads,
+      sweepOrphanColdChunks,
       purgeDeletedThread,
       clearDeletedThreadRuns,
     });

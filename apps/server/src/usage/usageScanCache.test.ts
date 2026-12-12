@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  decodeCachedFilePayload,
   decodeScanCache,
+  encodeCachedFilePayload,
   makeScanCacheWriter,
   type CachedFile,
   type ScanCache,
@@ -437,5 +439,38 @@ describe("scan cache round trip", () => {
     expect(
       decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
     ).toBe(0);
+  });
+
+  it("round-trips individual file payloads losslessly and rejects corrupt or mismatched payloads", () => {
+    const entry: CachedFile = {
+      size: 512,
+      mtimeMs: 1_786_000_000_000,
+      provider: "claude",
+      records: [
+        record({
+          model: "claude-opus-5-5",
+          rateModel: "claude-opus-5",
+          speed: "fast",
+          cacheCreation1hTokens: 8,
+          reportedCostUsd: 0.123,
+          modelCalls: 3,
+          dedupeKey: "msg_a:req_a",
+        }),
+      ],
+      tailRecords: [record({ dedupeKey: "msg_tail:req_tail" })],
+      malformedRecords: [1_786_000_000_123],
+      position: position({ fileId: "99:42", resumeOffset: 500, guardLength: 64, guardHash: 77 }),
+    };
+
+    const payload = encodeCachedFilePayload(entry, TEST_FORMAT_MAP);
+    expect(decodeCachedFilePayload(payload, TEST_FORMAT_MAP, "claude")).toEqual(entry);
+    expect(decodeCachedFilePayload(payload, TEST_FORMAT_MAP, "codex")).toBeNull();
+    expect(decodeCachedFilePayload("{broken", TEST_FORMAT_MAP, "claude")).toBeNull();
+    expect(
+      decodeCachedFilePayload(
+        JSON.stringify({ version: 999, models: [], sessions: [], file: {} }),
+        TEST_FORMAT_MAP,
+      ),
+    ).toBeNull();
   });
 });
