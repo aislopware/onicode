@@ -135,6 +135,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { isImeKeyDown } from "../lib/imeKeyDown";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -1226,6 +1227,7 @@ function RightPanelTab(
                   "panel-tab-label min-w-0 flex-1 truncate text-left",
                   isPreviewFileSurface(surface) && "italic",
                 )}
+                dir={sideChatShell === null ? undefined : textDirection(title)}
               >
                 {title}
               </span>
