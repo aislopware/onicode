@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { READS_OUTSIDE_IMPORTS, select } from "../.github/scripts/changed-tests.cjs";
+import {
+  READS_OUTSIDE_IMPORTS,
+  select,
+  TEST_FILE_PATTERN,
+} from "../.github/scripts/changed-tests.cjs";
 
 describe("changed-tests", () => {
   const all = ["a.test.ts", "b.test.ts", "c.test.ts"];
@@ -36,5 +40,16 @@ describe("changed-tests", () => {
 
   it("does not treat plain imports as reading files", () => {
     assert.isFalse(READS_OUTSIDE_IMPORTS.test('import { render } from "./render";'));
+  });
+
+  it("matches test, spec, and story files", () => {
+    assert.isTrue(TEST_FILE_PATTERN.test("apps/server/src/foo.test.ts"));
+    assert.isTrue(TEST_FILE_PATTERN.test("apps/server/src/foo.spec.tsx"));
+    assert.isTrue(
+      TEST_FILE_PATTERN.test(
+        "apps/server/src/orchestration-v2/story/regressions/onicode-regressions.story.ts",
+      ),
+    );
+    assert.isFalse(TEST_FILE_PATTERN.test("apps/server/src/foo.ts"));
   });
 });

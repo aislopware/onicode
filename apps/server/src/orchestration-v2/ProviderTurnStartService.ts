@@ -332,7 +332,7 @@ const appServerGone = (error: unknown): boolean =>
   unansweredCodexRequest(error, true) ||
   (Predicate.hasProperty(error, "cause") && appServerGone(error.cause));
 
-const refusedBeforePrompt = (error: unknown): boolean =>
+export const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   appServerGone(error) ||
   acpFailedBeforePrompt(error) ||

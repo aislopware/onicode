@@ -245,10 +245,12 @@ export const make = (input: {
               raw: steer,
             })
             .pipe(
-              Effect.as(
-                sessionCapabilities.turns.activeSteeringConfirmsRead === true
-                  ? ({ awaitsRead: true } as const)
-                  : undefined,
+              Effect.map(
+                (reply) =>
+                  reply ??
+                  (sessionCapabilities.turns.activeSteeringConfirmsRead === true
+                    ? ({ awaitsRead: true } as const)
+                    : undefined),
               ),
             ),
         interruptTurn: (interrupt) =>
