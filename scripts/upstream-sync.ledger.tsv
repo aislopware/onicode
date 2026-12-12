@@ -8519,3 +8519,4 @@ f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriv
 95685cb268	take	fix(web): drops on a collapsed group heading join the group whichever member is open (#51998)
 c1bb10873c	take	fix(contracts): allow sending file comments on deeply nested paths (#53243)
 13ab2d37cc	take	preserved Onicode NFD \p{M}* lookbehind in QUOTED_CHAR
+d0ca53eec5	take	fix(web): the browser shortcut no longer opens an agent's background tab (#53257)
