@@ -77,7 +77,14 @@ function resolveStep(
   const groupAt = (at: number) => ordered[at]?.group?.id;
   if (typeof direction !== "string") {
     if (groupsFirst && index >= 0) {
-      const targetIndex = ordered.findIndex((row) => rowId(row) === direction.targetId);
+      const targetIndex =
+        direction.targetId === null
+          ? ordered.length === 0
+            ? -1
+            : direction.placement === "before"
+              ? 0
+              : ordered.length - 1
+          : ordered.findIndex((row) => rowId(row) === direction.targetId);
       if (
         targetIndex >= 0 &&
         (groupAt(index) !== undefined) !== (groupAt(targetIndex) !== undefined)

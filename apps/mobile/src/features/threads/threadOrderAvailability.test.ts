@@ -175,6 +175,8 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     expect(planner("env-w:u1", "up")).toBeNull();
     expect(planner("env-w:u1", { targetId: "env-w:g1", placement: "before" })).toBeNull();
     expect(planner("env-w:g1", { targetId: "env-w:u1", placement: "after" })).toBeNull();
+    expect(planner("env-w:u1", { targetId: null, placement: "before" })).toBeNull();
+    expect(planner("env-w:g1", { targetId: null, placement: "after" })).toBeNull();
     expect(availability.get("env-w:g1")).toEqual({ canMoveUp: false, canMoveDown: true });
     expect(availability.get("env-w:g2")).toEqual({ canMoveUp: true, canMoveDown: false });
     expect(availability.get("env-w:u1")).toEqual({ canMoveUp: false, canMoveDown: true });

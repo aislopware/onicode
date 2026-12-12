@@ -145,9 +145,13 @@ const run = Effect.fn("Story.run")(function* (
           const statusMatches =
             event.type === "turn.terminal" && queued.type === "turn.terminal"
               ? queued.status === event.status ||
-                (queued.status === "interrupted" && event.status === "failed")
+                ((queued.status === "interrupted" || queued.status === "cancelled") &&
+                  event.status === "failed")
               : event.type === "provider_turn.updated" && queued.type === "provider_turn.updated"
-                ? queued.providerTurn.status === event.providerTurn.status
+                ? queued.providerTurn.status === event.providerTurn.status ||
+                  ((queued.providerTurn.status === "interrupted" ||
+                    queued.providerTurn.status === "cancelled") &&
+                    event.providerTurn.status === "failed")
                 : false;
           if (queuedTurnId === turnId && queuedThreadId === threadId && statusMatches) {
             pendingEventAcks.delete(queued);
