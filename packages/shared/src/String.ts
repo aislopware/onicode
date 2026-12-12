@@ -1,3 +1,5 @@
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@onicode/contracts";
+
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
@@ -261,4 +263,12 @@ export function wordCutStart(text: string, limit: number): number {
   start = graphemeCeil(text, from);
   while (start < text.length - 1 && isWhitespace(text, start)) start++;
   return start;
+}
+
+/** Trims a thread search query and cuts it to the contract limit without splitting a grapheme. */
+export function normalizeThreadSearchQuery(query: string): string {
+  const trimmed = query.trim();
+  if (trimmed.length <= THREAD_SEARCH_QUERY_MAX_LENGTH) return trimmed;
+  const cut = graphemeFloor(trimmed, THREAD_SEARCH_QUERY_MAX_LENGTH);
+  return trimCutPrefix(trimmed.slice(0, cut), trimmed.slice(cut));
 }

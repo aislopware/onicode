@@ -18,9 +18,9 @@ import {
 import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
 } from "@onicode/contracts";
 import { messageSearchTokens } from "@onicode/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@onicode/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@onicode/client-runtime/state/vcs";
 import type {
   EnvironmentId,
@@ -131,7 +131,7 @@ export function useThreadSearch(
   readonly failed: boolean;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
-  const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const normalizedQuery = normalizeThreadSearchQuery(query);
   const scopedEnvironmentIds =
     scope.projectIdsByEnvironment === undefined
       ? environmentIds
