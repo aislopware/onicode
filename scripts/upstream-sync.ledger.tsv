@@ -8890,3 +8890,4 @@ cdbfc4156c	take	clean port
 bf17d66c68	take	preserved already-ahead transcribe-cpp@0.6.0 & catalog.json models@0.5.0, kept oni-speech-reply and Clean up transcripts heading, omitted 2 mobile-nitro files
 dd43d31703	take	clean port
 8d704755b9	take	preserved Onicode wording in htmlRender.ts, kept 6-key agentContextBudget.json (mcpToolListJsonBytes -3B to 84195), omitted already-present claude-haiku-5-5 in evals/run.ts
+a7abd45208	take	omitted 8 removed apps/mobile-nitro files (incl. 4 Android drawables); classic RN uses ENVIRONMENT_MACHINE_SYMBOLS + sfSymbolIcon
