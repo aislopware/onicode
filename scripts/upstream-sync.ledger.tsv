@@ -8638,3 +8638,4 @@ d5a08b2247	take	preserved Onicode line-clamp-3 wrap-break-word; added dir={textD
 31680436a1	take	clean with oni-read-aloud-* and aislopware/onicode
 e806f9c5ba	take	dropped removed HostedPromptLinkLanding and unused useRawLocationHref
 ef6c597456	skip	kept Onicode's toast.tsx motion-reduce:[transition:opacity_.2s]: already disables transform/height sliding while preserving gentle opacity fade and shadow-popup
+1a4545a1b6	take	kept fallbackProjects and text-foreground/80; added dir={textDirection(...)}
