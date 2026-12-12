@@ -25804,5 +25804,10 @@
   "020d18c320e5dd3f": "Descendre",
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+  "d5fee41d56b41893": "Extrait de fichier",
+  "1d693f240f41851d": "Citer",
+  "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
+  "d1e9fedec3944e77": "Commenter la sélection",
+  "742ebcf8df19d4d8": "Commenter"
 }

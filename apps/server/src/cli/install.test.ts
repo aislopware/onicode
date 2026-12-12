@@ -210,6 +210,27 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
         assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
         // A PowerShell command for this window; the saved PATH is left to the user.
         assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
+        // A shim written through a junctioned Onicode home is still ours (even if pruned).
+        if (symlinksSupported) {
+          const olderExe = path.join(runtimeDir, "versions/0.0.1/onicode.exe");
+          yield* fs.makeDirectory(path.dirname(olderExe), { recursive: true });
+          yield* fs.writeFileString(olderExe, "");
+          const junction = path.join(root, "junction");
+          yield* fs.symlink(path.join(root, ".onicode"), junction);
+          yield* fs.writeFileString(
+            shim,
+            `@echo off\r\n"${path.join(junction, "runtime/versions/0.0.1/onicode.exe")}" %*`,
+          );
+          yield* windows(installCli());
+          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+          yield* fs.remove(olderExe);
+          yield* fs.writeFileString(
+            shim,
+            `@echo off\r\n"${path.join(junction, "runtime/versions/0.0.1/onicode.exe")}" %*`,
+          );
+          yield* windows(installCli());
+          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+        }
         // Relative Path entries resolve against cwd, so they must not report binDir as onPath.
         const relativeBinDir = path.relative(process.cwd(), path.join(root, "bin"));
         if (!path.isAbsolute(relativeBinDir)) {

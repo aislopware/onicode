@@ -955,6 +955,9 @@ export const layer: Layer.Layer<
               ]
             : [];
         const finalization = {
+          // Stored usage is never older than this run's snapshot, and a report that arrived
+          // after the turn settled may only be in the store.
+          keepStoredContextUsage: true,
           effects: [
             {
               id: checkpointCaptureEffectId(input.run.id, input.attempt.id),
@@ -1137,6 +1140,7 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
+            keepStoredContextUsage: true,
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {

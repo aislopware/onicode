@@ -44,6 +44,7 @@ import hugeiconsComputerTerminal01 from "@hugeicons/core-free-icons/ComputerTerm
 import hugeiconsCopy01 from "@hugeicons/core-free-icons/Copy01Icon";
 import hugeiconsCpu from "@hugeicons/core-free-icons/CpuIcon";
 import hugeiconsCursor02 from "@hugeicons/core-free-icons/Cursor02Icon";
+import hugeiconsCursorText from "@hugeicons/core-free-icons/CursorTextIcon";
 import hugeiconsDashboardSquare01 from "@hugeicons/core-free-icons/DashboardSquare01Icon";
 import hugeiconsDashedLineCircle from "@hugeicons/core-free-icons/DashedLineCircleIcon";
 import hugeiconsDelete02 from "@hugeicons/core-free-icons/Delete02Icon";
@@ -104,6 +105,7 @@ import hugeiconsPlay from "@hugeicons/core-free-icons/PlayIcon";
 import hugeiconsPlug from "@hugeicons/core-free-icons/PlugIcon";
 import hugeiconsPlusMinus01 from "@hugeicons/core-free-icons/PlusMinus01Icon";
 import hugeiconsQrCode from "@hugeicons/core-free-icons/QrCodeIcon";
+import hugeiconsQuote from "@hugeicons/core-free-icons/QuoteIcon";
 import hugeiconsRedo02 from "@hugeicons/core-free-icons/Redo02Icon";
 import hugeiconsRefreshCw from "@hugeicons/core-free-icons/RefreshCwIcon";
 import hugeiconsRobot01 from "@hugeicons/core-free-icons/Robot01Icon";
@@ -201,6 +203,7 @@ const IconCloud = createIcon(hugeiconsCloud);
 const IconCode = createIcon(hugeiconsCode);
 const IconCopy = createIcon(hugeiconsCopy01);
 const IconCpu = createIcon(hugeiconsCpu);
+const IconCursorText = createIcon(hugeiconsCursorText);
 const IconDeviceDesktop = createIcon(hugeiconsComputer);
 const IconDeviceLaptop = createIcon(hugeiconsLaptop);
 const IconDeviceMobile = createIcon(hugeiconsSmartPhone01);
@@ -270,6 +273,7 @@ const IconPlus = createIcon(hugeiconsAdd01);
 const IconPlusMinus = createIcon(hugeiconsPlusMinus01);
 const IconPointer = createIcon(hugeiconsCursor02);
 const IconQrcode = createIcon(hugeiconsQrCode);
+const IconQuote = createIcon(hugeiconsQuote);
 const IconRefresh = createIcon(hugeiconsRefreshCw);
 const IconRobot = createIcon(hugeiconsRobot01);
 const IconRotate = createIcon(hugeiconsUndo);
@@ -368,6 +372,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   cursorarrow: IconPointer,
   cube: IconBox,
   "chevron.down": IconChevronDown,
+  "character.cursor.ibeam": IconCursorText,
   "chevron.left": IconChevronLeft,
   "chevron.left.forwardslash.chevron.right": IconCode,
   "chevron.right": IconChevronRight,
@@ -457,6 +462,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   terminal: IconTerminal2,
   "text.alignleft": IconAlignLeft,
   "text.bubble": IconMessage,
+  "quote.bubble": IconQuote,
   "questionmark.bubble": IconMessageCircleQuestion,
   "exclamationmark.shield": IconShieldQuestion,
   "bubble.left.and.bubble.right": IconMessage,
