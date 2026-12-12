@@ -15296,6 +15296,20 @@
   "23185f14edb9c8ae": "Discard pending line comments",
   "9864e63ca4ff358a": "Close composer",
   "29fb3b6df867952f": "Comment",
+  "3b15f9504d621ef8": "The review could not be submitted",
+  "0f6d03b1323bca27": "Something went wrong. Try again.",
+  "30f9faf608c0b074": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " approved"
+  ],
   "ea920c951eb5d3d8": "Resolve conflicts",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -15304,6 +15318,9 @@
   "087be4f220cd9c0d": "Enabling…",
   "b581e95321046024": "Confirm approve?",
   "4126e9ffcc03ecca": "Approve workflows to run",
+  "444097f14feb63c5": "Approved",
+  "1549a5d96bbb3b25": "Approve",
+  "5bfd2fec5d870931": "Approving...",
   "249c643b02ef3ea5": [
     "Check out this",
     " ",
@@ -15327,6 +15344,7 @@
   "9118979e7d982335": "Ready for review",
   "68be0490e24fc785": "Approve workflows to run",
   "981704551d2ae102": "Confirm approve?",
+  "dc51df37e4ab575c": "Finish review",
   "cfed8e1691896c65": "Back to this thread's pull requests",
   "a1eaadb274d99e6f": [
     "Open ",
@@ -15915,21 +15933,7 @@
   "9dde74668b73ad29": "Reply",
   "0bfeccb3889fefd7": "Comment",
   "c92c71007261fb79": "Review submitted",
-  "1549a5d96bbb3b25": "Approve",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
   "0521b5748d7f17ca": "Request changes",
-  "3b15f9504d621ef8": "The review could not be submitted",
   "796008d45d7ae861": "The host refused the review. Your draft is still here to try again.",
   "58b486c702e22919": "Summarize your review (optional)",
   "6cbed79da5c82edb": "Summarize your review (required to request changes)",
@@ -16695,7 +16699,6 @@
   "573791b020560b33": "All checks have passed",
   "0e5132973ebc16b0": "Some checks were not successful",
   "9aac6b5a4c32e535": "Some checks haven't completed yet",
-  "444097f14feb63c5": "Approved",
   "1c995f89461b6918": "Approved earlier changes",
   "359dba03e38fe003": "Changes requested earlier changes",
   "bc9204b56ac17f2f": "Review dismissed earlier changes",
@@ -25105,7 +25108,6 @@
       "v": "v"
     }
   ],
-  "dc51df37e4ab575c": "Finish review",
   "ecf7a70f99c95a3a": [
     "The diff could not be loaded, so excerpts are missing: ",
     {

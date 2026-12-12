@@ -15514,6 +15514,19 @@
   "23185f14edb9c8ae": "Descartar comentários de linha pendentes",
   "9864e63ca4ff358a": "Fechar o editor",
   "29fb3b6df867952f": "Comentário",
+  "3b15f9504d621ef8": "Não foi possível enviar a revisão",
+  "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
+  "30f9faf608c0b074": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitação de alteração aprovada",
+        "mr": "Merge request aprovado",
+        "other": "Pull request aprovado"
+      }
+    ]
+  ],
   "ea920c951eb5d3d8": "Resolver conflitos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -15522,6 +15535,9 @@
   "087be4f220cd9c0d": "Ativando…",
   "b581e95321046024": "Confirmar a aprovação?",
   "4126e9ffcc03ecca": "Aprovar a execução dos workflows",
+  "444097f14feb63c5": "Aprovado",
+  "1549a5d96bbb3b25": "Aprovar",
+  "5bfd2fec5d870931": "Aprovando...",
   "249c643b02ef3ea5": [
     "Fazer checkout",
     " ",
@@ -15545,6 +15561,7 @@
   "9118979e7d982335": "Pronto para revisão",
   "68be0490e24fc785": "Aprovar a execução dos workflows",
   "981704551d2ae102": "Confirmar a aprovação?",
+  "dc51df37e4ab575c": "Concluir revisão",
   "cfed8e1691896c65": "Voltar aos pull requests desta thread",
   "a1eaadb274d99e6f": [
     "Abrir ",
@@ -16134,20 +16151,7 @@
   "9dde74668b73ad29": "Responder",
   "0bfeccb3889fefd7": "Comentar",
   "c92c71007261fb79": "Revisão enviada",
-  "1549a5d96bbb3b25": "Aprovar",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitação de alteração aprovada",
-        "mr": "Merge request aprovado",
-        "other": "Pull request aprovado"
-      }
-    ]
-  ],
   "0521b5748d7f17ca": "Solicitar alterações",
-  "3b15f9504d621ef8": "Não foi possível enviar a revisão",
   "796008d45d7ae861": "O host recusou a revisão. Seu rascunho continua aqui para tentar novamente.",
   "58b486c702e22919": "Resuma sua revisão (opcional)",
   "6cbed79da5c82edb": "Resuma sua revisão (obrigatório para solicitar alterações)",
@@ -16912,7 +16916,6 @@
   "573791b020560b33": "Todas as verificações passaram",
   "0e5132973ebc16b0": "Algumas verificações não tiveram sucesso",
   "9aac6b5a4c32e535": "Algumas verificações ainda não terminaram",
-  "444097f14feb63c5": "Aprovado",
   "1c995f89461b6918": "Aprovou alterações anteriores",
   "359dba03e38fe003": "Solicitou mudanças em alterações anteriores",
   "bc9204b56ac17f2f": "Revisão de alterações anteriores descartada",
@@ -25404,7 +25407,6 @@
       "v": "v"
     }
   ],
-  "dc51df37e4ab575c": "Concluir revisão",
   "ecf7a70f99c95a3a": [
     "Não foi possível carregar o diff, então faltam trechos: ",
     {
