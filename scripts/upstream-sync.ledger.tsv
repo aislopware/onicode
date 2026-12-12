@@ -8528,3 +8528,4 @@ e233b81d42	take	fix(opencode): OpenCode 2 text generation names why it failed (#
 ff24085257	skip	removed apps/mobile-nitro surface; classic RN worktree-setup-card.tsx already has scaled 12pt spinner and Background setup pill
 da3ba98389	take	preserved Onicode NFD \p{M}* lookbehind alongside JOINER in terminal-links.ts
 4100463aa7	take	clean port; also preserved first-line body indentation in formatCommitMessage
+0a592cf163	take	kept Onicode stricter regex repeat() in documentPreviewXml.ts, adapted FilePreviewPanel.test.ts to TestArchive + odt/odp, took empty-space span guard in extendedDocumentPreview.ts
