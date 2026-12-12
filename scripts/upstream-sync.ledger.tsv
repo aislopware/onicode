@@ -8730,3 +8730,4 @@ fe9ff67ae8	take	clean
 a73e5fe6e7	take	kept Onicode's PR #1016 steerDeliveryWatcher + preSteerBoundaryPassed over upstream completedPreSteerStep; ported regression test only
 918983ef16	take	skipped 12 removed-surface files (connect/cloud/feedback/McpGateway/relay); preserved McpClientOAuth #1014 callbackPort & Onicode adapter tests; updated Onicode-only tests (HubApprovalRegistry, McpSignInNotices, ClaudeAdapterV2.prewarm)
 c657e0d494	take	kept Onicode's column-aware list-item fence tracker in pullRequestMarkdown.ts (zero-parse, already passes all 6 new list-item fence test cases); ported tests only
+cb29f44064	take	clean
