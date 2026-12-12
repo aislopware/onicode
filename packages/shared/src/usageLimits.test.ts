@@ -806,9 +806,97 @@ describe("pools", () => {
       { title: "Claude Personal", subtitle: null, isCustomName: true },
       { title: "Claude", subtitle: "Mac mini · Team Hub", isCustomName: false },
       { title: "Antigravity", subtitle: "Mac mini", isCustomName: false },
-      { title: "Antigravity", subtitle: "Mac mini · antigravity_2", isCustomName: false },
       { title: "Antigravity", subtitle: "MacBook Pro", isCustomName: false },
     ]);
+    const macMiniAntigravity = sections.find((section) => section.driver === antigravity);
+    expect(macMiniAntigravity?.pooled).toBe(true);
+    expect(macMiniAntigravity?.pool.accounts).toHaveLength(2);
+  });
+
+  it("groups managed Claude pools into one segmented section weighted by activeAccounts", () => {
+    const input = new Map([
+      [
+        EnvironmentId.make("mac-mini"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            providers: [
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                displayName: "Main",
+                accentColor: "#d97757",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "main",
+                  kind: "personal",
+                  egressZone: "default",
+                  countryCode: "VN",
+                  activeAccounts: 5,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeTeam"),
+                displayName: "Team",
+                accentColor: "#2563eb",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "team",
+                  kind: "team",
+                  egressZone: "default",
+                  countryCode: "VN",
+                  activeAccounts: 1,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 60 }] },
+              }),
+              provider({
+                driver: claude,
+                instanceId: ProviderInstanceId.make("claudeAu"),
+                displayName: "AU",
+                accentColor: "#059669",
+                auth: {
+                  status: "authenticated",
+                  type: "customEndpoint",
+                  endpoint: "http://127.0.0.1:4100",
+                },
+                managedPool: {
+                  pool: "au",
+                  kind: "personal",
+                  egressZone: "au",
+                  countryCode: "AU",
+                  activeAccounts: 1,
+                },
+                usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 20 }] },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const sections = collectLimitSections(collectLimitAccounts(input), now);
+    expect(sections).toHaveLength(1);
+    const [section] = sections;
+    expect(section?.pooled).toBe(true);
+    expect(section?.displayName).toBe("Claude Managed");
+    expect(section?.pool.accounts.map((account) => account.displayName)).toEqual([
+      "Main",
+      "AU",
+      "Team",
+    ]);
+    // Weighted average used = (5*10 + 1*60 + 1*20) / 7 = 130 / 7 = 18.57% -> 81% remaining.
+    expect(section?.pool.windows[0]?.remainingPercent).toBe(81);
+    expect(section?.pool.windows[0]?.columns).toHaveLength(3);
   });
 
   it("keeps failed hub notices visible when two native instances collide on the same email and workspace", () => {

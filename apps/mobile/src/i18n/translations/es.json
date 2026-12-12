@@ -12520,7 +12520,25 @@
     ["environment"],
     ", pero no cambiar sus ajustes."
   ],
+  "837f127b47fe292d": [
+    "Synced ",
+    ["count"],
+    " pools (",
+    ["created"],
+    " added, ",
+    ["updated"],
+    " updated)."
+  ],
+  "3fd13478f3e75809": ["All ", ["count"], " pools are up to date."],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "No se pudo actualizar el inicio de sesión del proveedor.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",
   "706a381ab54273c1": "No se ofrece inicio de sesión en la app. Sigue la documentación del proveedor para terminar la configuración.",
   "e127a4080352792f": "Conéctate para cargar los modelos",
@@ -12622,7 +12640,6 @@
   "5e40373706a2f8cd": "Las ejecuciones comparten un hilo, cada una en una sesión nueva sin el contexto de las anteriores. Al eliminarlo también se elimina esta tarea.",
   "77a5ed2fca169850": "Las ejecuciones van a",
   "cdb305d7c5065a39": "Hilo",
-  "9d1b5fc49478c312": "Lo inicia la primera ejecución",
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "a7b5526677a20ae6": "Ejecutar en",
   "688481c7d3782a33": "Nuevo worktree",
@@ -13413,6 +13430,7 @@
   "c3b53d05717c10dd": "Control de versiones",
   "52e452daee895624": "Programación",
   "95dff7744f1a61f7": "Elemento sincronizado",
+  "9d1b5fc49478c312": "Lo inicia la primera ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "652b56316179c8ac": "Cada semana",
   "dfa48ee9d2d04b19": [
@@ -14911,6 +14929,8 @@
   "de533f3b7a625f7b": "Modelo no disponible",
   "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
   "3affeaee1763fbcb": "Favoritos",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "Modo de ejecución",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gestionar modelos ocultos",
@@ -14998,6 +15018,9 @@
   "e3c5b4c1821c139f": "No se pudo copiar la solicitud. Inténtalo de nuevo.",
   "809a44f7d19a7a67": "Gestionar uso",
   "81a989fc31822ef0": "No se pudo abrir ChatGPT. Ve a chatgpt.com → Settings → Usage.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "Solicitud copiada. Envíala al administrador de tu espacio de trabajo.",
   "f67e08a6379e5113": "Has alcanzado el límite de tu espacio de trabajo para usar tu plan de ChatGPT en otras apps. Copia una solicitud para pedir al administrador de tu espacio de trabajo más límite de uso.",
   "b152a7ea4ea18e5b": "Revisa tus ajustes de uso en ChatGPT.",
@@ -15006,6 +15029,8 @@
   "848872c6a6fcce86": ["Se alcanzó el límite de uso. Se restableció ", ["date"], "."],
   "e071a7d8652e5d25": ["Se alcanzó el límite de uso. Se restablece ", ["date"], "."],
   "7b4a828c9d56d0e4": "Se alcanzó el límite de uso. El proveedor no indicó cuándo se restablece. Vuelve a intentarlo manualmente cuando tu límite esté disponible.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "Cancelar reanudación automática",
   "aaa782de8438d020": "Reanudar tras posponer",
   "35caf7a3c7b51ac3": "Reanudar ahora",
@@ -15607,6 +15632,16 @@
   "1d27750e85c2b8dc": "Cuenta",
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
   "5b846858b8f65524": [

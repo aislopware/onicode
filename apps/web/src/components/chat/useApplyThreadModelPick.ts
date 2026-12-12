@@ -33,7 +33,11 @@ export function useApplyThreadModelPick() {
     if (pick.instanceId !== thread.modelSelection.instanceId) return;
     const result = await setModelSelection({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, modelSelection: pick },
+      input: {
+        threadId: target.threadId,
+        modelSelection: pick,
+        ...(draft.accountRouting !== undefined ? { accountRouting: draft.accountRouting } : {}),
+      },
     });
     if (result._tag === "Success") {
       useComposerDraftStore.getState().releaseModelSelection(target, pick);

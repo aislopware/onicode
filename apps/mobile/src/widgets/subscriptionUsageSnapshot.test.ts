@@ -110,6 +110,26 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
+  it("includes Antigravity subscription limits in widget snapshots", () => {
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations([
+        provider({
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId: ProviderInstanceId.make("antigravity"),
+          displayName: "Antigravity",
+          usageLimits: {
+            checkedAt,
+            windows: [
+              { ...window, id: "gemini-session", label: "Gemini · 5 hours", usedPercent: 25 },
+            ],
+          },
+        }),
+      ]),
+      deepLink,
+    );
+    expect(snapshot.providers.map((entry) => entry.name)).toEqual(["Antigravity"]);
+    expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(75);
+  });
   it("extends widget expiry after unchanged polls via check-stamp deltas without resending catalogs", () => {
     const farReset = "2026-09-05T18:00:00.000Z";
     const models = Array.from({ length: 20 }, (_, index) => ({

@@ -6,14 +6,15 @@ import type { ReactNode } from "react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ModelPickerRailItem, ModelPickerRailTab } from "./modelPickerPools";
 
-export type ModelPickerTab = "all" | ProviderInstanceId;
+export type ModelPickerTab = ModelPickerRailTab;
 
-/** The model picker's provider column: All, then one tab per provider showing only its models. */
+/** The model picker's provider column: All, then one tab per pool or standalone provider. */
 export function ModelPickerProviderTabs(props: {
   value: ModelPickerTab;
   onValueChange: (tab: ModelPickerTab) => void;
-  entries: ReadonlyArray<ProviderInstanceEntry>;
+  items: ReadonlyArray<ModelPickerRailItem>;
   badgedInstanceIds: ReadonlySet<ProviderInstanceId>;
   isLockedOut: (entry: ProviderInstanceEntry) => boolean;
   /** Pins an Add provider action under the scrolling provider list. */
@@ -53,20 +54,22 @@ export function ModelPickerProviderTabs(props: {
       >
         {tab("all", gt`All models`, <LayoutGridIcon className="size-3.5" aria-hidden />)}
         <div aria-hidden className="mx-2 my-1 h-px shrink-0 bg-border" />
-        {props.entries.map((entry) =>
-          tab(
-            entry.instanceId,
-            entry.displayName,
+        {props.items.map((item) => {
+          const entry = item.representative;
+          const lockedOut = item.members.every((member) => props.isLockedOut(member));
+          return tab(
+            item.tab,
+            item.label,
             <ProviderInstanceIcon
               driverKind={entry.driverKind}
-              displayName={entry.displayName}
-              accentColor={entry.accentColor}
+              displayName={item.label}
+              accentColor={item.kind === "pool" ? undefined : entry.accentColor}
               acpRegistryAgentId={entry.acpRegistryAgentId}
               acpRegistryIconUrl={entry.acpRegistryIconUrl}
-              showBadge={props.badgedInstanceIds.has(entry.instanceId)}
+              showBadge={item.kind === "instance" && props.badgedInstanceIds.has(entry.instanceId)}
               // Brand colour marks the chosen provider; the rest stay quiet until pointed at.
               className={
-                props.value === entry.instanceId
+                props.value === item.tab
                   ? "size-4"
                   : "size-4 opacity-55 grayscale transition-[filter,opacity] duration-100 group-hover/tab:opacity-100 group-hover/tab:grayscale-0"
               }
@@ -74,9 +77,9 @@ export function ModelPickerProviderTabs(props: {
               indicatorBackground="var(--popover)"
               badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
             />,
-            props.isLockedOut(entry),
-          ),
-        )}
+            lockedOut,
+          );
+        })}
         <Tabs.Indicator
           // A keyboard move lands at once: the plate must not trail the focus ring.
           className="pointer-events-none absolute top-0 left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) translate-y-(--active-tab-top) rounded-(--control-radius) bg-card shadow-raised transition-[translate,height] duration-200 ease-out-quint motion-reduce:transition-none in-[[role=tablist]:has(:focus-visible)]:transition-none dark:bg-white/8 forced-colors:border-2 forced-colors:border-foreground"

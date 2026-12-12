@@ -12551,7 +12551,25 @@
     ["environment"],
     " mais pas modifier leurs paramètres."
   ],
+  "837f127b47fe292d": [
+    "Synced ",
+    ["count"],
+    " pools (",
+    ["created"],
+    " added, ",
+    ["updated"],
+    " updated)."
+  ],
+  "3fd13478f3e75809": ["All ", ["count"], " pools are up to date."],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "Impossible de mettre à jour la connexion au fournisseur.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "Recherche des méthodes de connexion…",
   "706a381ab54273c1": "Aucune connexion dans l’app proposée. Suivez la documentation du fournisseur pour terminer la configuration.",
   "e127a4080352792f": "Connectez-vous pour charger les modèles",
@@ -12653,7 +12671,6 @@
   "5e40373706a2f8cd": "Les exécutions partagent un même fil, chacune dans une nouvelle session sans le contexte des exécutions précédentes. Supprimer le fil supprime aussi cette tâche.",
   "77a5ed2fca169850": "Les exécutions vont dans",
   "cdb305d7c5065a39": "Fil",
-  "9d1b5fc49478c312": "Démarré par la première exécution",
   "d4b2f7ee5a355f8b": "Espace de travail",
   "a7b5526677a20ae6": "Exécuter dans",
   "688481c7d3782a33": "Nouveau worktree",
@@ -13442,6 +13459,7 @@
   "c3b53d05717c10dd": "Gestion de versions",
   "52e452daee895624": "Planification",
   "95dff7744f1a61f7": "Élément synchronisé",
+  "9d1b5fc49478c312": "Démarré par la première exécution",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "652b56316179c8ac": "Toutes les semaines",
   "dfa48ee9d2d04b19": [
@@ -14945,6 +14963,8 @@
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
   "3affeaee1763fbcb": "Favoris",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "Exécution",
   "eb063890f20c2cbb": "Catalogue",
   "a146ee1d9ef69ff7": "Gérer les modèles masqués",
@@ -15032,6 +15052,9 @@
   "e3c5b4c1821c139f": "Impossible de copier la demande. Réessayez.",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "81a989fc31822ef0": "Impossible d’ouvrir ChatGPT. Allez sur chatgpt.com → Settings → Usage.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "Demande copiée. Envoyez-la à l’administrateur de votre espace de travail.",
   "f67e08a6379e5113": "Vous avez atteint la limite de votre espace de travail pour l’utilisation de votre forfait ChatGPT dans d’autres apps. Copiez une demande pour solliciter une hausse des limites d’utilisation auprès de l’administrateur de votre espace de travail.",
   "b152a7ea4ea18e5b": "Vérifiez vos paramètres d’utilisation dans ChatGPT.",
@@ -15040,6 +15063,8 @@
   "848872c6a6fcce86": ["Limite d’utilisation atteinte. Réinitialisé le ", ["date"], "."],
   "e071a7d8652e5d25": ["Limite d’utilisation atteinte. Réinitialisation le ", ["date"], "."],
   "7b4a828c9d56d0e4": "Limite d’utilisation atteinte. Le fournisseur n’a pas indiqué d’heure de réinitialisation. Réessayez manuellement quand votre limite sera disponible.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "Annuler la reprise automatique",
   "aaa782de8438d020": "Reprendre après la mise en veille",
   "35caf7a3c7b51ac3": "Reprendre maintenant",
@@ -15637,6 +15662,16 @@
   "1d27750e85c2b8dc": "Compte",
   "d0fa717d49d42313": "Masquer l’e-mail du compte",
   "9028c87074e02483": "Afficher l’e-mail du compte",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "Connecté",
   "689e6589f69aad05": "Source",
   "5b846858b8f65524": [

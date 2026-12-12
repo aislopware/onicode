@@ -10,6 +10,8 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
+import { resolveLimitRecoveryPoolSuggestion } from "@onicode/shared/providerPools";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { queuedRunEditBlockedReason } from "@onicode/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -3076,6 +3078,17 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const limitRecoveryPoolSuggestion =
+    limitRecoveryRun !== null && activeThreadShell !== null
+      ? resolveLimitRecoveryPoolSuggestion({
+          currentSelection: activeThreadShell.modelSelection,
+          accountRouting: activeThreadShell.accountRouting,
+          providers: providerStatuses,
+          settings,
+          projectId: activeProject?.id ?? null,
+          nowMs: Date.parse(nowMinute),
+        })
+      : null;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3088,6 +3101,45 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          switchSuggestion:
+            limitRecoveryPoolSuggestion !== null
+              ? {
+                  targetName: resolveProviderInstanceDisplayName(
+                    limitRecoveryPoolSuggestion.targetProvider,
+                  ),
+                  headroomPercent: limitRecoveryPoolSuggestion.headroomPercent,
+                  startsFreshSession: limitRecoveryPoolSuggestion.startsFreshSession,
+                  onContinueOnAccount: async () => {
+                    const accountRouting =
+                      activeThreadShell.accountRouting?.mode === "auto"
+                        ? activeThreadShell.accountRouting
+                        : {
+                            mode: "pinned" as const,
+                            poolId: limitRecoveryPoolSuggestion.pool.poolId,
+                          };
+                    const result = await startThreadTurn({
+                      environmentId,
+                      input: {
+                        threadId: activeThreadShell.id,
+                        manualContinuationOfRunId: limitRecoveryRun.runId,
+                        modelSelection: limitRecoveryPoolSuggestion.modelSelection,
+                        accountRouting,
+                        message: {
+                          messageId: newMessageId(),
+                          role: "user",
+                          // oxlint-disable-next-line onicode/no-untranslated-copy -- fallback prompt dropped by servers supporting native resume
+                          text: "Continue where you left off.",
+                          attachments: [],
+                        },
+                        runtimeMode,
+                        interactionMode: DEFAULT_INTERACTION_MODE,
+                        dispatchMode: "start",
+                      },
+                    });
+                    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                  },
+                }
+              : null,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3465,6 +3517,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
+    onAccountRoutingChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
@@ -4464,6 +4517,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
+                                onAccountRoutingChange={onAccountRoutingChangeStable}
                                 onOpenProviderSetup={openProviderSetupStable}
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}

@@ -1792,6 +1792,10 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+      const currentDraftForSend = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      const outgoingAccountRouting = currentDraftForSend?.accountRouting;
       const startPromise = startThreadTurn({
         environmentId,
         input: {
@@ -1808,6 +1812,9 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           },
           modelSelection: ctxSelectedModelSelection,
+          ...(outgoingAccountRouting !== undefined
+            ? { accountRouting: outgoingAccountRouting }
+            : {}),
           titleSeed: title,
           runtimeMode: sendRuntimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

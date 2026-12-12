@@ -30,12 +30,21 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { hourCycleOption } from "./messageTimestamp";
 import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
+export interface MobileLimitRecoverySwitchSuggestion {
+  readonly targetName: string;
+  readonly headroomPercent: number | null;
+  readonly startsFreshSession: boolean;
+  readonly onContinueOnAccount: () => Promise<void>;
+}
+
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  switchSuggestion,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
   const gt = useGT();
   const is24Hour = useSystem24HourClock();
@@ -67,6 +76,7 @@ export function UsageLimitRecoveryCard({
   );
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -172,6 +182,23 @@ export function UsageLimitRecoveryCard({
             .finally(() => setActionPending(false));
         },
       };
+  const canSwitch = thread.settledOverride !== "settled" && switchSuggestion != null;
+  const continueLabel = switchSuggestion
+    ? switchSuggestion.headroomPercent !== null
+      ? gt`Continue on ${{ account: switchSuggestion.targetName }} (${{ percent: Math.round(switchSuggestion.headroomPercent) }}% left)`
+      : gt`Continue on ${{ account: switchSuggestion.targetName }}`
+    : null;
+  async function continueOnAlternateAccount() {
+    if (!switchSuggestion || switching || pending) return;
+    setSwitching(true);
+    setError(null);
+    try {
+      await switchSuggestion.onContinueOnAccount();
+    } catch (cause) {
+      setError(errorDisplayMessage(cause, m) ?? gt`Could not switch account.`);
+    }
+    setSwitching(false);
+  }
   return (
     <View
       accessibilityRole={chatGptLimit ? "alert" : undefined}
@@ -210,15 +237,25 @@ export function UsageLimitRecoveryCard({
                       ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
                       : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                   : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
+          {canSwitch && switchSuggestion?.startsFreshSession
+            ? ` ${gt`Switching starts a fresh session with a summary.`}`
+            : ""}
         </Text>
-        {chatGptLimit || canSchedule ? (
+        {canSwitch || chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+            {canSwitch && continueLabel ? (
+              <RecoveryAction
+                label={switching ? gt`Switching…` : continueLabel}
+                disabled={switching || pending}
+                onPress={() => void continueOnAlternateAccount()}
+              />
+            ) : null}
             {chatGptLimit ? (
               <RecoveryAction
                 label={action.label}
                 role={action.role}
-                disabled={actionPending}
+                disabled={actionPending || switching}
                 onPress={action.run}
               />
             ) : null}
@@ -234,12 +271,12 @@ export function UsageLimitRecoveryCard({
                           ? gt`Resume now`
                           : gt`Resume at reset`
                   }
-                  disabled={pending}
+                  disabled={pending || switching}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || (!snoozed && resetPassed)}
+                  disabled={pending || switching || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>

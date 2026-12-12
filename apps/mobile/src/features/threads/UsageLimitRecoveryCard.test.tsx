@@ -86,4 +86,34 @@ describe("UsageLimitRecoveryCard", () => {
       actions,
     );
   });
+
+  it("renders a 1-click Continue on Account CTA even when resetAt is null", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: 0 });
+    const onContinueOnAccount = vi.fn(async () => {});
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <UsageLimitRecoveryCard
+          thread={failedThread(null)}
+          environmentId={"env-1" as EnvironmentId}
+          switchSuggestion={{
+            targetName: "AU",
+            headroomPercent: 92,
+            startsFreshSession: true,
+            onContinueOnAccount,
+          }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("Switching starts a fresh session with a summary.");
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Continue on AU (92% left)"]);
+    act(() => {
+      buttons[0]?.click();
+    });
+    expect(onContinueOnAccount).toHaveBeenCalledTimes(1);
+  });
 });

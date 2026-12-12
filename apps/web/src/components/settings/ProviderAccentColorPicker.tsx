@@ -11,6 +11,30 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
+/** Curated Capy-calibrated swatches for distinguishing multi-account provider instances. */
+const PROVIDER_ACCENT_PRESET_COLORS = [
+  "#d97757",
+  "#2563eb",
+  "#059669",
+  "#7c3aed",
+  "#d97706",
+  "#e11d48",
+  "#0d9488",
+  "#475569",
+] as const;
+
+export function nextUnusedProviderAccentColor(usedColors: Iterable<string | undefined>): string {
+  const used = new Set(
+    [...usedColors]
+      .map((color) => normalizeProviderAccentColor(color)?.toLowerCase())
+      .filter((color): color is string => color !== undefined),
+  );
+  return (
+    PROVIDER_ACCENT_PRESET_COLORS.find((swatch) => !used.has(swatch.toLowerCase())) ??
+    PROVIDER_ACCENT_PRESET_COLORS[used.size % PROVIDER_ACCENT_PRESET_COLORS.length]!
+  );
+}
+
 function ProviderCustomColorPanel(props: {
   readonly value: string;
   readonly onPreview: (value: string) => void;
@@ -67,6 +91,34 @@ function ProviderCustomColorPanel(props: {
         />
       </div>
       <div className="grid gap-3 p-3">
+        <div
+          className="flex items-center justify-between gap-1"
+          role="group"
+          aria-label={gt`Preset accent colors`}
+        >
+          {PROVIDER_ACCENT_PRESET_COLORS.map((swatch) => {
+            const active = currentColor.toLowerCase() === swatch.toLowerCase();
+            return (
+              <button
+                key={swatch}
+                type="button"
+                aria-label={gt`Preset color ${{ color: swatch }}`}
+                aria-pressed={active}
+                onClick={() => {
+                  setHsv(hexToHsv(swatch));
+                  setHexDraft(null);
+                  onCommit(swatch);
+                }}
+                className={
+                  active
+                    ? "size-5 cursor-pointer rounded-full ring-2 ring-inset ring-background outline-none"
+                    : "size-5 cursor-pointer rounded-full opacity-90 outline-none transition-opacity hover:opacity-100 focus-visible:outline-ring-inset"
+                }
+                style={{ backgroundColor: swatch }}
+              />
+            );
+          })}
+        </div>
         <div onPointerDownCapture={startDrag}>
           <ColorHueSlider
             label={gt`Accent color hue`}

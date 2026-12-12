@@ -12344,7 +12344,25 @@
     ["environment"],
     "'s providers but can't change their settings."
   ],
+  "837f127b47fe292d": [
+    "Synced ",
+    ["count"],
+    " pools (",
+    ["created"],
+    " added, ",
+    ["updated"],
+    " updated)."
+  ],
+  "3fd13478f3e75809": ["All ", ["count"], " pools are up to date."],
+  "5165af673d265f5e": "Could not sync Managed Claude pools.",
+  "0b4f73315e25e288": "Syncing Managed Claude pools…",
+  "13506585e5be0436": "Sync Managed Claude pools",
+  "c838d2e931620e35": ["Antigravity ", ["number"]],
+  "73aa99456e0b0630": "Could not add Google account.",
+  "188f6f8807fc3c57": "Adding Google account…",
+  "32434ed6b3439f6e": "Add Google account",
   "caa7d94f4b91f896": "Could not update provider sign-in.",
+  "d617aae9b165e14e": "Sign in again to isolate this account from other Google accounts.",
   "87db335d17f1a59a": "Discovering sign-in methods…",
   "706a381ab54273c1": "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
   "e127a4080352792f": "Connect to load models",
@@ -12446,7 +12464,6 @@
   "5e40373706a2f8cd": "Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.",
   "77a5ed2fca169850": "Runs go to",
   "cdb305d7c5065a39": "Thread",
-  "9d1b5fc49478c312": "Started by the first run",
   "d4b2f7ee5a355f8b": "Workspace",
   "a7b5526677a20ae6": "Run in",
   "688481c7d3782a33": "New worktree",
@@ -13215,6 +13232,7 @@
   "c3b53d05717c10dd": "Source control",
   "52e452daee895624": "Schedule",
   "95dff7744f1a61f7": "Synced item",
+  "9d1b5fc49478c312": "Started by the first run",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "652b56316179c8ac": "Every week",
   "dfa48ee9d2d04b19": [
@@ -14696,6 +14714,8 @@
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "3affeaee1763fbcb": "Favorites",
+  "5b0fafedfe294202": "Account",
+  "e29e9bdea318f13b": "Auto",
   "9102cb0042528fe0": "Runtime",
   "eb063890f20c2cbb": "Catalog",
   "a146ee1d9ef69ff7": "Manage hidden models",
@@ -14781,6 +14801,9 @@
   "e3c5b4c1821c139f": "Could not copy the request. Try again.",
   "809a44f7d19a7a67": "Manage usage",
   "81a989fc31822ef0": "Could not open ChatGPT. Go to chatgpt.com → Settings → Usage.",
+  "7ac4661696d11c00": ["Continue on ", ["account"], " (", ["percent"], "% left)"],
+  "ae7d0d014fefe0c0": ["Continue on ", ["account"]],
+  "045a44153ae6f089": "Could not switch account.",
   "7d916906b652735a": "Request copied. Send it to your workspace admin.",
   "f67e08a6379e5113": "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
   "b152a7ea4ea18e5b": "Review your usage settings in ChatGPT.",
@@ -14789,6 +14812,8 @@
   "848872c6a6fcce86": ["Usage limit reached. Reset ", ["date"], "."],
   "e071a7d8652e5d25": ["Usage limit reached. Resets ", ["date"], "."],
   "7b4a828c9d56d0e4": "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+  "7f1bdc6142481cc2": "Switching starts a fresh session with a summary.",
+  "7d57a302bcf7ca5d": "Switching…",
   "a1e2aa31871695e4": "Cancel auto-resume",
   "aaa782de8438d020": "Resume after snooze",
   "35caf7a3c7b51ac3": "Resume now",
@@ -15380,6 +15405,16 @@
   "1d27750e85c2b8dc": "Account",
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
   "5b846858b8f65524": [

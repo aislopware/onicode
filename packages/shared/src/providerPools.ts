@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderPoolId,
   resolveProjectProviderInstanceEnabled,
+  type ModelSelection,
   type ProjectId,
   type ProviderInstanceId,
   type ProviderPoolConfig,
@@ -11,6 +12,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
   type ServerSettings,
+  type ThreadAccountRouting,
 } from "@onicode/contracts";
 
 import { exhaustedUsageWindow } from "./usageLimits.ts";
@@ -588,4 +590,88 @@ export function earliestPoolResetAt(input: {
   return earliest === null
     ? null
     : { resetsAt: earliest.resetsAt, instanceId: earliest.instanceId };
+}
+
+export interface LimitRecoveryPoolSuggestion {
+  readonly pool: ResolvedProviderPool;
+  readonly targetProvider: ServerProvider;
+  readonly modelSelection: ModelSelection;
+  readonly headroomPercent: number | null;
+  readonly stale: boolean;
+  readonly crossesZone: boolean;
+  readonly startsFreshSession: boolean;
+}
+
+/**
+ * Recommends the best healthy sibling account in the same pool for a manual 1-click
+ * limit-recovery continuation (works even when the exhausted account has no `resetAt`).
+ */
+export function resolveLimitRecoveryPoolSuggestion(input: {
+  readonly currentSelection: ModelSelection;
+  readonly accountRouting?: ThreadAccountRouting | null | undefined;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings?:
+    | Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">
+    | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+  readonly nowMs: number;
+}): LimitRecoveryPoolSuggestion | null {
+  const currentProvider = input.providers.find(
+    (provider) => provider.instanceId === input.currentSelection.instanceId,
+  );
+  const pools = resolveEffectiveProviderPools({
+    settings: input.settings,
+    providers: input.providers,
+    projectId: input.projectId ?? null,
+  });
+  const pool =
+    (input.accountRouting
+      ? pools.find(
+          (entry) =>
+            entry.poolId === input.accountRouting?.poolId &&
+            (currentProvider === undefined || entry.driver === currentProvider.driver),
+        )
+      : undefined) ?? findPoolForInstance(pools, input.currentSelection.instanceId);
+  if (pool === undefined || pool.members.length < 2) return null;
+
+  const ranked = rankPoolMembers({
+    pool,
+    model: input.currentSelection.model,
+    nowMs: input.nowMs,
+    currentInstanceId: input.currentSelection.instanceId,
+    preferredEgressZone: currentProvider?.managedPool?.egressZone,
+    excludedInstanceIds: new Set([input.currentSelection.instanceId]),
+    ...(currentProvider
+      ? { excludedIdentityKeys: new Set([providerAccountIdentityKey(currentProvider)]) }
+      : {}),
+    purpose: "recovery",
+  });
+  const best = ranked[0];
+  if (best === undefined) return null;
+
+  const targetProvider = best.member.provider;
+  const currentZone = currentProvider?.managedPool?.egressZone;
+  const targetZone = targetProvider.managedPool?.egressZone;
+  const crossesZone =
+    currentZone !== undefined && targetZone !== undefined && currentZone !== targetZone;
+  const currentGroupKey = currentProvider?.continuation?.groupKey;
+  const targetGroupKey = targetProvider.continuation?.groupKey;
+  const startsFreshSession =
+    crossesZone ||
+    currentGroupKey === undefined ||
+    targetGroupKey === undefined ||
+    currentGroupKey !== targetGroupKey;
+
+  return {
+    pool,
+    targetProvider,
+    modelSelection: {
+      ...input.currentSelection,
+      instanceId: targetProvider.instanceId,
+    },
+    headroomPercent: best.headroom.stale ? null : best.headroom.headroomPercent,
+    stale: best.headroom.stale,
+    crossesZone,
+    startsFreshSession,
+  };
 }

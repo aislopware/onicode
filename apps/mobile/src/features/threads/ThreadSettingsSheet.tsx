@@ -21,8 +21,20 @@ import type {
   ProviderOptionSelection,
   RuntimeMode,
   ServerSettings,
+  ThreadAccountRouting,
   ThreadId,
 } from "@onicode/contracts";
+import {
+  findPoolForInstance,
+  providerHeadroom,
+  rankPoolMembers,
+  resolveEffectiveProviderPools,
+} from "@onicode/shared/providerPools";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
+} from "@onicode/client-runtime/state/provider-instance-display";
+import { useNowMinuteMs } from "../../lib/clock";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -300,6 +312,11 @@ type ThreadSettingsSessionProps = {
   readonly cwd: string | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
+  readonly accountRouting?: ThreadAccountRouting | null;
+  readonly onSelectPoolAccount?: (
+    instanceId: ProviderInstanceId,
+    accountRouting: ThreadAccountRouting | null,
+  ) => void;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
   readonly prompt: string;
@@ -322,7 +339,14 @@ export type ExistingThreadSettingsRouteParams = {
 
 type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
+  readonly projectId: ProjectId | null;
   readonly providerInstanceId?: ProviderInstanceId;
+  readonly lockedProviderInstanceId?: ProviderInstanceId;
+  readonly accountRouting?: ThreadAccountRouting | null;
+  readonly onSelectPoolAccount?: (
+    instanceId: ProviderInstanceId,
+    accountRouting: ThreadAccountRouting | null,
+  ) => void;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
@@ -680,7 +704,11 @@ function ThreadSettingsSessionProvider(
 
   const value = {
     environmentId,
+    projectId: props.projectId,
     providerInstanceId: props.providerInstanceId,
+    lockedProviderInstanceId: props.lockedProviderInstanceId,
+    accountRouting: props.accountRouting,
+    onSelectPoolAccount: props.onSelectPoolAccount,
     providerGroups,
     manageHidden,
     setManageHidden,
@@ -1078,15 +1106,142 @@ function ThreadSettingsOptionsItem(props: {
   const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
-  const selectedProvider = session.environmentId
-    ? (configs
-        .get(session.environmentId)
-        ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
-    : null;
+  const nowMs = useNowMinuteMs();
+  const serverConfig = session.environmentId ? (configs.get(session.environmentId) ?? null) : null;
+  const selectedProvider =
+    serverConfig?.providers.find(
+      (provider) => provider.instanceId === session.providerInstanceId,
+    ) ?? null;
+  const activePool =
+    serverConfig !== null && session.providerInstanceId !== undefined
+      ? findPoolForInstance(
+          resolveEffectiveProviderPools({
+            settings: serverConfig.settings,
+            providers: serverConfig.providers,
+            projectId: session.projectId,
+          }),
+          session.providerInstanceId,
+        )
+      : undefined;
+  const showPoolStrip =
+    activePool !== undefined &&
+    activePool.members.length >= 2 &&
+    session.onSelectPoolAccount !== undefined &&
+    session.lockedProviderInstanceId === undefined;
+  const isAutoRouting =
+    showPoolStrip &&
+    session.accountRouting?.mode === "auto" &&
+    session.accountRouting.poolId === activePool.poolId;
 
   return (
     <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
       <ChatGptSharingStatus provider={selectedProvider} />
+      {showPoolStrip ? (
+        <View className="pb-4">
+          <Text className="px-5 pb-2 pt-2 text-sm font-oni-medium text-foreground-muted">
+            {gt({ context: "account selector heading in thread settings" })`Account`}
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerClassName="gap-1.5 px-4"
+          >
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: isAutoRouting }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                const best = rankPoolMembers({
+                  pool: activePool,
+                  model: session.displayedModelSelection?.model,
+                  nowMs,
+                  currentInstanceId: session.providerInstanceId,
+                  purpose: "new_thread",
+                })[0];
+                const targetId =
+                  best?.member.instanceId ??
+                  session.providerInstanceId ??
+                  activePool.members[0]!.instanceId;
+                session.onSelectPoolAccount?.(targetId, {
+                  mode: "auto",
+                  poolId: activePool.poolId,
+                });
+              }}
+              className={cn(
+                "min-h-9 flex-row items-center rounded-full border px-3.5 py-1.5",
+                isAutoRouting
+                  ? "border-primary bg-primary/10"
+                  : "border-border-subtle bg-grouped-card",
+              )}
+            >
+              <Text
+                className={cn(
+                  "text-sm font-oni-medium",
+                  isAutoRouting ? "text-primary" : "text-foreground",
+                )}
+              >
+                {gt({ context: "automatic account routing inside a provider pool" })`Auto`}
+              </Text>
+            </Pressable>
+            {activePool.members.map((member) => {
+              const selected = !isAutoRouting && session.providerInstanceId === member.instanceId;
+              const headroom = providerHeadroom(
+                member.provider,
+                nowMs,
+                session.displayedModelSelection?.model,
+              );
+              const accent = normalizeProviderAccentColor(member.provider.accentColor);
+              return (
+                <Pressable
+                  key={member.instanceId}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    session.onSelectPoolAccount?.(member.instanceId, {
+                      mode: "pinned",
+                      poolId: activePool.poolId,
+                    });
+                  }}
+                  className={cn(
+                    "min-h-9 flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5",
+                    selected
+                      ? "border-primary bg-primary/10"
+                      : "border-border-subtle bg-grouped-card",
+                  )}
+                >
+                  {accent ? (
+                    <View className="size-2 rounded-full" style={{ backgroundColor: accent }} />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-sm font-oni-medium",
+                      selected ? "text-primary" : "text-foreground",
+                    )}
+                  >
+                    {resolveProviderInstanceDisplayName(member.provider)}
+                  </Text>
+                  <Text
+                    className={cn(
+                      "text-xs",
+                      headroom.stale || headroom.headroomPercent === null
+                        ? "text-foreground-muted"
+                        : headroom.exhausted
+                          ? "tabular-nums text-warning-foreground"
+                          : "tabular-nums text-foreground-muted",
+                    )}
+                  >
+                    {headroom.stale || headroom.headroomPercent === null
+                      ? "-"
+                      : `${Math.round(headroom.headroomPercent)}%`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
       <Text className="px-5 pb-2 pt-2 text-sm font-oni-medium text-foreground-muted">
         <T>Options</T>
       </Text>
@@ -1644,8 +1799,10 @@ export function ExistingThreadSettingsRouteScreen({
         option.selection.instanceId === modelSelection.instanceId &&
         option.selection.model === modelSelection.model,
     ) ?? null;
-  const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(route.params, selection);
+  const updateModelSelection = (
+    selection: ModelSelection,
+    accountRouting?: ThreadAccountRouting | null,
+  ) => selectThreadModel(route.params, selection, accountRouting);
 
   return (
     <ThreadSettingsPickerScreen
@@ -1656,6 +1813,14 @@ export function ExistingThreadSettingsRouteScreen({
       cwd={selectedThreadCwd}
       providerInstanceId={modelSelection.instanceId}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
+      accountRouting={selectedThread.accountRouting ?? null}
+      onSelectPoolAccount={(instanceId, accountRouting) => {
+        const nextSelection: ModelSelection = {
+          ...modelSelection,
+          instanceId,
+        };
+        updateModelSelection(nextSelection, accountRouting);
+      }}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
       prompt={prompt}
