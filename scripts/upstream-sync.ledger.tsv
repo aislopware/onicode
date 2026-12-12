@@ -8500,3 +8500,4 @@ af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-ob
 0a682725da	take	preserved useIssueSummary, size=icon-sm, and <Plus /> in RightPanelTabs.tsx
 1736be94ab	skip	removed apps/mobile-nitro surface; classic RN apps/mobile already shimmers working rows and sets tintColorClassName
 5099905753	take	fix(shared): count Thai and Lao sara am in custom project monogram letters (#53214)
+25474047c0	take	omitted removed ManagedEndpointRuntime.test.ts; appended directory-slot rotation test
