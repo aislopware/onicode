@@ -7,7 +7,6 @@
   },
   "type": "module",
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "build:aot": "node ../../scripts/build-farm.ts"
   },

@@ -148,7 +148,6 @@ const runDelegation = (input: {
       ProviderAdapterRegistry.layerSingle(adapter),
       {
         runEffectWorker: false,
-        runContinuationWorker: true,
         wrapProjectionStore: (store) => ({
           ...store,
           getThreadRecords: (threadId, fields, filter) =>
@@ -440,7 +439,7 @@ const delegatedChildHarness = Effect.fn("delegatedChildHarness")(function* (
   const layerTest = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerSingle(adapter),
-    { runEffectWorker: false, runContinuationWorker: true },
+    { runEffectWorker: false },
   );
 
   const start = Effect.gen(function* () {

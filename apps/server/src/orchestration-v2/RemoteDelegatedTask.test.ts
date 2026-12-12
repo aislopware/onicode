@@ -73,33 +73,37 @@ const layerTest = Layer.mergeAll(
   ProviderReplayHarness.layerWithRegistry(
     { name: "remote-delegated-task" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  ),
-).pipe(
-  Layer.provide(
-    Layer.effect(
-      ProviderContinuationRequests.ProviderContinuationRequests,
-      Offers.pipe(
-        Effect.map((offers) => ({
-          offer: (request: Wake) =>
-            Ref.modify(offers.refusing, (left) => [left > 0, Math.max(0, left - 1)] as const).pipe(
-              Effect.flatMap((refuse) =>
-                refuse
-                  ? Queue.offer(offers.refused, request).pipe(
-                      Effect.andThen(Effect.die("wake offer failed")),
-                    )
-                  : Ref.update(offers.seen, (seen) => [...seen, request]).pipe(
-                      Effect.andThen(Queue.offer(offers.next, request)),
-                      Effect.asVoid,
-                    ),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      continuationRequests: Layer.effect(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        Offers.pipe(
+          Effect.map((offers) => ({
+            offer: (request: Wake) =>
+              Ref.modify(
+                offers.refusing,
+                (left) => [left > 0, Math.max(0, left - 1)] as const,
+              ).pipe(
+                Effect.flatMap((refuse) =>
+                  refuse
+                    ? Queue.offer(offers.refused, request).pipe(
+                        Effect.andThen(Effect.die("wake offer failed")),
+                      )
+                    : Ref.update(offers.seen, (seen) => [...seen, request]).pipe(
+                        Effect.andThen(Queue.offer(offers.next, request)),
+                        Effect.asVoid,
+                      ),
+                ),
               ),
-            ),
-          take: Effect.never,
-        })),
-      ),
-    ),
+            take: Effect.never,
+          })),
+        ),
+      ).pipe(Layer.provide(layerOffers)),
+    },
   ),
-  Layer.provideMerge(layerOffers),
+  // The same memoized offers the queue above records into.
+  layerOffers,
 );
 
 /** A parent thread whose run is live, as when its agent calls delegate_task. */

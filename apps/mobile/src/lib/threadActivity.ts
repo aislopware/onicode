@@ -33,6 +33,7 @@ import {
   commandlessCommandLabel,
   contextCompactionLabel,
   liveThoughtLine,
+  liveThoughtSteps,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -242,6 +243,12 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
   return entry.historyEndOrdinal;
 }
 
+export interface LiveThoughtStep {
+  readonly key: string;
+  readonly text: string;
+  readonly active: boolean;
+}
+
 type ThreadFeedEntryContent =
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
@@ -270,6 +277,8 @@ type ThreadFeedEntryContent =
       readonly live: boolean;
       readonly shimmer: boolean;
       readonly thought?: string;
+      readonly thoughtSteps?: ReadonlyArray<LiveThoughtStep>;
+      readonly hiddenThoughtSteps?: number;
     }
   | {
       /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
@@ -334,6 +343,37 @@ export function workspaceRelativeLines(
   );
 }
 
+function reasoningItemDurationMs(
+  item: Pick<OrchestrationV2TurnItem, "startedAt" | "completedAt"> | undefined,
+): number | null {
+  if (!item?.startedAt || !item.completedAt) return null;
+  const startMs = DateTime.toEpochMillis(item.startedAt);
+  const endMs = DateTime.toEpochMillis(item.completedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  return endMs - startMs;
+}
+
+function computeReasoningActivitiesDurationMs(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+): number | null {
+  let total = 0;
+  let found = false;
+  for (const activity of activities) {
+    if (activity.workEntry.itemType !== "reasoning") continue;
+    const ms = reasoningItemDurationMs(activity.projectedItem.item);
+    if (ms !== null) {
+      total += ms;
+      found = true;
+    }
+  }
+  return found && total >= 1_000 ? total : null;
+}
+
+function formatThoughtDurationLabel(durationMs: number, resolve: MessageResolver): string {
+  const duration = formatDuration(durationMs, resolve);
+  return resolve(msg`Thought for ${{ duration }}`);
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
@@ -341,10 +381,13 @@ export function workEntryRowLabel(
   workspaceRoot?: string | null,
 ): string {
   if (entry.itemType === "fork") return entry.label;
-  if (expanded && entry.itemType === "reasoning")
-    return entry.toolLifecycleStatus === "inProgress"
-      ? resolve(msg("Thinking"))
+  if (expanded && entry.itemType === "reasoning") {
+    if (entry.toolLifecycleStatus === "inProgress") return resolve(msg("Thinking"));
+    const durationMs = reasoningItemDurationMs(entry.structuredPayload);
+    return durationMs !== null && durationMs >= 1_000
+      ? formatThoughtDurationLabel(durationMs, resolve)
       : resolve(msg("Thought"));
+  }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
@@ -1167,10 +1210,15 @@ function singleToolCallLabel(
   expanded: boolean,
   resolve: MessageResolver,
 ): string {
-  if (activity.workEntry.itemType === "reasoning")
-    return expanded
-      ? resolve(msg("Thought"))
-      : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+  if (activity.workEntry.itemType === "reasoning") {
+    if (expanded) {
+      const durationMs = reasoningItemDurationMs(activity.projectedItem.item);
+      return durationMs !== null && durationMs >= 1_000
+        ? formatThoughtDurationLabel(durationMs, resolve)
+        : resolve(msg("Thought"));
+    }
+    return compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+  }
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
   const command = activity.workEntry.command?.trim();
@@ -2759,6 +2807,24 @@ function appendToolGroupRows(
     resolve,
     locale,
   );
+  const latestReasoningActivity =
+    live && !expanded && latestActivity.workEntry.itemType === "reasoning"
+      ? latestActivity
+      : undefined;
+  const latestReasoningDetail = latestReasoningActivity?.workEntry.detail?.trim() ?? "";
+  const extractedThought =
+    latestReasoningActivity !== undefined && latestReasoningDetail !== ""
+      ? liveThoughtSteps(latestReasoningDetail, 3)
+      : null;
+  const thoughtSteps: ReadonlyArray<LiveThoughtStep> | undefined =
+    extractedThought && extractedThought.steps.length > 0 && latestReasoningActivity !== undefined
+      ? extractedThought.steps.map((text, idx) => ({
+          key: `${latestReasoningActivity.id}:thought:${extractedThought.startIndex + idx}`,
+          text: compactWorkEntryText(text),
+          active: active && idx === extractedThought.steps.length - 1,
+        }))
+      : undefined;
+  const hiddenThoughtSteps = extractedThought?.hiddenCount ?? 0;
   const latestThought =
     live && !expanded
       ? activities.findLast(
@@ -2767,20 +2833,28 @@ function appendToolGroupRows(
             (activity.workEntry.detail?.trim() ?? "") !== "",
         )?.workEntry.detail
       : undefined;
-  const thought = latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "";
+  const thought =
+    thoughtSteps?.at(-1)?.text ??
+    (latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "");
+  const pureReasoningDurationMs =
+    !live && activities.every((activity) => activity.workEntry.itemType === "reasoning")
+      ? computeReasoningActivitiesDurationMs(activities)
+      : null;
   const summary = live
     ? (expanded || thought) && latestActivity.workEntry.itemType === "reasoning"
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
       : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
-    : singleActivity !== null &&
-        singleActivity.toolLike &&
-        toolGroupAction(singleActivity.workEntry) !== "edit"
-      ? singleToolCallLabel(singleActivity, expanded, resolve)
-      : singleActivity !== null && !singleActivity.toolLike
-        ? singleActivity.workEntry.label
-        : groupSummary.summary;
+    : pureReasoningDurationMs !== null
+      ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
+      : singleActivity !== null &&
+          singleActivity.toolLike &&
+          toolGroupAction(singleActivity.workEntry) !== "edit"
+        ? singleToolCallLabel(singleActivity, expanded, resolve)
+        : singleActivity !== null && !singleActivity.toolLike
+          ? singleActivity.workEntry.label
+          : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
   if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {
@@ -2845,6 +2919,8 @@ function appendToolGroupRows(
     ...(resolvedSourceKey ? { toolSourceKey: resolvedSourceKey } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
+    ...(thoughtSteps ? { thoughtSteps } : {}),
+    ...(hiddenThoughtSteps > 0 ? { hiddenThoughtSteps } : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (

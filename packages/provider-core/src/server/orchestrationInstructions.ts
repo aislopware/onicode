@@ -5,7 +5,8 @@ import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 // Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
 const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
 
-const DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what it lacks.`;
+export const ONICODE_DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what it lacks.`;
+const DEVICE_RULE = ONICODE_DEVICE_RULE;
 
 /** Whether the session may drive simulators and emulators (`device.*`). */
 export const hasDeviceAccess = (capabilities: ReadonlySet<string> | undefined) =>

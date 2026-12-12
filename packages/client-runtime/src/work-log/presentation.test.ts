@@ -10,6 +10,7 @@ import {
 
 import {
   liveThoughtLine,
+  liveThoughtSteps,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   threadReadSentence,
@@ -478,5 +479,179 @@ describe("summarizeToolGroup follow-on clauses", () => {
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );
+  });
+});
+
+describe("liveThoughtSteps", () => {
+  it("tracks rolling document-order beats across a long Antigravity-style thought trace", () => {
+    const markdown = [
+      "**Inspecting timeline architecture**",
+      "Let me inspect how active work groups render in the timeline.",
+      "",
+      "**Auditing liveThoughtLine**",
+      "It locks onto the first heading and never updates afterward.",
+      "",
+      "**Checking WireProjection streaming**",
+      "Streaming reasoning items keep their full text on the wire.",
+      "",
+      "**Designing recent-steps rail**",
+      "Keep the last 3 steps visible and fold earlier ones.",
+      "",
+      "**Verifying dark mode contrast**",
+      "Use native Onicode semantic tokens so both themes stay balanced.",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 3)).toEqual({
+      steps: [
+        "Keep the last 3 steps visible and fold earlier ones.",
+        "Verifying dark mode contrast",
+        "Use native Onicode semantic tokens so both themes stay balanced.",
+      ],
+      hiddenCount: 7,
+      startIndex: 7,
+    });
+  });
+
+  it("extracts recent sentences across multi-paragraph reasoning without mode switches", () => {
+    const markdown = [
+      "First I will check the component structure. There are several rows.",
+      "",
+      "Next I noticed that active tool entries are collapsed into one row. That hides earlier progress.",
+      "",
+      "Finally I will build a 3-step live rail so users see continuous motion.",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 2)).toEqual({
+      steps: [
+        "That hides earlier progress.",
+        "Finally I will build a 3-step live rail so users see continuous motion.",
+      ],
+      hiddenCount: 3,
+      startIndex: 3,
+    });
+  });
+
+  it("splits a single long unheaded paragraph into recent sentences", () => {
+    const markdown =
+      "Checking the sidebar layout. Comparing light and dark contrast. Updating the thinking rail now.";
+    expect(liveThoughtSteps(markdown, 2)).toEqual({
+      steps: ["Comparing light and dark contrast.", "Updating the thinking rail now."],
+      hiddenCount: 1,
+      startIndex: 1,
+    });
+  });
+
+  it("advances monotonically across sentences, paragraphs, and headings without dropping hiddenCount", () => {
+    const stages = [
+      "First idea. Second idea. Third idea. Fourth idea. Fifth idea.",
+      "First idea. Second idea. Third idea. Fourth idea. Fifth idea.\n\nNew paragraph arrives.",
+      "First idea. Second idea. Third idea. Fourth idea. Fifth idea.\n\nNew paragraph arrives.\n\n**Plan**\nStep A.",
+      "First idea. Second idea. Third idea. Fourth idea. Fifth idea.\n\nNew paragraph arrives.\n\n**Plan**\nStep A.\n\n**Next**\nStep B.",
+    ];
+    let prevStart = -1;
+    let prevHidden = -1;
+    let prevMap = new Map<number, string>();
+    for (const stage of stages) {
+      const res = liveThoughtSteps(stage, 3);
+      expect(res.startIndex).toBeGreaterThanOrEqual(prevStart);
+      expect(res.hiddenCount).toBeGreaterThanOrEqual(prevHidden);
+      const nextMap = new Map<number, string>();
+      for (let i = 0; i < res.steps.length; i += 1) {
+        const idx = res.startIndex + i;
+        const text = res.steps[i]!;
+        nextMap.set(idx, text);
+        // Any surviving beat from the prior stage keeps its exact text under the same index.
+        if (prevMap.has(idx)) {
+          expect(text).toBe(prevMap.get(idx));
+        }
+      }
+      prevStart = res.startIndex;
+      prevHidden = res.hiddenCount;
+      prevMap = nextMap;
+    }
+    expect(prevStart).toBe(7);
+    expect(prevHidden).toBe(7);
+  });
+
+  it("ignores fenced code blocks (including unclosed streaming fences) without tripping on inline code or strikethrough", () => {
+    const markdown = [
+      "**Reading presentation.ts**",
+      "Mentioning ```inline``` and ~~~strikethrough~~~ in prose.",
+      "```ts",
+      "**Not a heading inside code**",
+      "const x = 1;",
+      "```",
+      "",
+      "**Checking a*b bold heading**",
+      "```ts",
+      "**Still streaming inside unclosed fence**",
+    ].join("\n");
+
+    expect(liveThoughtSteps(markdown, 3)).toEqual({
+      steps: [
+        "Reading presentation.ts",
+        "Mentioning inline and ~strikethrough~ in prose.",
+        "Checking a*b bold heading",
+      ],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+  });
+
+  it("handles empty input and CJK punctuation", () => {
+    expect(liveThoughtSteps("   \n\t  ")).toEqual({
+      steps: [],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+    expect(liveThoughtSteps("先检查布局。再优化思考展示。最后运行测试。")).toEqual({
+      steps: ["先检查布局。", "再优化思考展示。", "最后运行测试。"],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+  });
+
+  it("does not leak fenced code through fallback when only thematic breaks precede a code block", () => {
+    expect(liveThoughtSteps("---\n```ts\nconst x = 1;\n```", 3)).toEqual({
+      steps: [],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+  });
+
+  it("deduplicates consecutive identical beats before assigning indices", () => {
+    const before = liveThoughtSteps("**A**\n**B**\n**B**\n**C**", 3);
+    const after = liveThoughtSteps("**A**\n**B**\n**B**\n**C**\n**D**", 3);
+    expect(before).toEqual({
+      steps: ["A", "B", "C"],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+    expect(after).toEqual({
+      steps: ["B", "C", "D"],
+      hiddenCount: 1,
+      startIndex: 1,
+    });
+  });
+
+  it("keeps monotonic indices across >128KB traces with reference definitions", () => {
+    const sections = Array.from(
+      { length: 2_500 },
+      (_, idx) => `**Checking [module ${idx}][ref]**\nInspecting details ${idx}.\n`,
+    );
+    const large = `${sections.join("\n")}\n[ref]: https://example.com\n`;
+    expect(large.length).toBeGreaterThan(128_000);
+    const before = liveThoughtSteps(large, 3);
+    const after = liveThoughtSteps(`${large}\n**Final verification**\n`, 3);
+    expect(before).toEqual({
+      steps: ["Inspecting details 2498.", "Checking module 2499", "Inspecting details 2499."],
+      hiddenCount: 4_997,
+      startIndex: 4_997,
+    });
+    expect(after).toEqual({
+      steps: ["Checking module 2499", "Inspecting details 2499.", "Final verification"],
+      hiddenCount: 4_998,
+      startIndex: 4_998,
+    });
   });
 });

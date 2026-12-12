@@ -423,7 +423,6 @@ type ProviderSessionEventSignal =
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
-  readonly configureMcp?: boolean;
 }
 
 function releaseStatusFor(
@@ -1165,177 +1164,175 @@ export const layerWithOptions = (
         /** The session's working directory, where a code-mode thread's stdio servers start. */
         cwd: string,
       ): Effect.Effect<PreparedMcpCredential> =>
-        options.configureMcp === false
-          ? mcpSessions
-              .clear(threadId)
-              .pipe(Effect.as<PreparedMcpCredential>({ mcpCredentialId: undefined, issued: false }))
-          : mcpPrepareLock.withLock(
-              threadId,
-              Effect.gen(function* () {
-                yield* importChangedNativeMcp;
-                const { key: skillInputs, settings: prefetchedSettings } = yield* readSkillInputs;
-                // Live providers build MCP clients once; reuse credentials across workspace handoffs.
-                const {
-                  browser: browserToolsAvailable,
-                  device: deviceToolsAvailable,
-                  computer: computerAllowed,
-                  browserUse: browserUseAllowed,
-                  tools,
-                } = yield* agentAccessSettings(threadId, providerInstanceId, prefetchedSettings);
-                const computerMcpServer =
-                  computerAllowed && Option.isSome(computerService)
-                    ? Option.getOrUndefined(yield* computerService.value.mcpServer)
-                    : undefined;
-                // Settled before the credential: a driver in the panel changes which tools it lists.
-                const browserUse =
-                  browserUseAllowed !== undefined &&
-                  Option.isSome(browserUseService) &&
-                  (yield* browserUseService.value.ready)
-                    ? browserUseAllowed
-                    : undefined;
-                const drivesPanel = browserUse?.target === "panel";
-                // Code mode drives the browser through `browser.*`; there is no direct server.
-                const codeModeBrowserUse =
-                  browserUse !== undefined && Option.isSome(browserUseService);
-                const capabilities = new Set<
-                  import("../mcp/McpInvocationContext.ts").McpCapability
-                >(["orchestration", "worktree", "pull-requests", "issues"]);
-                if (browserToolsAvailable) capabilities.add("preview");
-                if (drivesPanel) capabilities.add("preview-driver");
-                if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-                  Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
-                  Effect.option,
-                );
-                if (Option.getOrElse(backgroundWait, () => false)) {
-                  capabilities.add("background-wait");
-                }
-                // Every provider runs code mode; tier 2 takes the generic path.
-                capabilities.add("code-mode");
-                // The script runtime installs while the agent starts, so its first script waits less.
-                if (Option.isSome(codeModeWarmup)) {
-                  yield* codeModeWarmup.value.warm.pipe(Effect.forkIn(layerScope));
-                }
-                if (codeModeBrowserUse) capabilities.add("browser-use");
-                // `computer.*` replaces the direct server only where the OS's role table is final.
-                const codeModeComputer =
-                  computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
-                if (codeModeComputer) capabilities.add("computer");
-                const codeModeSession = (
-                  granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
-                ) => {
-                  const browser = granted.has("browser-use") && codeModeBrowserUse;
-                  const computer = granted.has("computer");
-                  return {
-                    ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
-                    ...(browser ? { browserUse } : {}),
-                  };
-                };
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
-                );
-                const existing = yield* mcpSessions.read(threadId);
-                if (existing !== undefined) {
-                  // Reserve before async validation so release cannot revoke between validation and reservation.
-                  reserveMcpCredential(threadId, existing.providerSessionId);
-                  const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
-                  // Interrupted resolution must release the reservation before the caller learns of it.
-                  const resolved = yield* mcpSessionRegistry
-                    .resolve(rawToken)
-                    .pipe(
-                      Effect.onInterrupt(() =>
-                        Effect.sync(() =>
-                          dropMcpCredentialReservation(threadId, existing.providerSessionId),
-                        ),
-                      ),
-                    );
-                  if (
-                    resolved !== undefined &&
-                    resolved.thread.threadId === threadId &&
-                    resolved.thread.providerInstanceId === providerInstanceId &&
-                    resolved.capabilities.has("preview") === browserToolsAvailable &&
-                    resolved.capabilities.has("device") === deviceToolsAvailable &&
-                    resolved.capabilities.has("preview-driver") === drivesPanel &&
-                    resolved.capabilities.has("browser-use") === codeModeBrowserUse &&
-                    resolved.capabilities.has("computer") === codeModeComputer &&
-                    // A failed capability read cannot tell that the live credential is wrong.
-                    (Option.isNone(backgroundWait) ||
-                      resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-                    resolved.capabilities.has("code-mode") &&
-                    // A credential issued while the lineage read failed is replaced once it works.
-                    (resolved.thread.subagent === true) === subagent
-                  ) {
-                    // The drivers and the user's tools are no part of the credential, so they are
-                    // re-read on every prepare and swap in place; a reopened process picks them up.
-                    // Priming the hub can wait, so an interruption before the caller gets the
-                    // credential releases the reservation, as during resolution.
-                    yield* Effect.gen(function* () {
-                      const {
-                        computerMcpServer: _computer,
-                        browserUse: _browserUse,
-                        ...kept
-                      } = existing;
-                      const { direct, hub } = splitUserServers(tools);
-                      yield* routeToHub(
-                        threadId,
-                        providerInstanceId,
-                        cwd,
-                        hub,
-                        existing.providerSessionId,
-                      );
-                      yield* mcpSessions.set({
-                        ...kept,
-                        ...codeModeSession(resolved.capabilities),
-                        tools: direct,
-                      });
-                    }).pipe(
-                      Effect.onInterrupt(() =>
-                        Effect.sync(() =>
-                          dropMcpCredentialReservation(threadId, existing.providerSessionId),
-                        ),
-                      ),
-                    );
-                    preparedSkillInputs.set(threadId, skillInputs);
-                    return { mcpCredentialId: existing.providerSessionId, issued: false };
-                  }
-                  dropMcpCredentialReservation(threadId, existing.providerSessionId);
-                }
-                yield* revokeReplacedCredentials(threadId, existing?.providerSessionId).pipe(
-                  Effect.uninterruptible,
-                );
-                const credential = yield* mcpSessionRegistry.issue({
-                  threadId,
-                  providerInstanceId,
-                  browserToolsAvailable,
-                  capabilities,
-                  subagent,
-                });
-                const { direct, hub } = splitUserServers(tools);
-                yield* routeToHub(
-                  threadId,
-                  providerInstanceId,
-                  cwd,
-                  hub,
-                  credential.config.providerSessionId,
-                );
-                yield* mcpSessions.set({
-                  ...credential.config,
-                  ...codeModeSession(capabilities),
-                  tools: direct,
-                  hasPendingWake: projectionStore
-                    .getThreadRecords(threadId, ["runs", "subagents"])
-                    .pipe(
-                      Effect.map(delegatedTaskWillWake),
-                      Effect.orElseSucceed(() => false),
-                    ),
-                });
-                reserveMcpCredential(threadId, credential.config.providerSessionId);
-                preparedSkillInputs.set(threadId, skillInputs);
-                return { mcpCredentialId: credential.config.providerSessionId, issued: true };
-              }),
+        mcpPrepareLock.withLock(
+          threadId,
+          Effect.gen(function* () {
+            yield* importChangedNativeMcp;
+            const { key: skillInputs, settings: prefetchedSettings } = yield* readSkillInputs;
+            // Live providers build MCP clients once; reuse credentials across workspace handoffs.
+            const {
+              browser: browserToolsAvailable,
+              device: deviceToolsAvailable,
+              computer: computerAllowed,
+              browserUse: browserUseAllowed,
+              tools,
+            } = yield* agentAccessSettings(threadId, providerInstanceId, prefetchedSettings);
+            const computerMcpServer =
+              computerAllowed && Option.isSome(computerService)
+                ? Option.getOrUndefined(yield* computerService.value.mcpServer)
+                : undefined;
+            // Settled before the credential: a driver in the panel changes which tools it lists.
+            const browserUse =
+              browserUseAllowed !== undefined &&
+              Option.isSome(browserUseService) &&
+              (yield* browserUseService.value.ready)
+                ? browserUseAllowed
+                : undefined;
+            const drivesPanel = browserUse?.target === "panel";
+            // Code mode drives the browser through `browser.*`; there is no direct server.
+            const codeModeBrowserUse = browserUse !== undefined && Option.isSome(browserUseService);
+            const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
+              "orchestration",
+              "worktree",
+              "pull-requests",
+              "issues",
+            ]);
+            if (browserToolsAvailable) capabilities.add("preview");
+            if (drivesPanel) capabilities.add("preview-driver");
+            if (deviceToolsAvailable) capabilities.add("device");
+            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+              Effect.option,
             );
+            if (Option.getOrElse(backgroundWait, () => false)) {
+              capabilities.add("background-wait");
+            }
+            // Every provider runs code mode; tier 2 takes the generic path.
+            capabilities.add("code-mode");
+            // The script runtime installs while the agent starts, so its first script waits less.
+            if (Option.isSome(codeModeWarmup)) {
+              yield* codeModeWarmup.value.warm.pipe(Effect.forkIn(layerScope));
+            }
+            if (codeModeBrowserUse) capabilities.add("browser-use");
+            // `computer.*` replaces the direct server only where the OS's role table is final.
+            const codeModeComputer =
+              computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
+            if (codeModeComputer) capabilities.add("computer");
+            const codeModeSession = (
+              granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
+            ) => {
+              const browser = granted.has("browser-use") && codeModeBrowserUse;
+              const computer = granted.has("computer");
+              return {
+                ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
+                ...(browser ? { browserUse } : {}),
+              };
+            };
+            const subagent = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+              Effect.orElseSucceed(() => false),
+            );
+            const existing = yield* mcpSessions.read(threadId);
+            if (existing !== undefined) {
+              // Reserve before async validation so release cannot revoke between validation and reservation.
+              reserveMcpCredential(threadId, existing.providerSessionId);
+              const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
+              // Interrupted resolution must release the reservation before the caller learns of it.
+              const resolved = yield* mcpSessionRegistry
+                .resolve(rawToken)
+                .pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() =>
+                      dropMcpCredentialReservation(threadId, existing.providerSessionId),
+                    ),
+                  ),
+                );
+              if (
+                resolved !== undefined &&
+                resolved.thread.threadId === threadId &&
+                resolved.thread.providerInstanceId === providerInstanceId &&
+                resolved.capabilities.has("preview") === browserToolsAvailable &&
+                resolved.capabilities.has("device") === deviceToolsAvailable &&
+                resolved.capabilities.has("preview-driver") === drivesPanel &&
+                resolved.capabilities.has("browser-use") === codeModeBrowserUse &&
+                resolved.capabilities.has("computer") === codeModeComputer &&
+                // A failed capability read cannot tell that the live credential is wrong.
+                (Option.isNone(backgroundWait) ||
+                  resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                resolved.capabilities.has("code-mode") &&
+                // A credential issued while the lineage read failed is replaced once it works.
+                (resolved.thread.subagent === true) === subagent
+              ) {
+                // The drivers and the user's tools are no part of the credential, so they are
+                // re-read on every prepare and swap in place; a reopened process picks them up.
+                // Priming the hub can wait, so an interruption before the caller gets the
+                // credential releases the reservation, as during resolution.
+                yield* Effect.gen(function* () {
+                  const {
+                    computerMcpServer: _computer,
+                    browserUse: _browserUse,
+                    ...kept
+                  } = existing;
+                  const { direct, hub } = splitUserServers(tools);
+                  yield* routeToHub(
+                    threadId,
+                    providerInstanceId,
+                    cwd,
+                    hub,
+                    existing.providerSessionId,
+                  );
+                  yield* mcpSessions.set({
+                    ...kept,
+                    ...codeModeSession(resolved.capabilities),
+                    tools: direct,
+                  });
+                }).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() =>
+                      dropMcpCredentialReservation(threadId, existing.providerSessionId),
+                    ),
+                  ),
+                );
+                preparedSkillInputs.set(threadId, skillInputs);
+                return { mcpCredentialId: existing.providerSessionId, issued: false };
+              }
+              dropMcpCredentialReservation(threadId, existing.providerSessionId);
+            }
+            yield* revokeReplacedCredentials(threadId, existing?.providerSessionId).pipe(
+              Effect.uninterruptible,
+            );
+            const credential = yield* mcpSessionRegistry.issue({
+              threadId,
+              providerInstanceId,
+              browserToolsAvailable,
+              capabilities,
+              subagent,
+            });
+            const { direct, hub } = splitUserServers(tools);
+            yield* routeToHub(
+              threadId,
+              providerInstanceId,
+              cwd,
+              hub,
+              credential.config.providerSessionId,
+            );
+            yield* mcpSessions.set({
+              ...credential.config,
+              ...codeModeSession(capabilities),
+              tools: direct,
+              hasPendingWake: projectionStore
+                .getThreadRecords(threadId, ["runs", "subagents"])
+                .pipe(
+                  Effect.map(delegatedTaskWillWake),
+                  Effect.orElseSucceed(() => false),
+                ),
+            });
+            reserveMcpCredential(threadId, credential.config.providerSessionId);
+            preparedSkillInputs.set(threadId, skillInputs);
+            return { mcpCredentialId: credential.config.providerSessionId, issued: true };
+          }),
+        );
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
@@ -3243,7 +3240,6 @@ export const layerWithOptions = (
         entry: LiveSessionEntry,
         threadId: ThreadId,
       ) {
-        if (options.configureMcp === false) return;
         const known = preparedSkillInputs.get(threadId);
         if (known !== undefined && known !== (yield* skillInputsKey)) {
           const changed = yield* mcpPrepareLock.withLock(
