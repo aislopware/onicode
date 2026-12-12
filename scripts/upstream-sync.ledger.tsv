@@ -8803,3 +8803,4 @@ eea23ed79f	skip	mobile-nitro only (removed surface); classic RN apps/mobile alre
 e93ea8fe31	take	count slash-separated words in text direction (kept extra Onicode tests)
 2f1355926e	take	fix(web): collapsed comment preview keeps a raw HTML image between words (#53926)
 7e7c96cb8f	take	handle array entries from npm outdated while preserving Onicode per-package readOutdated fallback
+dab467e8c5	take	focus-visible:outline-hidden in settings tooltip/device buttons (kept Onicode text-muted-foreground)
