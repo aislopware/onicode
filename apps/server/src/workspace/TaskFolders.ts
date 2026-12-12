@@ -864,16 +864,78 @@ const make = Effect.gen(function* () {
     baseBranch?: string,
   ) {
     // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    if (baseBranch !== undefined && baseBranch !== "" && baseBranch !== "HEAD") {
+      const wanted = baseBranch.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+      const hasLocalBranch =
+        wanted !== "" &&
+        wanted !== "HEAD" &&
+        (yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` }));
+      const hasOriginBranch =
+        !hasLocalBranch &&
+        wanted !== "" &&
+        wanted !== "HEAD" &&
+        (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` }));
+      if (hasLocalBranch || hasOriginBranch) {
+        const baseRef = hasLocalBranch ? wanted : `origin/${wanted}`;
+        const remoteTarget = startFromOrigin
+          ? yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef })
+          : null;
+        const remoteBase =
+          remoteTarget !== null
+            ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef, remote: remoteTarget })
+            : null;
+        if (remoteBase !== null) {
+          return {
+            refName: remoteBase.commitSha,
+            baseRefName: `refs/remotes/${remoteBase.remoteRefName}`,
+          };
+        }
+        // When `startFromOrigin` confirmed the remote deleted this branch, do not start from a
+        // stale `origin/<branch>` tracking ref; fall through to the repository's default branch.
+        if (hasLocalBranch || remoteTarget === null) {
+          return { refName: baseRef, baseRefName: baseRef };
+        }
+      } else {
+        // Preserve non-branch refs (tags, commit SHAs, non-origin remotes, `-` / `@{-1}`) and
+        // unfetched remote branches accepted by ThreadLaunchService.checkWorktreeBase.
+        const remoteRef = baseBranch.replace(/^refs\/remotes\//, "");
+        let confirmedMissingRemoteTrackingRef = false;
+        if (
+          startFromOrigin &&
+          !baseBranch.startsWith("refs/tags/") &&
+          !(yield* git.hasCommit({ cwd, refName: `refs/tags/${baseBranch}` }))
+        ) {
+          const remoteTarget = yield* git.resolveWorktreeBaseRemote({ cwd, refName: remoteRef });
+          if (remoteTarget !== null) {
+            const remoteBase = yield* git.fetchWorktreeBaseCommit({
+              cwd,
+              refName: remoteRef,
+              remote: remoteTarget,
+            });
+            if (remoteBase !== null) {
+              return {
+                refName: remoteBase.commitSha,
+                baseRefName: `refs/remotes/${remoteBase.remoteRefName}`,
+              };
+            }
+            confirmedMissingRemoteTrackingRef =
+              remoteRef === `${remoteTarget.remoteName}/${remoteTarget.branchName}` ||
+              baseBranch === `refs/remotes/${remoteTarget.remoteName}/${remoteTarget.branchName}`;
+          }
+        }
+        const resolvedRef = baseBranch === "-" ? "@{-1}" : baseBranch;
+        if (
+          !confirmedMissingRemoteTrackingRef &&
+          resolvedRef !== "HEAD" &&
+          !resolvedRef.startsWith(":") &&
+          (yield* git.hasCommit({ cwd, refName: resolvedRef }))
+        ) {
+          return { refName: resolvedRef, baseRefName: resolvedRef };
+        }
+      }
+    }
     const defaultBranch =
-      wanted !== undefined &&
-      wanted !== "" &&
-      wanted !== "HEAD" &&
-      ((yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` })) ||
-        (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` })))
-        ? wanted
-        : ((yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ??
-          (yield* git.currentBranch(cwd)));
+      (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ?? (yield* git.currentBranch(cwd));
     let baseRef = "HEAD";
     if (defaultBranch !== null) {
       if (yield* git.hasCommit({ cwd, refName: `refs/heads/${defaultBranch}` }))

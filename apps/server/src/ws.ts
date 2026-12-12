@@ -3188,7 +3188,8 @@ export const layerWsRpc = (
               ThreadMessageIntake.dispatchCommand(
                 ThreadManagementService.withCreationProvenance(client, {
                   createdBy: "user",
-                  creationSource: "creationSource" in client ? client.creationSource : "web",
+                  creationSource:
+                    ("creationSource" in client ? client.creationSource : undefined) ?? "web",
                 }),
                 { managesProviders: currentSession.scopes.includes(AuthProvidersManageScope) },
               ).pipe(Effect.provide(intakeContext)),

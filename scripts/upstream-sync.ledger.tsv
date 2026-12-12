@@ -8714,3 +8714,43 @@ adaa9aa871	take	omitted absent hasClaudeSyntheticReply block
 11b4e3e09e	take	clean
 0546d8a700	take	preserved locateClaudeTranscript options, claudeProjectsDir(session.cwd), & rollback.*
 1d9b67f30f	take	clean
+d8b915cfd6	take	preserved git.checkWorktreeSource guard in resolvesIn
+ee58ea0aa1	take	clean
+556789f1ad	take	kept Onicode's unbash@6 forEachChild+ArithmeticCommandExpansion over upstream's toJSON workaround; ported tests only
+33ee8713bd	take	clean
+afbe1322db	take	preserved renderedUri cleanup in composerImages.ts and updated mobile png/gif/webp header fixtures
+80a19fd04c	take	clean
+ed791a75fa	take	preserved stampProviderThreads in EventSink.ts, questionFiles in Orchestrator.ts, and pullRequestWatches/no-analytics in ws.ts
+823c204ee0	take	clean
+f55e976ee5	take	clean
+70a0e60552	take	clean
+fe9ff67ae8	take	clean
+319453210a	skip	kept Onicode's @react-native-menu/menu@2.4.0 iOS 16+ preview retargeting patch (5fe2c3f73ce + 0bba3684b83): preserves live chip morph-back animation and Liquid Glass targeting without bitmap rasterization
+98eb4c0347	take	clean
+a73e5fe6e7	take	adopted upstream completedPreSteerStep on usage_update alongside Onicode's PR #1016 steerDeliveryWatcher + preSteerToolBoundaryPassed (mark_tool_boundary) so tool-only next steps and permission/user-input requests release steers in fallback mode without prematurely releasing on sibling tools or promoting interim narration
+918983ef16	take	skipped 12 removed-surface files (connect/cloud/feedback/McpGateway/relay); preserved McpClientOAuth #1014 callbackPort & Onicode adapter tests; updated Onicode-only tests (HubApprovalRegistry, McpSignInNotices, ClaudeAdapterV2.prewarm)
+c657e0d494	take	kept Onicode's column-aware list-item fence tracker in pullRequestMarkdown.ts (zero-parse, already passes all 6 new list-item fence test cases); ported tests only
+cb29f44064	take	clean
+d9cbb055c6	take	kept Onicode stalled-mount/cap tests and adapted Mix test title to onicode.json
+fd536e1a99	take	adapted forced-colors classes to Onicode's Root-colored Radio design
+cf7f61b7ec	take	preserved Onicode segmented-control classes + SegmentedIndicator while adding forced-colors outline
+db45ccfc86	take	clean
+16e96e2d74	take	spliced shiftKey {/} fallback into Onicode BOOTSTRAP_SCRIPT preserving Alt layout map L/k and oni-* names
+34e99851eb	take	preserved pinStdioMcpServers in CodexAdapterV2.ts; test layer fixed in #3061
+3d75c3a776	skip	kept Onicode's hierarchical areaNames/sameNames/focusTarget({ within }) in workspaceFocus.ts: already solves side-chat focus recovery generally without hardcoding data-side-chat-pane (tested in workspaceFocus.browser.test.ts)
+4617b29ae4	take	clean
+726c83dd12	take	kept Onicode Semaphore/path/home/settings/projects and oniDiskDirs
+3ac9b796a7	take	clean
+a403c3c8ed	take	adapted to Onicode's zoomable bottom toolbar (Draw on image hides on failed load; onError resets editing state)
+6f5497449d	take	clean
+cb2627f047	take	adapted docs/user/keybindings.md prose section
+b335e59b20	take	kept isImeKeyDown import and deduplicated 3 new i18n keys across all 11 locales
+b01a2ad401	take	clean
+f639d5ce38	take	omitted removed apps/mobile-nitro hunk; classic RN apps/mobile uses deriveThreadActivityRun with serverConfig.providers
+453345fbd9	skip	removed surface: T3 Relay (RelayClientInstallDialog.tsx absent)
+5769aab5fc	take	preserved onicodeRange compatibility entries in model-manifest.json
+4cb7b0a69c	take	clean
+bed838f239	take	clean
+dfe784a08f	take	clean
+51024a00b8	take	clean
+1d812448c3	take	clean

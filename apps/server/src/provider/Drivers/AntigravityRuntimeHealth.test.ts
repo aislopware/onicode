@@ -28,7 +28,6 @@ import { AntigravityDriver } from "./AntigravityDriver.ts";
 const dependencies = ServerConfig.layerTest(process.cwd(), {
   prefix: "oni-antigravity-runtime-health-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
@@ -53,6 +52,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   ),
   Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
   Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -118,11 +118,15 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       ...(source === "override" ? { binaryPath: executable } : {}),
     },
     environment: [
-      // Isolate PATH from any real host `agy` install so incompatible fake PATH tests stay hermetic.
+      // Isolate PATH and HOME from any real host `agy` install so incompatible fake PATH tests stay hermetic.
       { name: "PATH", value: `${root}:/bin:/usr/bin`, sensitive: false },
+      { name: "HOME", value: root, sensitive: false },
       { name: "ONICODE_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
-  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
+  }).pipe(
+    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
+    Effect.provideService(HostProcess.HomeDirectory, root),
+  );
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,

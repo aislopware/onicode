@@ -486,7 +486,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     }}
                     zoom={zoom}
                     onZoomChange={setZoom}
-                    onError={() => setFailedImageSrc(item.src)}
+                    onError={() => {
+                      setFailedImageSrc(item.src);
+                      setEditing(false);
+                      setEditStatus({ dirty: false, saving: false });
+                    }}
                     overlay={
                       editTarget ? (
                         <ImageAnnotationOverlay

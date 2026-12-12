@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentId } from "@onicode/contracts";
@@ -7,7 +8,6 @@ import { expect, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -168,7 +168,7 @@ const makeTunnel = (
                   if (eventName === "login") login = listener as unknown as LoginListener;
                 }),
             }),
-            SecureRandom.layerWebCrypto,
+            NodeCrypto.layerSecureRandom,
             NodeServices.layer,
             NetService.layer,
             host,

@@ -4,6 +4,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -25,142 +26,141 @@ vi.mock("node:child_process", { spy: true });
 
 afterEach(() => vi.restoreAllMocks());
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))(
-  "onicode uninstall command",
-  (it) => {
-    it.effect.each([
-      {
-        label: "names another home's service it leaves installed",
-        installedBaseDir: "/home/me/.onicode",
-        otherFromRead: 1,
-        removed: [],
-        output: "--base-dir '/home/me/.onicode'",
-      },
-      {
-        label: "leaves a service that serves another home by the time it is removed",
-        installedBaseDir: "/home/me/.onicode",
-        otherFromRead: 2,
-        removed: [],
-        output: "Left the background service: it now serves another Onicode home.",
-      },
-      {
-        // A unit that names no home Onicode can read, such as a quoted Environment= line.
-        label: "names a service whose home it cannot read instead of saying nothing is installed",
-        installedBaseDir: undefined,
-        otherFromRead: Infinity,
-        removed: [],
-        output:
-          "An Onicode service definition was found, but its Onicode home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/onicode.service.",
-      },
-    ])("$label", (input) =>
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+it.layer(layerTest)("onicode uninstall command", (it) => {
+  it.effect.each([
+    {
+      label: "names another home's service it leaves installed",
+      installedBaseDir: "/home/me/.onicode",
+      otherFromRead: 1,
+      removed: [],
+      output: "--base-dir '/home/me/.onicode'",
+    },
+    {
+      label: "leaves a service that serves another home by the time it is removed",
+      installedBaseDir: "/home/me/.onicode",
+      otherFromRead: 2,
+      removed: [],
+      output: "Left the background service: it now serves another Onicode home.",
+    },
+    {
+      // A unit that names no home Onicode can read, such as a quoted Environment= line.
+      label: "names a service whose home it cannot read instead of saying nothing is installed",
+      installedBaseDir: undefined,
+      otherFromRead: Infinity,
+      removed: [],
+      output:
+        "An Onicode service definition was found, but its Onicode home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/onicode.service.",
+    },
+  ])("$label", (input) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
+      const uninstalls: Array<true> = [];
+      let reads = 0;
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(
+          BootService.BootService,
+          BootService.BootService.of({
+            status: Effect.sync(() => ({
+              supported: true,
+              installed: true,
+              current: true,
+              ...(input.installedBaseDir === undefined
+                ? {}
+                : { installedBaseDir: input.installedBaseDir }),
+              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.onicode" } : {}),
+              unitPath: "/home/me/.config/systemd/user/onicode.service",
+              logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
+            })),
+            withStopped: (operation) => operation,
+            restart: Effect.die("unexpected restart"),
+            install: () => Effect.die("unexpected install"),
+            uninstall: Effect.sync(() => {
+              uninstalls.push(true);
+              return true;
+            }),
+          }),
+        ),
+      );
+
+      const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        "--base-dir",
+        baseDir,
+        "--yes",
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(uninstalls, input.removed);
+      assert.include(output, input.output);
+    }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "removes a pre-recording install's command when run through npx",
+    () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
-        const uninstalls: Array<true> = [];
-        let reads = 0;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
+        const baseDir = path.join(home, ".onicode");
+        const entry = (version: string) =>
+          path.join(baseDir, "runtime/versions", version, "onicode");
+        const installed = entry("0.1.0");
+        for (const executable of [installed, entry(packageJson.version)]) {
+          yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+          yield* fs.writeFileString(executable, "", { mode: 0o755 });
+        }
+        const binDir = path.join(home, ".local/bin");
+        const launcher = path.join(binDir, "onicode");
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.symlink(installed, launcher);
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
             BootService.BootService.of({
-              status: Effect.sync(() => ({
+              status: Effect.succeed({
                 supported: true,
-                installed: true,
-                current: true,
-                ...(input.installedBaseDir === undefined
-                  ? {}
-                  : { installedBaseDir: input.installedBaseDir }),
-                ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.onicode" } : {}),
-                unitPath: "/home/me/.config/systemd/user/onicode.service",
-                logPath: "/home/me/.onicode/userdata/logs/boot-service.log",
-              })),
+                installed: false,
+                current: false,
+                unitPath: path.join(home, "onicode.service"),
+                logPath: path.join(home, "boot-service.log"),
+              }),
               withStopped: (operation) => operation,
               restart: Effect.die("unexpected restart"),
               install: () => Effect.die("unexpected install"),
-              uninstall: Effect.sync(() => {
-                uninstalls.push(true);
-                return true;
-              }),
+              uninstall: Effect.die("unexpected service removal"),
             }),
           ),
         );
 
-        const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--yes",
         ]).pipe(
-          Effect.andThen(TestConsole.logLines),
-          Effect.map((lines) => lines.join("\n")),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provide(
-            Layer.mergeAll(
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, entry(packageJson.version)),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
         );
-        assert.deepStrictEqual(uninstalls, input.removed);
-        assert.include(output, input.output);
+
+        assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
+        assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
       }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-      "removes a pre-recording install's command when run through npx",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-uninstall-cli-test-" });
-          const baseDir = path.join(home, ".onicode");
-          const entry = (version: string) =>
-            path.join(baseDir, "runtime/versions", version, "onicode");
-          const installed = entry("0.1.0");
-          for (const executable of [installed, entry(packageJson.version)]) {
-            yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-            yield* fs.writeFileString(executable, "", { mode: 0o755 });
-          }
-          const binDir = path.join(home, ".local/bin");
-          const launcher = path.join(binDir, "onicode");
-          yield* fs.makeDirectory(binDir, { recursive: true });
-          yield* fs.symlink(installed, launcher);
-          vi.spyOn(BootService, "layer").mockReturnValue(
-            Layer.succeed(
-              BootService.BootService,
-              BootService.BootService.of({
-                status: Effect.succeed({
-                  supported: true,
-                  installed: false,
-                  current: false,
-                  unitPath: path.join(home, "onicode.service"),
-                  logPath: path.join(home, "boot-service.log"),
-                }),
-                withStopped: (operation) => operation,
-                restart: Effect.die("unexpected restart"),
-                install: () => Effect.die("unexpected install"),
-                uninstall: Effect.die("unexpected service removal"),
-              }),
-            ),
-          );
-
-          yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
-            "--base-dir",
-            baseDir,
-            "--yes",
-          ]).pipe(
-            Effect.provideService(HostProcess.Environment, { PATH: binDir }),
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.IsExecutable, true),
-            Effect.provideService(HostProcess.InvokedAs, entry(packageJson.version)),
-            Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-          );
-
-          assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
-          assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
-        }),
-    );
-  },
-);
+  );
+});
 
 it.layer(NodeServices.layer)("onicode uninstall launcher", (it) => {
   it.effect("claims only a launcher that points into this home's runtime tree", () =>

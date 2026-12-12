@@ -449,7 +449,9 @@ export async function pickComposerFiles(input: {
         let fileUri = attachment.fileUri;
         let renderedUri: string | undefined;
         try {
-          const candidate = await fitComposerImageFile({ uri: fileUri, mimeType });
+          const candidate = await fitComposerImageFile({ uri: fileUri, mimeType }).catch(() => {
+            throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
+          });
           renderedUri = candidate?.uri;
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES

@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
-import { FetchHttpClient } from "effect/http";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
@@ -375,7 +374,7 @@ export const upCommand = Command.make("up", {
       });
       return yield* setUp(flags).pipe(
         Effect.provide(
-          Layer.mergeAll(CliService.layer(config), FetchHttpClient.layer, ManagedPolicy.layer).pipe(
+          Layer.mergeAll(CliService.layer(config), ManagedPolicy.layer).pipe(
             Layer.provideMerge(ServerConfig.layer(config)),
             Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
           ),

@@ -235,6 +235,32 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(sideComposer.button));
   });
 
+  it.each([
+    ["side chat prompt", "removed"],
+    ["side chat Send button", "disabled"],
+    ["main Send button", "disabled"],
+  ])("keeps recovery from a %s that is %s in its own chat", async (source, change) => {
+    using fixture = setup();
+    const chat = (parent: HTMLElement) => {
+      const conversation = fixture.area("conversation", 1, parent);
+      const composer = fixture.area("composer", 2, parent);
+      const send = document.createElement("button");
+      send.setAttribute("aria-label", "Send message");
+      composer.element.append(send);
+      return { conversation, composer, send };
+    };
+    const main = chat(fixture.append("<div></div>"));
+    const side = chat(fixture.area("panel", 4).element);
+    const own = source.startsWith("main") ? main : side;
+    const control = source.endsWith("prompt")
+      ? own.conversation.element.appendChild(document.createElement("button"))
+      : own.send;
+    control.focus();
+    if (change === "disabled") control.disabled = true;
+    else control.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
+  });
+
   it.each([false, true])(
     "returns to a file tree's row, not its shadow host (tree remounted: %s)",
     async (remount) => {

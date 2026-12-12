@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ExecId,
@@ -91,6 +92,7 @@ const withRegistry = <A, E>(
       );
     const layer = HubApprovalRegistry.layer.pipe(
       Layer.provide(options.hub === false ? threads : Layer.merge(threads, hub)),
+      Layer.provide(NodeCrypto.layer),
     );
     return yield* body(cards, endExec).pipe(Effect.provide(layer));
   });
@@ -219,6 +221,7 @@ describe("HubApprovalRegistry", () => {
       });
       const layer = HubApprovalRegistry.layer.pipe(
         Layer.provideMerge(Layer.merge(threads, HubExecControlLayer)),
+        Layer.provide(NodeCrypto.layer),
       );
       yield* Effect.gen(function* () {
         const registry = yield* HubApprovalRegistry.HubApprovalRegistry;

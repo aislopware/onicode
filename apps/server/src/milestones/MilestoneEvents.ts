@@ -106,7 +106,7 @@ export const make = Effect.gen(function* () {
     );
     return items.pipe(Stream.interruptWhen(revoked));
   });
-  const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+  const digest = yield* Digest.Digest;
   // Clients predating SEP-3415 take eventId as webhook-id ([A-Za-z0-9_-] only), so hash the
   // milestone id into a stable eventId shared across poll, stream, and webhook delivery.
   const occurrence = ({ event }: MilestoneHub.PositionedMilestone) =>
