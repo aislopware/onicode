@@ -8976,3 +8976,4 @@ bb758e0171	take	fix(web): a right-to-left project name reads in order on the new
 e74fe0786b	take	fix(web): respect RTL in webhook delivery titles (#54389)
 fefb89d409	take	Ported prose-based RTL direction on linked PR comments; preserved GitLab emoji shortcodes
 bb6bb516b6	take	Ported cleared Git remote URL reset; preserved Onicode GIT_WHITESPACE and [ \t]* regex
+1e98bf7983	take	fix(web): a right-to-left project name keeps its start in the settings projects list (#54391)
