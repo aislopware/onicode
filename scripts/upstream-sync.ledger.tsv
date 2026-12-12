@@ -8980,3 +8980,4 @@ bb6bb516b6	take	Ported cleared Git remote URL reset; preserved Onicode GIT_WHITE
 5b3203c091	take	decode KOI8-R/KOI8-U RTF attachments; kept Onicode DocumentText versioned sidecars (bumped VERSION 42->43) and omitted GuestShareService
 bcddb0c577	take	fix(mobile): Android Files pages keep the last row above the navigation bar (#54425)
 374996a84b	take	ported stalled 429 retry quota-check; preserved Onicode watchProviderRetry sleep-before-fork split
+ee4f5f9a1d	take	exclude future spans using Onicode NS_PER_MS/endNs
