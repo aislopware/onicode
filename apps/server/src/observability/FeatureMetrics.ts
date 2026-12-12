@@ -388,6 +388,31 @@ export const memoryActions = counter(
   },
 );
 
+export const memoryIndexBytes = distribution(
+  "memory.index.bytes",
+  "byte",
+  "UTF-8 bytes of each part of the turn memory index.",
+  {
+    part: ["header", "preferences", "facts", "tail"],
+  },
+);
+
+export const memoryRecallHit = counter(
+  "memory.recall.hit",
+  "Past-thread hits returned by memory recall, by thread kind.",
+  {
+    kind: ["main", "archived", "auxiliary"],
+  },
+);
+
+export const memoryTidySuggestion = counter(
+  "memory.tidy_suggestion",
+  "Memory consolidation nudge impressions and user responses.",
+  {
+    action: ["shown", "accepted", "dismissed"],
+  },
+);
+
 export const pluginActions = counter(
   "plugins.action",
   "Plugin operations by outcome. A review discarded or left to expire is `declined`/`expired`.",
@@ -680,6 +705,60 @@ export const profileSyncMassDeleteBlocked = counter(
   },
 );
 
+export const profileSyncRepoBind = counter(
+  "profile_sync.repo_bind",
+  "Repository binding policy decisions and lifecycle events.",
+  {
+    via: ["clone", "worktree", "grandfathered", "confirmed", "manual", "unlinked", "none"],
+    outcome: ["bound", "prompted", "skipped", "remote_changed", "unlinked", "undone", "failed"],
+    reason: [
+      "onicode_clone",
+      "reciprocal_worktree",
+      "confirmed_create_or_join",
+      "oid_proof_passed",
+      "existing_unlinked",
+      "no_remote",
+      "agent_created",
+      "missing_git_dir",
+      "unsafe_git_config",
+      "forged_worktree_gitdir",
+      "oid_proof_failed",
+      "offline_or_unreachable",
+      "upgrade_grandfathered",
+      "already_has_binding",
+      "created_after_upgrade",
+      "no_matching_root_history",
+      "remote_changed",
+      "clone",
+      "worktree",
+      "grandfathered",
+      "confirmed",
+      "manual",
+      "unlinked",
+      "other",
+    ],
+  },
+);
+
+export const profileSyncBackfill = counter(
+  "profile_sync.backfill",
+  "Profile sync backfill outcomes by namespace.",
+  {
+    ns: ["memory", "instructions", "settings", "repo_settings", "repo_exec", "other"],
+    outcome: ["authored", "present", "tombstoned", "held", "failed"],
+  },
+);
+
+export const profileSyncCoverage = distribution(
+  "profile_sync.coverage",
+  "none",
+  "Sampled profile sync coverage counts by namespace and sync state.",
+  {
+    ns: ["repos", "notes", "instructions", "settings"],
+    state: ["bound", "unbound", "remote_changed", "local", "synced", "held"],
+  },
+);
+
 export const vaultProviderLockedReads = counter(
   "vault_provider.locked_reads",
   "Vault provider reads that failed because the provider was locked, signed out, or errored.",
@@ -767,12 +846,28 @@ export const browserUsePanelCaptures = counter(
   { outcome: ["ok", "refused", "failed"] },
 );
 
+const RECOVERY_KINDS = ["crash", "network", "hang"] as const;
+const RECOVERY_ATTEMPT_BUCKETS = ["1", "2", "3", "4", "5", "5+"] as const;
+const RECOVERY_PROGRESS_FLAGS = ["true", "false"] as const;
+
 export const providerCrashContinue = counter(
   "provider.crash_continue",
-  "Mid-turn provider process crashes evaluated for automatic continuation.",
+  "Mid-turn provider failures (crash, network, hang) evaluated for automatic recovery continuation.",
   {
     provider: PROVIDER_KINDS,
-    outcome: ["continued", "blocked", "capped", "stopped", "superseded"],
+    outcome: [
+      "scheduled",
+      "continued",
+      "recovered",
+      "exhausted",
+      "blocked",
+      "capped",
+      "stopped",
+      "superseded",
+    ],
+    kind: RECOVERY_KINDS,
+    attempt: RECOVERY_ATTEMPT_BUCKETS,
+    progress: RECOVERY_PROGRESS_FLAGS,
   },
 );
 
@@ -781,6 +876,17 @@ export const providerCrashContinueUptime = distribution(
   "millisecond",
   "Run duration before a mid-turn provider crash triggered automatic continuation.",
   { provider: PROVIDER_KINDS },
+);
+
+export const providerRecoveryDuration = distribution(
+  "provider.recovery.duration",
+  "millisecond",
+  "Elapsed time from a failed turn to automatic recovery completion or terminal end.",
+  {
+    provider: PROVIDER_KINDS,
+    kind: RECOVERY_KINDS,
+    outcome: ["recovered", "exhausted", "stopped", "superseded", "blocked"],
+  },
 );
 
 export const providerIdlePool = counter(
@@ -906,6 +1012,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   skillsMissingDelivered,
   skillsCopyFailed,
   memoryActions,
+  memoryIndexBytes,
+  memoryRecallHit,
+  memoryTidySuggestion,
   pluginActions,
   nativeMcpImports,
   repositoryMcpTrust,
@@ -921,12 +1030,16 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncApprovals,
   profileSyncRelayOps,
   profileSyncMassDeleteBlocked,
+  profileSyncRepoBind,
+  profileSyncBackfill,
+  profileSyncCoverage,
   vaultProviderLockedReads,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,
   providerCrashContinue,
   providerCrashContinueUptime,
+  providerRecoveryDuration,
   providerIdlePool,
   providerPrewarm,
   providerPoolActions,

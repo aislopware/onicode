@@ -21,6 +21,7 @@ import * as ServerConfig from "../config.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as ProfileLedger from "../profileSync/ProfileLedger.ts";
 import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
+import { detectRemoteIdentityChange } from "../profileSync/RepoBindingPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -40,6 +41,13 @@ function hasPersistedSyncProfile(stateDir: string): boolean {
   }
 }
 
+export type ProjectMemoryScopeReason =
+  | "bound"
+  | "standalone"
+  | "unlinked"
+  | "unbound"
+  | "unresolved";
+
 /** One project's memory scope: its repository's, shared by every worktree and clone of it. */
 export interface ProjectMemoryScope {
   readonly projectId: ProjectId;
@@ -48,11 +56,13 @@ export interface ProjectMemoryScope {
   readonly workspaceRoot: string;
   /** The `local:` scope the project used before its repository had a remote. */
   readonly localScope: MemoryScopeId;
+  /** Why this scope was selected; `lastKnownScope` fallback applies ONLY to `"unresolved"`. */
+  readonly reason: ProjectMemoryScopeReason;
   /** The folder is missing, so whether its repository has a remote cannot be told. */
   readonly unresolved?: boolean;
   /** Sticky bound repository scope key when bound via `repo_bindings`. */
   readonly repoScopeKey?: string;
-  /** True when git remote URL changed after the project was bound (never auto-rebound). */
+  /** True when git remote identity changed after the project was bound (never auto-rebound). */
   readonly remoteChanged?: boolean;
 }
 
@@ -87,8 +97,10 @@ export const layer = Layer.effect(
     const isInSyncProfile = Effect.fnUntraced(function* () {
       const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
       if (Option.isSome(profileSyncOpt)) {
-        const status = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
-        return status !== null && status.profileId !== null;
+        const identity = yield* profileSyncOpt.value
+          .profileIdentity()
+          .pipe(Effect.orElseSucceed(() => null));
+        return identity !== null && identity.profileId !== null;
       }
       const profileLedgerOpt = yield* Effect.serviceOption(ProfileLedger.ProfileLedger);
       if (Option.isSome(profileLedgerOpt)) {
@@ -134,15 +146,17 @@ export const layer = Layer.effect(
               label: project.title,
               workspaceRoot: project.workspaceRoot,
               localScope,
+              reason: "unlinked",
               ...(unresolved ? { unresolved } : {}),
             } satisfies ProjectMemoryScope;
           }
           if (binding.value.repoScopeKey !== null) {
             const boundKey = binding.value.repoScopeKey;
-            const remoteChanged =
-              binding.value.remoteUrlAtBind !== null &&
-              identity !== null &&
-              identity.locator.remoteUrl !== binding.value.remoteUrlAtBind;
+            const remoteChanged = detectRemoteIdentityChange({
+              boundRepoScopeKey: boundKey,
+              remoteUrlAtBind: binding.value.remoteUrlAtBind,
+              currentIdentity: identity,
+            }).changed;
             return {
               projectId: project.id,
               scope: repoScope(boundKey),
@@ -152,6 +166,7 @@ export const layer = Layer.effect(
                   : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
               workspaceRoot: project.workspaceRoot,
               localScope,
+              reason: "bound",
               repoScopeKey: boundKey,
               ...(remoteChanged ? { remoteChanged } : {}),
               ...(unresolved ? { unresolved } : {}),
@@ -166,6 +181,7 @@ export const layer = Layer.effect(
             label: project.title,
             workspaceRoot: project.workspaceRoot,
             localScope,
+            reason: "unbound",
             ...(unresolved ? { unresolved } : {}),
           } satisfies ProjectMemoryScope;
         }
@@ -180,6 +196,7 @@ export const layer = Layer.effect(
             : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
         workspaceRoot: project.workspaceRoot,
         localScope,
+        reason: identity === null ? "unresolved" : "standalone",
         ...(unresolved ? { unresolved } : {}),
       } satisfies ProjectMemoryScope;
     });

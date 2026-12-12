@@ -21,11 +21,17 @@ const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 
-const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`, enabled });
+const skill = (name: string, enabled = true, extra: { readonly displayName?: string } = {}) => ({
+  name,
+  path: `/skills/${name}`,
+  enabled,
+  ...extra,
+});
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
+  enabled = true,
+): ServerProvider => ({ instanceId, enabled, skills }) as unknown as ServerProvider;
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -224,6 +230,43 @@ describe("listAgentTools", () => {
       ["lint", PLUGIN_SKILL_NATIVE_DRIVERS],
     ]);
   });
+
+  it("skips disabled providers, honors plugin:skill switches, and preserves existing thread overrides", () => {
+    const offPluginSkill: StoredSkill = {
+      slug: "acme-off",
+      name: "off",
+      directory: "/state/off",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: "off",
+      nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
+    };
+    const disabledSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Acme:off"],
+    };
+    const overrides = { skills: { "codex-only": false } };
+    const listed = listAgentTools({
+      settings: disabledSettings,
+      projectId: null,
+      overrides,
+      providers: [
+        provider(claude, [skill("review")]),
+        provider(codex, [skill("codex-only"), skill("hidden-disabled")], false),
+      ],
+      stored: [offPluginSkill],
+    });
+
+    expect(listed.skills).toEqual([
+      { name: "codex-only", providers: [], settingsEnabled: true, enabled: false },
+      { name: "off", providers: [], settingsEnabled: false, enabled: false },
+      { name: "review", providers: [claude], settingsEnabled: true, enabled: true },
+    ]);
+    expect(withThreadToolSwitches(listed, overrides, { skills: { "codex-only": true } })).toEqual({
+      overrides: {},
+    });
+  });
 });
 
 describe("resolveAgentTools", () => {
@@ -255,5 +298,102 @@ describe("resolveAgentTools", () => {
     expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
       "figma",
     ]);
+  });
+
+  it("threads stored plugin skills and native plugin displayNames into pluginNamesBySkill", () => {
+    const offPluginSkill: StoredSkill = {
+      slug: "acme-off",
+      name: "off",
+      directory: "/state/off",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: "off",
+      nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
+    };
+    const nativePluginProvider = provider(claude, [
+      skill("audit", true, { displayName: "Beta:audit" }),
+    ]);
+    const disabledSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Acme:off", "Beta:audit"],
+    };
+
+    const resolved = resolveAgentTools(
+      disabledSettings,
+      null,
+      { skills: { off: true, audit: true } },
+      EMPTY_PLUGIN_TOOLS,
+      [offPluginSkill],
+      [nativePluginProvider],
+    );
+    expect(resolved.disabledSkills).toEqual([]);
+  });
+
+  it("matches withThreadToolSwitches case-insensitively against both entry.name and qualifiedNames", () => {
+    const offPluginSkill: StoredSkill = {
+      slug: "acme-off",
+      name: "off",
+      directory: "/state/off",
+      source: { _tag: "plugin", pluginId: "acme", pluginName: "Acme" },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: "off",
+      nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
+    };
+    const disabledSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Acme:off"],
+    };
+    const listed = listAgentTools({
+      settings: disabledSettings,
+      projectId: null,
+      overrides: undefined,
+      providers: [provider(claude, [skill("audit", true, { displayName: "Beta:audit" })])],
+      stored: [offPluginSkill],
+    });
+
+    // Qualified plugin names match case-insensitively and forward the canonical qualified form.
+    expect(
+      withThreadToolSwitches(listed, undefined, {
+        skills: { "acme:off": true, "beta:audit": false },
+      }),
+    ).toEqual({
+      overrides: { skills: { "Acme:off": true, "Beta:audit": false } },
+    });
+
+    // Switching back to the settings state clears the qualified override cleanly.
+    expect(
+      withThreadToolSwitches(
+        listed,
+        { skills: { "Acme:off": true, "Beta:audit": false } },
+        { skills: { "ACME:OFF": false, "BETA:AUDIT": true } },
+      ),
+    ).toEqual({ overrides: {} });
+
+    // Explicit `qualifiedNames` on a skill entry also match case-insensitively.
+    expect(
+      withThreadToolSwitches(
+        {
+          mcpServers: [],
+          skills: [
+            {
+              name: "lint",
+              providers: [claude],
+              settingsEnabled: false,
+              enabled: false,
+              qualifiedNames: ["Gamma:lint"],
+            },
+          ],
+        },
+        undefined,
+        { skills: { "gamma:lint": true } },
+      ),
+    ).toEqual({ overrides: { skills: { "Gamma:lint": true } } });
+
+    // Unknown qualified prefixes are still rejected.
+    expect(withThreadToolSwitches(listed, undefined, { skills: { "Other:off": true } })).toEqual({
+      unknown: "Other:off",
+    });
   });
 });

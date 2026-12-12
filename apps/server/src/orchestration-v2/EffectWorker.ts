@@ -200,6 +200,9 @@ export const layerExecutor: Layer.Layer<
                 ? {}
                 : { processLossCount: effect.request.processLossCount }),
               ...(effect.request.cause === undefined ? {} : { cause: effect.request.cause }),
+              ...(effect.request.recovery === undefined
+                ? {}
+                : { recovery: effect.request.recovery }),
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),

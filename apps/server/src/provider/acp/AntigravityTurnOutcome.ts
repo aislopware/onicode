@@ -20,6 +20,8 @@ import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 import { ANTIGRAVITY_CORRUPTED_MEDIA_CODE, isCorruptedMediaErrorText } from "../corruptedMedia.ts";
 
+// CORTEX_STEP_TYPE_USER_INPUT: the user's prompt was persisted in the trajectory.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
@@ -70,6 +72,7 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
 const CAPACITY_REASON = /\b(MODEL_CAPACITY_EXHAUSTED|PREFILL_QUEUE_OVERLOADED)\b/;
 const ANTIGRAVITY_CAPACITY_MAX_RETRIES = 5;
+const ANTIGRAVITY_NETWORK_MAX_RETRIES = 5;
 // Claude and Gemini reject a saved thinking/thought block without a valid signature. It sits in
 // the native history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -115,6 +118,9 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly sawModelProgress: boolean;
+  readonly promptReceived: boolean;
+  readonly promptAbsent: boolean;
   readonly permissionDeniedAbort: boolean;
   readonly plannerFinal: boolean;
 }
@@ -204,10 +210,27 @@ const lastStepAfter =
           antigravityPlannerStepHasToolCalls(full.payload) === false;
       }
     }
+    // Turn-wide: a 404 after the model answered earlier in the turn is transient, not an unknown model.
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    // Prompt-scoped: receipt and model progress are checked only in this prompt's trajectory window.
+    const sawModelProgress =
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const hasUserInput =
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .get(index, USER_INPUT_STEP_TYPE) !== undefined;
+    const promptReceived = sawModelProgress || hasUserInput;
+    const hasNonErrorStep =
+      promptReceived ||
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type != ? LIMIT 1")
+        .get(index, ERROR_STEP_TYPE) !== undefined;
+    const promptAbsent = !hasNonErrorStep;
     let permissionDeniedAbort = false;
     if (hasStatus && row.type !== ERROR_STEP_TYPE && row.type !== PLANNER_RESPONSE_STEP_TYPE) {
       const lastPlanner = database
@@ -243,6 +266,9 @@ const lastStepAfter =
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      sawModelProgress,
+      promptReceived,
+      promptAbsent,
       permissionDeniedAbort,
       plannerFinal,
     };
@@ -321,6 +347,8 @@ function turnFailure(
       readonly resumeWith?: string;
       readonly maxResumes?: number;
       readonly retryDelayMs?: number | null;
+      readonly sawModelProgress?: boolean;
+      readonly unknownPromptDelivery?: boolean;
     }
   | undefined {
   const errorText =
@@ -441,9 +469,27 @@ function turnFailure(
         code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
         retryable: true,
       });
-      return step?.reachedModel === true
-        ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
-        : reusable(failure);
+      if (step?.promptReceived === true) {
+        return {
+          failure,
+          threadDisposition: "reusable",
+          resumeWith: "continue",
+          maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
+          ...(step.sawModelProgress ? { sawModelProgress: true } : {}),
+        };
+      }
+      if (step?.promptAbsent === true) {
+        return {
+          failure,
+          threadDisposition: "reusable",
+          resumeWith: "resend",
+          maxResumes: ANTIGRAVITY_NETWORK_MAX_RETRIES,
+        };
+      }
+      return {
+        ...reusable(failure),
+        unknownPromptDelivery: true,
+      };
     }
   }
   const capacityReason = CAPACITY_REASON.exec(text)?.[1];

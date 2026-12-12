@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  deriveProfileSyncBannerState,
   deriveProfileSyncHealth,
   groupPendingApprovalsAcrossMachines,
   humanizeMachineOverrideKey,
@@ -95,5 +96,117 @@ describe("SyncedMachinesSettings.logic", () => {
     ]);
     expect(grouped).toHaveLength(1);
     expect(grouped[0]?.machines.map((m) => m.label)).toEqual(["Mac mini", "MacBook Pro"]);
+  });
+
+  it("distinguishes disconnected_peers, recently synced peers, and relay_unusable banner states", () => {
+    const now = Date.parse("2026-12-12T10:00:00.000Z");
+    const envSelf = EnvironmentId.make("env-self");
+    const envPeer = EnvironmentId.make("env-peer");
+    const staleMembers: ReadonlyArray<ProfileSyncMemberSummary> = [
+      {
+        memberId: ProfileMemberId.make("mem-1"),
+        environmentId: envSelf,
+        replicaId: ProfileReplicaId.make("rep-1"),
+        label: "Workstation",
+        alwaysOn: true,
+        origins: [],
+        status: "active",
+        isSelf: true,
+        admittedBy: [],
+        connected: true,
+        lastSyncedAt: "2026-12-12T09:59:00.000Z",
+      },
+      {
+        memberId: ProfileMemberId.make("mem-2"),
+        environmentId: envPeer,
+        replicaId: ProfileReplicaId.make("rep-2"),
+        label: "Laptop",
+        alwaysOn: false,
+        origins: [],
+        status: "active",
+        isSelf: false,
+        admittedBy: [],
+        connected: false,
+        transport: "offline",
+        lastSyncedAt: "2026-12-12T08:00:00.000Z",
+      },
+    ];
+
+    expect(
+      deriveProfileSyncBannerState(
+        { memberCount: 2, connectedPeerCount: 0, relay: null, lastReconciledAt: null },
+        staleMembers,
+        new Set([envSelf]),
+        now,
+      ),
+    ).toBe("disconnected_peers");
+
+    // A recently synced peer suppresses the disconnected banner to avoid flicker between reconciles.
+    expect(
+      deriveProfileSyncBannerState(
+        { memberCount: 2, connectedPeerCount: 0, relay: null, lastReconciledAt: null },
+        [staleMembers[0]!, { ...staleMembers[1]!, lastSyncedAt: "2026-12-12T09:55:00.000Z" }],
+        new Set([envSelf]),
+        now,
+      ),
+    ).toBe("none");
+
+    // S3 relay configured (enabled: true) but unusable (e.g. missing credentials/approval).
+    expect(
+      deriveProfileSyncBannerState(
+        {
+          memberCount: 2,
+          connectedPeerCount: 0,
+          relay: {
+            kind: "s3",
+            enabled: true,
+            lastSyncedAt: null,
+            endpoint: "https://s3.example.com",
+            bucket: "b",
+            region: "auto",
+          },
+          relayUsable: false,
+          lastReconciledAt: null,
+        },
+        staleMembers,
+        new Set([envSelf]),
+        now,
+      ),
+    ).toBe("relay_unusable");
+
+    // Disabled relay (enabled: false) counts as no active relay -> still shows disconnected_peers.
+    expect(
+      deriveProfileSyncBannerState(
+        {
+          memberCount: 2,
+          connectedPeerCount: 0,
+          relay: {
+            kind: "folder",
+            enabled: false,
+            lastSyncedAt: null,
+          },
+          lastReconciledAt: null,
+        },
+        staleMembers,
+        new Set([envSelf]),
+        now,
+      ),
+    ).toBe("disconnected_peers");
+
+    // Unusable relay does NOT count peers as reachable in sync health.
+    const health = deriveProfileSyncHealth(
+      {
+        memberCount: 2,
+        connectedPeerCount: 0,
+        relay: { kind: "s3", enabled: true, lastSyncedAt: null },
+        relayUsable: false,
+        lastReconciledAt: null,
+      },
+      staleMembers,
+      new Set([envSelf]),
+      now,
+    );
+    expect(health.allPeersReachable).toBe(false);
+    expect(health.reachablePeerCount).toBe(0);
   });
 });

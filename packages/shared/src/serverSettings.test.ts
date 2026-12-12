@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  type LegacyClientSettings,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -671,6 +672,17 @@ describe("synchronized model preferences", () => {
     const favoritesOnly = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { favorites: [] });
     expect(modelPreferencesMigrationPatch(favoritesOnly, legacy)).toEqual({
       migrateModelPreferences: { providerModelPreferences: legacy.providerModelPreferences },
+    });
+    const decodedLegacy: LegacyClientSettings = {
+      favorites: legacy.favorites,
+      githubStarPromptDismissed: true,
+    };
+    expect(modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, decodedLegacy)).toEqual({
+      migrateModelPreferences: { favorites: legacy.favorites },
+    });
+    expect(resolveModelPreferences(DEFAULT_SERVER_SETTINGS, decodedLegacy)).toEqual({
+      favorites: legacy.favorites,
+      providerModelPreferences: {},
     });
   });
 

@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   type PushDeviceId,
   type PushRegisterDeviceRequest,
+  RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@onicode/contracts";
@@ -2470,6 +2471,137 @@ describe("PushNotifications", () => {
       );
     }).pipe(Effect.withTracer(tracer));
   });
+
+  it.effect(
+    "suppresses failed push alerts while a crash-continuation outbox effect is pending, and notifies if recovery ends without restarting",
+    () =>
+      Effect.gen(function* () {
+        const { push, sql, register, change, taken } = yield* setup();
+        const runId = RunId.make("run:recovering-1");
+        yield* register();
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 1 },
+        ]);
+
+        const failedAt = yield* Clock.currentTimeMillis;
+        const availableAt = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(failedAt), { seconds: 15 }),
+        );
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(failedAt));
+        yield* sql`
+          INSERT INTO orchestration_v2_effect_outbox (
+            effect_id, command_id, thread_id, effect_type, payload_json, status,
+            attempt_count, available_at, created_at, updated_at
+          ) VALUES (
+            ${`effect:crash-continuation:${runId}`},
+            ${`command:crash-continuation:${runId}`},
+            ${THREAD},
+            'provider-runtime.continue',
+            ${JSON.stringify({
+              type: "provider-runtime.continue",
+              sourceRunId: runId,
+              cause: "provider_exit",
+              recovery: { kind: "network", attempt: 1 },
+            })},
+            'pending',
+            0,
+            ${availableAt},
+            ${nowIso},
+            ${nowIso}
+          )
+        `;
+
+        yield* change({
+          status: "failed",
+          latestRunId: runId,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+        });
+        // Even past the 2s failure confirmation window, no false-alarm alert fires during backoff.
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), []);
+
+        // If recovery settles without starting a new run (e.g. blocked), the failure alert fires once settled.
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'succeeded'
+          WHERE effect_id = ${`effect:crash-continuation:${runId}`}
+        `;
+        yield* TestClock.adjust("11 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Agent failed · onicode", active: 0 },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "never alerts failed when a pending crash continuation resumes and completes the thread",
+    () =>
+      Effect.gen(function* () {
+        const { push, sql, register, change, taken } = yield* setup();
+        const run1 = RunId.make("run:recovering-ok-1");
+        const run2 = RunId.make("run:recovering-ok-2");
+        yield* register();
+        taken();
+
+        const failedAt = yield* Clock.currentTimeMillis;
+        const availableAt = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(failedAt), { seconds: 10 }),
+        );
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(failedAt));
+        yield* sql`
+          INSERT INTO orchestration_v2_effect_outbox (
+            effect_id, command_id, thread_id, effect_type, payload_json, status,
+            attempt_count, available_at, created_at, updated_at
+          ) VALUES (
+            ${`effect:crash-continuation:${run1}`},
+            ${`command:crash-continuation:${run1}`},
+            ${THREAD},
+            'provider-runtime.continue',
+            ${JSON.stringify({
+              type: "provider-runtime.continue",
+              sourceRunId: run1,
+              cause: "provider_exit",
+              recovery: { kind: "crash", attempt: 2 },
+            })},
+            'pending',
+            0,
+            ${availableAt},
+            ${nowIso},
+            ${nowIso}
+          )
+        `;
+
+        yield* change({
+          status: "failed",
+          latestRunId: run1,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+        });
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), []);
+
+        // Recovery starts run 2 and completes it.
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'succeeded'
+          WHERE effect_id = ${`effect:crash-continuation:${run1}`}
+        `;
+        yield* change({ status: "running", latestRunId: run2, latestRunCompletedAt: null });
+        const completedAt = yield* Clock.currentTimeMillis;
+        yield* change({
+          status: "completed",
+          latestRunId: run2,
+          latestRunCompletedAt: DateTime.makeUnsafe(completedAt),
+        });
+        yield* TestClock.adjust("6 seconds");
+        yield* push.drain;
+        const deliveries = taken();
+        assert.isFalse(deliveries.some((d) => d.alert?.includes("Agent failed")));
+        assert.isTrue(deliveries.some((d) => d.alert === "Agent finished · onicode"));
+      }),
+  );
 });
 
 describe("pushGatewayOrigin", () => {

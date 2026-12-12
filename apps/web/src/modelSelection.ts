@@ -17,7 +17,12 @@ import {
   resolveSelectableModel,
 } from "@onicode/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import { type ClientSettings, UnifiedSettings } from "@onicode/contracts/settings";
+import {
+  type LegacyClientSettings,
+  splitStoredClientSettings,
+  type StoredClientSettings,
+  type UnifiedSettings,
+} from "@onicode/contracts/settings";
 import { resolveModelPreferences } from "@onicode/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -335,13 +340,20 @@ export function resolveEffectiveDefaultModelSelection(
 }
 
 export function defaultModelSelectionsAreMixed(
-  clientSettings: ClientSettings,
+  clientSettings: StoredClientSettings,
   targets: ReadonlyArray<{
     projectId: ProjectId | null;
     settings: ServerSettings;
     providers: ReadonlyArray<ServerProvider>;
   }>,
+  legacyClientSettings: LegacyClientSettings = {},
 ): boolean {
+  const { settings: baseClientSettings, legacy: inlineLegacy } =
+    splitStoredClientSettings(clientSettings);
+  const effectiveLegacy: LegacyClientSettings = {
+    ...inlineLegacy,
+    ...legacyClientSettings,
+  };
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
     const selection =
@@ -353,9 +365,9 @@ export function defaultModelSelectionsAreMixed(
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
             {
-              ...clientSettings,
+              ...baseClientSettings,
               ...settings,
-              ...resolveModelPreferences(settings, clientSettings),
+              ...resolveModelPreferences(settings, effectiveLegacy),
             },
             providers,
             selection,
