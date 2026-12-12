@@ -238,6 +238,10 @@ import {
 } from "./ClaudeCodeMode.ts";
 import { cachedSurfaceSignatures } from "../../codeMode/CodeModeDocs.ts";
 import {
+  hasClaudeInChromeExtension,
+  readClaudeInChromeDefaultEnabled,
+} from "../../provider/Drivers/ClaudeChrome.ts";
+import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
@@ -3185,6 +3189,11 @@ export function makeClaudeQueryOptions(input: {
   readonly standingAppContext?: () => ClaudeAppContext | undefined;
   /** Copies of installed plugins, without their MCP servers, which Onicode serves. */
   readonly pluginViews?: ReadonlyArray<string>;
+  /**
+   * The adapter found Claude in Chrome and no explicit choice, so the process starts with
+   * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
+   */
+  readonly claudeInChrome?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3348,6 +3357,9 @@ export function makeClaudeQueryOptions(input: {
             // Drops the /loop skill, which drives the scheduling tools disallowed above.
             ...(input.mcpServers === undefined ? {} : { CLAUDE_CODE_DISABLE_CRON: "1" }),
             ...(input.claudeAiMcpServers === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+            ...(input.claudeInChrome === true && input.mcpServers !== undefined
+              ? { CLAUDE_CODE_ENABLE_CFC: "1" }
+              : {}),
           },
         }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
@@ -7472,6 +7484,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
@@ -7627,6 +7640,40 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
       return claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
     },
+  );
+  // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
+  // and no explicit choice, offer CLAUDE_CODE_ENABLE_CFC=1 as a process default when the machine
+  // running Claude has the extension. User and managed settings env still win over it in Claude.
+  const resolveClaudeInChrome = Effect.fn("ClaudeAdapterV2.resolveClaudeInChrome")(
+    function* (browserToolsAvailable: boolean, cwd: string | null) {
+      // Windows env names ignore case, so an existing Claude_Code_Enable_Cfc is still a choice.
+      // Node's Windows spawn keeps the first case-insensitive match in sorted key order.
+      const instanceEnv = (name: string) => {
+        const environment = adapterOptions.environment;
+        if (hostPlatform !== "win32") return environment[name];
+        const key = Object.keys(environment)
+          .sort()
+          .find((key) => key.toUpperCase() === name);
+        return key === undefined ? undefined : environment[key];
+      };
+      if (!browserToolsAvailable || instanceEnv("CLAUDE_CODE_ENABLE_CFC") !== undefined)
+        return false;
+      const launchArgs = parseCliArgs(
+        adapterOptions.settings.launchArgs,
+        claudeLaunchArgParseOptions,
+      ).flags;
+      if (launchArgs.chrome !== undefined || launchArgs["no-chrome"] !== undefined) return false;
+      const host = { platform: hostPlatform, home: hostHome, environment: hostEnvironment };
+      if (!(yield* hasClaudeInChromeExtension(host))) return false;
+      // Claude resolves a relative CLAUDE_CONFIG_DIR against its own cwd, the server cwd when null.
+      const configDir = instanceEnv("CLAUDE_CONFIG_DIR")?.trim();
+      const accountConfigPath = configDir
+        ? path.resolve(cwd ?? ".", configDir, ".claude.json")
+        : path.join(hostHome, ".claude.json");
+      return (yield* readClaudeInChromeDefaultEnabled(accountConfigPath)) !== false;
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
   );
 
   const resolveAutoCompactWindow = Effect.fn("ClaudeAdapterV2.resolveAutoCompactWindow")(function* (
@@ -17303,18 +17350,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride] = yield* Effect.all(
-            [
-              readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
-                cwd: turnInput.runtimePolicy.cwd,
-                fileSystem,
-                path,
-              }),
-              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-            ],
-            { concurrency: "unbounded" },
-          );
+          const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
+            yield* Effect.all(
+              [
+                readClaudeAppendSystemPromptFile({
+                  settings: adapterOptions.settings,
+                  cwd: turnInput.runtimePolicy.cwd,
+                  fileSystem,
+                  path,
+                }),
+                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+                resolveClaudeInChrome(
+                  mcpSession?.capabilities?.has("preview") === true,
+                  turnInput.runtimePolicy.cwd,
+                ),
+              ],
+              { concurrency: "unbounded" },
+            );
           // Checked after the reads above, so work that began during them counts.
           if (
             existing !== null &&
@@ -17469,6 +17521,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             standingUserInstructions: restatedInstructions,
             standingAppContext: restatedAppContext,
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
+            claudeInChrome,
           });
           if (openOptions?.silentStartupPhase !== true) {
             yield* FeatureMetrics.sample(
