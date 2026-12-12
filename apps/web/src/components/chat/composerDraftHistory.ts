@@ -33,21 +33,28 @@ function touchEntry(key: string, entry: CachedComposerDraftEntry): void {
 }
 
 const mountedDraftCounts = new Map<string, number>();
+// Keys discarded while their composer was still mounted; skip the outgoing teardown save once.
+const suppressedSaves = new Set<string>();
 
 /** Keeps a shown draft's chip payloads out of eviction, since its live undo can still need them. */
 export function markComposerDraftMounted(draftKey: string): () => void {
+  suppressedSaves.delete(draftKey);
   mountedDraftCounts.set(draftKey, (mountedDraftCounts.get(draftKey) ?? 0) + 1);
   return () => {
     const count = (mountedDraftCounts.get(draftKey) ?? 1) - 1;
-    if (count > 0) mountedDraftCounts.set(draftKey, count);
-    else mountedDraftCounts.delete(draftKey);
+    if (count > 0) {
+      mountedDraftCounts.set(draftKey, count);
+    } else {
+      mountedDraftCounts.delete(draftKey);
+      suppressedSaves.delete(draftKey);
+    }
   };
 }
 
-function evictOverflowEntries(): void {
+function evictOverflowEntries(protectedKey?: string): void {
   for (const [key, entry] of draftHistoryByKey) {
     if (draftHistoryByKey.size <= MAX_CACHED_COMPOSER_DRAFTS) return;
-    if (mountedDraftCounts.has(key)) continue;
+    if (key === protectedKey || mountedDraftCounts.has(key)) continue;
     entry.retained?.clear();
     draftHistoryByKey.delete(key);
   }
@@ -176,7 +183,7 @@ export function getOrCreateComposerDraftPayloads<T>(
   };
   entry.retained = { value: payloads, clear: () => clear(payloads) };
   touchEntry(draftKey, entry);
-  evictOverflowEntries();
+  evictOverflowEntries(draftKey);
   return payloads;
 }
 
@@ -193,6 +200,7 @@ export function saveComposerDraftEditorState(
   mode: ComposerEditorMode,
 ): void {
   if (draftKey.length === 0) return;
+  if (suppressedSaves.delete(draftKey)) return;
   if (!hasComposerHistory(state)) {
     deleteEntry(draftKey);
     return;
@@ -251,6 +259,7 @@ export function restoreComposerDraftEditorState(input: {
 }
 
 export function clearComposerDraftHistory(draftKey: string): void {
+  if (mountedDraftCounts.has(draftKey)) suppressedSaves.add(draftKey);
   deleteEntry(draftKey);
 }
 
@@ -266,12 +275,16 @@ export function forgetComposerDraftEditorState(draftKey: string): void {
 }
 
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {
+  for (const key of mountedDraftCounts.keys()) {
+    if (matches(key)) suppressedSaves.add(key);
+  }
   for (const key of draftHistoryByKey.keys()) {
     if (matches(key)) deleteEntry(key);
   }
 }
 
 export function clearAllComposerDraftHistory(): void {
+  suppressedSaves.clear();
   for (const entry of draftHistoryByKey.values()) {
     entry.retained?.clear();
   }

@@ -1222,6 +1222,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       updateArgs: args,
       updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
       updateCommand: ["brew", ...args].join(" "),
+      env: context.env,
       // Brew's release can lag npm; only its own channel can say what upgrade installs.
       latestVersion: null,
       lookupLatestVersion: runProbe(

@@ -15695,8 +15695,10 @@
       "count",
       "plural",
       {
-        "one": [["count"], " question"],
-        "other": [["count"], " questions"]
+        "one": [["count"], " pytanie"],
+        "few": [["count"], " pytania"],
+        "many": [["count"], " pytań"],
+        "other": [["count"], " pytania"]
       }
     ]
   ],
