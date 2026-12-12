@@ -611,6 +611,29 @@ describe("liveThoughtSteps", () => {
     });
   });
 
+  it("does not leak fenced code through fallback when only thematic breaks precede a code block", () => {
+    expect(liveThoughtSteps("---\n```ts\nconst x = 1;\n```", 3)).toEqual({
+      steps: [],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+  });
+
+  it("deduplicates consecutive identical beats before assigning indices", () => {
+    const before = liveThoughtSteps("**A**\n**B**\n**B**\n**C**", 3);
+    const after = liveThoughtSteps("**A**\n**B**\n**B**\n**C**\n**D**", 3);
+    expect(before).toEqual({
+      steps: ["A", "B", "C"],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+    expect(after).toEqual({
+      steps: ["B", "C", "D"],
+      hiddenCount: 1,
+      startIndex: 1,
+    });
+  });
+
   it("keeps monotonic indices across >128KB traces with reference definitions", () => {
     const sections = Array.from(
       { length: 2_500 },

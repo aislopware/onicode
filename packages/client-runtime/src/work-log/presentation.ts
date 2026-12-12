@@ -1385,12 +1385,17 @@ function extractRawThoughtBeats(withoutFences: string): string[] {
   const beats: string[] = [];
   let proseBuffer: string[] = [];
 
+  const pushBeat = (beat: string) => {
+    const trimmed = beat.trim();
+    if (trimmed && beats.at(-1) !== trimmed) beats.push(trimmed);
+  };
+
   const flushProse = () => {
     if (proseBuffer.length === 0) return;
     const joined = proseBuffer.join(" ");
     proseBuffer = [];
     for (const sentence of splitThoughtSentences(joined)) {
-      if (sentence) beats.push(sentence);
+      pushBeat(sentence);
     }
   };
 
@@ -1407,13 +1412,13 @@ function extractRawThoughtBeats(withoutFences: string): string[] {
     const bold = parseStandaloneBoldHeading(line);
     if (bold) {
       flushProse();
-      beats.push(bold);
+      pushBeat(bold);
       continue;
     }
     const atx = parseAtxHeading(line);
     if (atx) {
       flushProse();
-      beats.push(atx);
+      pushBeat(atx);
       continue;
     }
     if (isBulletLine(trimmed)) {
@@ -1443,12 +1448,7 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
   if (!withoutFences.trim()) return { steps: [], hiddenCount: 0, startIndex: 0 };
 
   const rawBeats = extractRawThoughtBeats(withoutFences);
-  if (rawBeats.length === 0) {
-    const fallback = liveThoughtLine(markdown);
-    return fallback
-      ? { steps: [fallback], hiddenCount: 0, startIndex: 0 }
-      : { steps: [], hiddenCount: 0, startIndex: 0 };
-  }
+  if (rawBeats.length === 0) return { steps: [], hiddenCount: 0, startIndex: 0 };
 
   const referenceLabels = collectReferenceLabels(markdown);
   const collected: Array<{ readonly index: number; readonly text: string }> = [];
@@ -1459,12 +1459,7 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
     collected.push({ index: i, text: cleaned });
   }
 
-  if (collected.length === 0) {
-    const fallback = liveThoughtLine(markdown);
-    return fallback
-      ? { steps: [fallback], hiddenCount: 0, startIndex: 0 }
-      : { steps: [], hiddenCount: 0, startIndex: 0 };
-  }
+  if (collected.length === 0) return { steps: [], hiddenCount: 0, startIndex: 0 };
 
   collected.reverse();
   const startIndex = collected[0]!.index;

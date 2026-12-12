@@ -15,7 +15,7 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -616,6 +616,7 @@ export function LiveWorkEntryTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const liveRailId = useId();
   const liveStatus = liveActivityToolStatus(row.entry.toolLifecycleStatus, row.active);
   const livePresentation = resolveWorkEntryToolPresentation(
     { ...row.entry, toolLifecycleStatus: liveStatus },
@@ -686,6 +687,7 @@ export function LiveWorkEntryTimelineRow({
         showRecentStepsRail ? "flex-col items-stretch" : "min-h-6 items-center",
       )}
       aria-label={liveButtonAriaLabel}
+      aria-describedby={showRecentStepsRail ? liveRailId : undefined}
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
@@ -710,6 +712,7 @@ export function LiveWorkEntryTimelineRow({
       </div>
       {showRecentStepsRail ? (
         <LiveRecentStepsRail
+          id={liveRailId}
           groupId={row.groupId}
           steps={recentWindow.steps}
           hiddenCount={recentWindow.hiddenCount}
@@ -761,11 +764,13 @@ interface LiveStepsSnapshot {
 }
 
 function LiveRecentStepsRail({
+  id,
   groupId,
   steps,
   hiddenCount,
   markdownCwd,
 }: {
+  id: string;
   groupId: string;
   steps: ReadonlyArray<LiveRecentStep>;
   hiddenCount: number;
@@ -969,8 +974,8 @@ function LiveRecentStepsRail({
 
   return (
     <div
+      id={id}
       ref={shellRef}
-      aria-hidden="true"
       data-live-thinking-rail=""
       className="ms-3.5 mt-1 mb-1.5 flex min-w-0 flex-col border-s border-border/75 ps-4 select-none"
     >

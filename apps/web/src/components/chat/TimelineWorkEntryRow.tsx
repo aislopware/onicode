@@ -69,6 +69,7 @@ import {
   RotateCcwIcon,
 } from "~/icons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { showAnchoredCopyErrorToast } from "../ui/anchoredCopyToast";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
   computeReasoningDurationMs,
@@ -397,11 +398,13 @@ function ReasoningTraceCopyButton({
   readonly resolvedStore: ResolvedTextStore;
 }) {
   const gt = useGT();
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const copyableText = useSyncExternalStore(resolvedStore.subscribe, () =>
     computeCopyableReasoningText(entries, resolvedStore),
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     target: THOUGHT_CLIPBOARD_TARGET,
+    onError: (error: Error) => showAnchoredCopyErrorToast(buttonRef, error),
   });
 
   if (!copyableText) return null;
@@ -411,6 +414,7 @@ function ReasoningTraceCopyButton({
       <SharedTooltipTrigger
         render={
           <Button
+            ref={buttonRef}
             type="button"
             size="icon-xs"
             variant="ghost-muted"
