@@ -13,15 +13,18 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type RepositoryIdentity,
   ThreadId,
 } from "@onicode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -35,6 +38,16 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as RepoBindings from "../../../persistence/RepoBindings.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
+import {
+  generateMemberKeys,
+  type MemberKeyPair,
+  ProfileCrypto,
+} from "../../../profileSync/ProfileCrypto.ts";
+import { openProfileLedger, ProfileLedger } from "../../../profileSync/ProfileLedger.ts";
+import * as ProfileSyncService from "../../../profileSync/ProfileSyncService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -1372,4 +1385,237 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
 
     expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId, autoPull: true });
   }),
+);
+
+it.effect(
+  "P0-3: oni_project_create/update/delete run shared repo-binding create, workspace_root_changed, and delete hooks",
+  () =>
+    Effect.gen(function* () {
+      const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+      const persistCtx = yield* Layer.build(
+        RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      );
+      const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+      const ledger = yield* openProfileLedger(":memory:");
+      const keysRef = yield* Ref.make<Option.Option<MemberKeyPair>>(Option.none());
+      const crypto = ProfileCrypto.of({
+        loadMemberKeys: () => Ref.get(keysRef),
+        ensureMemberKeys: () =>
+          Effect.gen(function* () {
+            const existing = yield* Ref.get(keysRef);
+            if (Option.isSome(existing)) return existing.value;
+            const created = generateMemberKeys();
+            yield* Ref.set(keysRef, Option.some(created));
+            return created;
+          }),
+        rotateMemberKeys: () =>
+          Effect.gen(function* () {
+            const created = generateMemberKeys();
+            yield* Ref.set(keysRef, Option.some(created));
+            return created;
+          }),
+        deleteMemberKeys: () => Ref.set(keysRef, Option.none()),
+      });
+      const policy = yield* ManagedPolicy.fromDocument("/test/managed-policy.json", undefined);
+
+      const records = new Map<ProjectId, ProjectRecord>();
+      const sync = yield* ProfileSyncService.makeWithOptions({
+        environmentId: EnvironmentId.make("env-mcp-hooks"),
+        label: "MCP Hooks Box",
+        platform: { os: "darwin", arch: "arm64" },
+        listProjects: () =>
+          Effect.succeed(
+            Array.from(records.values())
+              .filter((project) => project.deletedAt === null)
+              .map((project) => ({
+                projectId: project.id,
+                title: project.title,
+                workspaceRoot: project.workspaceRoot,
+                createdAt: project.createdAt,
+              })),
+          ),
+        readRepositoryIdentity: (root) => {
+          if (root === "/projects/agent-repo") {
+            return Effect.succeed({
+              canonicalKey: "github.com/acme/agent-repo",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/agent-repo.git",
+              },
+            } as unknown as RepositoryIdentity);
+          }
+          return Effect.succeed(null);
+        },
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProfileLedger, ledger),
+            Layer.succeed(ProfileCrypto, crypto),
+            Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
+            Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+          ),
+        ),
+      );
+
+      yield* sync.createProfile({ profileName: "MCP Hooks Fleet" });
+
+      const projectServiceLayer = Layer.succeed(
+        Project.ProjectService,
+        Project.ProjectService.of({
+          create: (input) =>
+            Effect.sync(() => {
+              const record: ProjectRecord = {
+                id: input.projectId,
+                title: input.title,
+                workspaceRoot: input.workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [...(input.scripts ?? [])],
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                deletedAt: null,
+              };
+              records.set(record.id, record);
+              return record;
+            }),
+          bootstrap: () => Effect.die("unused"),
+          update: (input) =>
+            Effect.sync(() => {
+              const existing = records.get(input.projectId)!;
+              const updated: ProjectRecord = {
+                ...existing,
+                ...(input.title !== undefined ? { title: input.title } : {}),
+                ...(input.workspaceRoot !== undefined
+                  ? { workspaceRoot: input.workspaceRoot }
+                  : {}),
+                updatedAt: "2026-01-02T00:00:00.000Z",
+              };
+              records.set(updated.id, updated);
+              return updated;
+            }),
+          finishClone: () => Effect.die("unused"),
+          delete: (input) =>
+            Effect.sync(() => {
+              const existing = records.get(input.projectId)!;
+              const removed: ProjectRecord = {
+                ...existing,
+                deletedAt: "2026-01-03T00:00:00.000Z",
+              };
+              records.set(removed.id, removed);
+              return removed;
+            }),
+          getById: (id) => Effect.sync(() => Option.fromUndefinedOr(records.get(id))),
+          getByWorkspaceRoot: () => Effect.succeedNone,
+          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+          snapshot: Effect.succeed({
+            projects: Array.from(records.values()),
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+          listPage: () =>
+            Effect.succeed({ projects: Array.from(records.values()), nextCursor: null }),
+          getShell: () => Effect.succeedNone,
+          listShells: () => Effect.succeed([]),
+          topologyRevision: Effect.succeed(0),
+        }),
+      );
+
+      const managedFoldersLayer = Layer.succeed(
+        ManagedProjectFolders.ManagedProjectFolders,
+        ManagedProjectFolders.ManagedProjectFolders.of({
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          ensureScratchProject: Effect.die("unused"),
+          isScratchProject: () => Effect.succeed(false),
+          folderForThread: () => Effect.succeedNone,
+          namedProjectsRoot: "/projects",
+          createNamedProject: () => Effect.die("unused"),
+        }),
+      );
+
+      const cloneTrackerLayer = Layer.succeed(
+        ProjectCloneTracker.ProjectCloneTracker,
+        ProjectCloneTracker.ProjectCloneTracker.of({
+          start: () => Effect.die("unused"),
+          cancel: () => Effect.succeed(false),
+          retry: () => Effect.succeed(false),
+          discard: () => Effect.void,
+          get: () => Effect.succeed(null),
+          stream: Stream.empty,
+        }),
+      );
+
+      const dependencies = Layer.merge(
+        harness.dependencies,
+        Layer.mergeAll(
+          projectServiceLayer,
+          managedFoldersLayer,
+          cloneTrackerLayer,
+          Layer.succeed(ProfileSyncService.ProfileSyncService, sync),
+          Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+        ),
+      );
+
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+
+      // 1. oni_project_create runs evaluateProjectBinding({ source: "agent_created" }) -> prompts without auto-binding.
+      const createRes = yield* toolkit
+        .handle("oni_project_create", {
+          title: "Agent Repo",
+          workspaceRoot: "/projects/agent-repo",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      const createdProject = createRes.at(-1)?.result as ProjectRecord;
+      expect(createdProject.id).toBeDefined();
+      expect(Option.isNone(yield* repoBindings.get(createdProject.id))).toBe(true);
+      expect(
+        (yield* sync.attentionItems()).some(
+          (item) => item.kind === "repo_bind_prompt" && item.key === createdProject.id,
+        ),
+      ).toBe(true);
+
+      // 2. Bind the project, then move workspaceRoot via oni_project_update -> invalidates stale binding.
+      yield* sync.bindRepoProject({
+        projectId: createdProject.id,
+        boundVia: "confirmed",
+      });
+      expect(Option.isSome(yield* repoBindings.get(createdProject.id))).toBe(true);
+
+      yield* toolkit
+        .handle("oni_project_update", {
+          projectId: createdProject.id,
+          workspaceRoot: "/projects/untracked-folder",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(Option.isNone(yield* repoBindings.get(createdProject.id))).toBe(true);
+
+      // 3. Re-bind and add attention, then oni_project_delete -> removes BOTH repo_bindings row and repo attention.
+      yield* sync.bindRepoProject({
+        projectId: createdProject.id,
+        repoScopeKey: "github.com/acme/agent-repo",
+        boundVia: "manual",
+      });
+      yield* sync.evaluateProjectBinding({
+        projectId: createdProject.id,
+        workspaceRoot: "/projects/agent-repo",
+        source: "agent_created",
+      });
+      expect(Option.isSome(yield* repoBindings.get(createdProject.id))).toBe(true);
+      expect((yield* sync.attentionItems()).some((item) => item.key === createdProject.id)).toBe(
+        true,
+      );
+
+      yield* toolkit
+        .handle("oni_project_delete", { projectId: createdProject.id, force: true })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(Option.isNone(yield* repoBindings.get(createdProject.id))).toBe(true);
+      expect((yield* sync.attentionItems()).some((item) => item.key === createdProject.id)).toBe(
+        false,
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

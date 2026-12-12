@@ -18,10 +18,9 @@ import {
   subscribeLocalStorageKey,
 } from "../hooks/useLocalStorage";
 import {
+  clearLegacyClientSettingsKeys,
   ensureClientSettingsHydrated,
-  getClientSettings,
-  isClientSettingsHydrated,
-  persistClientSettingsUpdate,
+  getLegacyClientSettings,
   subscribeClientSettings,
   subscribeClientSettingsHydration,
 } from "../hooks/useSettings";
@@ -69,10 +68,11 @@ const starPromptServersAtom = Atom.make((get): ReadonlyArray<StarPromptServer> =
 
 let shownThisSession = false;
 let promptCheckInFlight = false;
-// Holds the dismissal when no store can save it.
+// Set only by an explicit user dismiss (or confirmed star check) during this session.
 let dismissedThisSession = false;
 let activeToastId: string | null = null;
-let clientSettingsWriteInFlight = false;
+// Track silently closed toast IDs across buffered/deferred toastManager replays.
+const silentlyClosedToastIdsRef = new Set<string>();
 // One write per connection: a server too old to know the field accepts the patch and drops it.
 const stampedGenerations = new Map<EnvironmentId, number>();
 
@@ -88,7 +88,7 @@ function isDismissedAnywhere(): boolean {
   return (
     dismissedThisSession ||
     readLocalStorageDismissed() ||
-    getClientSettings().githubStarPromptDismissed ||
+    getLegacyClientSettings().githubStarPromptDismissed === true ||
     appAtomRegistry.get(starPromptServersAtom).some((server) => server.dismissed === true)
   );
 }
@@ -100,31 +100,37 @@ function isWaitingForServerSettings(): boolean {
     .some((server) => server.generation !== null && server.dismissed === null);
 }
 
-/** Copies a dismissal found in any store to local storage, client settings, and every connected server. */
+/**
+ * Suppresses the prompt locally whenever any local or server dismissal is present, and writes to
+ * connected servers ONLY on an explicit user dismiss action or already-confirmed server state.
+ * Stale localStorage and legacy client-settings flags stay local UI suppressors so connecting to a
+ * fresh or Profile-Sync-backed server never mutates server state unprompted.
+ */
 function syncDismissal(): void {
-  if (!isDismissedAnywhere()) return;
-  dismissedThisSession = true;
+  const servers = appAtomRegistry.get(starPromptServersAtom);
+  const confirmedOnServer = servers.some((server) => server.dismissed === true);
+  const shouldPropagate = dismissedThisSession || confirmedOnServer;
+  const suppressedLocally =
+    shouldPropagate ||
+    readLocalStorageDismissed() ||
+    getLegacyClientSettings().githubStarPromptDismissed === true;
+  if (!suppressedLocally) return;
+
+  if (activeToastId !== null) {
+    const id = activeToastId;
+    activeToastId = null;
+    silentlyClosedToastIdsRef.add(id);
+    toastManager.close(id);
+  }
+
+  if (!shouldPropagate) return;
+
   if (!readLocalStorageDismissed()) {
     try {
       setLocalStorageItem(DISMISSED_KEY, true, Schema.Boolean);
     } catch {}
   }
-  // A write before hydration would start it, and a failed hydration notifies this listener again.
-  if (
-    isClientSettingsHydrated() &&
-    !getClientSettings().githubStarPromptDismissed &&
-    !clientSettingsWriteInFlight
-  ) {
-    clientSettingsWriteInFlight = true;
-    void persistClientSettingsUpdate((current) => ({ ...current, githubStarPromptDismissed: true }))
-      .catch(() => undefined)
-      .finally(() => {
-        clientSettingsWriteInFlight = false;
-      });
-  }
-  for (const { environmentId, generation, dismissed, canWriteSettings } of appAtomRegistry.get(
-    starPromptServersAtom,
-  )) {
+  for (const { environmentId, generation, dismissed, canWriteSettings } of servers) {
     if (generation === null || dismissed !== false || !canWriteSettings) continue;
     if (stampedGenerations.get(environmentId) === generation) continue;
     stampedGenerations.set(environmentId, generation);
@@ -133,12 +139,18 @@ function syncDismissal(): void {
       serverEnvironment.updateSettings,
       { environmentId, input: { patch: { githubStarPromptDismissed: true } } },
       { label: "dismiss GitHub star prompt", reportFailure: false, reportDefect: false },
-    );
+    ).then((result) => {
+      if (result._tag === "Success" && result.value.githubStarPromptDismissed) {
+        syncDismissal();
+      }
+    });
   }
-  if (activeToastId !== null) {
-    const id = activeToastId;
-    activeToastId = null;
-    toastManager.close(id);
+  if (
+    getLegacyClientSettings().githubStarPromptDismissed === true &&
+    servers.some((server) => server.dismissed === true) &&
+    servers.every((server) => server.generation === null || server.dismissed === true)
+  ) {
+    void clearLegacyClientSettingsKeys(["githubStarPromptDismissed"]);
   }
 }
 
@@ -204,6 +216,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
     onClose: () => {
       closed = true;
       if (activeToastId === id) activeToastId = null;
+      if (silentlyClosedToastIdsRef.delete(id)) return;
       dismiss();
     },
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },

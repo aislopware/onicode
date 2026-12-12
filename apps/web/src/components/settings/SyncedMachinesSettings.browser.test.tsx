@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  type ManagedPolicySummary,
   ProfileId,
   ProfileMemberId,
   ProfileReplicaId,
@@ -25,6 +26,7 @@ const childMemberId = ProfileMemberId.make("mem-child");
 const mockState = vi.hoisted(() => ({
   permitted: true,
   status: null as ProfileSyncStatus | null,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
   members: [] as ReadonlyArray<ProfileSyncMemberSummary>,
   machineOverrides: [] as ReadonlyArray<{ readonly ns: string; readonly key: string }>,
   removeMember: vi.fn(),
@@ -108,6 +110,7 @@ function makeMembers(): ReadonlyArray<ProfileSyncMemberSummary> {
 function setup(options: { readonly permitted?: boolean } = {}) {
   mockState.permitted = options.permitted ?? true;
   mockState.status = makeStatus();
+  mockState.managedPolicy = undefined;
   mockState.members = makeMembers();
   mockState.machineOverrides = [];
   mockState.profileIds = new Map([
@@ -172,6 +175,9 @@ vi.mock("../../state/environments", () => {
       serverConfig: {
         profileId,
         environment: { capabilities: { profileSync: true } },
+        ...(mockState.managedPolicy !== undefined
+          ? { managedPolicy: mockState.managedPolicy }
+          : {}),
       },
     },
     {
@@ -517,5 +523,98 @@ describe("SyncedMachinesSettings", () => {
       environmentId: laptopEnvId,
       input: {},
     });
+  });
+
+  it("renders sync coverage summary with Review and link action, disconnected-peers banner, relay-unusable banner, and hides Set up relay when policy denies relay", async () => {
+    setup({ permitted: true });
+    mockState.status = makeStatus({
+      memberCount: 2,
+      connectedPeerCount: 0,
+      relay: null,
+      coverage: {
+        repos: { bound: 12, unbound: 72, remoteChanged: 1 },
+        notes: { local: 475, synced: 10, held: 0 },
+        instructions: { local: 2, synced: 1, held: 0 },
+        settings: { local: 0, synced: 14, held: 1 },
+      },
+    });
+    mockState.members = [
+      {
+        memberId: selfMemberId,
+        environmentId: laptopEnvId,
+        replicaId: ProfileReplicaId.make("rep-laptop"),
+        label: "Workstation",
+        alwaysOn: true,
+        origins: [],
+        status: "active",
+        isSelf: true,
+        admittedBy: [],
+        connected: true,
+        lastSyncedAt: "2026-12-09T09:00:00.000Z",
+      },
+      {
+        memberId: stolenMemberId,
+        environmentId: serverEnvId,
+        replicaId: ProfileReplicaId.make("rep-stolen"),
+        label: "Travel Laptop",
+        alwaysOn: false,
+        origins: [],
+        status: "active",
+        isSelf: false,
+        admittedBy: [selfMemberId],
+        connected: false,
+        transport: "offline",
+        lastSyncedAt: "2026-12-01T09:00:00.000Z",
+      },
+    ];
+
+    await using screen = await render(<SyncedMachinesSettings />);
+
+    // Coverage summary + Review and link action.
+    await expect
+      .element(screen.getByText(/12 of 84 repositories linked · 10 of 485 notes synced/))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Review and link" })).toBeVisible();
+
+    // Disconnected-peers banner with Set up relay + Sync now actions.
+    await expect.element(screen.getByText("Other machines aren't reachable")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Set up relay" })).toBeVisible();
+
+    // Policy denying relay hides Set up relay while keeping Sync now.
+    mockState.managedPolicy = {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { sync: { enabled: true, allowRelay: false } },
+    };
+    await screen.rerender(<SyncedMachinesSettings />);
+    await expect.element(screen.getByText("Other machines aren't reachable")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Set up relay" }))
+      .not.toBeInTheDocument();
+
+    // Separate relay-configured-but-unusable banner when S3 is enabled but missing credentials.
+    mockState.managedPolicy = undefined;
+    mockState.status = makeStatus({
+      memberCount: 2,
+      connectedPeerCount: 0,
+      relay: {
+        kind: "s3",
+        enabled: true,
+        lastSyncedAt: null,
+        endpoint: "https://s3.example.com",
+        bucket: "bucket",
+        region: "auto",
+      },
+      relayUsable: false,
+      relayUnusableReason: "missing_credentials",
+    });
+    await screen.rerender(<SyncedMachinesSettings />);
+    await expect
+      .element(screen.getByText("Relay configured but unusable on this machine"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText(/Add S3 relay credentials on this machine/))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Set up relay" })).toBeVisible();
   });
 });

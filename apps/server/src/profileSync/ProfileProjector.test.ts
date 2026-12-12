@@ -41,6 +41,7 @@ import {
   evaluateProjection,
   evaluateProjectionDetailed,
   extractSyncableServerSettings,
+  parseRepoExecKey,
   projectEntriesToLocalStores,
   rederiveLocalApprovalsFromDisk,
   resolveMemberSignPubHex,
@@ -1830,6 +1831,189 @@ describe("ProfileProjector", () => {
           expect(rehydrated).toHaveLength(1);
           expect((rehydrated[0] as { readonly taskId: string }).taskId).toBe("task-ok");
           expect(hashWrites).toBe(0);
+        }),
+    );
+
+    it.effect(
+      "B2: does not record applied projection hash for repo-settings when zero bindings match so a late bind receives settings",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const repoKey = "github.com/acme/late-bind";
+          const repoSettingsEntry = makeEntry({
+            ns: "repo-settings",
+            key: repoKey,
+            value: encodeEntryJsonPayload({
+              overrides: { defaultAutoPull: true },
+            }),
+          });
+
+          const appliedHashes = new Map<string, AppliedProjectionHashState>();
+          let hasBinding = false;
+          const appliedToProjects: Array<{ readonly key: string; readonly autoPull: unknown }> = [];
+
+          const onAppliedHashChange = {
+            set: (ns: string, key: string, entryId: string, contentHash: string) =>
+              Effect.sync(() => {
+                appliedHashes.set(`${ns}/${key}`, { entryId, contentHash });
+              }),
+            remove: (ns: string, key: string) =>
+              Effect.sync(() => {
+                appliedHashes.delete(`${ns}/${key}`);
+              }),
+          };
+
+          // First projection before any local project is bound to `github.com/acme/late-bind`.
+          const first = yield* projectEntriesToLocalStores({
+            entries: [repoSettingsEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes,
+            onAppliedHashChange,
+            hooks: {
+              applyRepoSettings: (key, payload) =>
+                Effect.sync(() => {
+                  if (!hasBinding) return { matchedCount: 0 };
+                  appliedToProjects.push({ key, autoPull: payload.overrides.defaultAutoPull });
+                  return { matchedCount: 1 };
+                }),
+            },
+          });
+          expect(first.appliedCount).toBe(0);
+          expect(appliedHashes.has(`repo-settings/${repoKey}`)).toBe(false);
+          expect(appliedToProjects).toEqual([]);
+
+          // Later bind occurs: re-projecting without manual hash deletion still applies settings.
+          hasBinding = true;
+          const second = yield* projectEntriesToLocalStores({
+            entries: [repoSettingsEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes,
+            onAppliedHashChange,
+            hooks: {
+              applyRepoSettings: (key, payload) =>
+                Effect.sync(() => {
+                  if (!hasBinding) return { matchedCount: 0 };
+                  appliedToProjects.push({ key, autoPull: payload.overrides.defaultAutoPull });
+                  return { matchedCount: 1 };
+                }),
+            },
+          });
+          expect(second.appliedCount).toBe(1);
+          expect(appliedHashes.has(`repo-settings/${repoKey}`)).toBe(true);
+          expect(appliedToProjects).toEqual([{ key: repoKey, autoPull: true }]);
+        }),
+    );
+
+    it.effect(
+      "B3: parses repo-exec keys using lastIndexOf('/') and /mcp/ without truncating github.com/o/r/item",
+      () =>
+        Effect.gen(function* () {
+          expect(parseRepoExecKey("github.com/o/r/item")).toEqual({
+            repoScopeKey: "github.com/o/r",
+            itemKey: "item",
+          });
+          expect(parseRepoExecKey("github.com/o/r/defaultProjectScripts")).toEqual({
+            repoScopeKey: "github.com/o/r",
+            itemKey: "defaultProjectScripts",
+          });
+          expect(parseRepoExecKey("github.com/o/r/mcp/linear")).toEqual({
+            repoScopeKey: "github.com/o/r",
+            itemKey: "mcp/linear",
+          });
+          // Repos or orgs literally named `mcp` must not misparse defaultProjectScripts or nested paths.
+          expect(parseRepoExecKey("github.com/org/mcp/defaultProjectScripts")).toEqual({
+            repoScopeKey: "github.com/org/mcp",
+            itemKey: "defaultProjectScripts",
+          });
+          expect(parseRepoExecKey("github.com/org/mcp/mcp/linear")).toEqual({
+            repoScopeKey: "github.com/org/mcp",
+            itemKey: "mcp/linear",
+          });
+          expect(parseRepoExecKey("github.com/mcp/app/customItem")).toEqual({
+            repoScopeKey: "github.com/mcp/app",
+            itemKey: "customItem",
+          });
+          expect(parseRepoExecKey("github.com/mcp/app/defaultProjectScripts")).toEqual({
+            repoScopeKey: "github.com/mcp/app",
+            itemKey: "defaultProjectScripts",
+          });
+          expect(parseRepoExecKey("/defaultProjectScripts")).toBeNull();
+          expect(parseRepoExecKey("github.com/o/r/mcp/")).toBeNull();
+          expect(parseRepoExecKey("noslash")).toBeNull();
+
+          const { roster } = makeRosterFixture();
+          const scriptsPayload = [{ id: "test", name: "Test", command: "vp test" }];
+          const execKey = "github.com/o/r/defaultProjectScripts";
+          const execEntry = makeEntry({
+            ns: "repo-exec",
+            key: execKey,
+            value: encodeEntryJsonPayload(scriptsPayload),
+          });
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              `repo-exec/${execKey}`,
+              {
+                ns: "repo-exec",
+                key: execKey,
+                execHash: computeExecHash("repo-exec", execKey, scriptsPayload, []),
+                snapshot: execEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          // When applyRepoExec is unwired, entry is NOT silently marked applied.
+          const hashesWhenUnwired = new Map<string, AppliedProjectionHashState>();
+          const unwiredRes = yield* projectEntriesToLocalStores({
+            entries: [execEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            approvals,
+            appliedHashes: hashesWhenUnwired,
+            onAppliedHashChange: {
+              set: (ns, key, entryId, contentHash) =>
+                Effect.sync(() => {
+                  hashesWhenUnwired.set(`${ns}/${key}`, { entryId, contentHash });
+                }),
+              remove: () => Effect.void,
+            },
+            hooks: {},
+          });
+          expect(unwiredRes.appliedCount).toBe(0);
+          expect(hashesWhenUnwired.size).toBe(0);
+
+          // When applyRepoExec IS wired, repoScopeKey is full "github.com/o/r" and itemKey is "defaultProjectScripts".
+          const received: Array<{ readonly repoScopeKey: string; readonly itemKey: string }> = [];
+          yield* projectEntriesToLocalStores({
+            entries: [execEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            approvals,
+            hooks: {
+              applyRepoExec: (input) =>
+                Effect.sync(() => {
+                  received.push({ repoScopeKey: input.repoScopeKey, itemKey: input.itemKey });
+                  return { matchedCount: 1 };
+                }),
+            },
+          });
+          expect(received).toEqual([
+            { repoScopeKey: "github.com/o/r", itemKey: "defaultProjectScripts" },
+          ]);
         }),
     );
   });

@@ -36,6 +36,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProfileSyncService from "../../../profileSync/ProfileSyncService.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -901,6 +902,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 Option.match({ onNone: () => Effect.fail(unavailable()), onSome: Effect.succeed }),
               ),
             );
+          yield* ProfileSyncService.applyProjectMutationBindingHook({
+            type: "created",
+            projectId: project.id,
+            workspaceRoot: project.workspaceRoot,
+            source: "agent_created",
+          });
           return {
             ...(yield* withSavedProjectSettingsAfterCreate)(project),
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
@@ -924,6 +931,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             projectId: ProjectId.make(commandId),
           })
           .pipe(Effect.mapError(projectFailure));
+        yield* ProfileSyncService.applyProjectMutationBindingHook({
+          type: "created",
+          projectId: created.id,
+          workspaceRoot: created.workspaceRoot,
+          source: "agent_created",
+        });
         // Creation saved the requested defaults, so the bare record would report them as unset.
         return (yield* withSavedProjectSettings)(created);
       }),
@@ -934,6 +947,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   oni_project_update: McpToolAccess.writesEnvironment(({ defaultModelSelection, ...input }) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
+      const previousWorkspaceRoot =
+        input.workspaceRoot !== undefined
+          ? yield* projects.getById(input.projectId).pipe(
+              Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
       const checkedDefault =
         defaultModelSelection == null
           ? defaultModelSelection
@@ -954,6 +974,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId: yield* newCommandId(),
         })
         .pipe(Effect.mapError(projectFailure));
+      if (input.workspaceRoot !== undefined && previousWorkspaceRoot !== updated.workspaceRoot) {
+        yield* ProfileSyncService.applyProjectMutationBindingHook({
+          type: "updated",
+          projectId: updated.id,
+          previousWorkspaceRoot,
+          workspaceRoot: updated.workspaceRoot,
+        });
+      }
       return (yield* withSavedProjectSettings)(updated);
     }),
   ),
@@ -968,11 +996,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
-      return yield* mutateProjectWithClone(projects, clones, {
+      const deleted = yield* mutateProjectWithClone(projects, clones, {
         ...input,
         type: "project.delete",
         commandId: yield* newCommandId(),
       }).pipe(Effect.mapError(projectFailure));
+      yield* ProfileSyncService.applyProjectMutationBindingHook({
+        type: "deleted",
+        projectId: input.projectId,
+      });
+      return deleted;
     }),
   ),
   oni_project_clone: McpToolAccess.writesEnvironment(

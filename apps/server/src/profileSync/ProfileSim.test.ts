@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type EnvironmentId,
@@ -9,8 +10,14 @@ import {
 } from "@onicode/contracts";
 import { type FuzzRng, readFuzzConfig, runFuzzSync } from "@onicode/shared/testing/fuzz";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
+import * as MemoryStore from "../memory/MemoryStore.ts";
+import { backfillMemoryScope } from "./ProfileBackfill.ts";
 import { createClockStateTracker, evaluateClockState } from "./ProfileClock.ts";
+import { projectEntriesToLocalStores } from "./ProfileProjector.ts";
 import {
   computeContentHash,
   generateMemberKeys,
@@ -2026,5 +2033,235 @@ describe("ProfileSim DST & Property Oracles", () => {
           yield* eqNode2.ledger.computeNamespaceDigests(),
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "converges cleanly when two offline machines concurrently backfill overlapping notes and preserves the losing clash copy in revision history",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "profile-sim-backfill-" });
+
+        const profileId = pid("prof-concurrent-backfill");
+        const nodeA = yield* makeSimNode({
+          profileId,
+          founderMemberId: mid("A"),
+          memberId: mid("A"),
+          replicaId: rid("rep-A"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId,
+          founderMemberId: mid("A"),
+          memberId: mid("B"),
+          replicaId: rid("rep-B"),
+          wallNowMs: T0,
+        });
+
+        // Admit A and B on both nodes before offline partition.
+        yield* nodeA.ledger.authorBatch({
+          items: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("A"), mid("A")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("A"),
+                environmentId: eid("env-a"),
+                signPubKeyB64: nodeA.keys.signPubB64,
+                encPubKeyB64: nodeA.keys.encPubB64,
+                admittedBy: mid("A"),
+                admittedAt: ISO_T0,
+              }),
+            },
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("B"), mid("A")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("B"),
+                environmentId: eid("env-b"),
+                signPubKeyB64: nodeB.keys.signPubB64,
+                encPubKeyB64: nodeB.keys.encPubB64,
+                admittedBy: mid("A"),
+                admittedAt: ISO_T0,
+              }),
+            },
+          ],
+          wallNowMs: T0,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        const memberEntries = yield* nodeA.ledger.listEntries(MEMBER_NAMESPACE);
+        yield* nodeB.ledger.mergeBatch(memberEntries, { wallNowMs: T0 });
+
+        const repoScope = MemoryStore.repoScope("github.com/acme/sim-repo");
+        const storeA = yield* MemoryStore.make(path.join(tmp, "mem-a"));
+        const storeB = yield* MemoryStore.make(path.join(tmp, "mem-b"));
+        yield* storeA.ensureScope({ scope: repoScope, label: "acme/sim-repo" });
+        yield* storeB.ensureScope({ scope: repoScope, label: "acme/sim-repo" });
+
+        // Both machines hold disjoint notes plus a same-named clashing note with differing text.
+        yield* storeA.writeMany(
+          repoScope,
+          [
+            {
+              name: "shared-clash",
+              type: "feedback",
+              title: "Clash from A",
+              description: "Version written on A",
+              writer: "user",
+              body: "Body from machine A",
+            },
+            ...Array.from({ length: 12 }, (_, idx) => ({
+              name: `only-a-${idx}`,
+              type: "project" as const,
+              title: `A note ${idx}`,
+              description: `Disjoint A ${idx}`,
+              writer: "user" as const,
+              body: `Content A ${idx}`,
+            })),
+          ],
+          "save",
+        );
+        yield* storeB.writeMany(
+          repoScope,
+          [
+            {
+              name: "shared-clash",
+              type: "feedback",
+              title: "Clash from B",
+              description: "Version written on B",
+              writer: "user",
+              body: "Body from machine B",
+            },
+            ...Array.from({ length: 12 }, (_, idx) => ({
+              name: `only-b-${idx}`,
+              type: "project" as const,
+              title: `B note ${idx}`,
+              description: `Disjoint B ${idx}`,
+              writer: "user" as const,
+              body: `Content B ${idx}`,
+            })),
+          ],
+          "save",
+        );
+
+        const semA = yield* Semaphore.make(1);
+        const semB = yield* Semaphore.make(1);
+
+        // Concurrent offline backfill on both machines.
+        const [resA, resB] = yield* Effect.all(
+          [
+            backfillMemoryScope({
+              profileId,
+              scope: repoScope,
+              chunkSize: 5,
+              ledger: nodeA.ledger,
+              signPrivDer: nodeA.keys.signPrivDer,
+              memoryStore: storeA,
+              publishSemaphore: semA,
+            }),
+            backfillMemoryScope({
+              profileId,
+              scope: repoScope,
+              chunkSize: 5,
+              ledger: nodeB.ledger,
+              signPrivDer: nodeB.keys.signPrivDer,
+              memoryStore: storeB,
+              publishSemaphore: semB,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(resA.authored, 13);
+        assert.equal(resB.authored, 13);
+
+        // Exchange entries in opposite directions and project to both MemoryStores.
+        const entriesA = yield* nodeA.ledger.listEntries("memory");
+        const entriesB = yield* nodeB.ledger.listEntries("memory");
+        const resolveKey = (m: ProfileMemberId) =>
+          m === mid("A") ? nodeA.keys.signPubB64 : nodeB.keys.signPubB64;
+
+        yield* nodeA.ledger.mergeBatch(entriesB, {
+          wallNowMs: T0 + 100,
+          resolveSignPubKey: resolveKey,
+        });
+        yield* nodeB.ledger.mergeBatch(entriesA, {
+          wallNowMs: T0 + 100,
+          resolveSignPubKey: resolveKey,
+        });
+
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeB.ledger.computeNamespaceDigests(),
+        );
+
+        const roster = resolveRoster(memberEntries, mid("A"), []);
+        yield* projectEntriesToLocalStores({
+          entries: yield* nodeA.ledger.listEntries(),
+          localMemberId: mid("A"),
+          roster,
+          wallNowMs: T0 + 200,
+          readBlob: () => Effect.succeed(null),
+          availableBlobs: new Set(),
+          hooks: {
+            applyMemoryBatch: (batch) =>
+              storeA.applySyncedBatch(batch).pipe(Effect.asVoid, Effect.orDie),
+          },
+        });
+        yield* projectEntriesToLocalStores({
+          entries: yield* nodeB.ledger.listEntries(),
+          localMemberId: mid("B"),
+          roster,
+          wallNowMs: T0 + 200,
+          readBlob: () => Effect.succeed(null),
+          availableBlobs: new Set(),
+          hooks: {
+            applyMemoryBatch: (batch) =>
+              storeB.applySyncedBatch(batch).pipe(Effect.asVoid, Effect.orDie),
+          },
+        });
+
+        const liveA = yield* storeA.notes(repoScope);
+        const liveB = yield* storeB.notes(repoScope);
+        assert.equal(liveA.length, 25);
+        assert.equal(liveB.length, 25);
+
+        const clashA = yield* storeA.read(repoScope, "shared-clash");
+        const clashB = yield* storeB.read(repoScope, "shared-clash");
+        assert.isDefined(clashA);
+        assert.isDefined(clashB);
+        assert.equal(clashA!.body, clashB!.body);
+
+        // Whichever machine lost the deterministic LWW tie-break kept its local copy in revision history.
+        const revsA = yield* storeA.revisions(repoScope, "shared-clash");
+        const revsB = yield* storeB.revisions(repoScope, "shared-clash");
+        assert.isTrue(revsA.length > 0 || revsB.length > 0);
+        const losingStore = revsA.length > 0 ? storeA : storeB;
+        const losingRevId = (revsA.length > 0 ? revsA : revsB)[0]!.id;
+        const losingRev = yield* losingStore.readRevision(repoScope, "shared-clash", losingRevId);
+        assert.notEqual(losingRev?.body, clashA!.body);
+
+        // Re-running backfill after convergence authors 0 entries on both machines.
+        const rerunA = yield* backfillMemoryScope({
+          profileId,
+          scope: repoScope,
+          force: true,
+          ledger: nodeA.ledger,
+          signPrivDer: nodeA.keys.signPrivDer,
+          memoryStore: storeA,
+          publishSemaphore: semA,
+        });
+        const rerunB = yield* backfillMemoryScope({
+          profileId,
+          scope: repoScope,
+          force: true,
+          ledger: nodeB.ledger,
+          signPrivDer: nodeB.keys.signPrivDer,
+          memoryStore: storeB,
+          publishSemaphore: semB,
+        });
+        assert.equal(rerunA.authored, 0);
+        assert.equal(rerunB.authored, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

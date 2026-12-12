@@ -14,7 +14,11 @@ import type {
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
-import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
+import {
+  type QuitConfirmationMode,
+  SnapShotShortcut,
+  type StoredClientSettings,
+} from "./settings.ts";
 import type { EditorId } from "./editor.ts";
 import {
   KeybindingShortcut,
@@ -1198,8 +1202,8 @@ export interface DesktopBridge {
   /** The environment ID recorded in this app's Onicode home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
   getLocalEnvironmentBearerToken: () => Promise<string>;
-  getClientSettings: () => Promise<ClientSettings | null>;
-  setClientSettings: (settings: ClientSettings) => Promise<void>;
+  getClientSettings: () => Promise<StoredClientSettings | null>;
+  setClientSettings: (settings: StoredClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   /** Where a catalog that could no longer be decrypted was backed up, once after it was reset. */
@@ -1556,7 +1560,7 @@ export interface LocalApi {
     close: () => Promise<void>;
   };
   persistence: {
-    getClientSettings: () => Promise<ClientSettings | null>;
-    setClientSettings: (settings: ClientSettings) => Promise<void>;
+    getClientSettings: () => Promise<StoredClientSettings | null>;
+    setClientSettings: (settings: StoredClientSettings) => Promise<void>;
   };
 }

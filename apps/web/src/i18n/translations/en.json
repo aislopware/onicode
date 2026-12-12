@@ -25387,5 +25387,27 @@
   "1d693f240f41851d": "Quote",
   "dcb66ca96253d444": "Quote selection in composer",
   "d1e9fedec3944e77": "Comment on selection",
-  "742ebcf8df19d4d8": "Comment"
+  "742ebcf8df19d4d8": "Comment",
+  "1e09bda1a46f3985": "Sync coverage",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " of ",
+    ["totalRepos"],
+    " repositories linked · ",
+    ["synced"],
+    " of ",
+    ["totalNotes"],
+    " notes synced"
+  ],
+  "d83089669a5cd9ca": [["count"], " remote changed"],
+  "8b276c8eecc61ac3": [["count"], " held"],
+  "c51866382504d968": "Relay configured but unusable on this machine",
+  "354e825c36692025": "Approve the synced relay configuration in Needs attention before this machine can sync through it.",
+  "c84894029f2b1775": "Add S3 relay credentials on this machine so it can reach your shared relay.",
+  "4abded1c659ab025": "Your organization's managed policy blocks relay sync on this machine.",
+  "344aa4257ba93420": "Review your relay configuration so offline machines can stay in sync.",
+  "8cd3bed98a2df980": "Set up relay",
+  "ffbabef61017fb1d": "Other machines aren't reachable",
+  "1039eb8012484abc": "No other machine is currently connected and no relay is configured. Set up a relay so changes sync even when machines aren't online together.",
+  "f42e8ca9284e6e82": "Review and link"
 }

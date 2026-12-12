@@ -25532,5 +25532,27 @@
   "1d693f240f41851d": "Citera",
   "dcb66ca96253d444": "Citera markering i inmatningsfältet",
   "d1e9fedec3944e77": "Kommentera markering",
-  "742ebcf8df19d4d8": "Kommentera"
+  "742ebcf8df19d4d8": "Kommentera",
+  "1e09bda1a46f3985": "Synktäckning",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " av ",
+    ["totalRepos"],
+    " arkiv länkade · ",
+    ["synced"],
+    " av ",
+    ["totalNotes"],
+    " anteckningar synkade"
+  ],
+  "d83089669a5cd9ca": [["count"], " fjärr ändrad"],
+  "8b276c8eecc61ac3": [["count"], " kvarhållna"],
+  "c51866382504d968": "Relä konfigurerat men oanvändbart på den här datorn",
+  "354e825c36692025": "Godkänn den synkade reläkonfigurationen under Kräver åtgärd innan den här datorn kan synka via den.",
+  "c84894029f2b1775": "Lägg till autentiseringsuppgifter för S3-reläet på den här datorn så att den når ditt delade relä.",
+  "4abded1c659ab025": "Din organisations hanterade policy blockerar reläsynk på den här datorn.",
+  "344aa4257ba93420": "Granska din reläkonfiguration så att datorer offline kan fortsätta synka.",
+  "8cd3bed98a2df980": "Konfigurera relä",
+  "ffbabef61017fb1d": "Andra datorer kan inte nås",
+  "1039eb8012484abc": "Ingen annan dator är ansluten just nu och inget relä är konfigurerat. Konfigurera ett relä så att ändringar synkas även när datorer inte är online samtidigt.",
+  "f42e8ca9284e6e82": "Granska och länka"
 }

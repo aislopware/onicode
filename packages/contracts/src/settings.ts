@@ -545,15 +545,8 @@ export const ClientSettingsSchema = Schema.Struct({
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  // Mirrors ServerSettings.githubStarPromptDismissed; synced directly rather than via UnifiedSettings.
-  githubStarPromptDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   persistComposerContextStrip: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
-
-  favorites: ModelFavorites.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  providerModelPreferences: ProviderModelPreferences.pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   pullRequestMergeMethodOverrides: Schema.Record(
     TrimmedNonEmptyString,
@@ -665,6 +658,72 @@ export const ClientSettingsSchema = Schema.Struct({
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
+
+/**
+ * Retired server-owned keys decoded from pre-migration client settings storage so they survive
+ * reads and saves until server migration confirms. Kept out of `ClientSettings`.
+ */
+export const LegacyClientSettings = Schema.Struct({
+  githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
+  favorites: Schema.optionalKey(ModelFavorites),
+  providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
+});
+export type LegacyClientSettings = typeof LegacyClientSettings.Type;
+
+const StoredClientSettingsStruct = Schema.Struct({
+  ...ClientSettingsSchema.fields,
+  ...LegacyClientSettings.fields,
+});
+
+/**
+ * Persistence-boundary schema carrying `ClientSettings`, any unmigrated legacy keys, and unknown
+ * top-level keys from newer or older clients so mixed-version writes never drop them.
+ */
+export const StoredClientSettingsSchema: Schema.Codec<
+  typeof StoredClientSettingsStruct.Type,
+  typeof StoredClientSettingsStruct.Encoded,
+  typeof StoredClientSettingsStruct.DecodingServices,
+  typeof StoredClientSettingsStruct.EncodingServices
+> = Schema.StructWithRest(StoredClientSettingsStruct, [
+  Schema.Record(Schema.String, Schema.Unknown),
+]);
+export type StoredClientSettings = typeof StoredClientSettingsSchema.Type;
+
+const CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set(Struct.keys(ClientSettingsSchema.fields));
+const LEGACY_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set(
+  Struct.keys(LegacyClientSettings.fields),
+);
+
+/**
+ * Splits a persisted client settings record into pure `ClientSettings`, retired legacy keys,
+ * and unknown top-level keys preserved across client versions.
+ */
+export function splitStoredClientSettings(stored: StoredClientSettings): {
+  readonly settings: ClientSettings;
+  readonly legacy: LegacyClientSettings;
+  readonly unknown: Readonly<Record<string, unknown>>;
+} {
+  const settings: Record<string, unknown> = {};
+  const legacy: Record<string, unknown> = {};
+  const unknown: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === "__proto__") continue;
+    if (LEGACY_CLIENT_SETTINGS_KEYS.has(key)) {
+      if (value !== undefined) {
+        legacy[key] = value;
+      }
+    } else if (CLIENT_SETTINGS_KEYS.has(key)) {
+      settings[key] = value;
+    } else if (value !== undefined) {
+      unknown[key] = value;
+    }
+  }
+  return {
+    settings: settings as ClientSettings,
+    legacy: legacy as LegacyClientSettings,
+    unknown,
+  };
+}
 
 const UsageModelTokenPrice = Schema.Number.check(
   Schema.isFinite(),
@@ -2245,10 +2304,18 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   }
 }
 
-export type UnifiedSettings = Omit<ServerSettings, keyof ModelPreferences> & ClientSettings;
+export type UnifiedSettings = Omit<ServerSettings, keyof ModelPreferences> &
+  ModelPreferences &
+  ClientSettings;
+type SettingsKeyOverlap = Extract<keyof ServerSettings, keyof ClientSettings>;
+const _noSettingsOverlap: [SettingsKeyOverlap] extends [never] ? true : never = true;
+void _noSettingsOverlap;
+
 export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
-  ...DEFAULT_SERVER_SETTINGS,
   ...DEFAULT_CLIENT_SETTINGS,
+  ...DEFAULT_SERVER_SETTINGS,
+  favorites: [],
+  providerModelPreferences: {},
 };
 
 const ModelSelectionPatch = Schema.Struct({
@@ -2683,7 +2750,6 @@ export const ClientSettingsPatch = Schema.Struct({
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),
   fontSizeCode: Schema.optionalKey(CodeFontSize),
@@ -2694,8 +2760,6 @@ export const ClientSettingsPatch = Schema.Struct({
   fontFamilyTerminal: Schema.optionalKey(FontFamilyPreference),
   fontSmoothing: Schema.optionalKey(Schema.Boolean),
   persistComposerContextStrip: Schema.optionalKey(Schema.Boolean),
-  favorites: Schema.optionalKey(ModelFavorites),
-  providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   pullRequestMergeMethodOverrides: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, PullRequestMergeMethod),
   ),
@@ -2748,3 +2812,7 @@ export const ClientSettingsPatch = Schema.Struct({
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;
+
+type SettingsPatchKeyOverlap = Extract<keyof ServerSettingsPatch, keyof ClientSettingsPatch>;
+const _noSettingsPatchOverlap: [SettingsPatchKeyOverlap] extends [never] ? true : never = true;
+void _noSettingsPatchOverlap;

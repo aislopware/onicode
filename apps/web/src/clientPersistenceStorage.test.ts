@@ -54,4 +54,33 @@ describe("clientPersistenceStorage", () => {
       expect(testWindow.localStorage.getItem("onicode:client-settings:v1")).toBe(value);
     },
   );
+
+  it("preserves unmigrated legacy keys across browser storage reads and writes", async () => {
+    const testWindow = getTestWindow();
+    testWindow.localStorage.setItem(
+      "onicode:client-settings:v1",
+      JSON.stringify({
+        wordWrap: false,
+        favorites: [{ provider: "codex_work", model: "gpt-5.6" }],
+        providerModelPreferences: { codex_work: { hiddenModels: ["old"], modelOrder: [] } },
+        githubStarPromptDismissed: true,
+      }),
+    );
+    const { readBrowserClientSettings, writeBrowserClientSettings } =
+      await import("./clientPersistenceStorage");
+
+    const loaded = readBrowserClientSettings();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.favorites).toEqual([{ provider: "codex_work", model: "gpt-5.6" }]);
+    expect(loaded?.providerModelPreferences).toEqual({
+      codex_work: { hiddenModels: ["old"], modelOrder: [] },
+    });
+    expect(loaded?.githubStarPromptDismissed).toBe(true);
+
+    writeBrowserClientSettings({ ...loaded!, wordWrap: true });
+    const reloaded = readBrowserClientSettings();
+    expect(reloaded?.wordWrap).toBe(true);
+    expect(reloaded?.favorites).toEqual([{ provider: "codex_work", model: "gpt-5.6" }]);
+    expect(reloaded?.githubStarPromptDismissed).toBe(true);
+  });
 });

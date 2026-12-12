@@ -72,6 +72,10 @@ export const SkillRow = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
   origin: SkillOrigin,
+  /** Richer origin display label (e.g. plugin or driver name) without extending strict `SkillOrigin`. */
+  originLabel: Schema.optionalKey(Schema.String),
+  /** Extra origin detail (e.g. plugin id, source path/URL, or MCP skill URI). */
+  originDetail: Schema.optionalKey(Schema.String),
   /** Onicode skills: the store folder. */
   slug: Schema.optionalKey(SkillSlug),
   source: Schema.optionalKey(SkillSource),
@@ -225,6 +229,10 @@ export type SkillReadInput = typeof SkillReadInput.Type;
 export const SkillFileRead = Schema.Struct({
   name: Schema.String,
   origin: SkillOrigin,
+  /** Richer origin display label without extending strict `SkillOrigin`. */
+  originLabel: Schema.optionalKey(Schema.String),
+  /** Extra origin detail without extending strict `SkillOrigin`. */
+  originDetail: Schema.optionalKey(Schema.String),
   /** The folder on the environment, absent for an MCP skill. */
   directory: Schema.optionalKey(Schema.String),
   file: Schema.String,

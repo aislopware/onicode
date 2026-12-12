@@ -137,6 +137,14 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   widget("Missing delivered skills", FeatureMetrics.skillsMissingDelivered, ["provider"], "bar"),
   widget("Skill copy failures", FeatureMetrics.skillsCopyFailed, ["provider"], "bar"),
   widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "categorical_bar"),
+  widget("Memory index size by part", FeatureMetrics.memoryIndexBytes, ["part"]),
+  widget(
+    "Memory recall hits by thread kind",
+    FeatureMetrics.memoryRecallHit,
+    ["kind"],
+    "categorical_bar",
+  ),
+  widget("Memory tidy suggestions", FeatureMetrics.memoryTidySuggestion, ["action"], "bar"),
   widget(
     "Plugins",
     FeatureMetrics.pluginActions,
@@ -238,6 +246,19 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["namespace"],
     "bar",
   ),
+  widget(
+    "Profile sync repository bindings",
+    FeatureMetrics.profileSyncRepoBind,
+    ["via", "outcome"],
+    "categorical_bar",
+  ),
+  widget(
+    "Profile sync backfill",
+    FeatureMetrics.profileSyncBackfill,
+    ["ns", "outcome"],
+    "categorical_bar",
+  ),
+  widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
   widget(
     "Vault provider locked reads",
     FeatureMetrics.vaultProviderLockedReads,

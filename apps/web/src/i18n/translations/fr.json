@@ -25809,5 +25809,27 @@
   "1d693f240f41851d": "Citer",
   "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
   "d1e9fedec3944e77": "Commenter la sélection",
-  "742ebcf8df19d4d8": "Commenter"
+  "742ebcf8df19d4d8": "Commenter",
+  "1e09bda1a46f3985": "Couverture de synchronisation",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " sur ",
+    ["totalRepos"],
+    " dépôts liés · ",
+    ["synced"],
+    " sur ",
+    ["totalNotes"],
+    " notes synchronisées"
+  ],
+  "d83089669a5cd9ca": [["count"], " distant modifié"],
+  "8b276c8eecc61ac3": [["count"], " en attente"],
+  "c51866382504d968": "Relais configuré mais inutilisable sur cette machine",
+  "354e825c36692025": "Approuvez la configuration du relais synchronisé dans Nécessite une attention avant que cette machine puisse synchroniser via celui-ci.",
+  "c84894029f2b1775": "Ajoutez les identifiants du relais S3 sur cette machine pour qu'elle puisse joindre votre relais partagé.",
+  "4abded1c659ab025": "La stratégie gérée de votre organisation bloque la synchronisation par relais sur cette machine.",
+  "344aa4257ba93420": "Vérifiez la configuration de votre relais afin que les machines hors ligne restent synchronisées.",
+  "8cd3bed98a2df980": "Configurer le relais",
+  "ffbabef61017fb1d": "Les autres machines sont injoignables",
+  "1039eb8012484abc": "Aucune autre machine n'est connectée et aucun relais n'est configuré. Configurez un relais pour synchroniser les modifications même lorsque les machines ne sont pas en ligne en même temps.",
+  "f42e8ca9284e6e82": "Examiner et lier"
 }

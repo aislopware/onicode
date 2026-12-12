@@ -90,6 +90,7 @@ import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   admittedChildrenOf,
+  deriveProfileSyncBannerState,
   deriveProfileSyncHealth,
   downloadEncryptedProfileBackup,
   humanizeMachineOverrideKey,
@@ -336,6 +337,9 @@ function SyncedMachinesBody({
   );
   const syncHealth =
     status !== null ? deriveProfileSyncHealth(status, members, connectedEnvIds) : null;
+  const syncBannerState =
+    status !== null ? deriveProfileSyncBannerState(status, members, connectedEnvIds) : "none";
+  const effectiveRelayEnabled = status?.relay?.enabled === true && status?.relayUsable !== false;
   const allProfileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(
       allSyncEnvironments.map((env) => env.environmentId),
@@ -782,6 +786,82 @@ function SyncedMachinesBody({
           </div>
         ) : (
           <div className="flex flex-col gap-6">
+            {syncBannerState === "relay_unusable" ? (
+              <Alert variant="warning" size="compact" data-slot="sync-relay-unusable-banner">
+                <AlertTitle>
+                  <T>Relay configured but unusable on this machine</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      {status.relayUnusableReason === "approval_required" ? (
+                        <T>
+                          Approve the synced relay configuration in Needs attention before this
+                          machine can sync through it.
+                        </T>
+                      ) : status.relayUnusableReason === "missing_credentials" ? (
+                        <T>
+                          Add S3 relay credentials on this machine so it can reach your shared
+                          relay.
+                        </T>
+                      ) : status.relayUnusableReason === "policy_denied" ? (
+                        <T>Your organization's managed policy blocks relay sync on this machine.</T>
+                      ) : (
+                        <T>Review your relay configuration so offline machines can stay in sync.</T>
+                      )}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {relayPolicyDenial === undefined &&
+                      status.relayUnusableReason !== "policy_denied" ? (
+                        <Button size="xs" variant="outline" onClick={() => onTabChange("relay")}>
+                          <T>Set up relay</T>
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={reconciling || !canReconcile}
+                        onClick={() => void handleSyncNow()}
+                      >
+                        <T>Sync now</T>
+                      </Button>
+                    </div>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : syncBannerState === "disconnected_peers" ? (
+              <Alert variant="warning" size="compact" data-slot="sync-disconnected-peers-banner">
+                <AlertTitle>
+                  <T>Other machines aren't reachable</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      <T>
+                        No other machine is currently connected and no relay is configured. Set up a
+                        relay so changes sync even when machines aren't online together.
+                      </T>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {relayPolicyDenial === undefined ? (
+                        <Button size="xs" variant="outline" onClick={() => onTabChange("relay")}>
+                          <T>Set up relay</T>
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={reconciling || !canReconcile}
+                        onClick={() => void handleSyncNow()}
+                      >
+                        <T>Sync now</T>
+                      </Button>
+                    </div>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             {machinesWithOverrides.length > 0 ? (
               <Alert variant="warning" size="compact">
                 <AlertTitle>
@@ -871,6 +951,33 @@ function SyncedMachinesBody({
                   </div>
                 }
               />
+              {status.coverage !== undefined ? (
+                <SettingsRow
+                  title={gt`Sync coverage`}
+                  description={
+                    <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                      <span>
+                        {gt`${{ bound: status.coverage.repos.bound }} of ${{ totalRepos: status.coverage.repos.bound + status.coverage.repos.unbound }} repositories linked · ${{ synced: status.coverage.notes.synced }} of ${{ totalNotes: status.coverage.notes.synced + status.coverage.notes.local + status.coverage.notes.held }} notes synced`}
+                      </span>
+                      {status.coverage.repos.remoteChanged > 0 ? (
+                        <Badge size="sm" variant="warning">
+                          {gt`${{ count: status.coverage.repos.remoteChanged }} remote changed`}
+                        </Badge>
+                      ) : null}
+                      {status.coverage.notes.held > 0 ? (
+                        <Badge size="sm" variant="secondary">
+                          {gt`${{ count: status.coverage.notes.held }} held`}
+                        </Badge>
+                      ) : null}
+                    </span>
+                  }
+                  control={
+                    <Button size="xs" variant="outline" onClick={() => onTabChange("repos")}>
+                      <T>Review and link</T>
+                    </Button>
+                  }
+                />
+              ) : null}
               <SettingsRow
                 title={
                   <span className="flex flex-wrap items-center gap-1.5">
@@ -922,7 +1029,7 @@ function SyncedMachinesBody({
                   <MemberRosterRow
                     key={member.memberId}
                     member={member}
-                    relayEnabled={status.relay?.enabled === true}
+                    relayEnabled={effectiveRelayEnabled}
                     connectedToApp={connectedEnvIds.has(member.environmentId)}
                     overrides={overridesByEnvironment.get(member.environmentId) ?? []}
                     resettingOverrides={resettingEnvIds.has(member.environmentId)}
@@ -959,7 +1066,7 @@ function SyncedMachinesBody({
                         <MemberRosterRow
                           key={member.memberId}
                           member={member}
-                          relayEnabled={status.relay?.enabled === true}
+                          relayEnabled={effectiveRelayEnabled}
                           connectedToApp={false}
                           overrides={[]}
                           resettingOverrides={false}

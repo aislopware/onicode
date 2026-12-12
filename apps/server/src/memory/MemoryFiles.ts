@@ -177,12 +177,6 @@ export const byNewest = <T extends Pick<MemoryNote, "updatedAt" | "createdAt" | 
 
 const isPreference = (type: string) => type === "user" || type === "feedback";
 
-/** Preferences before facts, newest first within each: a cut drops facts first. */
-const byIndexValue = <T extends Pick<MemoryNote, "type" | "updatedAt" | "createdAt" | "name">>(
-  left: T,
-  right: T,
-) => Number(isPreference(right.type)) - Number(isPreference(left.type)) || byNewest(left, right);
-
 const textEncoder = new TextEncoder();
 
 /** UTF-8 byte size of a note's readable text (title, description, body). */
@@ -284,30 +278,395 @@ export const fitIndex = (
   },
 ): string => fitIndexStats(sections, limits).body;
 
-const memoryIndexSections = <
-  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
->(
-  repoHeading: string,
-  repoNotes: ReadonlyArray<T>,
-  globalNotes: ReadonlyArray<T>,
-  changed: (note: T) => boolean = () => false,
-): ReadonlyArray<IndexSection> => [
-  {
-    heading: repoHeading,
-    lines: repoNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
-    label: "in this repository",
-  },
-  {
-    heading: "Every repository",
-    lines: globalNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
-    floor: 0.25,
-    label: "global",
-  },
-];
+export const TURN_INDEX_FACT_MAX_BYTES = 4 * 1024;
+export const TURN_INDEX_FACT_MAX_LINES = 16;
+const GLOBAL_PREFERENCES_FLOOR = 0.25;
+const TAIL_LINE_MAX_BYTES = 180;
+const OMITTED_RESERVE_BYTES = 160;
+const OMITTED_RESERVE_LINES = 2;
+const TAIL_FIRST_PREFIX = "- Other notes (read with `oni.memory.read`): ";
+const TAIL_CONT_PREFIX = "  ";
+
+const USAGE_WINDOW_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Per-note read counts bucketed by UTC calendar day (`YYYY-MM-DD`). */
+export type DailyNoteUsage = Readonly<Record<string, Readonly<Record<string, number>>>>;
+
+/** UTC calendar day (`YYYY-MM-DD`) for `timestampMs`. */
+export const utcDayKey = (timestampMs: number): string =>
+  DateTime.formatIso(DateTime.makeUnsafe(timestampMs)).slice(0, 10);
+
+export const dayCutoffKey = (today: string, windowDays = USAGE_WINDOW_DAYS): string => {
+  const parsed = DateTime.make(`${today}T00:00:00.000Z`);
+  if (Option.isNone(parsed)) return "";
+  return utcDayKey(DateTime.toEpochMillis(parsed.value) - windowDays * DAY_MS);
+};
+
+/** Increments today's bucket for each read note and prunes buckets older than `windowDays`. */
+export const recordDailyUsage = (
+  current: DailyNoteUsage,
+  names: ReadonlyArray<string>,
+  today: string,
+  windowDays = USAGE_WINDOW_DAYS,
+): DailyNoteUsage => {
+  const cutoff = dayCutoffKey(today, windowDays);
+  const next: Record<string, Record<string, number>> = {};
+  for (const [name, buckets] of Object.entries(current)) {
+    const kept: Record<string, number> = {};
+    for (const [day, count] of Object.entries(buckets)) {
+      if (count > 0 && (cutoff.length === 0 || day >= cutoff)) {
+        kept[day] = count;
+      }
+    }
+    if (Object.keys(kept).length > 0) next[name] = kept;
+  }
+  for (const name of names) {
+    const buckets = next[name] ?? {};
+    buckets[today] = (buckets[today] ?? 0) + 1;
+    next[name] = buckets;
+  }
+  return next;
+};
 
 /**
- * The index body a turn in a repository carries. Global notes keep a quarter of the budget, so a
- * busy repository cannot push the user's own preferences out of every turn.
+ * Sums completed prior-day reads strictly before `today` within `windowDays`.
+ * Excluding `today` prevents per-read reordering from busting the prompt cache within a day.
+ */
+export const priorDayUsageCounts = (
+  usage: DailyNoteUsage,
+  today: string,
+  windowDays = USAGE_WINDOW_DAYS,
+): ReadonlyMap<string, number> => {
+  const cutoff = dayCutoffKey(today, windowDays);
+  const counts = new Map<string, number>();
+  for (const [name, buckets] of Object.entries(usage)) {
+    let total = 0;
+    for (const [day, count] of Object.entries(buckets)) {
+      if (count > 0 && day < today && (cutoff.length === 0 || day >= cutoff)) {
+        total += count;
+      }
+    }
+    if (total > 0) counts.set(name, total);
+  }
+  return counts;
+};
+
+export interface TurnIndexLimits {
+  readonly maxBytes: number;
+  readonly maxLines: number;
+  readonly maxFactBytes?: number;
+  readonly maxFactLines?: number;
+}
+
+export interface TurnMemoryIndexResult {
+  readonly body: string;
+  readonly bytes: number;
+  readonly omitted: number;
+  readonly repoOmitted: number;
+  readonly globalOmitted: number;
+  readonly compacted: boolean;
+  readonly repoCompacted: boolean;
+  readonly globalCompacted: boolean;
+  readonly partBytes: {
+    readonly preferences: number;
+    readonly facts: number;
+    readonly tail: number;
+  };
+}
+
+const utf8Bytes = (text: string) => textEncoder.encode(text).byteLength;
+
+const joinedBytes = (lines: ReadonlyArray<string>): number =>
+  lines.length === 0 ? 0 : utf8Bytes(lines.join("\n"));
+
+const byFactPriority =
+  (usage: ReadonlyMap<string, number> | undefined) =>
+  <T extends Pick<MemoryNote, "updatedAt" | "createdAt" | "name">>(left: T, right: T) => {
+    const usageOrder = (usage?.get(right.name) ?? 0) - (usage?.get(left.name) ?? 0);
+    return usageOrder !== 0 ? usageOrder : byNewest(left, right);
+  };
+
+/**
+ * Builds the server-only turn memory index under the 25 KB / 200 line hard cap in strict priority:
+ * global-preference floor, repo preferences, remaining global preferences, repo facts (~4 KB / 16
+ * full lines), global facts (remaining fact budget), then compact name-only tails.
+ */
+export const buildTurnMemoryIndex = <
+  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
+>(
+  repoHeading: string | null,
+  repoNotes: ReadonlyArray<T>,
+  globalNotes: ReadonlyArray<T>,
+  options?: {
+    readonly limits?: TurnIndexLimits;
+    readonly changed?: (note: T) => boolean;
+    readonly repoUsage?: ReadonlyMap<string, number>;
+    readonly globalUsage?: ReadonlyMap<string, number>;
+  },
+): TurnMemoryIndexResult => {
+  const maxBytes = options?.limits?.maxBytes ?? MEMORY_INDEX_MAX_BYTES;
+  const maxLines = options?.limits?.maxLines ?? MEMORY_INDEX_MAX_LINES;
+  const maxFactBytes = Math.min(
+    options?.limits?.maxFactBytes ?? TURN_INDEX_FACT_MAX_BYTES,
+    maxBytes,
+  );
+  const maxFactLines = Math.min(
+    options?.limits?.maxFactLines ?? TURN_INDEX_FACT_MAX_LINES,
+    maxLines,
+  );
+  const changed = options?.changed ?? (() => false);
+  const hasRepo = repoHeading !== null;
+
+  const repoPrefs = hasRepo
+    ? repoNotes.filter((note) => isPreference(note.type)).toSorted(byNewest)
+    : [];
+  const repoFacts = hasRepo
+    ? repoNotes
+        .filter((note) => !isPreference(note.type))
+        .toSorted(byFactPriority(options?.repoUsage))
+    : [];
+  const globalPrefs = globalNotes.filter((note) => isPreference(note.type)).toSorted(byNewest);
+  const globalFacts = globalNotes
+    .filter((note) => !isPreference(note.type))
+    .toSorted(byFactPriority(options?.globalUsage));
+
+  const totalNotes = repoPrefs.length + repoFacts.length + globalPrefs.length + globalFacts.length;
+
+  interface SectionState {
+    readonly heading: string;
+    readonly prefs: Array<string>;
+    readonly facts: Array<string>;
+    readonly tailLines: Array<string>;
+    tailCount: number;
+    opened: boolean;
+  }
+
+  const repoSection: SectionState = {
+    heading: repoHeading ?? "",
+    prefs: [],
+    facts: [],
+    tailLines: [],
+    tailCount: 0,
+    opened: false,
+  };
+  const globalSection: SectionState = {
+    heading: "Every repository",
+    prefs: [],
+    facts: [],
+    tailLines: [],
+    tailCount: 0,
+    opened: false,
+  };
+
+  let totalBytes = 0;
+  let totalLines = 0;
+  let openedSections = 0;
+  let placedNotes = 0;
+  let anyOmitted = false;
+
+  const openingCost = (section: SectionState) => {
+    if (section.opened) return { bytes: 0, lines: 0 };
+    return {
+      bytes: utf8Bytes(`## ${section.heading}`) + (openedSections > 0 ? 2 : 0),
+      lines: openedSections > 0 ? 2 : 1,
+    };
+  };
+
+  const fitsHardCap = (deltaBytes: number, deltaLines: number): boolean => {
+    const reserveNeeded = anyOmitted || placedNotes + 1 < totalNotes;
+    const reserveBytes = reserveNeeded ? OMITTED_RESERVE_BYTES : 0;
+    const reserveLines = reserveNeeded ? OMITTED_RESERVE_LINES : 0;
+    return (
+      totalBytes + deltaBytes + reserveBytes <= maxBytes &&
+      totalLines + deltaLines + reserveLines <= maxLines
+    );
+  };
+
+  const commitNewLine = (section: SectionState, target: Array<string>, line: string): boolean => {
+    const heading = openingCost(section);
+    const deltaBytes = heading.bytes + utf8Bytes(line) + 1;
+    const deltaLines = heading.lines + 1;
+    if (!fitsHardCap(deltaBytes, deltaLines)) return false;
+    if (!section.opened) {
+      section.opened = true;
+      openedSections += 1;
+    }
+    target.push(line);
+    totalBytes += deltaBytes;
+    totalLines += deltaLines;
+    placedNotes += 1;
+    return true;
+  };
+
+  // Reserve a floor for global preferences so a busy repository or tight budget can never starve them.
+  let globalPrefIndex = 0;
+  if (globalPrefs.length > 0) {
+    const floorBytes = Math.floor(maxBytes * GLOBAL_PREFERENCES_FLOOR);
+    const floorLines = Math.min(
+      maxLines,
+      Math.max(2, Math.floor(maxLines * GLOBAL_PREFERENCES_FLOOR)),
+    );
+    let usedFloorBytes = 0;
+    let usedFloorLines = 0;
+    while (globalPrefIndex < globalPrefs.length) {
+      const note = globalPrefs[globalPrefIndex]!;
+      const line = indexLine(note, changed(note));
+      const heading = openingCost(globalSection);
+      const deltaBytes = heading.bytes + utf8Bytes(line) + 1;
+      const deltaLines = heading.lines + 1;
+      if (usedFloorBytes + deltaBytes > floorBytes || usedFloorLines + deltaLines > floorLines) {
+        break;
+      }
+      if (!commitNewLine(globalSection, globalSection.prefs, line)) break;
+      usedFloorBytes += deltaBytes;
+      usedFloorLines += deltaLines;
+      globalPrefIndex += 1;
+    }
+  }
+
+  // Priority 1: Repo user/feedback preferences (full lines up to hard cap).
+  let prefsCapped = false;
+  for (const note of repoPrefs) {
+    if (!commitNewLine(repoSection, repoSection.prefs, indexLine(note, changed(note)))) {
+      anyOmitted = true;
+      prefsCapped = true;
+      break;
+    }
+  }
+
+  // Priority 2: Remaining global user/feedback preferences (full lines up to hard cap).
+  if (!prefsCapped) {
+    while (globalPrefIndex < globalPrefs.length) {
+      const note = globalPrefs[globalPrefIndex]!;
+      if (!commitNewLine(globalSection, globalSection.prefs, indexLine(note, changed(note)))) {
+        anyOmitted = true;
+        prefsCapped = true;
+        break;
+      }
+      globalPrefIndex += 1;
+    }
+  }
+
+  // Priority 3 & 4: Full lines for repo facts, then global facts, within the shared fact budget.
+  let factBytesUsed = 0;
+  let factLinesUsed = 0;
+  const fillFacts = (section: SectionState, facts: ReadonlyArray<T>): ReadonlyArray<T> => {
+    if (prefsCapped) return facts;
+    let index = 0;
+    while (index < facts.length) {
+      const note = facts[index]!;
+      const line = indexLine(note, changed(note));
+      const entryBytes = utf8Bytes(line) + 1;
+      const heading = openingCost(section);
+      const deltaBytes = heading.bytes + entryBytes;
+      const deltaLines = heading.lines + 1;
+      if (
+        factBytesUsed + entryBytes > maxFactBytes ||
+        factLinesUsed + 1 > maxFactLines ||
+        !fitsHardCap(deltaBytes, deltaLines)
+      ) {
+        break;
+      }
+      if (!commitNewLine(section, section.facts, line)) break;
+      factBytesUsed += entryBytes;
+      factLinesUsed += 1;
+      index += 1;
+    }
+    return facts.slice(index);
+  };
+
+  const overflowRepoFacts = fillFacts(repoSection, repoFacts);
+  const overflowGlobalFacts = fillFacts(globalSection, globalFacts);
+
+  // Remaining facts become compact name-only tails under the hard cap (repo first, then global).
+  const fillTail = (section: SectionState, overflow: ReadonlyArray<T>) => {
+    if (prefsCapped) return;
+    for (const note of overflow) {
+      const token = changed(note) ? `${note.name} (changed)` : note.name;
+      if (section.tailLines.length > 0) {
+        const lastIndex = section.tailLines.length - 1;
+        const currentLine = section.tailLines[lastIndex]!;
+        const addition = `, ${token}`;
+        const additionBytes = utf8Bytes(addition);
+        if (utf8Bytes(currentLine) + additionBytes <= TAIL_LINE_MAX_BYTES) {
+          if (!fitsHardCap(additionBytes, 0)) {
+            anyOmitted = true;
+            break;
+          }
+          section.tailLines[lastIndex] = `${currentLine}${addition}`;
+          totalBytes += additionBytes;
+          section.tailCount += 1;
+          placedNotes += 1;
+          continue;
+        }
+      }
+      const prefix = section.tailLines.length === 0 ? TAIL_FIRST_PREFIX : TAIL_CONT_PREFIX;
+      if (!commitNewLine(section, section.tailLines, `${prefix}${token}`)) {
+        anyOmitted = true;
+        break;
+      }
+      section.tailCount += 1;
+    }
+  };
+
+  if (hasRepo) fillTail(repoSection, overflowRepoFacts);
+  fillTail(globalSection, overflowGlobalFacts);
+
+  const out: Array<string> = [];
+  const pushSection = (section: SectionState) => {
+    if (!section.opened) return;
+    out.push(`\n## ${section.heading}`);
+    for (const line of section.prefs) out.push(line);
+    for (const line of section.facts) out.push(line);
+    for (const line of section.tailLines) out.push(line);
+  };
+  if (hasRepo) pushSection(repoSection);
+  pushSection(globalSection);
+
+  const repoOmitted =
+    repoPrefs.length -
+    repoSection.prefs.length +
+    (repoFacts.length - repoSection.facts.length - repoSection.tailCount);
+  const globalOmitted =
+    globalPrefs.length -
+    globalSection.prefs.length +
+    (globalFacts.length - globalSection.facts.length - globalSection.tailCount);
+  const omitted = repoOmitted + globalOmitted;
+
+  if (omitted > 0) {
+    const cut: Array<string> = [];
+    if (hasRepo && repoOmitted > 0) cut.push(`${repoOmitted} in this repository`);
+    if (globalOmitted > 0) cut.push(`${globalOmitted} global`);
+    const where = hasRepo ? `: ${cut.join(", ")}. Find` : "; find";
+    out.push(
+      `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here${where} them with \`oni.memory.search\`.)`,
+    );
+  }
+
+  const body = out.join("\n").trim();
+  const repoCompacted = repoSection.tailCount > 0 || repoOmitted > 0;
+  const globalCompacted = globalSection.tailCount > 0 || globalOmitted > 0;
+  return {
+    body,
+    bytes: utf8Bytes(body),
+    omitted,
+    repoOmitted,
+    globalOmitted,
+    compacted: repoCompacted || globalCompacted,
+    repoCompacted,
+    globalCompacted,
+    partBytes: {
+      preferences: joinedBytes([...repoSection.prefs, ...globalSection.prefs]),
+      facts: joinedBytes([...repoSection.facts, ...globalSection.facts]),
+      tail: joinedBytes([...repoSection.tailLines, ...globalSection.tailLines]),
+    },
+  };
+};
+
+/**
+ * The index body a turn in a repository carries. Global preferences keep a reserved floor,
+ * facts get a compact full-line budget plus a name-only tail, and only absent notes are omitted.
  */
 export const memoryIndexBody = <
   T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
@@ -315,49 +674,35 @@ export const memoryIndexBody = <
   repoHeading: string,
   repoNotes: ReadonlyArray<T>,
   globalNotes: ReadonlyArray<T>,
-  limits?: { readonly maxBytes: number; readonly maxLines: number },
+  limits?: TurnIndexLimits,
   changed: (note: T) => boolean = () => false,
-): string => fitIndex(memoryIndexSections(repoHeading, repoNotes, globalNotes, changed), limits);
-
-export const memoryIndexLines = <
-  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
->(
-  notes: ReadonlyArray<T>,
-  changed: (note: T) => boolean = () => false,
-): ReadonlyArray<string> =>
-  notes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note)));
+  usage?: {
+    readonly repo?: ReadonlyMap<string, number>;
+    readonly global?: ReadonlyMap<string, number>;
+  },
+): string =>
+  buildTurnMemoryIndex(repoHeading, repoNotes, globalNotes, {
+    ...(limits === undefined ? {} : { limits }),
+    changed,
+    ...(usage?.repo === undefined ? {} : { repoUsage: usage.repo }),
+    ...(usage?.global === undefined ? {} : { globalUsage: usage.global }),
+  }).body;
 
 export const memoryIndexStats = <
   T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
 >(
   repoHeading: string | null,
   repoNotes: ReadonlyArray<T>,
-  globalLines: ReadonlyArray<string>,
-  limits?: { readonly maxBytes: number; readonly maxLines: number },
-): { readonly bytes: number; readonly omitted: number } => {
-  const sections: ReadonlyArray<IndexSection> =
-    repoHeading === null
-      ? [
-          {
-            heading: "Every repository",
-            lines: globalLines,
-            label: "global",
-          },
-        ]
-      : [
-          {
-            heading: repoHeading,
-            lines: memoryIndexLines(repoNotes),
-            label: "in this repository",
-          },
-          {
-            heading: "Every repository",
-            lines: globalLines,
-            floor: 0.25,
-            label: "global",
-          },
-        ];
-  const { bytes, sectionOmitted } = fitIndexStats(sections, limits);
-  // Report only how many notes from this scope's own section were cut from the turn index.
-  return { bytes, omitted: sectionOmitted[0] ?? 0 };
+  globalNotes: ReadonlyArray<T>,
+  options?: {
+    readonly limits?: TurnIndexLimits;
+    readonly repoUsage?: ReadonlyMap<string, number>;
+    readonly globalUsage?: ReadonlyMap<string, number>;
+  },
+): { readonly bytes: number; readonly omitted: number; readonly compacted: boolean } => {
+  const built = buildTurnMemoryIndex(repoHeading, repoNotes, globalNotes, options);
+  // `omitted` reports wholly absent notes from this scope's section; `compacted` covers both repo and global tails.
+  return repoHeading === null
+    ? { bytes: built.bytes, omitted: built.globalOmitted, compacted: built.compacted }
+    : { bytes: built.bytes, omitted: built.repoOmitted, compacted: built.compacted };
 };

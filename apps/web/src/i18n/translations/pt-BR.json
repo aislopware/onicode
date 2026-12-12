@@ -25686,5 +25686,27 @@
   "1d693f240f41851d": "Citar",
   "dcb66ca96253d444": "Citar seleção no editor de mensagens",
   "d1e9fedec3944e77": "Comentar seleção",
-  "742ebcf8df19d4d8": "Comentar"
+  "742ebcf8df19d4d8": "Comentar",
+  "1e09bda1a46f3985": "Cobertura de sincronização",
+  "a0e0096977bb9611": [
+    ["bound"],
+    " de ",
+    ["totalRepos"],
+    " repositórios vinculados · ",
+    ["synced"],
+    " de ",
+    ["totalNotes"],
+    " notas sincronizadas"
+  ],
+  "d83089669a5cd9ca": [["count"], " remoto alterado"],
+  "8b276c8eecc61ac3": [["count"], " retidas"],
+  "c51866382504d968": "Relay configurado, mas inutilizável nesta máquina",
+  "354e825c36692025": "Aprove a configuração de relay sincronizada em Requer atenção antes que esta máquina possa sincronizar por ela.",
+  "c84894029f2b1775": "Adicione credenciais de relay S3 nesta máquina para que ela alcance seu relay compartilhado.",
+  "4abded1c659ab025": "A política gerenciada da sua organização bloqueia a sincronização por relay nesta máquina.",
+  "344aa4257ba93420": "Revise sua configuração de relay para que máquinas offline continuem sincronizadas.",
+  "8cd3bed98a2df980": "Configurar relay",
+  "ffbabef61017fb1d": "Outras máquinas não estão acessíveis",
+  "1039eb8012484abc": "Nenhuma outra máquina está conectada no momento e nenhum relay está configurado. Configure um relay para sincronizar alterações mesmo quando as máquinas não estiverem online juntas.",
+  "f42e8ca9284e6e82": "Revisar e vincular"
 }
