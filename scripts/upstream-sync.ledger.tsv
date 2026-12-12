@@ -9008,3 +9008,4 @@ fd76428e00	take	strip appendTransaction plugins before rehydrating saved compose
 d6866d1fc6	take	fix(client-runtime): hosts follow live rows again after a quiet resume (#54481)
 cdc1f9ebde	take	ported ACP v2 state_update background terminals; preserved fx command_result, clearTerminatedBackgroundWork lost-work reporting, Onicode pendingBackgroundWork, and aligned publishPendingDetachedTasks
 696d6ee44b	take	fix(web): respect right-to-left text in thread title instructions (#54501)
+1aeee2d73b	take	fix(desktop): agent clicks reach scaled cross-site frames at the right point (#54485)
