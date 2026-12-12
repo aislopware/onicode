@@ -8777,3 +8777,4 @@ a2a50b2c48	take	secretRequestReasonParts + inline HostLink tooltip; preserved tr
 bd020c4086	take	fix(web): a secret request named like an environment variable shows that name before the value (#53632)
 f2779224f0	take	fix(web): a finished secret request with a long name wraps, so its outcome stays visible (#53633)
 8d1497d400	take	microphone-missing error code + VoiceInputErrorPill + 11-locale web/mobile i18n
+e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-selected and hover:bg-accent/60
