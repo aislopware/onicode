@@ -1376,4 +1376,37 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       assert.deepEqual([history.restored, history.committed, history.steps], [[], [], []]);
     }),
   );
+
+  it.effect.each(["preparing", "starting"] as const)(
+    "refuses to roll back while a run is %s",
+    (activeStatus) =>
+      Effect.gen(function* () {
+        const history = yield* seedRollbackHistory;
+        const { runs } = yield* history.store.getThreadRecords(history.threadId, ["runs"]);
+        const latest = runs.find((run) => run.id === history.runId(6))!;
+        yield* history.store.apply({
+          id: EventId.make(`rollback-history-active-${activeStatus}`),
+          type: "run.updated",
+          threadId: history.threadId,
+          runId: latest.id,
+          occurredAt: history.now,
+          payload: {
+            ...latest,
+            status: activeStatus,
+            completedAt: null,
+          },
+        });
+
+        const error = yield* Effect.flip(history.rollback(2));
+
+        assert.equal(error._tag, "CheckpointRollbackExecutionError");
+        if (error._tag === "CheckpointRollbackExecutionError") {
+          assert.equal(error.reason, "rollback-target-invalid");
+        }
+        assert.deepEqual(
+          [history.rollbackCounts, history.restored, history.committed, history.steps],
+          [[], [], [], []],
+        );
+      }),
+  );
 });

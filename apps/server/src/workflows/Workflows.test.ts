@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -4307,6 +4308,60 @@ it.effect("a pool grant committed before a restart preserves a requested resume"
         assert.equal(recovered.detail, "done");
       }),
       registered,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("interrupting a resume never leaks its resuming hold and leaves waits wakeable", () =>
+  Effect.gen(function* () {
+    let onRunRead: ((runId: string) => void) | undefined;
+    const layer = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      WorkflowStore.make.pipe(
+        Effect.map((store) =>
+          WorkflowStore.WorkflowStore.of({
+            ...store,
+            run: (runId) =>
+              store.run(runId).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    onRunRead?.(runId);
+                  }),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    const { boot, unscheduled } = yield* harness(layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("reading", {}, { idempotencyKey: "resume-int" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        // Step across scheduler yields right after `requireRun` returns so an interrupt lands
+        // between acquiring the resuming hold and entering the body's ensuring handler.
+        for (let yields = 0; yields <= 12; yields++) {
+          const read = yield* Deferred.make<void>();
+          onRunRead = (readRunId) => {
+            if (readRunId !== runId) return;
+            onRunRead = undefined;
+            Deferred.doneUnsafe(read, Exit.void);
+          };
+          const fiber = yield* workflows
+            .resume(runId)
+            .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild);
+          yield* Deferred.await(read);
+          for (let i = 0; i < yields; i++) yield* Effect.yieldNow;
+          yield* Fiber.interrupt(fiber);
+        }
+        yield* workflows.signal({ runId, wait: "count" }, "42", { id: "wake-after-interrupt" });
+        const finished = yield* workflows
+          .waitFor(runId, status("completed"))
+          .pipe(Effect.timeout("2 minutes"));
+        assert.equal(finished.status, "completed");
+      }),
+      unscheduled,
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

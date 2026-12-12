@@ -832,41 +832,45 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return yield* new WorkflowNotRegisteredError({ workflow: row.engine_tag });
     }
     if (row.ended_at !== null) return;
-    holdResuming(runId);
-    const resumed = yield* Effect.gen(function* () {
-      // Marked first: once the engine is resumed, the step may fail again and pause the run, and
-      // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
-      if (row.status === "paused") {
-        const unpaused = yield* store.runUnpaused(
-          runId,
-          pause === undefined
-            ? undefined
-            : { pauses: Number(pause.pauses), updatedAt: pause.updated_at },
-        );
-        if (!unpaused && pause !== undefined) return false;
-      }
-      // The places its pause gave up come back first, in its old turn.
-      if (yield* store.placesBack(runId)) {
-        yield* placesFreed;
-        return "queued" as const;
-      }
-      if (yield* store.placesReturning(runId)) {
-        yield* placesFreed;
-        return "queued" as const;
-      }
-      // The step marks its run paused from inside the engine, a moment before the engine records
-      // the failure. Resuming in that moment would do nothing, so the record is waited for.
-      yield* withEngine(engine.poll(runId)).pipe(
-        Effect.repeat({
-          until: (result) => Option.isSome(result) && result.value._tag === "Suspended",
-          schedule: Schedule.spaced(RESUME_LOOK_EVERY),
-          times: RESUME_LOOKS,
+    const resumed = yield* Effect.acquireUseRelease(
+      Effect.sync(() => holdResuming(runId)),
+      () =>
+        Effect.gen(function* () {
+          // Marked first: once the engine is resumed, the step may fail again and pause the run, and
+          // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
+          if (row.status === "paused") {
+            const unpaused = yield* store.runUnpaused(
+              runId,
+              pause === undefined
+                ? undefined
+                : { pauses: Number(pause.pauses), updatedAt: pause.updated_at },
+            );
+            if (!unpaused && pause !== undefined) return false;
+          }
+          // The places its pause gave up come back first, in its old turn.
+          if (yield* store.placesBack(runId)) {
+            yield* placesFreed;
+            return "queued" as const;
+          }
+          if (yield* store.placesReturning(runId)) {
+            yield* placesFreed;
+            return "queued" as const;
+          }
+          // The step marks its run paused from inside the engine, a moment before the engine records
+          // the failure. Resuming in that moment would do nothing, so the record is waited for.
+          yield* withEngine(engine.poll(runId)).pipe(
+            Effect.repeat({
+              until: (result) => Option.isSome(result) && result.value._tag === "Suspended",
+              schedule: Schedule.spaced(RESUME_LOOK_EVERY),
+              times: RESUME_LOOKS,
+            }),
+          );
+          yield* withEngine(engine.resume(runId));
+          yield* store.runUnheld(runId);
+          return true;
         }),
-      );
-      yield* withEngine(engine.resume(runId));
-      yield* store.runUnheld(runId);
-      return true;
-    }).pipe(Effect.ensuring(Effect.sync(() => releaseResuming(runId))));
+      () => Effect.sync(() => releaseResuming(runId)),
+    );
     if (resumed === "queued" || !resumed) return;
     // Read once `resuming` is clear, so a wake held back meanwhile is among them.
     for (const wait of yield* store.waitsClaimed(runId)) {

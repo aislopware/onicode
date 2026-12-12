@@ -176,6 +176,52 @@ it.each([
   },
 );
 
+it("sets question attachments aside when neither the queued edit nor the thread has a stored draft yet", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const queuedEdit = queuedRunEditDraftId(thread, "run-1");
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  onTestFinished(() => {
+    cancelPreparingComposerImages(key);
+    cancelPreparingComposerImages(scopedThreadKey(thread));
+  });
+  addPreparingComposerImages(
+    scopedThreadKey(thread),
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) => ({
+      id: `thread-preparing-${i}`,
+      name: `thread-preparing-${i}.png`,
+      file: new File(["t"], `thread-preparing-${i}.png`),
+      hidden: false,
+    })),
+  );
+  store.addFiles(key, [
+    {
+      type: "file",
+      id: "ready-0",
+      name: "ready-0.txt",
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["x"], "ready-0.txt", { type: "text/plain" }),
+    },
+  ]);
+  addPreparingComposerImages(key, [
+    {
+      id: "preparing-0",
+      name: "preparing-0.png",
+      file: new File(["p"], "preparing-0.png"),
+      hidden: false,
+    },
+  ]);
+  expect(store.getComposerDraft(queuedEdit)).toBeNull();
+  expect(store.getComposerDraft(thread)).toBeNull();
+
+  expect(setQuestionAttachmentsAside(key, queuedEdit, thread)).toEqual(["ready-0", "preparing-0"]);
+  expect(store.getComposerDraft(queuedEdit)?.files.map(({ id }) => id)).toEqual(["ready-0"]);
+  expect(countPreparingComposerImages(scopedThreadKey(thread))).toBe(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  );
+});
+
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {
   const store = useComposerDraftStore.getState();
   const pending = RuntimeRequestId.make("pending");
