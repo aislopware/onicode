@@ -8861,3 +8861,4 @@ c7d0a59533	take	fix(web): the selected pull request and issue rows show in high 
 16e3e96445	take	test(web): drop the flaky unsaved-comment-edit Timeline browser test (#54091)
 f52be6faaa	take	preserve Capy border/accent tokens with forced-colors outline
 2e0447e88a	take	apply forced-colors classes to shared SEGMENT class
+50ab01ebad	take	use await using _settings = setup() in browser test
