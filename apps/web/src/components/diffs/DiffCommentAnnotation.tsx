@@ -16,7 +16,7 @@ import {
   TextFieldSpeechControls,
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
-import { textDirection } from "~/textDirection";
+import { markdownProseDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
@@ -96,7 +96,7 @@ export function DiffCommentAnnotation({
         <MessageCircle className="size-3.5 h-5 shrink-0 text-primary/70" aria-hidden="true" />
         <p
           className="min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5"
-          dir={textDirection(displayedText)}
+          dir={markdownProseDirection(displayedText)}
         >
           {displayedText}
         </p>
@@ -160,7 +160,7 @@ export function DiffCommentAnnotation({
           autoFocus={focusOnMount}
           size="sm"
           value={displayedText}
-          dir={textDirection(displayedText)}
+          dir={markdownProseDirection(displayedText)}
           placeholder={placeholder ?? gt`Add a comment…`}
           aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
           onValueChange={onTextChange ?? setLocalDraftText}
