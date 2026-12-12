@@ -8514,3 +8514,4 @@ f47f8051d2	take	kept both pathspec-magic and PDF binary diff tests in GitVcsDriv
 622eb3d2e6	skip	removed apps/mobile-nitro surface; classic RN already renders GlassSurface and ComposerSurface
 26169b7d13	take	fix(web): search highlight reads Unicode patterns like ripgrep (#53242)
 7de84b18a3	take	clean port; kept oni_thread_send tool name
+7a9e8a290c	take	fix(web): screen readers name the model, branch and font search fields again (#53237)
