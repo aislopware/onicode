@@ -217,6 +217,34 @@ describe("fileReadExcerpt", () => {
     },
   );
 
+  it("handles repeated unclosed system-reminder continuation patterns in linear time", () => {
+    const repeated =
+      "\n\n(Output capped at (. Showing lines 0-0 of 0. Use offset=0 to continue.)\n\n<system-reminder>".repeat(
+        200,
+      );
+    const item = {
+      ...toolItem("1: ok" + repeated),
+      toolName: "read",
+      input: { filePath: path },
+      nativeItemRef: openCodeRef,
+    };
+    const result = fileReadExcerpt(item);
+    expect(result?.note).toBeUndefined();
+    expect(result?.path).toBe(path);
+  });
+
+  it("parses CRLF continuation notes with trailing newline and nested system-reminder text", () => {
+    const note =
+      "(Showing lines 21-23 of 100. Use offset=24 to continue.)\r\n\r\n<system-reminder>\r\nSee\r\n\r\n<system-reminder>nested</system-reminder>";
+    const item = {
+      ...toolItem("21:   const rows = [\r\n22:\r\n23: \t];\r\n\r\n" + note + "\r\n"),
+      toolName: "read",
+      input: { filePath: path, offset: 21 },
+      nativeItemRef: openCodeRef,
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: 21, note });
+  });
+
   it("shows the available lines from an fx preview clipped before the closing tag", () => {
     const item = {
       ...toolItem("<path>" + path + "</path>\n<content>\n21\t  const rows = [\n22\t"),
