@@ -8791,3 +8791,4 @@ dd6b97ae2f	take	take-adapted: preserved Onicode clearProviderRetryWatch/provider
 68369c3dde	take	take: resolved Fiber import conflict in McpClientOAuth.test.ts; preserved #1014 callbackPort
 f871132971	take	fix(client-runtime): decode UTF-8 byte escapes in work-log command text (#53912)
 165152b510	take	fix(web): the open file in the Files and Diff trees shows in Windows contrast themes (#53913)
+5732bf61f1	take	fix(web): the microphone test playback bar shows in high contrast mode (#53875)
