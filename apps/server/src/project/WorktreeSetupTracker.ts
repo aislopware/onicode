@@ -152,7 +152,7 @@ export const make = Effect.gen(function* () {
   const workspaceFailures = new Map<ThreadId, string>();
   const pendingUpserts = new Set<ThreadId>();
   const pendingDeletes = new Set<ThreadId>();
-  let failureVersion = 0;
+  const activeFailureReads = new Map<ThreadId, Set<{ invalidated: boolean }>>();
   let failuresHydrated = true;
   if (Option.isSome(sql)) {
     const db = sql.value;
@@ -446,12 +446,18 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const invalidateFailureReads = (threadId: ThreadId) => {
+    for (const reader of activeFailureReads.get(threadId) ?? []) {
+      reader.invalidated = true;
+    }
+  };
+
   const clearWorkspaceFailure: WorktreeSetupTracker["Service"]["clearWorkspaceFailure"] = (
     threadId,
   ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        failureVersion += 1;
+        invalidateFailureReads(threadId);
         const had = workspaceFailures.delete(threadId);
         const hadPendingUpsert = pendingUpserts.delete(threadId);
         const hadPendingDelete = pendingDeletes.has(threadId);
@@ -465,7 +471,7 @@ export const make = Effect.gen(function* () {
   const holdWorkspace = (threadId: ThreadId) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        failureVersion += 1;
+        invalidateFailureReads(threadId);
         const hadFailure = workspaceFailures.delete(threadId);
         const hadPendingUpsert = pendingUpserts.delete(threadId);
         const hadPendingDelete = pendingDeletes.has(threadId);
@@ -502,7 +508,7 @@ export const make = Effect.gen(function* () {
   const failWorkspace = (threadId: ThreadId, detail: string) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        failureVersion += 1;
+        invalidateFailureReads(threadId);
         const clamped = clampText(detail, WORKTREE_SETUP_ERROR_MAX_LENGTH);
         pendingDeletes.delete(threadId);
         workspaceFailures.set(threadId, clamped);
@@ -517,7 +523,10 @@ export const make = Effect.gen(function* () {
     const cached = workspaceFailures.get(threadId);
     if (cached !== undefined) return cached;
     if (pendingDeletes.has(threadId) || failuresHydrated || Option.isNone(sql)) return null;
-    const versionBefore = failureVersion;
+    const reader = { invalidated: false };
+    let readers = activeFailureReads.get(threadId);
+    if (readers === undefined) activeFailureReads.set(threadId, (readers = new Set()));
+    readers.add(reader);
     // Startup hydration failed; query this thread on demand and fail closed if still unreadable.
     const read = yield* Effect.exit(
       sql.value<{ readonly detail: string }>`
@@ -525,6 +534,15 @@ export const make = Effect.gen(function* () {
         FROM worktree_setup_failures
         WHERE thread_id = ${threadId}
       `,
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          readers.delete(reader);
+          if (readers.size === 0 && activeFailureReads.get(threadId) === readers) {
+            activeFailureReads.delete(threadId);
+          }
+        }),
+      ),
     );
     if (read._tag === "Failure") {
       yield* Effect.logWarning("reading failed worktree setup failed", {
@@ -533,11 +551,14 @@ export const make = Effect.gen(function* () {
       });
       return "Worktree failure state could not be verified from storage.";
     }
+    if (reader.invalidated) {
+      return workspaceFailures.get(threadId) ?? null;
+    }
     const detail = read.value[0]?.detail ?? null;
-    if (detail !== null && failureVersion === versionBefore && !pendingDeletes.has(threadId)) {
+    if (detail !== null && !pendingDeletes.has(threadId)) {
       workspaceFailures.set(threadId, detail);
     }
-    return failureVersion === versionBefore ? detail : (workspaceFailures.get(threadId) ?? null);
+    return detail;
   });
 
   const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
