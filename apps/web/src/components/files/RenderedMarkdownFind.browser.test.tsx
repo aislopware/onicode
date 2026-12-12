@@ -179,6 +179,47 @@ describe("RenderedMarkdownFind in thread pop-out windows", () => {
     expect(popout.CSS.highlights.get("oni-file-find")?.size ?? 0).toBe(0);
     expect(popout.CSS.highlights.get("oni-file-find-active")?.size ?? 0).toBe(0);
     expect(popout.document.activeElement).toBe(popoutHeader);
+
+    // Focus a true pop-out-realm button (not created via main document), open find, and verify Escape restores it.
+    const popoutRealmButton = popout.document.createElement("button");
+    popoutRealmButton.type = "button";
+    popoutRealmButton.textContent = "Pop-out realm button";
+    popout.document.querySelector("[data-preview-panel-mode]")!.append(popoutRealmButton);
+    popoutRealmButton.focus();
+    await act(async () => {
+      dispatchModF(popoutRealmButton, popout);
+    });
+    const reopenedSearchbox = popout.document.querySelector<HTMLInputElement>(
+      'input[role="searchbox"][aria-label="Find in file"]',
+    )!;
+    expect(popout.document.activeElement).toBe(reopenedSearchbox);
+    await act(async () => {
+      reopenedSearchbox.dispatchEvent(
+        new popout.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+          view: popout,
+        }),
+      );
+    });
+    expect(popout.document.activeElement).toBe(popoutRealmButton);
+
+    // A hidden preview tab (display: none) declines Mod+F instead of opening a hidden find bar.
+    const popoutPreviewPanel = popout.document.querySelector<HTMLElement>(
+      "[data-preview-panel-mode]",
+    )!;
+    const surfaceWrapper = popoutPreviewPanel.querySelector<HTMLElement>(
+      "[data-markdown-find-row]",
+    )!.parentElement!;
+    surfaceWrapper.style.display = "none";
+    popoutRealmButton.focus();
+    let hiddenEvent!: KeyboardEvent;
+    await act(async () => {
+      hiddenEvent = dispatchModF(popoutRealmButton, popout);
+    });
+    expect(hiddenEvent.defaultPrevented).toBe(false);
+    expect(popout.document.querySelector('input[role="searchbox"]')).toBeNull();
   });
 
   it("keeps main-window find and highlights isolated while a pop-out preview is open", async () => {

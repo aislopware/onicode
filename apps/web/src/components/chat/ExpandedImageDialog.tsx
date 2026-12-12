@@ -278,10 +278,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isVideoTarget =
-      isElementOfAnyWindow(event.target) &&
-      (event.target instanceof HTMLVideoElement ||
-        (event.target.ownerDocument.defaultView !== null &&
-          event.target instanceof event.target.ownerDocument.defaultView.HTMLVideoElement));
+      isHtmlElementOfAnyWindow(event.target) && event.target.localName === "video";
     if (event.defaultPrevented || isContextMenuOpen() || isVideoTarget) return;
     if (!editing && zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();

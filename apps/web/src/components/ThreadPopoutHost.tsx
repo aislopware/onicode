@@ -3,7 +3,7 @@ import { threadKey } from "@onicode/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@onicode/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -140,8 +140,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   useEffect(() => {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- installs the pop-out window's key scopes and area focus before child useEffect capture listeners (such as useChatShortcuts), and stops them when it closes
+  useLayoutEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
 
   if (gone) return null;

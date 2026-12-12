@@ -11,6 +11,7 @@ import {
   OPEN_FAVORITE_EDITOR_ATTRIBUTE,
   registerOpenFavoriteEditorCommand,
 } from "./chat/OpenInPickerShortcut";
+import { RenderedMarkdownFind } from "./files/RenderedMarkdownFind";
 import { ThreadPopoutHost } from "./ThreadPopoutHost";
 
 function dispatchModO(target: EventTarget, view: Window & typeof globalThis): KeyboardEvent {
@@ -165,10 +166,116 @@ describe("ThreadPopoutHost editor.openFavorite registration", () => {
 
     // 4. Unmounting / closing the pop-out cleans up the pop-out window's capture registration.
     await screen.unmount();
+    const standaloneButton = popoutWindow.document.createElement("button");
+    standaloneButton.setAttribute(OPEN_FAVORITE_EDITOR_ATTRIBUTE, "");
+    standaloneButton.addEventListener("click", () => clicks.push("leaked-standalone-button"));
+    popoutWindow.document.body.append(standaloneButton);
     await act(async () => {
       event = dispatchModO(popoutWindow.document.body, popoutWindow);
     });
     expect(event.defaultPrevented).toBe(false);
     expect(clicks).toEqual(["popout-file-preview", "main-window-button"]);
+  });
+
+  it("installs dispatcher capture listeners before child useEffect chat capture shortcuts so dialog Markdown find wins Mod+F", async () => {
+    using _platform = disposeWithTest(() => vi.restoreAllMocks());
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 640px; height: 480px; border: 0";
+    document.body.append(frame);
+    using _frame = disposeWithTest(() => frame.remove());
+    const popoutWindow = frame.contentWindow as Window & typeof globalThis;
+    const chat = document.createElement("div");
+    const popups = document.createElement("div");
+    popoutWindow.document.body.append(chat, popups);
+
+    const chatFinds: string[] = [];
+    let openDialog: (() => void) | null = null;
+
+    function PopoutChatWithDialogFind() {
+      const view = useOwnerWindow();
+      const [dialogOpen, setDialogOpen] = useState(false);
+      openDialog = () => setDialogOpen(true);
+      // Mirrors useChatShortcuts's useEffect capture listener on the pop-out window when a
+      // subagent/loading chat mounts without a composer and opens a Markdown dialog later.
+      useEffect(() => {
+        const onChatCapture = (event: KeyboardEvent) => {
+          if (event.defaultPrevented) return;
+          if (event.ctrlKey && event.key.toLowerCase() === "f") {
+            event.preventDefault();
+            chatFinds.push("chat.find");
+          }
+        };
+        view.addEventListener("keydown", onChatCapture, true);
+        return () => view.removeEventListener("keydown", onChatCapture, true);
+      }, [view]);
+
+      return dialogOpen ? (
+        <div role="dialog" aria-label="Markdown attachment">
+          <button type="button">Dialog header</button>
+          <RenderedMarkdownFind fileKey="dialog.md" content="dialog" rowCount={1}>
+            <div data-markdown-find-row={0}>
+              <p>Dialog needle content.</p>
+            </div>
+          </RenderedMarkdownFind>
+        </div>
+      ) : (
+        <div>Loading thread…</div>
+      );
+    }
+
+    const threadRef = {
+      environmentId: EnvironmentId.make("env-popout-order"),
+      threadId: ThreadId.make("thread-popout-order"),
+    };
+    const popoutEntry: ThreadPopout = {
+      key: `${threadRef.environmentId}:${threadRef.threadId}`,
+      name: "oni-thread-popout:test-capture-order",
+      threadRef,
+      window: popoutWindow,
+      chat,
+      popups,
+      ChatView: PopoutChatWithDialogFind as unknown as ThreadPopout["ChatView"],
+      stopMirroringStyles: () => {},
+    };
+
+    using _store = disposeWithTest(() => {
+      useThreadPopoutStore.setState({ popouts: [], citations: {}, workingKey: null });
+    });
+
+    await using _screen = await render(<ThreadPopoutHost />);
+    await act(async () => {
+      useThreadPopoutStore.setState({ popouts: [popoutEntry] });
+    });
+    await act(async () => {
+      openDialog?.();
+    });
+
+    const dialogHeader =
+      popoutWindow.document.querySelector<HTMLButtonElement>('[role="dialog"] button')!;
+    expect(dialogHeader).not.toBeNull();
+    dialogHeader.focus();
+
+    await act(async () => {
+      dialogHeader.dispatchEvent(
+        new popoutWindow.KeyboardEvent("keydown", {
+          key: "f",
+          code: "KeyF",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+          view: popoutWindow,
+        }),
+      );
+    });
+
+    expect(chatFinds).toEqual([]);
+    const searchbox = popoutWindow.document.querySelector<HTMLInputElement>(
+      'input[role="searchbox"][aria-label="Find in file"]',
+    );
+    expect(searchbox).not.toBeNull();
+    expect(popoutWindow.document.activeElement).toBe(searchbox);
   });
 });
