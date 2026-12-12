@@ -761,6 +761,16 @@ export const providerPrewarm = counter(
   },
 );
 
+export const providerPoolActions = counter(
+  "provider_pool.action",
+  "Multi-account provider pool routing, failover, and managed pool sync outcomes.",
+  {
+    action: ["route_thread", "route_delegate", "failover", "sync_managed_pools"],
+    provider: PROVIDER_KINDS,
+    outcome: ["ok", "unchanged", "blocked_guard", "exhausted", "failed"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -812,6 +822,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   providerCrashContinueUptime,
   providerIdlePool,
   providerPrewarm,
+  providerPoolActions,
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
   browserUsePanelCaptures,

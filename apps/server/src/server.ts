@@ -106,6 +106,7 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
@@ -1311,7 +1312,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(MilestoneHub.layer),
+  Layer.provideMerge(
+    Layer.merge(
+      MilestoneHub.layer,
+      ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
+    ),
+  ),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.

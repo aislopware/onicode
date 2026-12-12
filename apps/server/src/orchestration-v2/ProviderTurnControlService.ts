@@ -28,6 +28,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
+const RESTART_INTERRUPT_CONFIRMATION_TIMEOUT = "5 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -431,7 +432,7 @@ export const layer: Layer.Layer<
             providerThreadId: input.providerThreadId,
             providerTurnId: input.providerTurnId,
             attemptId: input.interruptedAttemptId,
-          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
+          }).pipe(Effect.timeoutOption(RESTART_INTERRUPT_CONFIRMATION_TIMEOUT));
           if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,

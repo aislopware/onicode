@@ -505,6 +505,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly threadDisposition?: "reusable" | "broken";
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
@@ -543,7 +544,7 @@ export const ProviderEvents = {
                       milliseconds: input.retry.startedMsAgo,
                     }),
                   }),
-              threadDisposition: "reusable",
+              threadDisposition: input.threadDisposition ?? "reusable",
               ...(input.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
             },
           ],
@@ -924,11 +925,11 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`), or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
     input: {
-      readonly status: "pending" | "completed";
+      readonly status: "pending" | "completed" | "cancelled";
       readonly atPromptStart?: true;
       readonly notification?: true;
     },
@@ -940,7 +941,7 @@ export const ProviderEvents = {
         const { messages, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         if (input.notification === true) {
           const notificationMessage = messages.findLast(
-            (message) => message.delegatedCompletion !== undefined && message.runId !== null,
+            (message) => message.delegatedCompletion !== undefined && message.runId === turn.runId,
           );
           const notificationItem =
             notificationMessage === undefined
@@ -979,9 +980,12 @@ export const ProviderEvents = {
           };
         }
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            item.runId === turn.runId &&
+            item.type === "user_message" &&
+            item.inputIntent === "steer",
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        if (steer === undefined || steer.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });

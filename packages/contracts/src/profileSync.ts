@@ -157,6 +157,7 @@ export const SERVER_SETTINGS_SYNC = {
   usageModelAliases: "shared",
   usageModelFilter: "shared",
   disabledSkills: "shared",
+  providerPools: "shared",
 
   // Class B — Approval-gated (8 fields)
   defaultProjectScripts: "approval",

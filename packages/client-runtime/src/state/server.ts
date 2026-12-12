@@ -2619,6 +2619,14 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
       },
     }),
+    syncManagedClaudePools: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:sync-managed-claude-pools",
+      tag: WS_METHODS.providerSyncManagedClaudePools,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,

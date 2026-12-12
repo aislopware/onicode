@@ -449,6 +449,7 @@ export const layerCore = Layer.mergeAll(
   layerInstructionsService,
   layerInstructionsProposalsProvided,
   layerOrchestratorProvided,
+  layerCheckpointRollbackServiceProvided,
   layerMcpAppRequestsProvided,
   layerProviderSessionRequestsProvided,
   layerMcpSignInProvided,

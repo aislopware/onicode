@@ -622,12 +622,16 @@ export function continuationStartRetryDelayMs(
 export function continuationOfRunId(
   run: Pick<
     OrchestrationV2Run,
-    "restartContinuationOfRunId" | "usageLimitContinuationOfRunId" | "manualContinuationOfRunId"
+    | "restartContinuationOfRunId"
+    | "usageLimitContinuationOfRunId"
+    | "failoverContinuationOfRunId"
+    | "manualContinuationOfRunId"
   >,
 ): RunId | undefined {
   return (
     run.restartContinuationOfRunId ??
     run.usageLimitContinuationOfRunId ??
+    run.failoverContinuationOfRunId ??
     run.manualContinuationOfRunId
   );
 }
