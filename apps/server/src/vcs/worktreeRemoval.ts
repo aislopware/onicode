@@ -12,8 +12,8 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 2000;
-// Keep SIGTERM-ignoring workers from blocking timeouts or caller interruption.
-const FORCE_KILL_AFTER = "1 second";
+// Give the worker enough time to roll back moved files on SIGTERM before force-killing.
+const FORCE_KILL_AFTER = "30 seconds";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 

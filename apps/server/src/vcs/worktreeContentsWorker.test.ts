@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests the isolated CLI worker's direct filesystem behavior.
+// oxlint-disable effecttsgo/node-builtin-import -- tests the isolated CLI worker's direct filesystem behavior.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -181,8 +181,8 @@ describe("removeWorktreeContents", () => {
       if (yield* HostProcess.isWindows) return;
       const root = makeTempRoot("oni-wt-sigterm-");
       const worktreePath = NodePath.join(root, "wt");
-      const dirCount = 12;
-      const filesPerDir = 40;
+      const dirCount = 24;
+      const filesPerDir = 50;
       for (let dir = 0; dir < dirCount; dir++) {
         const sub = NodePath.join(worktreePath, `dir-${String(dir).padStart(2, "0")}`);
         NodeFS.mkdirSync(sub, { recursive: true });
@@ -203,7 +203,7 @@ describe("removeWorktreeContents", () => {
         [binPath, "__remove-worktree-contents", worktreePath],
         {
           env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
-          stdio: ["ignore", "ignore", "pipe"],
+          stdio: "ignore",
         },
       );
 
@@ -215,10 +215,8 @@ describe("removeWorktreeContents", () => {
           watcher.close();
         }
       };
-      watcher.on("change", (_event, filename) => {
-        if (typeof filename === "string" && filename.includes(".removing-")) {
-          triggerSigterm();
-        }
+      watcher.on("change", () => {
+        triggerSigterm();
       });
       triggerSigterm();
 

@@ -110,6 +110,7 @@ export async function removeWorktreeContents(
   try {
     throwIfCancelled();
     await fsp.stat(targetPath);
+    throwIfCancelled();
     // Beside the worktree, so the moves stay on its filesystem.
     const aside = fs.mkdtempSync(`${targetPath}.removing-`);
     try {
@@ -133,8 +134,10 @@ export async function removeWorktreeContents(
       makeTreeWritable(aside);
       try {
         await fsp.rm(aside, { recursive: true, force: true, maxRetries: 3 });
-      } catch {
-        // Best-effort once `targetPath` is already removed.
+      } catch (cleanupError) {
+        process.stderr.write(
+          `warning: failed to remove staging folder '${aside}': ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}\n`,
+        );
       }
     }
   } finally {
