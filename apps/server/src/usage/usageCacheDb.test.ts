@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- SQLite usage cache tests inspect temporary directories, WAL databases, and legacy JSON files on disk.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,6 +17,9 @@ import {
 import { QUARTER_HOUR_MS, UsageAggregator } from "./usageAggregation.ts";
 import {
   isSqliteBusyError,
+  isSqliteCorruptionOrIoError,
+  isSqliteFullError,
+  isSqliteTransientWriteError,
   MISSING_RETIRE_AFTER_MS,
   openAntigravityUsageCacheDb,
   openUsageCacheWithMigration,
@@ -326,11 +330,23 @@ describe("UsageCacheDb", () => {
             },
           ],
         });
+        const tooEarlyAt = missingAgainAt + MISSING_RETIRE_AFTER_MS - 1;
         const tooEarly = db.commitBatch({
           formats: TEST_FORMAT_MAP,
-          nowMs: missingAgainAt + MISSING_RETIRE_AFTER_MS - 1,
+          nowMs: tooEarlyAt,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext/projects",
+              walkedVolumeId: "dev-ext:10",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tooEarlyAt,
+            },
+          ],
         });
         expect(tooEarly.retiredCount).toBe(0);
+        expect(db.getRetiredRevision()).toBe("0");
 
         // At 7 days WITHOUT a current same-volume walk observation: MUST NOT retire!
         const retiredAt = missingAgainAt + MISSING_RETIRE_AFTER_MS;
@@ -356,6 +372,8 @@ describe("UsageCacheDb", () => {
           ],
         });
         expect(retired.retiredCount).toBe(1);
+        expect(retired.retiredRevision).toBe("1");
+        expect(db.getRetiredRevision()).toBe("1");
         expect(retired.retiredPaths).toEqual(["/ext/projects/a.jsonl"]);
         expect(retired.purgedCount).toBe(0);
         expect(db.loadActiveFiles(TEST_FORMAT_MAP).files.size).toBe(0);
@@ -377,6 +395,7 @@ describe("UsageCacheDb", () => {
           nowMs: retiredAt + RETIRED_BLOB_GRACE_MS,
         });
         expect(afterPurge.purgedCount).toBe(1);
+        expect(afterPurge.retiredRevision).toBe("1");
         expect(db.getCacheByteStats().retiredBlobBytes).toBe(0);
         const rollups = db.queryRetiredRollups({
           provider: "claude",
@@ -1764,7 +1783,7 @@ describe("UsageCacheDb", () => {
     });
   });
 
-  it("reparents migrated files under synthetic subdirectory roots during parent root walk so they retire cleanly", () => {
+  it("reparents migrated files under synthetic subdirectory roots only once mounted and retires them cleanly", () => {
     withTempDir((stateDir) => {
       // Legacy JSON with NO sourceAliases or coveredSince -> migration creates synthetic source
       // /projects/repo-sub with volume_id = NULL.
@@ -1784,6 +1803,10 @@ describe("UsageCacheDb", () => {
             }),
           ]),
         ],
+        [
+          "/projects/repo-sub/keep.jsonl",
+          makeCachedFile([makeRecord({ dedupeKey: "syn-keep", sessionId: "session-keep" })]),
+        ],
       ]);
       NodeFS.writeFileSync(
         NodePath.join(stateDir, SCAN_CACHE_FILE_NAME),
@@ -1802,8 +1825,30 @@ describe("UsageCacheDb", () => {
           }),
         ]);
 
-        // Full walk of parent root /projects observes the file is missing -> reparents it to
-        // /projects, removes empty synthetic /projects/repo-sub source, and stamps missing_since!
+        // An empty walk of /projects MUST NOT adopt volume_id or mark migrated files missing.
+        const emptyWalk = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 500,
+          sources: [{ provider: "claude", root: "/projects", volumeId: "dev-rootfs:99" }],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/projects",
+              walkedVolumeId: "dev-rootfs:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 500,
+            },
+          ],
+        });
+        expect(emptyWalk.skippedUnmountedCount).toBe(2);
+        expect(emptyWalk.changed).toBe(false);
+        expect(db.listSources()).toEqual([
+          expect.objectContaining({ root: "/projects/repo-sub", volumeId: null }),
+        ]);
+
+        // Full walk of /projects with sibling keep.jsonl present proves the volume is mounted ->
+        // reparents both files to /projects, removes synthetic source, and marks s1.jsonl missing!
         const walk1 = db.commitBatch({
           formats: TEST_FORMAT_MAP,
           nowMs: BASE_MS + 1_000,
@@ -1813,16 +1858,19 @@ describe("UsageCacheDb", () => {
               provider: "claude",
               root: "/projects",
               walkedVolumeId: "dev-1:1",
-              presentPaths: new Set(),
+              presentPaths: new Set(["/projects/repo-sub/keep.jsonl"]),
               fullWalk: true,
               nowMs: BASE_MS + 1_000,
             },
           ],
         });
         expect(walk1.changed).toBe(true);
-        expect(db.listSources().map((s) => s.root)).toEqual(["/projects"]);
+        expect(walk1.skippedUnmountedCount).toBe(0);
+        expect(db.listSources()).toEqual([
+          expect.objectContaining({ root: "/projects", volumeId: "dev-1" }),
+        ]);
 
-        // 7 days later, the reparented file retires cleanly into /projects's retired_rollup!
+        // 7 days later, the reparented missing file retires cleanly into /projects's retired_rollup!
         const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
         const walk2 = db.commitBatch({
           formats: TEST_FORMAT_MAP,
@@ -1832,7 +1880,7 @@ describe("UsageCacheDb", () => {
               provider: "claude",
               root: "/projects",
               walkedVolumeId: "dev-1:1",
-              presentPaths: new Set(),
+              presentPaths: new Set(["/projects/repo-sub/keep.jsonl"]),
               fullWalk: true,
               nowMs: tRetire,
             },
@@ -1847,6 +1895,497 @@ describe("UsageCacheDb", () => {
         });
         expect(snap.rollupsByDir[0]).toHaveLength(1);
         expect(snap.rollupsByDir[0]![0]?.totals.outputTokens).toBe(77);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("preserves volume_id = NULL unmounted guard against batch.sources pre-upsert and descendant synthetic walks", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        // Path A: Existing legacy source with volume_id = NULL and an active file.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/legacy", volumeId: null, coveredSince: BASE_MS }],
+          dirtyFiles: [
+            {
+              path: "/legacy/a.jsonl",
+              root: "/legacy",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-leg" })]),
+              seq: 1,
+            },
+          ],
+          runMaintenance: false,
+        });
+        expect(db.listSources().find((s) => s.root === "/legacy")?.volumeId).toBeNull();
+
+        // Batch supplying BOTH sources (with observed dev) AND empty walkObservation MUST NOT
+        // overwrite volume_id from NULL or mark /legacy/a.jsonl missing!
+        const legacyEmpty = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          sources: [{ provider: "claude", root: "/legacy", volumeId: "dev-rootfs:99" }],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/legacy",
+              walkedVolumeId: "dev-rootfs:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        expect(legacyEmpty.skippedUnmountedCount).toBe(1);
+        expect(legacyEmpty.retiredCount).toBe(0);
+        expect(db.listSources().find((s) => s.root === "/legacy")?.volumeId).toBeNull();
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/legacy/a.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+
+        // Path B: Descendant synthetic source (volume_id = NULL) with NO parent source yet.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/ext/sub", volumeId: null }],
+          dirtyFiles: [
+            {
+              path: "/ext/sub/b.jsonl",
+              root: "/ext/sub",
+              entry: makeCachedFile([makeRecord({ dedupeKey: "k-sub" })]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+
+        // Empty walk over parent /ext WITHOUT batch.sources MUST NOT create parent /ext or mark missing.
+        const descWalkOnly = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 2_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-rootfs:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 2_000,
+            },
+          ],
+        });
+        expect(descWalkOnly.skippedUnmountedCount).toBe(1);
+        expect(descWalkOnly.changed).toBe(false);
+        expect(db.listSources().find((s) => s.root === "/ext")).toBeUndefined();
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/ext/sub/b.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+
+        // Empty walk over parent /ext WITH batch.sources (including coveredSince) still leaves volume_id NULL.
+        const descWithSource = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 3_000,
+          sources: [
+            { provider: "claude", root: "/ext", volumeId: "dev-rootfs:99", coveredSince: BASE_MS },
+          ],
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/ext",
+              walkedVolumeId: "dev-rootfs:99",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 3_000,
+            },
+          ],
+        });
+        expect(descWithSource.skippedUnmountedCount).toBe(1);
+        expect(db.listSources().find((s) => s.root === "/ext")?.volumeId).toBeNull();
+        expect(
+          (
+            db.rawConnection
+              .prepare("SELECT missing_since FROM file WHERE path = ?")
+              .get("/ext/sub/b.jsonl") as { readonly missing_since: number | null }
+          ).missing_since,
+        ).toBeNull();
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("tracks meta.retired_revision independently of Antigravity/file writes and classifies SQLITE_FULL as transient", () => {
+    withTempDir((stateDir) => {
+      const opened = openUsageCacheWithMigration({ stateDir, formats: TEST_FORMAT_MAP });
+      expect(opened.mode).toBe("sqlite");
+      const db = opened.db!;
+      try {
+        expect(db.getMeta("retired_revision")).toBe("0");
+        expect(db.getRetiredRevision()).toBe("0");
+
+        const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+        const slot = Math.floor(slotTs / QUARTER_HOUR_MS);
+        const batch1 = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [{ provider: "claude", root: "/p", volumeId: "dev-1:1" }],
+          dirtyFiles: [
+            {
+              path: "/p/a.jsonl",
+              root: "/p",
+              entry: makeCachedFile([makeRecord({ timestampMs: slotTs, dedupeKey: "k-rev" })]),
+              seq: 1,
+            },
+          ],
+          runMaintenance: false,
+        });
+        expect(batch1.revision).toBe("1");
+        expect(batch1.retiredRevision).toBe("0");
+
+        // Antigravity writes bump meta.revision ONLY; meta.retired_revision stays "0".
+        db.upsertAntigravityDatabases(
+          new Map([
+            ["/agy/a.db", { fingerprint: "1:2:3/-", data: { models: new Map(), candidates: [] } }],
+          ]),
+        );
+        expect(db.getRevision()).toBe("2");
+        expect(db.getRetiredRevision()).toBe("0");
+
+        const snapBefore = db.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/p" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: [],
+        });
+        expect(snapBefore.revision).toBe("2");
+        expect(snapBefore.retiredRevision).toBe("0");
+
+        // Retiring a file bumps retired_revision ("0" -> "1").
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetire = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const retired = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/p",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetire,
+            },
+          ],
+        });
+        expect(retired.retiredCount).toBe(1);
+        expect(retired.retiredRevision).toBe("1");
+
+        // Expiring retired rollups bumps retired_revision ("1" -> "2").
+        const expired = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetire + 1_000,
+          retentionCutoffMs: (slot + 1) * QUARTER_HOUR_MS,
+          runMaintenance: false,
+        });
+        expect(expired.expiredRollups).toBe(true);
+        expect(expired.retiredRevision).toBe("2");
+        expect(
+          db.queryRetiredSnapshot({
+            dirs: [{ provider: "claude", root: "/p" }],
+            minSlot: slot - 1,
+            maxSlot: slot + 1,
+            candidateDedupeKeys: [],
+          }).retiredRevision,
+        ).toBe("2");
+
+        // Real SQLITE_FULL (errcode 13) triggered by max_page_count is classified as transient.
+        db.rawConnection.exec("PRAGMA max_page_count = 1");
+        let fullErr: unknown;
+        try {
+          db.setMeta("pad", NodeCrypto.randomBytes(65_536).toString("hex"));
+        } catch (cause) {
+          fullErr = cause;
+        }
+        expect(isSqliteFullError(fullErr)).toBe(true);
+        expect(isSqliteTransientWriteError(fullErr)).toBe(true);
+        expect(isSqliteCorruptionOrIoError(fullErr)).toBe(false);
+        expect(isSqliteBusyError(fullErr)).toBe(false);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("keeps cross-root duplicate copies raw on retirement (both late against retired_key and same-batch)", () => {
+    withTempDir((dir) => {
+      const db = UsageCacheDb.open(NodePath.join(dir, USAGE_CACHE_DB_FILE_NAME));
+      try {
+        const slotTs = Date.parse("2026-08-01T10:05:00.000Z");
+        const slot = Math.floor(slotTs / QUARTER_HOUR_MS);
+
+        // Part A: Retire "k-shared" under /rootA, then add a late copy under /rootB.
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS,
+          sources: [
+            { provider: "claude", root: "/rootA", volumeId: "dev-1:1" },
+            { provider: "claude", root: "/rootB", volumeId: "dev-1:2" },
+          ],
+          dirtyFiles: [
+            {
+              path: "/rootA/a.jsonl",
+              root: "/rootA",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-shared",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 100,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 1,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: BASE_MS + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: BASE_MS + 1_000,
+            },
+          ],
+        });
+        const tRetireA = BASE_MS + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const retireA = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetireA,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetireA,
+            },
+          ],
+        });
+        expect(retireA.retiredPaths).toEqual(["/rootA/a.jsonl"]);
+
+        // Now a copy of "k-shared" appears under /rootB, disappears, and ages 7 days -> MUST stay raw!
+        const tLate = tRetireA + 1_000;
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tLate,
+          dirtyFiles: [
+            {
+              path: "/rootB/b-late.jsonl",
+              root: "/rootB",
+              entry: makeCachedFile([
+                makeRecord({
+                  timestampMs: slotTs,
+                  dedupeKey: "k-shared",
+                  totals: {
+                    uncachedInputTokens: 10,
+                    cachedInputTokens: 0,
+                    cacheCreationTokens: 0,
+                    outputTokens: 100,
+                    reasoningTokens: 0,
+                  },
+                }),
+              ]),
+              seq: 2,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tLate + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tLate + 1_000,
+            },
+          ],
+        });
+        const tRetireB = tLate + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const retireLateB = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetireB,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetireB,
+            },
+          ],
+        });
+        expect(retireLateB.retiredCount).toBe(0);
+        expect(retireLateB.skippedIneligibleCount).toBe(1);
+        expect(db.loadActiveFiles(TEST_FORMAT_MAP).files.has("/rootB/b-late.jsonl")).toBe(true);
+
+        // When both /rootA and /rootB are enabled, /rootA's retired_key suppresses /rootB's raw copy.
+        const bothSnap = db.queryRetiredSnapshot({
+          dirs: [
+            { provider: "claude", root: "/rootA" },
+            { provider: "claude", root: "/rootB" },
+          ],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-shared"],
+        });
+        expect(bothSnap.retiredKeys.has("k-shared")).toBe(true);
+        expect(bothSnap.rollupsByDir[1]).toHaveLength(0);
+
+        // When ONLY /rootB is enabled, retiredKeys is empty so /rootB's raw copy IS still counted!
+        const onlyBSnap = db.queryRetiredSnapshot({
+          dirs: [{ provider: "claude", root: "/rootB" }],
+          minSlot: slot - 1,
+          maxSlot: slot + 1,
+          candidateDedupeKeys: ["k-shared"],
+        });
+        expect(onlyBSnap.retiredKeys.size).toBe(0);
+
+        // Part B: Two copies under different roots retiring together in the same batch stay raw
+        // (along with transitively linked files), while independent files still retire.
+        const tBatch = tRetireB + 1_000;
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tBatch,
+          dirtyFiles: [
+            {
+              path: "/rootA/cross-a.jsonl",
+              root: "/rootA",
+              entry: makeCachedFile([
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-batch-cross" }),
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-batch-chain" }),
+              ]),
+              seq: 3,
+            },
+            {
+              path: "/rootA/chain-a.jsonl",
+              root: "/rootA",
+              entry: makeCachedFile([
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-batch-chain" }),
+              ]),
+              seq: 4,
+            },
+            {
+              path: "/rootA/ind-a.jsonl",
+              root: "/rootA",
+              entry: makeCachedFile([
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-batch-ind" }),
+              ]),
+              seq: 5,
+            },
+            {
+              path: "/rootB/cross-b.jsonl",
+              root: "/rootB",
+              entry: makeCachedFile([
+                makeRecord({ timestampMs: slotTs, dedupeKey: "k-batch-cross" }),
+              ]),
+              seq: 6,
+            },
+          ],
+          runMaintenance: false,
+        });
+        db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tBatch + 1_000,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tBatch + 1_000,
+            },
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tBatch + 1_000,
+            },
+          ],
+        });
+        const tRetireBatch = tBatch + 1_000 + MISSING_RETIRE_AFTER_MS;
+        const batchRetire = db.commitBatch({
+          formats: TEST_FORMAT_MAP,
+          nowMs: tRetireBatch,
+          walkObservations: [
+            {
+              provider: "claude",
+              root: "/rootA",
+              walkedVolumeId: "dev-1:1",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetireBatch,
+            },
+            {
+              provider: "claude",
+              root: "/rootB",
+              walkedVolumeId: "dev-1:2",
+              presentPaths: new Set(),
+              fullWalk: true,
+              nowMs: tRetireBatch,
+            },
+          ],
+        });
+        expect(batchRetire.retiredPaths).toEqual(["/rootA/ind-a.jsonl"]);
+        // b-late.jsonl + cross-a.jsonl + chain-a.jsonl + cross-b.jsonl = 4 deferred raw files.
+        expect(batchRetire.skippedIneligibleCount).toBe(4);
+        const activeAfter = db.loadActiveFiles(TEST_FORMAT_MAP).files;
+        expect(activeAfter.has("/rootA/cross-a.jsonl")).toBe(true);
+        expect(activeAfter.has("/rootA/chain-a.jsonl")).toBe(true);
+        expect(activeAfter.has("/rootB/cross-b.jsonl")).toBe(true);
+        expect(activeAfter.has("/rootA/ind-a.jsonl")).toBe(false);
       } finally {
         db.close();
       }

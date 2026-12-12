@@ -24,6 +24,8 @@ import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import {
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
+  isSqliteFullError,
+  isSqliteTransientWriteError,
   openAntigravityUsageCacheDb,
   quarantineUsageCacheDb,
   readUsageCacheRevision,
@@ -86,10 +88,13 @@ const make = Effect.gen(function* () {
     failedDb: UsageCacheDb | null,
     cause: unknown,
   ) {
-    if (isSqliteBusyError(cause)) {
-      yield* Effect.logWarning("usage-cache.sqlite temporarily busy in AntigravityUsage", {
-        cause,
-      });
+    if (isSqliteTransientWriteError(cause)) {
+      yield* Effect.logWarning(
+        isSqliteFullError(cause)
+          ? "usage-cache.sqlite disk full in AntigravityUsage; keeping dirty entries queued for retry"
+          : "usage-cache.sqlite temporarily busy in AntigravityUsage",
+        { cause },
+      );
       return;
     }
     const nowMs = yield* Clock.currentTimeMillis;
@@ -157,9 +162,11 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.map((value) => ({ ok: true as const, value })),
       Effect.catch(({ cause }) =>
-        isSqliteBusyError(cause)
+        isSqliteTransientWriteError(cause)
           ? Effect.logWarning(
-              "usage-cache.sqlite temporarily busy while promoting deferred AntigravityUsage",
+              isSqliteFullError(cause)
+                ? "usage-cache.sqlite disk full while promoting deferred AntigravityUsage"
+                : "usage-cache.sqlite temporarily busy while promoting deferred AntigravityUsage",
               { cause },
             ).pipe(Effect.as({ ok: false as const }))
           : handleSqliteError(null, cause).pipe(Effect.as({ ok: false as const })),
@@ -181,10 +188,15 @@ const make = Effect.gen(function* () {
         cache.dirtyKeys.add(canonical);
       }
     }
+    let adoptedAny = false;
     for (const [canonical, dbEntry] of loaded) {
       if (!cache.databases.has(canonical)) {
         cache.databases.set(canonical, dbEntry);
+        adoptedAny = true;
       }
+    }
+    if (adoptedAny) {
+      cache.resolved = undefined;
     }
     if (cache.dirtyKeys.size > 0) {
       cache.dirty = true;
@@ -204,6 +216,11 @@ const make = Effect.gen(function* () {
     // to SQLite and merge dirtyKeys instead of writing a split-brain legacy JSON file.
     if (loadedMode === "deferred-json") {
       yield* loadLock.withPermit(tryPromoteDeferredToSqliteUnlocked);
+    }
+    if (loadedMode === "deferred-json") {
+      // Keep dirty entries in memory until combined migration finishes so we never recreate
+      // the legacy JSON file after UsageService imports and deletes it.
+      return;
     }
     if (!cache.dirty) return;
     const db = cacheDb;
@@ -235,12 +252,14 @@ const make = Effect.gen(function* () {
             kind: "agy_blobs",
           });
         }
-      } else {
-        for (const key of dirtyKeys) cache.dirtyKeys.add(key);
-        cache.dirty = true;
+        return;
       }
-      return;
+      for (const key of dirtyKeys) cache.dirtyKeys.add(key);
+      cache.dirty = true;
+      // Transient busy/full keeps cacheDb attached for retry; detached corruption falls through to JSON.
+      if (cacheDb !== null) return;
     }
+    if (!cache.dirty) return;
     cache.dirty = false;
     cache.dirtyKeys.clear();
     yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(

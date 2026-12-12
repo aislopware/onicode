@@ -207,11 +207,11 @@ const make = Effect.gen(function* () {
             );
             steppedPages += chunkResult.stepped;
             reclaimedPages += chunkResult.pagesFreed;
+            reclaimedBytes = reclaimedPages * currentLayout.pageSize;
             remainingFree = chunkResult.remainingFree;
             yield* Effect.yieldNow;
             if (chunkResult.stepped === 0) break;
           }
-          reclaimedBytes = reclaimedPages * currentLayout.pageSize;
           if (reclaimedBytes > 0) {
             metrics.onReclaimedBytes?.(reclaimedBytes);
             yield* FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, reclaimedBytes, {

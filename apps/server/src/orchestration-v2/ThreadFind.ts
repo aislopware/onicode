@@ -351,9 +351,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
           AND item.turn_item_id = json_extract(wanted.value, '$.id')
     `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const hydratedPayloads = yield* hydrateColdPayloads(sql, payloads).pipe(
-      Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
-    );
+    const hydratedPayloads = yield* hydrateColdPayloads(sql, payloads, {
+      threadIds: payloads.map((row) => row.thread_id),
+    }).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
     const byThread = new Map<
       string,
       Map<

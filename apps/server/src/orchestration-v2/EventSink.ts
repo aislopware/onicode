@@ -1139,6 +1139,7 @@ const layerBase: Layer.Layer<
       readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      threadId: ThreadId | undefined,
     ) =>
       commitThenPublish(
         projectedThreadIds(events),
@@ -1147,7 +1148,7 @@ const layerBase: Layer.Layer<
           const storedPayload =
             rows[0] === undefined
               ? undefined
-              : yield* hydrateColdPayload(sql, rows[0].payload_json);
+              : yield* hydrateColdPayload(sql, rows[0].payload_json, { threadId });
           if (storedPayload !== expectedJson) {
             return {
               committed: false as const,
@@ -1183,6 +1184,7 @@ const layerBase: Layer.Layer<
         `,
         expectedJson,
         input.events,
+        input.expected.appThreadId ?? undefined,
       );
     });
 
@@ -1203,6 +1205,7 @@ const layerBase: Layer.Layer<
         `,
         expectedJson,
         input.events,
+        input.expected.threadId,
       );
     });
 
@@ -1223,6 +1226,7 @@ const layerBase: Layer.Layer<
         `,
         expectedJson,
         input.events,
+        input.expected.threadId,
       );
     });
 

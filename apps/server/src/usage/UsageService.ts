@@ -63,6 +63,8 @@ import {
 import {
   isSqliteBusyError,
   isSqliteCorruptionOrIoError,
+  isSqliteFullError,
+  isSqliteTransientWriteError,
   openUsageCacheWithMigration,
   quarantineUsageCacheDb,
   readUsageCacheRevision,
@@ -1031,14 +1033,26 @@ export const make = Effect.gen(function* () {
     failedDb: UsageCacheDb | null,
     cause: unknown,
   ) {
-    if (isSqliteBusyError(cause)) {
-      yield* Effect.logWarning("usage-cache.sqlite temporarily busy", { cause });
+    if (isSqliteTransientWriteError(cause)) {
+      yield* Effect.logWarning(
+        isSqliteFullError(cause)
+          ? "usage-cache.sqlite disk full; keeping dirty usage writes queued for retry"
+          : "usage-cache.sqlite temporarily busy",
+        { cause },
+      );
       return;
     }
     const nowMs = yield* Clock.currentTimeMillis;
     if (failedDb !== null && cacheDb === failedDb) {
       cacheDb = null;
       dbHasPendingMaintenance = false;
+      dirtyFilePaths.clear();
+      deletedFilePaths.clear();
+      dirtySeqPaths.clear();
+      dirtySources.clear();
+      pendingWalkObservations.clear();
+      sourceAliasesDirty = false;
+      pendingRetentionCutoffMs = 0;
     }
     if (isSqliteCorruptionOrIoError(cause)) {
       const quarantined = yield* Effect.sync(() =>
@@ -1202,7 +1216,7 @@ export const make = Effect.gen(function* () {
     readonly summary: UsageSummary;
     readonly ratesVersion: number;
     readonly fileCacheVersion: number;
-    readonly sqliteRevision: number | null;
+    readonly retiredRevision: number | null;
     readonly fromDisk?: boolean;
   }
 
@@ -1317,14 +1331,14 @@ export const make = Effect.gen(function* () {
     summary: UsageSummary,
     entryRatesVersion: number,
     entryFileCacheVersion: number,
-    entrySqliteRevision: number | null,
+    entryRetiredRevision: number | null,
   ) => {
     if (persistedSummaries.has(key)) persistedSummaries.delete(key);
     persistedSummaries.set(key, {
       summary,
       ratesVersion: entryRatesVersion,
       fileCacheVersion: entryFileCacheVersion,
-      sqliteRevision: entrySqliteRevision,
+      retiredRevision: entryRetiredRevision,
     });
     if (persistedSummaries.size > PERSISTED_SUMMARY_LIMIT) {
       const oldest = persistedSummaries.keys().next().value;
@@ -1383,15 +1397,13 @@ export const make = Effect.gen(function* () {
           ratesCacheMtimeMs: saved.ratesCacheMtimeMs,
         };
       }
-      const loadedSqliteRevision =
-        saved.version === 2 ? parseSqliteRevision(saved.scanCacheRevision) : null;
       for (const entry of saved.entries) {
         if (!persistedSummaries.has(entry.key)) {
           persistedSummaries.set(entry.key, {
             summary: entry.summary,
             ratesVersion: -1,
             fileCacheVersion: -1,
-            sqliteRevision: loadedSqliteRevision,
+            retiredRevision: null,
             fromDisk: true,
           });
         }
@@ -1451,6 +1463,24 @@ export const make = Effect.gen(function* () {
         }
         const willRunMaintenance = walkObservationsSnapshot.size > 0 || dbHasPendingMaintenance;
         const nowMs = yield* Clock.currentTimeMillis;
+        // Revalidate any queued retention cutoff against live settings so loosening retention
+        // before debounce/retry completes never deletes retired history.
+        let effectiveRetentionCutoffMs = 0;
+        if (retentionSnapshot > 0) {
+          const currentSettings = yield* settingsService.getSettings.pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (
+            currentSettings !== null &&
+            currentSettings.usageHistoryRetentionDays !== "unlimited"
+          ) {
+            const currentCutoffMs = Math.max(
+              0,
+              nowMs - currentSettings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000,
+            );
+            effectiveRetentionCutoffMs = Math.min(retentionSnapshot, currentCutoffMs);
+          }
+        }
         // Pass already-loaded in-memory active dedupeKeys so retirement never decompresses
         // thousands of active file_blobs synchronously inside the SQLite write transaction.
         let liveDedupeKeysByPath: Map<string, readonly string[]> | undefined;
@@ -1478,7 +1508,9 @@ export const make = Effect.gen(function* () {
               dirtySeqs: dirtySeqsList,
               walkObservations: [...walkObservationsSnapshot.values()],
               ...(liveDedupeKeysByPath === undefined ? {} : { liveDedupeKeysByPath }),
-              ...(retentionSnapshot > 0 ? { retentionCutoffMs: retentionSnapshot } : {}),
+              ...(effectiveRetentionCutoffMs > 0
+                ? { retentionCutoffMs: effectiveRetentionCutoffMs }
+                : {}),
               runMaintenance: willRunMaintenance,
             }),
           catch: (cause) => new UsageSqliteError({ cause }),
@@ -1489,21 +1521,6 @@ export const make = Effect.gen(function* () {
             deleteFileCache(retiredPath, { persistDelete: false, preserveVersion: true });
           }
           persistedFileCacheVersion = snapshotFileCacheVersion;
-          if (committed.result.changed && !committed.result.expiredRollups) {
-            const prevRev = parseSqliteRevision(committed.result.previousRevision);
-            const nextRev = parseSqliteRevision(committed.result.revision);
-            if (prevRev !== null && nextRev !== null) {
-              for (const [key, entry] of persistedSummaries) {
-                if (
-                  !entry.fromDisk &&
-                  entry.fileCacheVersion === snapshotFileCacheVersion &&
-                  entry.sqliteRevision === prevRev
-                ) {
-                  persistedSummaries.set(key, { ...entry, sqliteRevision: nextRev });
-                }
-              }
-            }
-          }
           if (committed.result.retiredCount > 0) {
             yield* FeatureMetrics.count(
               FeatureMetrics.usageRetiredFiles,
@@ -1550,12 +1567,18 @@ export const make = Effect.gen(function* () {
             if (!pendingWalkObservations.has(key)) pendingWalkObservations.set(key, obs);
           }
           if (aliasesWasDirty) sourceAliasesDirty = true;
-          pendingRetentionCutoffMs = Math.max(pendingRetentionCutoffMs, retentionSnapshot);
+          if (effectiveRetentionCutoffMs > 0) {
+            pendingRetentionCutoffMs = Math.max(
+              pendingRetentionCutoffMs,
+              effectiveRetentionCutoffMs,
+            );
+          }
           cacheDirty = true;
           yield* handleSqliteFailure(db, committed.cause);
         }
       }
-    } else if (cacheDirty) {
+    }
+    if (cacheDb === null && cacheDirty) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.sync(() =>
@@ -1597,10 +1620,16 @@ export const make = Effect.gen(function* () {
       const ratesStat = yield* statFingerprint(ratesCachePath);
       const activeDb = cacheDb;
       let sqliteRevisionFailed = false;
-      const sqliteRevision: string | null =
+      const sqliteRevisions: {
+        readonly revision: string;
+        readonly retiredRevision: string;
+      } | null =
         activeDb !== null
           ? yield* Effect.try({
-              try: () => activeDb.getRevision(),
+              try: () => ({
+                revision: activeDb.getRevision(),
+                retiredRevision: activeDb.getRetiredRevision(),
+              }),
               catch: (cause) => new UsageSqliteError({ cause }),
             }).pipe(
               Effect.catch(({ cause }) => {
@@ -1609,7 +1638,8 @@ export const make = Effect.gen(function* () {
               }),
             )
           : null;
-      const currentRevisionNumber = parseSqliteRevision(sqliteRevision);
+      const sqliteRevision = sqliteRevisions?.revision ?? null;
+      const currentRetiredRevision = parseSqliteRevision(sqliteRevisions?.retiredRevision ?? null);
       const jsonScanStat =
         !sqliteRevisionFailed && sqliteRevision === null
           ? yield* statFingerprint(scanCachePath)
@@ -1636,8 +1666,9 @@ export const make = Effect.gen(function* () {
             : entry.ratesVersion === ratesVersion &&
               entry.fileCacheVersion === fileCacheVersion &&
               (sqliteRevision !== null
-                ? currentRevisionNumber !== null && entry.sqliteRevision === currentRevisionNumber
-                : entry.sqliteRevision === null);
+                ? currentRetiredRevision !== null &&
+                  entry.retiredRevision === currentRetiredRevision
+                : entry.retiredRevision === null);
           if (matches) {
             matchingEntries.push({ key, summary: entry.summary });
           } else {
@@ -1907,6 +1938,10 @@ export const make = Effect.gen(function* () {
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
     );
+    const afterWalkObservedVolumeId =
+      failedPaths === 0 && cacheDb !== null
+        ? yield* Effect.promise(() => readDirectoryVolumeId(dir))
+        : "";
     const read = yield* Effect.forEach(
       files,
       (file) =>
@@ -1957,35 +1992,43 @@ export const make = Effect.gen(function* () {
       recordFullScan(source, windowStartMs, scannedAtMs);
     }
     if (failedPaths === 0 && cacheDb !== null) {
-      const presentPaths = new Set(walked);
-      pendingWalkObservations.set(`${provider}\0${dir}`, {
-        provider,
-        root: dir,
-        walkedVolumeId: volumeDeviceId(source.observedVolumeId),
-        presentPaths,
-        fullWalk: true,
-        nowMs: scannedAtMs,
-      });
-      if (dbHasPendingMaintenance) {
-        cacheDirty = true;
-      } else {
-        const canRetireProvider = !retirementExcludedProviders.has(provider);
-        for (const [cachedPath, cachedEntry] of fileCache) {
-          if (cachedEntry.provider !== provider || !isWithinDirectory(cachedPath, dir)) continue;
-          if (!presentPaths.has(cachedPath)) {
-            if (canRetireProvider) {
-              cacheDirty = true;
-              break;
-            }
-          } else {
-            const currentSource = fileSources.get(cachedPath);
-            if (
-              currentSource !== undefined &&
-              currentSource.root !== dir &&
-              knownSourceVolumes.get(`${provider}\0${currentSource.root}`) === null
-            ) {
-              fileSources.set(cachedPath, { provider, root: dir });
-              cacheDirty = true;
+      const beforeVolumeId = volumeDeviceId(source.observedVolumeId);
+      const afterVolumeId = volumeDeviceId(afterWalkObservedVolumeId);
+      if (
+        beforeVolumeId !== null &&
+        afterVolumeId !== null &&
+        source.observedVolumeId === afterWalkObservedVolumeId
+      ) {
+        const presentPaths = new Set(walked);
+        pendingWalkObservations.set(`${provider}\0${dir}`, {
+          provider,
+          root: dir,
+          walkedVolumeId: beforeVolumeId,
+          presentPaths,
+          fullWalk: true,
+          nowMs: scannedAtMs,
+        });
+        if (dbHasPendingMaintenance) {
+          cacheDirty = true;
+        } else {
+          const canRetireProvider = !retirementExcludedProviders.has(provider);
+          for (const [cachedPath, cachedEntry] of fileCache) {
+            if (cachedEntry.provider !== provider || !isWithinDirectory(cachedPath, dir)) continue;
+            if (!presentPaths.has(cachedPath)) {
+              if (canRetireProvider) {
+                cacheDirty = true;
+                break;
+              }
+            } else {
+              const currentSource = fileSources.get(cachedPath);
+              if (
+                currentSource !== undefined &&
+                currentSource.root !== dir &&
+                knownSourceVolumes.get(`${provider}\0${currentSource.root}`) === null
+              ) {
+                fileSources.set(cachedPath, { provider, root: dir });
+                cacheDirty = true;
+              }
             }
           }
         }
@@ -2466,11 +2509,11 @@ export const make = Effect.gen(function* () {
     const maxRetiredSlot = Math.floor(windowEndMs / QUARTER_HOUR_MS);
     const activeRollupDb = cacheDb;
     const emptyRetiredSnapshot: {
-      readonly sqliteRevision: number | null;
+      readonly retiredRevision: number | null;
       readonly rollupsByDir: ReadonlyArray<readonly RetiredRollupEntry[]>;
       readonly retiredKeys: ReadonlySet<string>;
     } = {
-      sqliteRevision: null,
+      retiredRevision: null,
       rollupsByDir: scannedDirs.map(() => []),
       retiredKeys: new Set<string>(),
     };
@@ -2503,7 +2546,7 @@ export const make = Effect.gen(function* () {
                 candidateDedupeKeys,
               });
               return {
-                sqliteRevision: parseSqliteRevision(snap.revision),
+                retiredRevision: parseSqliteRevision(snap.retiredRevision),
                 rollupsByDir: snap.rollupsByDir,
                 retiredKeys: snap.retiredKeys,
               };
@@ -2525,7 +2568,7 @@ export const make = Effect.gen(function* () {
               );
             }),
           );
-    const snapshotSqliteRevision = retiredSnapshot.sqliteRevision;
+    const snapshotRetiredRevision = retiredSnapshot.retiredRevision;
     const retiredRollupsByDir = retiredSnapshot.rollupsByDir;
     const retiredLiveKeys = retiredSnapshot.retiredKeys;
 
@@ -2985,7 +3028,7 @@ export const make = Effect.gen(function* () {
           summary,
           scanRatesVersion,
           scanFileCacheVersion,
-          snapshotSqliteRevision,
+          snapshotRetiredRevision,
         );
       }
     }

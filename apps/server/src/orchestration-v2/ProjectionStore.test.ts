@@ -24,6 +24,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -19745,6 +19746,9 @@ it.effect(
         position: 99,
       });
 
+      const exactOutputBytes = yield* store.getTranscriptByteFloor(threadId, 100);
+      assert.isAbove(exactOutputBytes, 5000);
+
       const readAll = () =>
         Effect.all({
           thread: store.getThread(threadId),
@@ -19781,7 +19785,7 @@ it.effect(
           nodeStoredMatch: store.isNodeStored(cmdNode),
           nodeStoredMismatch: store.isNodeStored({ ...cmdNode, status: "failed" }),
           unreadable: store.getUnreadableThreadIds(),
-          byteFloorAbove: store.getTranscriptByteFloor(threadId, 100),
+          byteFloorAtLimit: store.getTranscriptByteFloor(threadId, exactOutputBytes),
           byteFloorBelow: store.getTranscriptByteFloor(threadId, 10_000_000),
           attachments: store.getThreadAttachmentIds(threadId),
           shell: store.getThreadShell(threadId),
@@ -19789,7 +19793,7 @@ it.effect(
 
       const before = yield* readAll();
       assert.deepStrictEqual(before.unreadable, []);
-      assert.isAbove(before.byteFloorAbove, 5000);
+      assert.strictEqual(before.byteFloorAtLimit, exactOutputBytes);
       assert.strictEqual(before.byteFloorBelow, 0);
       assert.include(before.attachments, htmlAttachmentId);
       assert.include(before.attachments, imageAttachmentId);
@@ -19821,6 +19825,8 @@ it.effect(
 
       const after = yield* readAll();
       assert.deepStrictEqual(after, before);
+      assert.isAbove(yield* store.getTranscriptByteFloor(threadId, 100), 100);
+      assert.isAbove(yield* store.getTranscriptByteFloor(threadId, 5000), 5000);
 
       // Corrupting a cold chunk causes getUnreadableThreadIds to flag ONLY that thread.
       yield* sql`
@@ -20055,5 +20061,514 @@ it.effect(
         itemId: healthyItemId,
       });
       assert.isNotNull(healthyItem);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "isolates corrupt cold payloads in failover, limit-recovery, and pending shell item sweeps",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const tOld = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const tFresh = DateTime.makeUnsafe("2026-10-03T00:00:00.000Z");
+      const tQuery = DateTime.makeUnsafe("2026-10-03T06:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-sweep-degrade");
+      const poolId = ProviderPoolId.make("pool-cold-sweep");
+
+      const staleCorruptThreadId = ThreadId.make("thread:cold-sweep:stale-corrupt");
+      const freshCorruptThreadId = ThreadId.make("thread:cold-sweep:fresh-corrupt");
+      const freshHealthyThreadId = ThreadId.make("thread:cold-sweep:fresh-healthy");
+      const corruptPendingThreadId = ThreadId.make("thread:cold-sweep:pending-corrupt");
+      const healthyPendingThreadId = ThreadId.make("thread:cold-sweep:pending-healthy");
+
+      const makeQuotaFailedEvents = (
+        id: ThreadId,
+        tag: string,
+        at: DateTime.Utc,
+      ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+        const runId = RunId.make(`run:cold-sweep:${tag}`);
+        const rootNodeId = NodeId.make(`node:cold-sweep:${tag}:root`);
+        return [
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:thread`),
+            type: "thread.created",
+            threadId: id,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id,
+              projectId,
+              title: `Quota thread ${tag}`,
+              providerInstanceId,
+              modelSelection,
+              accountRouting: { mode: "auto", poolId },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: at,
+              updatedAt: at,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:run`),
+            type: "run.created",
+            threadId: id,
+            driver,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id: runId,
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`msg:cold-sweep:${tag}`),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "failed",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: at,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:err`),
+            type: "turn-item.updated",
+            threadId: id,
+            runId,
+            nodeId: rootNodeId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:cold-sweep:${tag}:err`),
+              threadId: id,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: "Quota exceeded",
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                limitKind: "quota",
+                message: `Quota reached (${tag}): ${"detail-".repeat(120)}`,
+                resetAt: "2099-01-01T00:00:00.000Z",
+                code: "usageLimitExceeded",
+                retryable: null,
+              },
+            },
+          },
+        ];
+      };
+
+      const makeOwedSubagentEvents = (
+        id: ThreadId,
+        tag: string,
+        at: DateTime.Utc,
+      ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+        const runId = RunId.make(`run:cold-sweep:${tag}`);
+        const rootNodeId = NodeId.make(`node:cold-sweep:${tag}:root`);
+        const owedNodeId = NodeId.make(`node:cold-sweep:${tag}:owed`);
+        const childThreadId = ThreadId.make(`thread:cold-sweep:${tag}:child`);
+        const largeBody = `Subagent delivery payload (${tag}): ${"summary-".repeat(100)}`;
+        return [
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:thread`),
+            type: "thread.created",
+            threadId: id,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id,
+              projectId,
+              title: `Pending subagent thread ${tag}`,
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: at,
+              updatedAt: at,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:run`),
+            type: "run.created",
+            threadId: id,
+            driver,
+            providerInstanceId,
+            occurredAt: at,
+            payload: {
+              id: runId,
+              threadId: id,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`msg:cold-sweep:${tag}`),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: at,
+              checkpointId: null,
+              contextHandoffId: null,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: {
+                  generation: 1,
+                  messageId: MessageId.make(`msg:cold-sweep:${tag}:delivery`),
+                  taskIds: [owedNodeId],
+                },
+              },
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:sub`),
+            type: "subagent.updated",
+            threadId: id,
+            runId,
+            occurredAt: at,
+            payload: {
+              id: owedNodeId,
+              threadId: id,
+              runId,
+              parentNodeId: rootNodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: largeBody,
+              title: "Finished task",
+              model: null,
+              completionDelivery: { state: "claimed", observedByRunId: null },
+              status: "completed",
+              result: largeBody,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            },
+          },
+          {
+            id: EventId.make(`evt:cold-sweep:${tag}:item`),
+            type: "turn-item.updated",
+            threadId: id,
+            runId,
+            nodeId: owedNodeId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:cold-sweep:${tag}:owed`),
+              threadId: id,
+              runId,
+              nodeId: owedNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Finished task",
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              type: "subagent",
+              subagentId: owedNodeId,
+              origin: "app_owned",
+              driver,
+              providerInstanceId,
+              childThreadId,
+              prompt: largeBody,
+              result: largeBody,
+            },
+          },
+        ];
+      };
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        ...makeQuotaFailedEvents(staleCorruptThreadId, "stale-corrupt", tOld),
+        ...makeQuotaFailedEvents(freshCorruptThreadId, "fresh-corrupt", tFresh),
+        ...makeQuotaFailedEvents(freshHealthyThreadId, "fresh-healthy", tFresh),
+        ...makeOwedSubagentEvents(corruptPendingThreadId, "pending-corrupt", tOld),
+        ...makeOwedSubagentEvents(healthyPendingThreadId, "pending-healthy", tOld),
+      ];
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 5);
+      assert.strictEqual(compacted.verifyFailedCount, 0);
+
+      // Baseline before corruption: both fresh failover rows and both pending subagent rows load.
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshCorruptThreadId, freshHealthyThreadId],
+      );
+      const baselineShell = yield* store.getShellSnapshot();
+      for (const pendingId of [corruptPendingThreadId, healthyPendingThreadId]) {
+        const shell = baselineShell.threads.find((t) => t.id === pendingId);
+        assert.isTrue(shell?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true);
+      }
+
+      // Corrupt ONLY the >24h-old failure row; age filtering skips it before any cold hydration.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${staleCorruptThreadId}
+      `;
+      let staleOnlyHydrateCalls = 0;
+      const allStaleCandidates = yield* store
+        .getFailoverCandidates({ now: DateTime.makeUnsafe("2026-10-06T00:00:00.000Z") })
+        .pipe(
+          Effect.provideService(ColdPayloadStore.ColdPayloadMetricsRef, {
+            onColdHydrateMs: () => {
+              staleOnlyHydrateCalls++;
+            },
+          }),
+        );
+      assert.deepStrictEqual(allStaleCandidates, []);
+      assert.strictEqual(staleOnlyHydrateCalls, 0);
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshCorruptThreadId, freshHealthyThreadId],
+      );
+
+      // Corrupting a fresh failure row isolates it in both failover and limit-recovery sweeps.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${freshCorruptThreadId}
+      `;
+      assert.deepStrictEqual(
+        (yield* store.getFailoverCandidates({ now: tQuery })).map((c) => c.id),
+        [freshHealthyThreadId],
+      );
+      assert.deepStrictEqual(
+        (yield* store.getLimitRecoveryCandidates({
+          now: tQuery,
+          autoResume: true,
+          snooze: true,
+        })).map((c) => c.id),
+        [freshHealthyThreadId],
+      );
+
+      // Corrupting one pending subagent item skips only that row across shell/awareness/settlement.
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE thread_id = ${corruptPendingThreadId}
+      `;
+      const degradedShell = yield* store.getShellSnapshot();
+      const degradedCorruptPending = degradedShell.threads.find(
+        (t) => t.id === corruptPendingThreadId,
+      );
+      const degradedHealthyPending = degradedShell.threads.find(
+        (t) => t.id === healthyPendingThreadId,
+      );
+      assert.isDefined(degradedCorruptPending);
+      assert.isDefined(degradedHealthyPending);
+      assert.strictEqual((degradedCorruptPending?.pendingBackgroundTasks ?? []).length, 0);
+      assert.isTrue(
+        degradedHealthyPending?.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true,
+      );
+      assert.isAbove((yield* store.getAgentAwarenessSnapshot()).threads.length, 0);
+      assert.isArray(yield* store.getSettlementCandidates());
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "bounds cold hydration batches and stops early once getTranscriptByteFloor exceeds limit",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const projectId = ProjectId.make("project:cold-floor-bound");
+      const threadId = ThreadId.make("thread:cold-floor-bound");
+      const runId = RunId.make("run:cold-floor-bound:1");
+      const rootNodeId = NodeId.make("node:cold-floor-bound:root");
+      const rowCount = 70;
+      const outputBytesPerRow = 2000;
+      const totalExpectedOutputBytes = rowCount * outputBytesPerRow;
+
+      yield* store.apply({
+        id: EventId.make("evt:cold-floor:thread"),
+        type: "thread.created",
+        threadId,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id: threadId,
+          projectId,
+          title: "Bounded transcript floor",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: t0,
+          updatedAt: t0,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("evt:cold-floor:run"),
+        type: "run.created",
+        threadId,
+        driver,
+        providerInstanceId,
+        occurredAt: t0,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:cold-floor:u1"),
+          rootNodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: t0,
+          startedAt: t0,
+          completedAt: t0,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      for (let i = 1; i <= rowCount; i++) {
+        yield* store.apply({
+          id: EventId.make(`evt:cold-floor:cmd:${i}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: TurnItemId.make(`item:cold-floor:${i}`),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: i,
+            status: "completed",
+            title: `Command ${i}`,
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "command_execution",
+            input: `echo ${i}`,
+            output: "x".repeat(outputBytesPerRow),
+            exitCode: 0,
+          },
+        });
+      }
+
+      // Pack with a 4 KiB chunk cap so the 70 items span many chunks across 3 hydration batches.
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+        maxRawChunkBytes: 4096,
+      });
+      assert.strictEqual(compacted.compactedTurnItems, rowCount);
+      assert.isAtLeast(compacted.chunksWritten, 35);
+
+      const measureFloor = (limit: number) =>
+        Effect.gen(function* () {
+          let hydrateCalls = 0;
+          const bytes = yield* store.getTranscriptByteFloor(threadId, limit).pipe(
+            Effect.provideService(ColdPayloadStore.ColdPayloadMetricsRef, {
+              onColdHydrateMs: () => {
+                hydrateCalls++;
+              },
+            }),
+          );
+          return { bytes, hydrateCalls };
+        });
+
+      // Fast path when total stored bytes fit within limit: zero cold hydration.
+      assert.deepStrictEqual(yield* measureFloor(10_000_000), { bytes: 0, hydrateCalls: 0 });
+
+      // Exact-fit boundary must finish all 3 batches (32 + 32 + 6) without stopping early.
+      assert.deepStrictEqual(yield* measureFloor(totalExpectedOutputBytes), {
+        bytes: totalExpectedOutputBytes,
+        hydrateCalls: 3,
+      });
+      assert.deepStrictEqual(yield* measureFloor(totalExpectedOutputBytes - 1), {
+        bytes: totalExpectedOutputBytes,
+        hydrateCalls: 3,
+      });
+
+      // Exceeding the limit within batch 1 stops immediately without hydrating later batches.
+      assert.deepStrictEqual(yield* measureFloor(10_000), {
+        bytes: 12_000,
+        hydrateCalls: 1,
+      });
+
+      // Corrupting a chunk in batch 3 proves early stop never reads later cold chunks.
+      const [lastRow] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${TurnItemId.make(`item:cold-floor:${rowCount}`)}
+      `;
+      const lastPointer = ColdPayloadStore.parseColdStub(lastRow!.payload_json);
+      assert.isDefined(lastPointer);
+      yield* sql`
+        UPDATE orchestration_v2_cold_payloads SET data = zeroblob(8)
+        WHERE chunk_id = ${lastPointer!.chunkId}
+      `;
+      assert.deepStrictEqual(yield* measureFloor(10_000), {
+        bytes: 12_000,
+        hydrateCalls: 1,
+      });
     }).pipe(Effect.provide(layerTest)),
 );

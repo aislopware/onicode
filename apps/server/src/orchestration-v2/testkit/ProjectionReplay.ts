@@ -121,7 +121,14 @@ export const layer: Layer.Layer<
           yield* sql`DELETE FROM orchestration_v2_projection_runs`;
           yield* sql`DELETE FROM orchestration_v2_projection_threads`;
           yield* sql`DELETE FROM orchestration_v2_turn_item_positions`;
-          yield* sql`DELETE FROM orchestration_v2_cold_payloads`;
+          const hasColdPayloads = yield* sql<{ readonly name: string }>`
+            SELECT name FROM sqlite_master
+            WHERE type = 'table' AND name = 'orchestration_v2_cold_payloads'
+            LIMIT 1
+          `;
+          if (hasColdPayloads.length > 0) {
+            yield* sql`DELETE FROM orchestration_v2_cold_payloads`;
+          }
 
           const pageSize = 500;
           let lastSequence = 0;

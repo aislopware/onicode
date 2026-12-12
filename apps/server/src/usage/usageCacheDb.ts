@@ -138,6 +138,7 @@ export interface UsageCacheCommitResult {
   readonly changed: boolean;
   readonly previousRevision: string;
   readonly revision: string;
+  readonly retiredRevision: string;
   readonly expiredRollups: boolean;
   readonly retiredPaths: readonly string[];
   readonly retiredCount: number;
@@ -160,6 +161,7 @@ export interface RetiredSnapshotQuery {
 
 export interface RetiredSnapshotResult {
   readonly revision: string;
+  readonly retiredRevision: string;
   readonly rollupsByDir: readonly (readonly RetiredRollupEntry[])[];
   readonly retiredKeys: ReadonlySet<string>;
   readonly includedSourceIds: ReadonlySet<number>;
@@ -236,9 +238,29 @@ export function isSqliteBusyError(cause: unknown): boolean {
   );
 }
 
+/** Classifies transient SQLite disk-full errors (must stay retryable, never quarantined). */
+export function isSqliteFullError(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+  const err = cause as {
+    readonly errcode?: unknown;
+    readonly code?: unknown;
+    readonly errstr?: unknown;
+    readonly message?: unknown;
+  };
+  if (err.errcode === 13) return true;
+  const text =
+    `${String(err.code ?? "")} ${String(err.errstr ?? "")} ${String(err.message ?? "")}`.toLowerCase();
+  return text.includes("sqlite_full") || text.includes("database or disk is full");
+}
+
+/** Classifies transient SQLite write errors (busy/locked/full) that must retry without detaching. */
+export function isSqliteTransientWriteError(cause: unknown): boolean {
+  return isSqliteBusyError(cause) || isSqliteFullError(cause);
+}
+
 /** Classifies SQLite corruption or I/O errors that warrant quarantining the DB file. */
 export function isSqliteCorruptionOrIoError(cause: unknown): boolean {
-  if (isSqliteBusyError(cause)) return false;
+  if (isSqliteTransientWriteError(cause)) return false;
   if (typeof cause !== "object" || cause === null) return false;
   const err = cause as {
     readonly errcode?: unknown;
@@ -737,6 +759,10 @@ export class UsageCacheDb {
     return this.getMeta("revision") ?? "0";
   }
 
+  getRetiredRevision(): string {
+    return this.getMeta("retired_revision") ?? "0";
+  }
+
   getImportState(): string | null {
     return this.getMeta("import_state");
   }
@@ -745,6 +771,13 @@ export class UsageCacheDb {
     const current = Number.parseInt(this.getRevision(), 10);
     const next = String(Number.isFinite(current) && current >= 0 ? current + 1 : 1);
     this.setMeta("revision", next);
+    return next;
+  }
+
+  #bumpRetiredRevisionInTransaction(): string {
+    const current = Number.parseInt(this.getRetiredRevision(), 10);
+    const next = String(Number.isFinite(current) && current >= 0 ? current + 1 : 1);
+    this.setMeta("retired_revision", next);
     return next;
   }
 
@@ -1043,22 +1076,42 @@ export class UsageCacheDb {
     const selectActiveBySource = this.#db.prepare(
       "SELECT file_id, path, missing_since FROM file WHERE source_id = ? AND retired_at IS NULL",
     );
+    const descendantActiveFiles: Array<{
+      readonly file_id: number;
+      readonly path: string;
+      readonly missing_since: number | null;
+    }> = [];
+    for (const desc of descendantSyntheticSources) {
+      const rows = selectActiveBySource.all(desc.source_id) as Array<{
+        readonly file_id: number;
+        readonly path: string;
+        readonly missing_since: number | null;
+      }>;
+      for (const row of rows) descendantActiveFiles.push(row);
+    }
 
     if (source === undefined) {
       if (descendantSyntheticSources.length === 0) {
         return { changed: false, skippedUnmounted: 0, observedSourceId: null };
       }
       if (observedDev === null) {
-        let wouldMiss = 0;
-        for (const desc of descendantSyntheticSources) {
-          const rows = selectActiveBySource.all(desc.source_id) as Array<{
-            readonly path: string;
-          }>;
-          for (const row of rows) {
-            if (!observation.presentPaths.has(row.path)) wouldMiss += 1;
-          }
-        }
+        const wouldMiss = descendantActiveFiles.filter(
+          (file) => !observation.presentPaths.has(file.path),
+        ).length;
         return { changed: false, skippedUnmounted: wouldMiss, observedSourceId: null };
+      }
+      if (descendantActiveFiles.length > 0) {
+        const anyPresent = descendantActiveFiles.some((file) =>
+          observation.presentPaths.has(file.path),
+        );
+        if (!anyPresent) {
+          // Never create a parent volume_id or mark migrated descendant files missing on an empty walk.
+          return {
+            changed: false,
+            skippedUnmounted: descendantActiveFiles.length,
+            observedSourceId: null,
+          };
+        }
       }
       const ensured = this.#ensureSourceInTransaction(
         observation.provider,
@@ -1074,19 +1127,6 @@ export class UsageCacheDb {
       readonly path: string;
       readonly missing_since: number | null;
     }>;
-    const descendantActiveFiles: Array<{
-      readonly file_id: number;
-      readonly path: string;
-      readonly missing_since: number | null;
-    }> = [];
-    for (const desc of descendantSyntheticSources) {
-      const rows = selectActiveBySource.all(desc.source_id) as Array<{
-        readonly file_id: number;
-        readonly path: string;
-        readonly missing_since: number | null;
-      }>;
-      for (const row of rows) descendantActiveFiles.push(row);
-    }
 
     const allActiveFiles =
       descendantActiveFiles.length === 0
@@ -1368,21 +1408,71 @@ export class UsageCacheDb {
       }
     }
 
-    // Fixed-point deferral: never retire a candidate that shares any dedupeKey with a live
-    // (or transitively deferred) active file, so channel-max merging stays exact.
-    let remaining = eligible;
+    const retiredSourcesByKey = new Map<string, readonly number[]>();
+    if (this.hasRetiredKeys()) {
+      const selectRetiredSources = this.#db.prepare(
+        "SELECT source_id FROM retired_key WHERE hash = ?",
+      );
+      for (const item of eligible) {
+        for (const key of item.dedupeKeys) {
+          if (retiredSourcesByKey.has(key)) continue;
+          const rows = selectRetiredSources.all(hashRetiredDedupeKey(key)) as Array<{
+            readonly source_id: number;
+          }>;
+          retiredSourcesByKey.set(
+            key,
+            rows.map((row) => row.source_id),
+          );
+        }
+      }
+    }
+
+    // Keep cross-root copies raw if any dedupeKey is already retired under another source_id.
+    let remaining: EligibleCandidate[] = [];
+    for (const item of eligible) {
+      let conflictsOtherRetiredSource = false;
+      for (const key of item.dedupeKeys) {
+        const retiredSources = retiredSourcesByKey.get(key);
+        if (retiredSources !== undefined && retiredSources.some((id) => id !== item.sourceId)) {
+          conflictsOtherRetiredSource = true;
+          break;
+        }
+      }
+      if (conflictsOtherRetiredSource) {
+        for (const key of item.dedupeKeys) liveKeys.add(key);
+        skippedIneligibleCount += 1;
+      } else {
+        remaining.push(item);
+      }
+    }
+
+    // Fixed-point deferral: keep candidates raw if any dedupeKey overlaps a live/deferred file
+    // or another candidate from a different source_id so cross-root and channel-max dedupe stay exact.
     while (remaining.length > 0) {
+      const keySourceOwner = new Map<string, number>();
+      const crossRootBatchKeys = new Set<string>();
+      for (const item of remaining) {
+        for (const key of item.dedupeKeys) {
+          const prevSourceId = keySourceOwner.get(key);
+          if (prevSourceId === undefined) {
+            keySourceOwner.set(key, item.sourceId);
+          } else if (prevSourceId !== item.sourceId) {
+            crossRootBatchKeys.add(key);
+          }
+        }
+      }
+
       const nextRemaining: EligibleCandidate[] = [];
       let deferredAny = false;
       for (const item of remaining) {
-        let overlapsLive = false;
+        let shouldDefer = false;
         for (const key of item.dedupeKeys) {
-          if (liveKeys.has(key)) {
-            overlapsLive = true;
+          if (liveKeys.has(key) || crossRootBatchKeys.has(key)) {
+            shouldDefer = true;
             break;
           }
         }
-        if (overlapsLive) {
+        if (shouldDefer) {
           for (const key of item.dedupeKeys) liveKeys.add(key);
           skippedIneligibleCount += 1;
           deferredAny = true;
@@ -1514,6 +1604,44 @@ export class UsageCacheDb {
     return rows.length;
   }
 
+  #resolveSafeBatchSourceInTransaction(
+    provider: UsageProviderKind,
+    root: string,
+    volumeId: string | null,
+  ): { readonly exists: boolean; readonly volumeId: string | null } {
+    const normalizedVol = volumeDeviceId(volumeId);
+    const existing = this.#db
+      .prepare("SELECT source_id, volume_id FROM source WHERE provider = ? AND root = ?")
+      .get(provider, root) as
+      | { readonly source_id: number; readonly volume_id: string | null }
+      | undefined;
+    if (normalizedVol === null) {
+      return { exists: existing !== undefined, volumeId: null };
+    }
+    if (existing !== undefined && existing.volume_id !== null) {
+      return { exists: true, volumeId: normalizedVol };
+    }
+    const hasActiveInSource = this.#db.prepare(
+      "SELECT 1 FROM file WHERE source_id = ? AND retired_at IS NULL LIMIT 1",
+    );
+    if (existing !== undefined && hasActiveInSource.get(existing.source_id) !== undefined) {
+      return { exists: true, volumeId: null };
+    }
+    const descendantSynthetics = (
+      this.#db
+        .prepare(
+          "SELECT source_id, root FROM source WHERE provider = ? AND volume_id IS NULL AND root != ?",
+        )
+        .all(provider, root) as Array<{ readonly source_id: number; readonly root: string }>
+    ).filter((row) => isWithinNativePath(row.root, root));
+    for (const desc of descendantSynthetics) {
+      if (hasActiveInSource.get(desc.source_id) !== undefined) {
+        return { exists: existing !== undefined, volumeId: null };
+      }
+    }
+    return { exists: existing !== undefined, volumeId: normalizedVol };
+  }
+
   commitBatch(batch: UsageCacheCommitBatch): UsageCacheCommitResult {
     return this.#runImmediate(() => {
       const previousRevision = this.getRevision();
@@ -1522,10 +1650,19 @@ export class UsageCacheDb {
 
       if (batch.sources !== undefined) {
         for (const source of batch.sources) {
-          const result = this.#ensureSourceInTransaction(
+          const safe = this.#resolveSafeBatchSourceInTransaction(
             source.provider,
             source.root,
             source.volumeId,
+          );
+          if (!safe.exists && safe.volumeId === null && source.coveredSince === undefined) {
+            // Defer parent source creation over active synthetic descendants to walk validation.
+            continue;
+          }
+          const result = this.#ensureSourceInTransaction(
+            source.provider,
+            source.root,
+            safe.volumeId,
             source.coveredSince,
           );
           if (result.changed) changed = true;
@@ -1639,11 +1776,16 @@ export class UsageCacheDb {
         }
       }
 
+      const retiredChanged = retiredPaths.length > 0 || expiredRollups;
+      const retiredRevision = retiredChanged
+        ? this.#bumpRetiredRevisionInTransaction()
+        : this.getRetiredRevision();
       const revision = changed ? this.#bumpRevisionInTransaction() : previousRevision;
       return {
         changed,
         previousRevision,
         revision,
+        retiredRevision,
         expiredRollups,
         retiredPaths,
         retiredCount: retiredPaths.length,
@@ -1655,14 +1797,14 @@ export class UsageCacheDb {
   }
 
   /**
-   * Atomically reads `meta.revision`, deduplicated `retired_rollup`s across requested dirs
-   * (assigning each matching `source_id` to at most one dir — longest matching root wins),
-   * and matching `retired_key`s scoped ONLY to included `source_id`s inside ONE read transaction.
+   * Atomically reads `meta.revision` and `meta.retired_revision`, deduplicated `retired_rollup`s
+   * across requested dirs (longest matching root wins), and matching `retired_key`s scoped to them.
    */
   queryRetiredSnapshot(query: RetiredSnapshotQuery): RetiredSnapshotResult {
     this.#db.exec("BEGIN");
     try {
       const revision = this.getRevision();
+      const retiredRevision = this.getRetiredRevision();
       const rollupsByDir: RetiredRollupEntry[][] = query.dirs.map(() => []);
       const includedSourceIds = new Set<number>();
       const requestedProviders = new Set<UsageProviderKind>();
@@ -1785,7 +1927,7 @@ export class UsageCacheDb {
       }
 
       this.#db.exec("COMMIT");
-      return { revision, rollupsByDir, retiredKeys, includedSourceIds };
+      return { revision, retiredRevision, rollupsByDir, retiredKeys, includedSourceIds };
     } catch (cause) {
       try {
         if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
@@ -2079,6 +2221,7 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
         } else {
           db.setMeta("version", String(USAGE_CACHE_SCHEMA_VERSION));
           if (db.getMeta("revision") === null) db.setMeta("revision", "0");
+          if (db.getMeta("retired_revision") === null) db.setMeta("retired_revision", "0");
           db.setMeta("import_state", "complete");
         }
         db.rawConnection.exec("COMMIT");
@@ -2319,6 +2462,7 @@ export function openUsageCacheWithMigration(options: OpenUsageCacheOptions): Ope
 
         db.setMeta("version", String(USAGE_CACHE_SCHEMA_VERSION));
         db.setMeta("revision", "1");
+        db.setMeta("retired_revision", "0");
         db.setMeta("import_state", "verifying");
 
         options.testHooks?.corruptAfterImport?.(rawDb);
