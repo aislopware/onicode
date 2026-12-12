@@ -686,9 +686,14 @@ export const layerWithOptions = (
         ) {
           const plugins = yield* pluginSessionTools;
           const stored = Option.isSome(skillStore) ? yield* skillStore.value.list : undefined;
-          const providers = Option.isSome(providerRegistry)
-            ? yield* providerRegistry.value.getProviders
-            : undefined;
+          const hasSkillOverrides =
+            thread.toolOverrides?.skills !== undefined &&
+            Object.keys(thread.toolOverrides.skills).length > 0;
+          const needsProviderSkills = stored !== undefined || hasSkillOverrides;
+          const providers =
+            needsProviderSkills && Option.isSome(providerRegistry)
+              ? yield* providerRegistry.value.getProviders
+              : undefined;
           const cwd =
             providers === undefined
               ? undefined

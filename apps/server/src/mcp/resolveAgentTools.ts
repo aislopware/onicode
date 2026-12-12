@@ -59,11 +59,15 @@ export function resolveAgentTools(
   const withPlugins = withPluginServers(settings, plugins);
   const project = resolveProjectSettings(withPlugins, projectId).settings;
   const effective = applyThreadToolOverrides(project, threadOverrides);
-  const disabledSkills = applySkillOverrides(
-    project.disabledSkills,
-    threadOverrides,
-    pluginNamesBySkill(stored, plugins.plugins, providers, cwd),
-  );
+  const hasSkillOverrides =
+    threadOverrides?.skills !== undefined && Object.keys(threadOverrides.skills).length > 0;
+  const disabledSkills = hasSkillOverrides
+    ? applySkillOverrides(
+        project.disabledSkills,
+        threadOverrides,
+        pluginNamesBySkill(stored, plugins.plugins, providers, cwd),
+      )
+    : project.disabledSkills;
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))

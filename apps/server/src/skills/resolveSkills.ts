@@ -191,7 +191,7 @@ export function pluginNamesBySkill(
   for (const provider of providers ?? []) {
     if (!provider.enabled) continue;
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-    for (const skill of workspace?.skills ?? provider.skills) {
+    for (const skill of workspace?.skills ?? provider.skills ?? []) {
       if (skill.scope === ONICODE_SKILL_SCOPE || !skill.enabled) continue;
       const pluginName = nativePluginNameOf(skill);
       if (pluginName !== undefined) {
@@ -492,7 +492,7 @@ export function resolveSkillCatalog(input: ResolveSkillCatalogInput): ResolvedSk
   for (const provider of providers) {
     if (!provider.enabled) continue;
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
-    for (const skill of workspace?.skills ?? provider.skills) {
+    for (const skill of workspace?.skills ?? provider.skills ?? []) {
       const key = skill.name.toLowerCase();
       if (skill.scope === ONICODE_SKILL_SCOPE) {
         const own = installed.get(key);
