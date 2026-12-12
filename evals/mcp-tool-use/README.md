@@ -31,7 +31,7 @@ Key flags:
 
 ## Fidelity limits & empirical traps
 
-- **Simulated world:** shell commands, browser pages, and device screens are simulated (`cliSandbox.ts`, `browserDriver.ts`, `devices.ts`, `runCodeBun.ts`); graders inspect tool calls and output text, not rendered pixels. Always triage failing transcripts for harness incoherence (blank PNGs, shared `/tmp`, input-ignoring mocks) before editing Onicode's prompts.
+- **Simulated world:** shell commands, browser pages, and device screens are simulated (`cliSandbox.ts`, `browserDriver.ts`, `devices.ts`, `runCodeBun.ts`); graders inspect tool calls and output text, not rendered pixels. Always triage failing transcripts for harness incoherence (blank PNGs, shared `/tmp`, input-ignoring mocks) before editing Onicode's prompts. Set both `setup.world.cwd` and `setup.world.files` when a case turns on which project the thread is in, because the template's working directory is a worktree named `onicode`.
 - **Synthetic `priorTurns`:** ACP has no API to inject unexecuted history, so `agyCli.ts` renders prior turns as text.
 - **Built-in vs eval-only fixtures:** `agent-device-help.txt` and `browser-driver.json` version sync are enforced by `run.test.ts`.
 - **Unwinnable controls:** 3 of the 11 `memory-hard` cases are unwinnable under `--memory native` by construction (they test cross-thread/archive recall that native flat files cannot answer).

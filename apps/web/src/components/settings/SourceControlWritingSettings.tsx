@@ -166,6 +166,10 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.model,
   );
   const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+  const canTurnOnMixedWriterModel =
+    canEnableDedicatedModel &&
+    writerModelDisabledReason(defaultModelSelection.instanceId, defaultModelSelection.model) ===
+      null;
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -533,6 +537,14 @@ export function SourceControlWritingSettingsSection() {
           settingKeys={["sourceControlWriterModelSelection"]}
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
+          resetAction={
+            hasServerTargets && (mixedWriterModel || usesDedicatedModel) ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset ${{ title: setting("source-control-writer-model").title }} to default`}
+                onClick={() => updateSettings({ sourceControlWriterModelSelection: null })}
+              />
+            ) : null
+          }
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
@@ -540,12 +552,12 @@ export function SourceControlWritingSettingsSection() {
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {usesDedicatedModel && !canEnableDedicatedModel ? (
+                {(usesDedicatedModel || mixedWriterModel) && !canEnableDedicatedModel ? (
                   <span className="text-sm text-muted-foreground">
                     <T>No text generation providers available.</T>
                   </span>
                 ) : null}
-                {usesDedicatedModel && canEnableDedicatedModel ? (
+                {(usesDedicatedModel || mixedWriterModel) && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
@@ -611,9 +623,14 @@ export function SourceControlWritingSettingsSection() {
                   />
                 ) : null}
                 <Switch
-                  checked={usesDedicatedModel}
-                  disabled={!usesDedicatedModel && !canEnableDedicatedModel}
+                  mixed={mixedWriterModel}
+                  checked={mixedWriterModel ? false : usesDedicatedModel}
+                  disabled={!mixedWriterModel && !usesDedicatedModel && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
+                    if (mixedWriterModel && !canTurnOnMixedWriterModel) {
+                      updateSettings({ sourceControlWriterModelSelection: null });
+                      return;
+                    }
                     if (checked) {
                       const reason = writerModelDisabledReason(
                         defaultModelSelection.instanceId,

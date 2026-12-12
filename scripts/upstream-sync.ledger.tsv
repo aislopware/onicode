@@ -8754,3 +8754,43 @@ bed838f239	take	clean
 dfe784a08f	take	clean
 51024a00b8	take	clean
 1d812448c3	take	clean
+174a0188d7	take	calendar today forced-colors dot; kept Onicode text-muted-foreground on week_number/weekday
+c5a126d350	take	fix(shared): a usage limit in its last minute no longer resets in 0m (#53822)
+dc87ace9f0	take	fix(server): pull_request_create leaves an open PR into another base alone (#53814)
+be97dbc73d	take	moveMissingEntries in CheckpointRollbackService; added settleIndexRefresh stub in CheckpointRestoreSafety.test.ts
+7b8f7bb9a3	take	fix(web): a right-to-left pull request title in the checkout dialog keeps its opening words (#53851)
+91bb25cd19	take	fix(web): Files panel collapse-all icon matches its label when expand-all is active (#53849)
+bf3d21f6fd	take	Pi standalone bun-binary maintenance resolver; isolated HostProcess.Environment in driver.test.ts from host brew/mise
+5bc75c8e44	take	fix(provider-core): Codex permission-profile rejections say Full access is blocked by policy (#53854)
+a103941880	take	fix(shared): close open raw HTML anchors at Markdown links for thread search and bare placeholders (#53852)
+ddaffabca4	take	fix(web): the active pull request mention suggestion shows in high contrast mode (#53855)
+a24bb3dee8	take	ThreadDetailsUsage forced-colors outline + Highlight fill including Onicode segmented bar branch
+420b6d3f94	take	fix(web): mixed source control writer model settings show a mixed switch and picker (#53845)
+9aa0cd88cf	skip	removed surface: analytics/ToolFailures.ts absent; zero user/agent-visible change
+d395837a10	take	fix(shared): SubRip subtitle attachments preview as text without a file type (#53866)
+77dc5b42bc	take	fix(web): Cite Selection shortcut works while the selection toolbar has focus (#53864)
+4dc9050a32	take	fix(server): thread search handles nested parentheses and escaped titles in Markdown link destinations (#53871)
+7724a70e53	take	fix(web): long right-to-left titles in pull request and issue lists keep their opening words (#53882)
+d22f2ec1a2	skip	kept Onicode's O(n) backward-scanning detectComposerPathTrigger (90dffe118fd/5e45e75f32a) over upstream regex lookbehind+negative-lookahead: linear time, already covers and tests both full-width comma mention cases
+fd5a7849cb	take	SecretRequestCard single-line header + inner box; kept border-border, ~/icons KeyRoundIcon, and destination/phoneAlertedOnInput footer notes
+a2a50b2c48	take	secretRequestReasonParts + inline HostLink tooltip; preserved trimCitation, ~/icons ArrowUpRightIcon, and Onicode destination/phone notes
+bd020c4086	take	fix(web): a secret request named like an environment variable shows that name before the value (#53632)
+f2779224f0	take	fix(web): a finished secret request with a long name wraps, so its outcome stays visible (#53633)
+8d1497d400	take	microphone-missing error code + VoiceInputErrorPill + 11-locale web/mobile i18n
+e25eecb6d1	take	selected provider row forced-colors outline; kept Capy bg-row-selected and hover:bg-accent/60
+15a75a3aab	skip	removed surface: T3 Connect / RelayEnvironmentDiscovery / hasRelayRoute absent in Onicode connection/layer.ts
+1f84700a80	take	worker-based decode in isDecodableImage + updated all bad-CRC PNG fixtures in SnapShotCoordinator.browser.test.ts
+945f7001ef	take	drop thread on project folder to move; kept guest links removed and adapted thread-sidebar.md to desktop-only; Sidebar.browser.test.tsx 37/37 pass
+4c2c6e9ed1	take	active sidebar row forced-colors outline; kept Onicode flat wash without light:ring-1
+53b686f213	take	fix(shared): the Browser opens a default-port .localhost address with spaces (#53865)
+5a898edb2d	take	trimCommentBody preserving rendersEmptyMarkdown in pullRequestDetail.logic.ts
+cb752a60bd	take	restore workspaceStrategy on project switch-back in web and classic RN mobile; omitted removed apps/mobile-nitro
+496676b847	take	Codex themeRouting using Code Mode oni.theme.read/set, agentContextBudget 4073, world.cwd eval support, builtIn: ['onicode'] in themes.ndjson
+dd6b97ae2f	take	take-adapted: preserved Onicode clearProviderRetryWatch/providerRetryWatch fiber cancellation in watchProviderRetry, heldAppContext option threaded into prepareNativeTurn, codexRefusedRequest additionalContext rollback in startNativeTurn, and keep-steered-notes test case
+7479caa6bf	skip	removed surface: telemetry/ToolFailures.FailureCode absent in Onicode; zero user/agent/Code-Mode behavior change
+68369c3dde	take	take: resolved Fiber import conflict in McpClientOAuth.test.ts; preserved #1014 callbackPort
+f871132971	take	fix(client-runtime): decode UTF-8 byte escapes in work-log command text (#53912)
+165152b510	take	fix(web): the open file in the Files and Diff trees shows in Windows contrast themes (#53913)
+5732bf61f1	take	fix(web): the microphone test playback bar shows in high contrast mode (#53875)
+3b6f607e6e	take	fix(web): shortcuts use this computer's bindings when Local is off (#53884)
+b8d02186f1	take	take-adapted: dropped missing apps/mobile-nitro PullRequestOverview; preserved cancelsStackAutoMerge in classic RN PullRequestMergeControls with !pr.mergeQueue guard; spliced web (+1 key) and mobile (+3 keys) 11-locale catalogs; updated Onicode merge-queue message test to verify PullRequestMergeMessage is skipped for merge queues

@@ -152,6 +152,31 @@ export const layer: Layer.Layer<
     const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
     const codeModeState = yield* Effect.serviceOption(CodeModeStateStore.CodeModeStateStore);
 
+    // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
+    const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
+      function* (from: string, to: string) {
+        const pending = [{ from, to }];
+        for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+          for (const name of yield* fileSystem.readDirectory(next.from)) {
+            const source = path.join(next.from, name);
+            const target = path.join(next.to, name);
+            const targetInfo = yield* fileSystem.lstat(target).pipe(
+              Effect.asSome,
+              Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+            );
+            if (Option.isNone(targetInfo)) {
+              yield* fileSystem.rename(source, target);
+            } else if (
+              targetInfo.value.type === "Directory" &&
+              (yield* fileSystem.lstat(source)).type === "Directory"
+            ) {
+              pending.push({ from: source, to: target });
+            }
+          }
+        }
+      },
+    );
+
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
       readonly providerThreadId: ProviderThreadId;
@@ -442,8 +467,12 @@ export const layer: Layer.Layer<
       });
       if (setAside !== undefined) {
         const { aside } = setAside;
+        const recreated = setAside.worktreePath;
         setAside = undefined;
-        yield* fileSystem.remove(aside, { recursive: true, force: true }).pipe(
+        // The restore below resets tracked and untracked files, so ignored ones such as
+        // .env.local survive as in any file rewind; a failed move keeps the set-aside copy.
+        yield* moveMissingEntries(path.join(aside, "folder"), recreated).pipe(
+          Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
           Effect.catchCause((cause) =>
             Effect.logWarning("Edit from here left a worktree folder set aside", {
               worktreePath,

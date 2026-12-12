@@ -2,6 +2,10 @@ import type { ProviderInteractionMode } from "@onicode/contracts";
 
 import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 
+// In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle Onicode, so
+// only Codex carries this line.
+const THEME_ROUTING = `- A user who asks by name to restyle Onicode itself means the app they run: \`oni.theme.read\`, then \`oni.theme.set\`. One who says they are working on Onicode's source, or on a project's own styles, wants a file edit.`;
+
 // Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
 const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
 
@@ -16,6 +20,7 @@ export const hasDeviceAccess = (capabilities: ReadonlySet<string> | undefined) =
 export const onicodeOrchestrationSections = (
   nativeSubagents = true,
   device = false,
+  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
 ): ReadonlyArray<string> => [
   `## Onicode
 
@@ -32,7 +37,7 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 - Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim, never a bare id. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
 - A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: open \`request_secret\`'s private card at once rather than offer it, so it never passes through chat; a value from an earlier thread is not reused.
 - Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread.
-- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${device ? `\n${DEVICE_RULE}` : ""}`,
+- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${themeRouting ? `\n${THEME_ROUTING}` : ""}${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
 - Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.

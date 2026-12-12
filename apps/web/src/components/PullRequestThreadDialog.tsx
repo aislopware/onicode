@@ -20,6 +20,7 @@ import {
   usePullRequestResolutionState,
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { parsePullRequestReference } from "@onicode/client-runtime/pull-request-link-input";
 import {
   getSourceControlPresentation,
@@ -267,7 +268,12 @@ export function PullRequestThreadDialog({
             <div className="rounded-xl border border-border p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-sm">{resolvedPullRequest.title}</p>
+                  <p
+                    className="truncate font-medium text-sm"
+                    dir={textDirection(resolvedPullRequest.title)}
+                  >
+                    {resolvedPullRequest.title}
+                  </p>
                   <p className="truncate text-muted-foreground text-xs">
                     <T>
                       #<Var>{resolvedPullRequest.number}</Var> ·{" "}

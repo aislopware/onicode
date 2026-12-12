@@ -1388,7 +1388,9 @@ it.effect.each([
       const read = () =>
         Effect.sync(() => {
           reads++;
-          return before;
+          return action === "disable-auto-merge"
+            ? { ...before, mergeQueue: { position: 1, state: "queued" }, autoMergeMethod: "squash" }
+            : before;
         });
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: read,
@@ -1438,8 +1440,81 @@ it.effect.each([
         ...shown,
         updatedAt: "2026-10-27T10:00:00Z",
       });
+      if (action === "disable-auto-merge") {
+        const summary = Option.getOrThrow(AsyncResult.value(registry.get(readers[2]!)));
+        expect(summary).not.toHaveProperty("mergeQueue");
+        expect(summary).not.toHaveProperty("autoMergeMethod");
+      }
       // Only a reopen re-reads, for the branch data and permissions its reply lacks.
       expect(reads).toBe(action === "reopen" ? 1 : 0);
+    }),
+  ),
+);
+
+it.effect("clears stale mergeQueue when an action reply keeps autoMergeEnabled true", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const before = {
+        ...actionReference,
+        provider: "github",
+        title: "Ship it",
+        url: actionReply.url,
+        author: null,
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        autoMergeEnabled: true,
+        autoMergeMethod: "squash",
+        mergeQueue: { position: 1, state: "queued" },
+        createdAt: "2026-10-27T08:00:00Z",
+        updatedAt: "2026-10-27T09:00:00Z",
+        observedAt: 100,
+      };
+      const dequeuedReply = {
+        ...actionReference,
+        provider: "github",
+        title: "Ship it",
+        url: actionReply.url,
+        author: null,
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+        autoMergeEnabled: true,
+        autoMergeMethod: "squash",
+        createdAt: "2026-10-27T08:00:00Z",
+        updatedAt: "2026-10-27T10:00:00Z",
+        observedAt: 200,
+      };
+      const client = actionReplyClient({
+        [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(before),
+        [WS_METHODS.pullRequestsSummary]: () => Effect.succeed(before),
+        [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed(dequeuedReply),
+      });
+      const { atoms, registry, runtime } = yield* makeTestRuntime(client);
+      const target = { environmentId: TARGET.environmentId, input: actionReference };
+      const detailAtom = atoms.detail(target);
+      const summaryAtom = createLinkedPullRequestSummaryAtomFamily(
+        runtime,
+        atoms.refreshes,
+      )(target);
+      for (const atom of [detailAtom, summaryAtom]) {
+        registry.mount(atom);
+        yield* Effect.promise(() => executeAtomQuery(registry, atom));
+      }
+
+      yield* atoms.runAction.run(registry, {
+        ...target,
+        input: { ...actionReference, action: "disable-auto-merge" },
+      });
+
+      const detail = Option.getOrThrow(AsyncResult.value(registry.get(detailAtom)));
+      const summary = Option.getOrThrow(AsyncResult.value(registry.get(summaryAtom)));
+      expect(detail).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
+      expect(detail).not.toHaveProperty("mergeQueue");
+      expect(summary).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
+      expect(summary).not.toHaveProperty("mergeQueue");
     }),
   ),
 );

@@ -101,7 +101,7 @@ describe("open question delivery", () => {
     mimeType: "image/png" as const,
     sizeBytes: 68,
     dataUrl:
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
     source: {
       kind: "snap-shot" as const,
       capturedAt: "2026-09-01T00:00:00.000Z",
@@ -178,7 +178,7 @@ describe("durable snapshot delivery", () => {
         mimeType: "image/png" as const,
         sizeBytes: 68,
         dataUrl:
-          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
         source: {
           kind: "snap-shot" as const,
           capturedAt: "2026-09-01T00:00:00.000Z",
@@ -276,7 +276,7 @@ describe("snapshot destination ownership", () => {
       id: "12345678-1234-1234-1234-123456789abc" as DesktopSnapShotId,
       name: "window.png",
       dataUrl:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
       mimeType: "image/png" as const,
       sizeBytes: 68,
       source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
@@ -345,7 +345,7 @@ describe("snapshot destination ownership", () => {
       id: "12345678-1234-1234-1234-123456789abd" as DesktopSnapShotId,
       name: "window.png",
       dataUrl:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
       mimeType: "image/png" as const,
       sizeBytes: 68,
       source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },

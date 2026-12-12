@@ -863,54 +863,60 @@ const make = Effect.gen(function* () {
               yield* forget(server);
               return undefined;
             }
+            const refreshToken = token.refreshToken;
             const resolvedServer = yield* resolveServerClientSecret(server);
-            const refreshed = yield* tokenRequest(
-              resolvedServer,
-              token.tokenEndpoint,
-              {
-                grant_type: "refresh_token",
-                refresh_token: token.refreshToken,
-                resource: token.resource,
-              },
-              { id: token.clientId, secret: clientSecretOf(resolvedServer, token) },
-              token.basicAuth === true,
-            ).pipe(Effect.result);
-            if (refreshed._tag === "Failure") {
-              // The request took time: the old token must still be good now, not when it began.
-              const after = yield* Clock.currentTimeMillis;
-              const usable =
-                !rejected && token.expiresAt !== undefined && token.expiresAt > after
-                  ? token
-                  : undefined;
-              // Only a refused grant is forgotten; an outage keeps it for the next try.
-              if (refreshed.failure.rejected === true && usable === undefined) {
-                yield* forget(server);
+            // A caller that stops must not abandon a refresh between the issuer rotating the
+            // grant and its save. Waiting for the lock or secret resolver stays interruptible,
+            // and each request still ends at its own timeout.
+            return yield* Effect.gen(function* () {
+              const refreshed = yield* tokenRequest(
+                resolvedServer,
+                token.tokenEndpoint,
+                {
+                  grant_type: "refresh_token",
+                  refresh_token: refreshToken,
+                  resource: token.resource,
+                },
+                { id: token.clientId, secret: clientSecretOf(resolvedServer, token) },
+                token.basicAuth === true,
+              ).pipe(Effect.result);
+              if (refreshed._tag === "Failure") {
+                // The request took time: the old token must still be good now, not when it began.
+                const after = yield* Clock.currentTimeMillis;
+                const usable =
+                  !rejected && token.expiresAt !== undefined && token.expiresAt > after
+                    ? token
+                    : undefined;
+                // Only a refused grant is forgotten; an outage keeps it for the next try.
+                if (refreshed.failure.rejected === true && usable === undefined) {
+                  yield* forget(server);
+                }
+                return usable;
               }
-              return usable;
-            }
-            // A refresh without `expires_in` leaves no expiry, not the old token's.
-            const { expiresAt: _previous, ...kept } = token;
-            const next: StoredToken = {
-              ...kept,
-              ...refreshed.success,
-              refreshToken: refreshed.success.refreshToken ?? token.refreshToken,
-            };
-            // The issuer may already have retired the old refresh token: until the new grant is
-            // saved, it stays the one this process uses.
-            yield* writeStored(server, next).pipe(
-              Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
-              Effect.catch((error) =>
-                Effect.sync(() => unsaved.set(key, next)).pipe(
-                  Effect.andThen(
-                    Effect.logError(
-                      `A refreshed MCP sign-in could not be saved: ${FeatureMetrics.errorTagOf(error)}`,
-                      { server: server.name, cause: error },
+              // A refresh without `expires_in` leaves no expiry, not the old token's.
+              const { expiresAt: _previous, ...kept } = token;
+              const next: StoredToken = {
+                ...kept,
+                ...refreshed.success,
+                refreshToken: refreshed.success.refreshToken ?? token.refreshToken,
+              };
+              // The issuer may already have retired the old refresh token: until the new grant is
+              // saved, it stays the one this process uses.
+              yield* writeStored(server, next).pipe(
+                Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
+                Effect.catch((error) =>
+                  Effect.sync(() => unsaved.set(key, next)).pipe(
+                    Effect.andThen(
+                      Effect.logError(
+                        `A refreshed MCP sign-in could not be saved: ${FeatureMetrics.errorTagOf(error)}`,
+                        { server: server.name, cause: error },
+                      ),
                     ),
                   ),
                 ),
-              ),
-            );
-            return next;
+              );
+              return next;
+            }).pipe(Effect.uninterruptible);
           }),
         ),
       ),

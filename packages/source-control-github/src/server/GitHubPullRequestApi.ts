@@ -1921,10 +1921,6 @@ export const make = Effect.gen(function* () {
       );
 
   const simpleActionMutations = {
-    "disable-auto-merge": (pullRequestId: string) =>
-      client
-        .DisablePullRequestAutoMerge({ pullRequestId })
-        .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
     ready: (pullRequestId: string) =>
       client
         .MarkPullRequestReadyForReview({ pullRequestId })
@@ -2870,20 +2866,9 @@ export const make = Effect.gen(function* () {
             .pipe(graphql(target));
         });
       }
-      if (input.stackNumber !== undefined) {
+      if (input.stackNumber !== undefined && input.action !== "disable-auto-merge") {
         const stackNumber = input.stackNumber;
         const target = { ...input, operation: "runPullRequestAction" };
-        // A stack auto-merge request sits on the layer it was armed on and covers those below.
-        if (input.action === "disable-auto-merge")
-          return pullRequestNodeId(target).pipe(
-            Effect.flatMap((pullRequestId) =>
-              actionSummary(
-                client
-                  .DisableStackAutoMerge({ pullRequestId })
-                  .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
-              ).pipe(graphql(target)),
-            ),
-          );
         const stackAction = (action: typeof input.action) =>
           runGitHubStackAction({ ...input, action, stackNumber }).pipe(
             Effect.provideService(GitHubRest.GitHubRest, api),
@@ -3026,7 +3011,7 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         // Fresh head and merge-queue state determine the mutation's revision and route.
         const target = { ...input, operation: "runPullRequestAction" };
-        const state = yield* client
+        const repository = yield* client
           .PullRequestActionState({
             owner,
             name,
@@ -3036,9 +3021,28 @@ export const make = Effect.gen(function* () {
           .pipe(
             toleratingMissingPullRef(decodePullRequestActionState),
             graphql({ ...target, allowReserve: true }),
-            Effect.map((result) => result.repository?.pullRequest ?? null),
+            Effect.map((result) => result.repository),
             Effect.flatMap(found(target)),
           );
+        const state = yield* found(target)(repository.pullRequest);
+        if (action === "disable-auto-merge") {
+          return yield* actionSummary(
+            state.isInMergeQueue
+              ? client
+                  .DequeuePullRequest({ pullRequestId: state.id })
+                  .pipe(
+                    Effect.map((result) => result.dequeuePullRequest?.mergeQueueEntry?.pullRequest),
+                  )
+              : input.stackNumber !== undefined
+                ? // A stack auto-merge request sits on the layer it was armed on and covers those below.
+                  client
+                    .DisableStackAutoMerge({ pullRequestId: state.id })
+                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest))
+                : client
+                    .DisablePullRequestAutoMerge({ pullRequestId: state.id })
+                    .pipe(Effect.map((result) => result.disablePullRequestAutoMerge?.pullRequest)),
+          ).pipe(graphql(target));
+        }
         if (action === "update-branch") {
           if (state.baseRef?.compare?.behindBy === 0) return;
           return yield* client
@@ -3053,9 +3057,34 @@ export const make = Effect.gen(function* () {
               graphql(target),
             );
         }
+        if (
+          state.isInMergeQueue &&
+          (input.expectedHeadSha === undefined || input.expectedHeadSha === state.headRefOid)
+        ) {
+          return;
+        }
+        const ready = IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus);
+        if (state.isMergeQueueEnabled && (ready || !repository.autoMergeAllowed)) {
+          return yield* client
+            .EnqueuePullRequest({
+              input: {
+                pullRequestId: state.id,
+                expectedHeadOid: input.expectedHeadSha ?? state.headRefOid,
+              },
+            })
+            .pipe(
+              Effect.map((result) => result.enqueuePullRequest?.mergeQueueEntry?.pullRequest),
+              actionSummary,
+              graphql(target),
+            );
+        }
         let body: string | undefined;
         let expectedHead: string | undefined;
-        if (input.removeAgentCreditsOnMerge === true && input.mergeMethod !== "rebase") {
+        if (
+          !state.isMergeQueueEnabled &&
+          input.removeAgentCreditsOnMerge === true &&
+          input.mergeMethod !== "rebase"
+        ) {
           const message = yield* client
             .PullRequestMergeMessage({
               owner,
@@ -3077,12 +3106,7 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        // Merge queues always use auto-merge. A PR that became ready since detail loaded
-        // merges directly, matching `gh pr merge --auto`.
-        const auto =
-          state.isMergeQueueEnabled === true ||
-          (action === "enable-auto-merge" &&
-            !IMMEDIATELY_MERGEABLE.has(state.mergeStateStatus?.toUpperCase() ?? ""));
+        const auto = state.isMergeQueueEnabled || (action === "enable-auto-merge" && !ready);
         const merge = {
           pullRequestId: state.id,
           mergeMethod: GRAPHQL_MERGE_METHODS[input.mergeMethod ?? "merge"] ?? "MERGE",

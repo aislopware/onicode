@@ -102,68 +102,143 @@ export function secretRequestInputs(
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
   /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])*\])+)/giu;
-/** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
-function trimPunctuation(link: string): string {
-  let end = link.length;
-  while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
-    const kept = link.slice(0, end);
-    if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
-    end -= 1;
-  }
-  return link.slice(0, end);
-}
-
 /**
- * Drops a citation (`https://a.dev/login[1]`): a numeric bracket group after the path or a query
- * value. One in the host or a query key (`?ids[1]`, `?scope[read]`) is part of the link.
+ * Drops trailing sentence punctuation, unmatched emphasis runs, and numeric citations
+ * (`https://a.dev/login[1]`) from a bare link in a single linear backward pass.
+ * A `)` stays when the link opened a matching `(`, and a citation in the host or a query key
+ * (`?ids[1]`, `?scope[read]`) stays part of the link.
  */
-function trimCitation(link: string): string {
-  const citation = /\[\d+\]$/u.exec(link);
-  if (citation === null) return link;
-  const authority = link.indexOf("//") + 2;
-  const path = link.slice(authority).search(/[/?#]/u);
-  if (path === -1 || citation.index < authority + path) return link;
-  const before = link.slice(0, citation.index);
-  const query = before.lastIndexOf("?");
-  if (query > before.lastIndexOf("#") && !/=[^&]*$/u.test(before.slice(query))) return link;
-  return trimPunctuation(before);
+function trimBareLink(bare: string, before: string): string {
+  let end = bare.length;
+  let extraClosers = 0;
+  for (const char of bare) {
+    if (char === "(") extraClosers -= 1;
+    if (char === ")") extraClosers += 1;
+  }
+
+  const trimPunctuationEnd = () => {
+    while (end > 0 && ".,;:!?)".includes(bare[end - 1]!)) {
+      if (bare[end - 1] === ")") {
+        if (extraClosers <= 0) break;
+        extraClosers -= 1;
+      }
+      end -= 1;
+    }
+  };
+
+  const authority = bare.indexOf("//") + 2;
+  const pathOffset = bare.slice(authority).search(/[/?#]/u);
+  const pathStart = pathOffset === -1 ? -1 : authority + pathOffset;
+  let lastQuery = bare.length;
+  let lastHash = bare.length;
+  let lastEq = bare.length;
+  let lastAmp = bare.length;
+  const prevIndex = (current: number, needle: string, limit: number) =>
+    current < limit ? current : bare.lastIndexOf(needle, limit - 1);
+
+  const emphasisOpen = new Map<string, boolean>();
+  const isEmphasisOpen = (run: string): boolean => {
+    const cached = emphasisOpen.get(run);
+    if (cached !== undefined) return cached;
+    const escaped = run.replaceAll("*", "\\*");
+    // Nested emphasis (`**_url_**`) opens one run right after another.
+    const opener = [...before.matchAll(new RegExp(`(?:^|[\\s(*_])${escaped}(?=\\S|$)`, "gu"))].at(
+      -1,
+    );
+    const open =
+      opener !== undefined &&
+      !new RegExp(`\\S${escaped}(?:[\\s.,;:!?)]|$)`, "u").test(
+        before.slice(opener.index + opener[0].length),
+      );
+    emphasisOpen.set(run, open);
+    return open;
+  };
+
+  const trimEmphasisOnce = () => {
+    if (end === 0) return;
+    const tail = bare[end - 1];
+    if (tail !== "*" && tail !== "_") return;
+    let runLen = 1;
+    while (runLen < 3 && end - runLen > 0 && bare[end - runLen - 1] === tail) runLen += 1;
+    const run = bare.slice(end - runLen, end);
+    if (!isEmphasisOpen(run)) return;
+    end -= runLen;
+    trimPunctuationEnd();
+  };
+
+  const trimCitationOnce = () => {
+    if (pathStart === -1 || end < 3 || bare[end - 1] !== "]") return;
+    let i = end - 2;
+    while (i >= 0 && bare.charCodeAt(i) >= 48 && bare.charCodeAt(i) <= 57) i -= 1;
+    if (i === end - 2 || i < pathStart || bare[i] !== "[") return;
+    lastQuery = prevIndex(lastQuery, "?", i);
+    lastHash = prevIndex(lastHash, "#", i);
+    if (lastQuery > lastHash) {
+      lastEq = prevIndex(lastEq, "=", i);
+      lastAmp = prevIndex(lastAmp, "&", i);
+      if (lastEq <= Math.max(lastQuery, lastAmp)) return;
+    }
+    end = i;
+    trimPunctuationEnd();
+  };
+
+  trimPunctuationEnd();
+  for (;;) {
+    const beforeStep = end;
+    trimEmphasisOnce();
+    trimCitationOnce();
+    if (end === beforeStep) break;
+  }
+  return bare.slice(0, end);
 }
 
-/** Drops a closing `*` or `_` run only when the same run opened emphasis before the link and is still open. */
-function trimEmphasis(link: string, before: string) {
-  const run = /(\*{1,3}|_{1,3})$/u.exec(link)?.[1];
-  if (run === undefined) return link;
-  const escaped = run.replaceAll("*", "\\*");
-  // Nested emphasis (`**_url_**`) opens one run right after another.
-  const opener = [...before.matchAll(new RegExp(`(?:^|[\\s(*_])${escaped}(?=\\S|$)`, "gu"))].at(-1);
-  if (opener === undefined) return link;
-  const closed = new RegExp(`\\S${escaped}(?:[\\s.,;:!?)]|$)`, "u").test(
-    before.slice(opener.index + opener[0].length),
-  );
-  return closed ? link : trimPunctuation(link.slice(0, -run.length));
-}
-
-/** The one distinct http(s) link in `reason`, for agents that put it there instead of in `url`. */
-function reasonLink(reason: string): string | undefined {
-  const raw = Array.from(reason.matchAll(REASON_LINK), (match) => {
+function reasonLinks(reason: string) {
+  return Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
-    if (bare === undefined) return ticked ?? angled ?? target ?? "";
-    const before = reason.slice(0, match.index);
-    let link = trimPunctuation(bare);
-    const trim = (current: string) => trimCitation(trimEmphasis(current, before));
-    for (let next = trim(link); next !== link; next = trim(link)) link = next;
-    return link;
+    const start = match.index;
+    const link =
+      bare === undefined
+        ? (ticked ?? angled ?? target ?? "")
+        : trimBareLink(bare, reason.slice(0, start));
+    const end = start + (bare === undefined ? match[0].length : link.length);
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
   });
-  // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.
-  const links = new Set(raw.map((link) => secretRequestPageUrl(link)?.href ?? link));
-  return links.size === 1 ? [...links][0] : undefined;
 }
 
-/** Only http(s), so an agent cannot make the card open another scheme. */
+function requestLink(url: string | undefined, links: ReturnType<typeof reasonLinks>) {
+  const first = links[0]?.href;
+  const raw = url ?? (links.every((link) => link.href === first) ? first : undefined);
+  const page = raw === undefined ? null : secretRequestPageUrl(raw);
+  return page === null ? null : { href: page.href, host: page.host };
+}
+
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
-  const raw = item.url ?? reasonLink(item.reason);
-  const url = raw === undefined ? null : secretRequestPageUrl(raw);
-  return url === null ? null : { href: url.href, host: url.host };
+  return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
+}
+
+/** Match normalized destinations, but split at the original spelling in the reason. */
+export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "reason">) {
+  const reason = item.reason.trim();
+  const links = reasonLinks(reason);
+  const link = requestLink(item.url, links);
+  if (link === null) return { before: reason, link, after: "" };
+  const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
+  if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
+  const after = reason.slice(span.end);
+  const before = reason.slice(0, span.start);
+  if (span.target !== undefined) {
+    const open = before.lastIndexOf("[");
+    if (open !== -1) {
+      const label = before.slice(open + 1);
+      const prefix = before.slice(0, open);
+      return label &&
+        label.toLowerCase() !== link.host &&
+        secretRequestPageUrl(label)?.href !== link.href
+        ? { before: prefix + label + " (", link, after: ")" + after }
+        : { before: prefix, link, after };
+    }
+  }
+  return { before, link, after };
 }
 
 export type SecretRequestDisplay =

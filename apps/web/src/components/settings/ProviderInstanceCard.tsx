@@ -1252,7 +1252,9 @@ export function ProviderInstanceCard({
         data-slot="settings-row"
         className={cn(
           "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
-          selected ? "bg-row-selected" : "hover:bg-accent/60",
+          selected
+            ? "bg-row-selected forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : "hover:bg-accent/60",
         )}
       >
         <div
