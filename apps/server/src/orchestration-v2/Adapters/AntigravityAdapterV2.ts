@@ -933,7 +933,14 @@ export function makeAntigravityAcpAdapterFlavor(
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
-    capabilities: AntigravityProviderCapabilitiesV2,
+    capabilities: {
+      ...AntigravityProviderCapabilitiesV2,
+      turns: {
+        ...AntigravityProviderCapabilitiesV2.turns,
+        supportsActiveSteering: true,
+        ...(profileDirectory === undefined ? {} : { activeSteeringConfirmsRead: true }),
+      },
+    },
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,

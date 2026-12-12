@@ -927,13 +927,57 @@ export const ProviderEvents = {
   /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed";
+      readonly atPromptStart?: true;
+      readonly notification?: true;
+    },
   ) =>
     builder(
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { messages, turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        if (input.notification === true) {
+          const notificationMessage = messages.findLast(
+            (message) => message.delegatedCompletion !== undefined && message.runId !== null,
+          );
+          const notificationItem =
+            notificationMessage === undefined
+              ? undefined
+              : turnItems.findLast(
+                  (item) =>
+                    item.type === "notification" && item.runId === notificationMessage.runId,
+                );
+          if (
+            notificationMessage === undefined ||
+            notificationMessage.runId === null ||
+            notificationItem === undefined
+          ) {
+            return yield* new StepFailed({
+              message: `Provider.steerUpdated: ${turn.threadId} has no notification steer`,
+            });
+          }
+          return {
+            events: [
+              {
+                type: "steer.updated",
+                driver: turn.driver,
+                threadId: turn.threadId,
+                runId: notificationMessage.runId,
+                messageId: notificationMessage.id,
+                status: input.status,
+                ...(input.atPromptStart === undefined
+                  ? {}
+                  : { atPromptStart: input.atPromptStart }),
+              },
+            ],
+            ingested: (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.id === notificationItem.id &&
+              event.payload.status === input.status,
+          };
+        }
         const steer = turnItems.findLast(
           (item) => item.type === "user_message" && item.inputIntent === "steer",
         );
