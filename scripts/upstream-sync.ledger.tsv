@@ -8870,3 +8870,4 @@ a76626422d	take	preserve SPEECH_ANSWER_TIMEOUT in stream.ts and replayable CPU-r
 6da40b3302	take	omit mobile-nitro files; keep firstLineTitle export
 c309072ddc	take	preserve inlineContextLength (#968), corruptedNotes (#1018), and steer replaceAppNotes
 1234e16ec5	take	fix(pi): a subagent whose launch fails shows as failed instead of running (#54107)
+36024a8dd1	take	keep retireThread/otherWorkingThreads; add holdForTurnStart to ProviderTurnControlService.test.ts mock
