@@ -8831,3 +8831,4 @@ c22e61f7a7	take	Port mic & send button separation (omitted absent StageBackdropB
 2ba6274be6	take	Port linked-environment task options reporting (preserved withheldTokens on summary and adapted taskStatus({ taskId }) call signature in test)
 a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverlay.tsx
 033ddadca9	take	Port resumed native subagent thread un-settle and runless root_turn shell projection (preserved windowsNonAsciiWorktreePrefix alongside runlessWorkShellColumn)
+90e275a07a	take	Port paste PR URL into search to open PR on web & mobile (preserved openEnvironmentSettings and isImeKeyDown)
