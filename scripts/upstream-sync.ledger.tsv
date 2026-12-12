@@ -8762,3 +8762,4 @@ be97dbc73d	take	moveMissingEntries in CheckpointRollbackService; added settleInd
 91bb25cd19	take	fix(web): Files panel collapse-all icon matches its label when expand-all is active (#53849)
 bf3d21f6fd	take	Pi standalone bun-binary maintenance resolver; isolated HostProcess.Environment in driver.test.ts from host brew/mise
 5bc75c8e44	take	fix(provider-core): Codex permission-profile rejections say Full access is blocked by policy (#53854)
+a103941880	take	fix(shared): close open raw HTML anchors at Markdown links for thread search and bare placeholders (#53852)
