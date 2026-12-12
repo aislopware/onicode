@@ -8608,3 +8608,4 @@ af524659ee	take	resolved ProviderSessionManager.ts requiresAttachment conflict; 
 8308bf4e07	take	preserved windowsPrefix !== undefined in ProjectionStore INDEXED BY and WHERE BETWEEN while removing insideWorktreePath; updated ProjectionStore.test.ts to test c:/répo/wt/ Unicode folding; verified ProjectionStore, TaskFolders, and ws symlink tests
 d24be88f9f	take	fix(web): terminal links under a spaced folder end at a full-width mark (#53440)
 07eb5ad541	take	fix(server): match accented workspace searches in either case (#53442)
+fe5a0bc67c	take	Story testing framework, no-mock-soup lint rule with regenerated Onicode allowlist, and Onicode regression stories
