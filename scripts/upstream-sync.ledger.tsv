@@ -8832,3 +8832,4 @@ c22e61f7a7	take	Port mic & send button separation (omitted absent StageBackdropB
 a91ed384af	take	Port high-contrast stroke swatch styling in ImageAnnotationOverlay.tsx
 033ddadca9	take	Port resumed native subagent thread un-settle and runless root_turn shell projection (preserved windowsNonAsciiWorktreePrefix alongside runlessWorkShellColumn)
 90e275a07a	take	Port paste PR URL into search to open PR on web & mobile (preserved openEnvironmentSettings and isImeKeyDown)
+31a79a56dc	take	Port RTL textDirection on PullRequestStackLayerContent + browser test
