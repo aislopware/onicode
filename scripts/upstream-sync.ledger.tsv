@@ -8687,3 +8687,4 @@ e0147e09d7	take	kept graphemeFloor & TestArchive (0 JSZip)
 1d7095f79a	take	adapted intakeInput & removed stale addComposerImage in test
 5050fa229e	skip	motion-reduce:transition-none already present in apps/web/src/components/ui/tooltip.tsx
 e974ff50ba	take	applied to classic RN threadListV2, omitted absent client-runtime threadListV2, preserved (desktop) in docs
+52bd693577	take	kept array-based ONICODE_FAKE_CLAUDE_STDIN_MUST_NOT_CONTAIN
