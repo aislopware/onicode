@@ -3344,6 +3344,16 @@ describe("question answer paths", () => {
           ]),
           `你${gb18030Char.repeat(gb18030Repeat)}`,
         ],
+        [
+          "koi8-r-escaped",
+          String.raw`{\rtf1\ansi\ansicpg20866 \'f0\'d2\'c9\'d7\'c5\'d4}`,
+          "Привет",
+        ],
+        [
+          "koi8-u-escaped",
+          String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}}\f0 \'a6\'a7}`,
+          "ії",
+        ],
       ] as const) {
         const encodedPath = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(encodedPath, content);
