@@ -8937,3 +8937,4 @@ e05d775a4f	take	Ported collapsed question chip & compact stop action; omitted mo
 653c4c10a8	take	Ported excludeNetwork=true for glibc report check; preserved @onicode/shared/HostProcess keys
 c388040174	take	fix(web): right-to-left workflow thread titles keep their start when cut off (#54233)
 8d6879c780	skip	--note removed mobile-nitro surface (verified classic RN SettingsScheduledTasksRouteScreen + scheduled-task-editor-state snapshot draft once on onEdit and guard saves with expected)
+2eca90e084	take	Ported device-level dictation toggle; omitted mobile-nitro, scrubbed docs/user/voice-input.md (desktop + mobile only), added 3d73d849ff490318 across 11 mobile locales
