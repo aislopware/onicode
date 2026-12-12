@@ -196,6 +196,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { threadDetailToShell } from "../../state/use-thread-selection";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -434,7 +435,11 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     // Recomputed on return to the foreground: a phone's timers pause while it sleeps, so a wake
     // that passed meanwhile shows only then. A backgrounded phone also skips shell work.
     if (!get(appActiveAtom)) return null;
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
+    const listedShell = get(environmentThreadShells.threadShellAtom(ref));
+    const detail = listedShell === null ? get(environmentThreadDetails.threadAtom(ref)) : null;
+    const shell =
+      listedShell ??
+      (detail === null ? null : threadDetailToShell(ref.environmentId, detail.projection));
     if (shell === null) return null;
     const nowMs = Date.now();
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });

@@ -642,6 +642,8 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertFalse(card.extras.getBoolean(NotificationCompat.EXTRA_COLORIZED))
     assertTrue(card.flags and Notification.FLAG_ONGOING_EVENT != 0)
     assertEquals(Notification.VISIBILITY_PRIVATE, card.visibility)
+    assertTrue(alert.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+    assertFalse(card.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
   }
 
   @Test

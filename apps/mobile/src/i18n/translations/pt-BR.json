@@ -12434,8 +12434,9 @@
   "41795c0bd18cfc26": "Mostrar todos os ambientes em um cartão",
   "52af2a6684970257": "Um cartão por ambiente",
   "86278338501a7970": "Notificar-me sobre",
+  "59371882df9c7d83": "Enviando teste…",
   "92090429a93a12a2": "Um ambiente entra no cartão escolhido assim que é vinculado a ele.",
-  "d1f89dac50e37b16": "Toque em um ambiente registrado para enviar uma notificação de teste.",
+  "171e5a1b243a494c": "Toque em um ambiente registrado para enviar uma notificação de teste ou em um com falha para tentar novamente.",
   "e6a12b29a5c2e085": "Pesquisar pacotes",
   "5446e5374cd0f737": "Pesquisar licenças de código aberto",
   "4a80e125de9c47ab": "Limpar pesquisa de pacotes",
@@ -15337,6 +15338,8 @@
   "b93a0fc300745519": "Não foi possível sincronizar as mensagens",
   "31bba4f1e8eedc76": "Sincronizando mensagens…",
   "df4264a13829e7f0": "Carregando mensagens…",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir",
   "99176868269d7231": "Mais",
   "ed12ae36a17a12b7": [
     [
@@ -16524,7 +16527,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

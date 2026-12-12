@@ -1,9 +1,14 @@
 import { useAtomMount } from "@effect/atom-react";
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@onicode/client-runtime/state/entities";
+import {
+  deriveLatestThreadRun,
+  deriveThreadRuntime,
+} from "@onicode/client-runtime/state/thread-execution";
 import { threadWokeAt } from "@onicode/client-runtime/state/thread-settled";
 import { createThreadVisitTracker } from "@onicode/client-runtime/state/thread-visits";
 import { type ScopedThreadRef } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -12,7 +17,11 @@ import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/docume
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { userPresentAtom } from "../../lib/userPresence";
 import { useUiStateStore } from "../../uiStateStore";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads";
 
 // A thread pop-out is viewed through its own window, so each window has its own tracker.
 const threadVisitTrackers = new WeakMap<Window, ReturnType<typeof createThreadVisitTracker>>();
@@ -21,7 +30,42 @@ const threadVisitTrackers = new WeakMap<Window, ReturnType<typeof createThreadVi
 const wakeAwareVisitShell = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
+    const listedShell = get(environmentThreadShells.threadShellAtom(ref));
+    const detail = listedShell === null ? get(environmentThreadDetails.threadAtom(ref)) : null;
+    const shell =
+      listedShell ??
+      (detail === null
+        ? null
+        : (() => {
+            const { projection } = detail;
+            const { thread } = projection;
+            const latestRun = deriveLatestThreadRun(projection);
+            const runtime = deriveThreadRuntime(projection);
+            const pendingRequest =
+              projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+            return {
+              environmentId: ref.environmentId,
+              id: thread.id,
+              updatedAt: DateTime.formatIso(thread.updatedAt),
+              lastVisitedAt:
+                thread.lastVisitedAt === null ? null : DateTime.formatIso(thread.lastVisitedAt),
+              opens: thread.opens ?? null,
+              latestRun,
+              runtime,
+              snoozedUntil:
+                thread.snoozedUntil == null ? null : DateTime.formatIso(thread.snoozedUntil),
+              snoozedAt: thread.snoozedAt == null ? null : DateTime.formatIso(thread.snoozedAt),
+              hasPendingApprovals:
+                pendingRequest !== null &&
+                pendingRequest.kind !== "user_input" &&
+                pendingRequest.kind !== "auth_refresh",
+              hasPendingUserInput: pendingRequest?.kind === "user_input",
+              pendingUserInputAt:
+                pendingRequest?.kind === "user_input"
+                  ? DateTime.formatIso(pendingRequest.createdAt)
+                  : null,
+            };
+          })());
     if (shell === null) return null;
     const nowMs = Date.now();
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });

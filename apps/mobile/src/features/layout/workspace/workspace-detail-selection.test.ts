@@ -1,6 +1,8 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  prepareWorkspaceDetailLink,
+  registerWorkspaceDetailLinkPreparer,
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
   workspaceDetailLinkAction,
@@ -142,5 +144,19 @@ describe("workspaceDetailLinkAction", () => {
         routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAppearance" }],
       }),
     ).toBeUndefined();
+  });
+
+  it("delegates deep-link preparation to the mounted workspace layout and cleans up on unmount", () => {
+    expect(prepareWorkspaceDetailLink(threadA)).toBe(false);
+    const prepared: Array<WorkspaceDetail> = [];
+    const dispose = registerWorkspaceDetailLinkPreparer((detail) => prepared.push(detail));
+    try {
+      expect(prepareWorkspaceDetailLink(threadA)).toBe(true);
+      expect(prepareWorkspaceDetailLink(pullRequest)).toBe(true);
+      expect(prepared).toEqual([threadA, pullRequest]);
+    } finally {
+      dispose();
+    }
+    expect(prepareWorkspaceDetailLink(threadB)).toBe(false);
   });
 });

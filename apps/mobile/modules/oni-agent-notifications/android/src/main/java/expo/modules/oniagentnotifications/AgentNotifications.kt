@@ -295,11 +295,13 @@ object AgentNotifications {
           "${extras.getCharSequence(Notification.EXTRA_TEXT)}"
       )
     }
-    val lead = children.first().notification.extras
+    val leadNotification = children.first().notification
+    val lead = leadNotification.extras
     val title = lead.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
     val body = lead.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
     val path = lead.getString(EXTRA_ALERT_PATH)
     val summary = base(context, ALERT_CHANNEL)
+      .setWhen(leadNotification.`when`)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(style)
@@ -519,7 +521,7 @@ object AgentNotifications {
       .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setShowWhen(false)
+      .setShowWhen(channel == ALERT_CHANNEL)
 
   private fun contentIntent(
     context: Context,

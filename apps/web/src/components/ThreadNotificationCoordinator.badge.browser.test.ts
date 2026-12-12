@@ -558,3 +558,161 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
+
+it("closes open in-app toasts on remote visit, approval resolution, snooze, and replaces duplicates per thread", async () => {
+  await using app = setup();
+  focused = true;
+  state.inApp = true;
+  let nextToastId = 0;
+  state.toast.mockImplementation(() => `toast-${(nextToastId += 1)}`);
+  app.start();
+
+  // Remote approval resolution closes the open in-app toast.
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-1" }));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  state.shells.set("one", shell({ hasPendingApprovals: false }));
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
+
+  // A new notification for the same thread replaces the earlier open toast rather than stacking.
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-2" }));
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-3" }));
+  expect(state.closeToast).toHaveBeenCalledWith("toast-2");
+  expect(state.toast).toHaveBeenCalledTimes(3);
+
+  // Remote visit closes a completion toast, and remote snooze closes a completion toast too.
+  state.shells.set("one", shell({ hasPendingApprovals: false }));
+  const completedAt = "2026-09-13T07:05:00.000Z";
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId: "done-1", state: "completed", completedAt },
+          }),
+          lastVisitedAt: null,
+        },
+      ],
+    }),
+  });
+  expect(state.toast).toHaveBeenCalledTimes(4);
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId: "done-1", state: "completed", completedAt },
+          }),
+          lastVisitedAt: DateTime.makeUnsafe("2026-09-13T07:06:00.000Z"),
+        },
+      ],
+    }),
+  });
+  expect(state.closeToast).toHaveBeenCalledWith("toast-4");
+
+  state.shells.set(
+    "one",
+    shell({ latestTurn: { turnId: "done-2", state: "running", completedAt: null } }),
+  );
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: {
+              turnId: "done-2",
+              state: "completed",
+              completedAt: "2026-09-13T07:10:00.000Z",
+            },
+          }),
+          lastVisitedAt: null,
+        },
+      ],
+    }),
+  });
+  expect(state.toast).toHaveBeenCalledTimes(5);
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: {
+              turnId: "done-2",
+              state: "completed",
+              completedAt: "2026-09-13T07:10:00.000Z",
+            },
+          }),
+          lastVisitedAt: null,
+          snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          snoozedAt: DateTime.makeUnsafe("2026-09-13T07:11:00.000Z"),
+        },
+      ],
+    }),
+  });
+  expect(state.closeToast).toHaveBeenCalledWith("toast-5");
+});
+
+it("closes a pending OS notification and clears badge on remote snooze or direct route navigation", async () => {
+  await using app = setup();
+  app.start();
+
+  // Remote snooze closes pending completion notification and updates dock badge.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: {
+              turnId: "snooze-turn",
+              state: "completed",
+              completedAt: "2026-09-13T07:05:00.000Z",
+            },
+          }),
+          lastVisitedAt: null,
+        },
+      ],
+    }),
+  });
+  const snoozedNotification = TestNotification.sent.at(-1)!;
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: {
+              turnId: "snooze-turn",
+              state: "completed",
+              completedAt: "2026-09-13T07:05:00.000Z",
+            },
+          }),
+          lastVisitedAt: null,
+          snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          snoozedAt: DateTime.makeUnsafe("2026-09-13T07:06:00.000Z"),
+        },
+      ],
+    }),
+  });
+  expect(snoozedNotification.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Navigating to a thread also clears its pending OS notification even without a focus event.
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-nav" }));
+  const navNotification = TestNotification.sent.at(-1)!;
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  app.openThread("one", "thread");
+  expect(navNotification.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});

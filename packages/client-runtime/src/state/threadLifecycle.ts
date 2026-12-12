@@ -19,6 +19,7 @@ import {
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+  readonly trackPending: boolean;
   sequence?: number;
 }
 
@@ -62,7 +63,11 @@ export function createOptimisticThreadLifecycle(
   const pendingThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
       (get): ReadonlySet<ThreadId> =>
-        new Set(get(pendingAtom(environmentId)).map((update) => update.threadId)),
+        new Set(
+          get(pendingAtom(environmentId))
+            .filter((update) => update.trackPending)
+            .map((update) => update.threadId),
+        ),
     ),
   );
 
@@ -78,11 +83,13 @@ export function createOptimisticThreadLifecycle(
       now: DateTime.Utc,
       accepted: boolean,
     ) => OrchestrationV2ThreadShell,
+    options?: { readonly trackPending?: boolean },
   ): AtomCommand<
     { readonly environmentId: EnvironmentId; readonly input: Input },
     ShellCommandReceipt["value"],
     E
   > {
+    const trackPending = options?.trackPending ?? true;
     return {
       label: command.label,
       run: (registry, target) =>
@@ -95,6 +102,7 @@ export function createOptimisticThreadLifecycle(
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
             apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+            trackPending,
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));

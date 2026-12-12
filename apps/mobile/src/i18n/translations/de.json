@@ -12420,8 +12420,9 @@
   "41795c0bd18cfc26": "Alle Umgebungen auf einer Karte zeigen",
   "52af2a6684970257": "Eine Karte pro Umgebung",
   "86278338501a7970": "Benachrichtige mich bei",
+  "59371882df9c7d83": "Test wird gesendet…",
   "92090429a93a12a2": "Eine Umgebung erscheint auf der gewählten Karte, sobald sie mit dieser verknüpft ist.",
-  "d1f89dac50e37b16": "Tippe auf eine registrierte Umgebung, um eine Testbenachrichtigung zu senden.",
+  "171e5a1b243a494c": "Tippe auf eine registrierte Umgebung, um eine Testbenachrichtigung zu senden, oder auf eine fehlgeschlagene, um es erneut zu versuchen.",
   "e6a12b29a5c2e085": "Pakete suchen",
   "5446e5374cd0f737": "Open-Source-Lizenzen durchsuchen",
   "4a80e125de9c47ab": "Paketsuche leeren",
@@ -15357,6 +15358,8 @@
   "b93a0fc300745519": "Nachrichten konnten nicht synchronisiert werden",
   "31bba4f1e8eedc76": "Nachrichten werden synchronisiert…",
   "df4264a13829e7f0": "Nachrichten werden geladen…",
+  "41c31c6ea26aba37": "Organisieren",
+  "cdba86ce40c29852": "Übergeben",
   "99176868269d7231": "Mehr",
   "ed12ae36a17a12b7": [
     [
@@ -16548,7 +16551,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

@@ -720,4 +720,32 @@ describe("createSteadyShellAtoms", () => {
     releaseRows();
     releaseHeader();
   });
+
+  it("shows fresh rows at once when a replacement socket caught up while the list was off screen", () => {
+    const preBackground = rows(1, [thread("done")]);
+    const visited = rows(2, [{ ...thread("done"), lastVisitedAt: v2ThreadShell.updatedAt }]);
+    const oldSession = { id: "socket-1" };
+    const newSession = { id: "socket-2" };
+
+    // Before background: list shows preBackground on socket-1.
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [{ ...shell(A, preBackground, "live", 1), synchronizedSession: oldSession }],
+      0,
+    );
+    expect(shown(state, A)).toBe(preBackground);
+
+    // User taps a notification from background -> app opens Thread (Home off-screen) -> dead socket-1
+    // is replaced by socket-2 and thread.visit updates the snapshot -> user taps Back to Home.
+    // Even without observing an intermediate synchronizing step, the new session confirms liveness.
+    state = stepSteadyShells(
+      state,
+      [{ ...shell(A, visited, "live", 1), synchronizedSession: newSession }],
+      1_000,
+      signals(1),
+    );
+    expect(shown(state, A)).toBe(visited);
+    expect(state.shells.get(A)?.unconfirmed).toBe(false);
+    expect(state.releaseAt).toBeNull();
+  });
 });

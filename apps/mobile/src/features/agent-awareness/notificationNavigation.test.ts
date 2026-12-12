@@ -1,9 +1,10 @@
-import type { NotificationResponse } from "expo-notifications";
+import type { Notification, NotificationResponse } from "expo-notifications";
 import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { clearAndroidThreadNotification, getAndroidActiveAlertPaths } from "./androidNotifications";
+import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import {
   dismissStalePresentedNotifications,
   installAgentNotificationNavigation,
@@ -11,8 +12,11 @@ import {
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
+  agentNotificationIds,
   extractAgentNotificationDeepLink,
   isThreadNotificationStale,
+  notificationDateMs,
+  notificationIdsForEnvironment,
   notificationIdsForThread,
   routeAgentNotificationResponseOnce,
   threadDeepLinkOnScreen,
@@ -46,9 +50,14 @@ vi.mock("./androidNotifications", () => ({
   getAndroidActiveAlertPaths: vi.fn(() => []),
 }));
 
-function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
+function responseWithData(
+  data: Record<string, unknown>,
+  identifier = "notification-1",
+  date?: number,
+) {
   return {
     notification: {
+      ...(date === undefined ? {} : { date }),
       request: {
         identifier,
         content: {
@@ -210,6 +219,80 @@ describe("isThreadNotificationStale", () => {
         pendingSubagentRequest: { kind: "approval" },
       }),
     ).toBe(true);
+    // Snoozed future completion is stale, expired snooze (woke) stays unread, and stopped/resumed runs are stale.
+    const nowMs = Date.parse("2026-11-12T12:05:00.000Z");
+    expect(
+      isThreadNotificationStale({ ...baseShell, snoozedUntil: "2026-11-12T13:00:00.000Z" }, nowMs),
+    ).toBe(true);
+    expect(
+      isThreadNotificationStale(
+        {
+          ...baseShell,
+          snoozedUntil: "2026-11-12T13:00:00.000Z",
+          pendingRuntimeRequest: { kind: "command" },
+        },
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale({ ...baseShell, snoozedUntil: "2026-11-12T12:04:00.000Z" }, nowMs),
+    ).toBe(false);
+    expect(isThreadNotificationStale({ ...baseShell, latestRunStopRequested: true })).toBe(true);
+    expect(isThreadNotificationStale({ ...baseShell, activityRunStatus: "running" })).toBe(true);
+  });
+});
+
+describe("notificationIdsForEnvironment & agentNotificationIds", () => {
+  it("selects thread, grouped, and test alerts by environment while leaving non-Onicode alerts alone", () => {
+    const delivered = [
+      responseWithData({ deepLink: "/threads/env-a/t1" }, "a-thread").notification,
+      responseWithData({ environmentId: "env-a", threadId: "", deepLink: "/" }, "a-test")
+        .notification,
+      responseWithData({ deepLink: "/threads/env-b/t2" }, "b-thread").notification,
+      responseWithData({ foo: "bar" }, "unrelated").notification,
+    ];
+    expect(notificationIdsForEnvironment(delivered, "env-a")).toEqual(["a-thread", "a-test"]);
+    expect(agentNotificationIds(delivered)).toEqual(["a-thread", "a-test", "b-thread"]);
+  });
+});
+
+describe("foregroundNotificationBehavior", () => {
+  it("suppresses alerts for the thread on screen or threads already stale on another device", () => {
+    const onScreenAlert = responseWithData(
+      { deepLink: "/threads/env-1/open" },
+      "open-alert",
+      1_700_000_000,
+    ).notification as Notification;
+    expect(
+      foregroundNotificationBehavior(onScreenAlert, "/threads/env-1/open").shouldShowBanner,
+    ).toBe(false);
+
+    const staleAlert = responseWithData(
+      { deepLink: "/threads/env-1/read" },
+      "read-alert",
+      1_700_000_000,
+    ).notification as Notification;
+    const isThreadStale = vi.fn(({ threadId }) => threadId === "read");
+    expect(
+      foregroundNotificationBehavior(staleAlert, "/threads/env-1/open", isThreadStale)
+        .shouldShowBanner,
+    ).toBe(false);
+    expect(isThreadStale).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      threadId: "read",
+      deliveredAtMs: 1_700_000_000_000,
+    });
+
+    const freshAlert = responseWithData(
+      { deepLink: "/threads/env-1/fresh" },
+      "fresh-alert",
+      1_700_000_000_000,
+    ).notification as Notification;
+    expect(
+      foregroundNotificationBehavior(freshAlert, "/threads/env-1/open", isThreadStale)
+        .shouldShowBanner,
+    ).toBe(true);
+    expect(notificationDateMs({ notification: freshAlert })).toBe(1_700_000_000_000);
   });
 });
 
@@ -241,6 +324,27 @@ describe("routeAgentNotificationResponseOnce", () => {
 
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
     expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("distinguishes later alerts sharing a collapse id by delivery date and bounds dedupe memory", () => {
+    const handledResponseIds = new Set<string>();
+    const navigate = vi.fn();
+    const first = responseWithData({ deepLink: "/threads/env/thread" }, "collapse-thread", 1_000);
+    const second = responseWithData({ deepLink: "/threads/env/thread" }, "collapse-thread", 2_000);
+
+    routeAgentNotificationResponseOnce({ handledResponseIds, response: first, navigate });
+    routeAgentNotificationResponseOnce({ handledResponseIds, response: first, navigate });
+    routeAgentNotificationResponseOnce({ handledResponseIds, response: second, navigate });
+    expect(navigate).toHaveBeenCalledTimes(2);
+
+    for (let i = 0; i < 150; i += 1) {
+      routeAgentNotificationResponseOnce({
+        handledResponseIds,
+        response: responseWithData({ id: `alert-${i}`, deepLink: "/threads/env/thread" }),
+        navigate,
+      });
+    }
+    expect(handledResponseIds.size).toBe(128);
   });
 });
 

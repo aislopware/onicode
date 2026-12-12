@@ -37,6 +37,10 @@ import {
   configureAndroidAgentNotifications,
   supportsAndroidAgentNotifications,
 } from "./androidNotifications";
+import {
+  dismissAllAgentNotifications,
+  dismissEnvironmentAgentNotifications,
+} from "./notificationNavigation";
 import { nativeDeviceKeys } from "./deviceAttestation";
 import { makeEnvironmentPushClient } from "./environmentPush";
 import { makePushGatewayClient, pushGatewayUrl } from "./pushGateway";
@@ -281,12 +285,15 @@ const syncAll = Effect.fn("AgentAwareness.syncAll")(function* (input: Context) {
       server: prepared ? yield* environmentClient(prepared) : null,
     });
     clearAndroidEnvironmentNotifications(environmentId);
+    void dismissEnvironmentAgentNotifications(environmentId);
     setEnvironmentStatus(environmentId, null);
   }
   if (Platform.OS === "android") {
     if (preferences.enabled)
       configureAndroidAgentNotifications(input.deviceId, preferences.activity);
     else clearAndroidAgentNotifications();
+  } else if (Platform.OS === "ios" && !preferences.enabled) {
+    void dismissAllAgentNotifications();
   }
   if (plan.sync.length === 0) {
     updateStatus((current) => ({ ...current, error: null, environments: new Map() }));
@@ -671,6 +678,16 @@ export function installAgentAwareness(): () => void {
   return () => {
     for (const dispose of disposers) dispose();
   };
+}
+
+export function retryAgentAwarenessEnvironment(environmentId: EnvironmentId): void {
+  const current = appAtomRegistry.get(agentAwarenessStatusAtom).environments.get(environmentId);
+  if (current === undefined || current._tag === "unreachable" || current._tag === "failed") {
+    setEnvironmentStatus(environmentId, { _tag: "pending" });
+  }
+  probeEnvironmentHttpOrigin(environmentId);
+  void reconcile();
+  requestSync();
 }
 
 export async function sendAgentNotificationTest(

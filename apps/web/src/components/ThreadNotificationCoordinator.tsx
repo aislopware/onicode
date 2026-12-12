@@ -99,6 +99,22 @@ export function startThreadNotifications(
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  const isNotificationResolved = (
+    entry: {
+      readonly visitedAtMs: number;
+      readonly kind: ThreadNotificationKind;
+      readonly attention: string | null;
+    },
+    state: NotificationState,
+    now: number,
+  ) =>
+    visitedAtMs(state.thread) > entry.visitedAtMs ||
+    state.thread.archivedAt !== null ||
+    (state.raw.settledOverride === "settled" && state.attention === null) ||
+    (entry.kind === "completion" &&
+      state.attention === null &&
+      isSnoozedForNotification(state.thread, state.completedAt, now)) ||
+    (entry.kind === "input" && state.attention !== entry.attention);
   const trackNotification = (
     environmentId: EnvironmentId,
     state: NotificationState,
@@ -117,34 +133,55 @@ export function startThreadNotifications(
     });
     setNotificationBadge(pending.size);
   };
-  // Close pending desktop notifications once the thread is visited elsewhere, archived,
-  // settled, or its pending approval/input attention clears remotely.
-  const closeResolvedPending = (environmentId: EnvironmentId, state: NotificationState) => {
-    const tag = threadNotificationTag(environmentId, state.thread.id);
-    const entry = pending.get(tag);
-    if (entry === undefined) return;
-    const resolved =
-      visitedAtMs(state.thread) > entry.visitedAtMs ||
-      state.thread.archivedAt !== null ||
-      (state.raw.settledOverride === "settled" && state.attention === null) ||
-      (entry.kind === "input" && state.attention !== entry.attention);
-    if (!resolved) return;
-    entry.notification.close();
-    pending.delete(tag);
-    setNotificationBadge(pending.size);
-  };
-  // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  // Toast entries by thread key, so hiding, opening, resolving remotely, or removing its environment closes them.
+  const openToasts = new Map<
+    string,
+    Array<{
+      readonly toastId: ToastId;
+      readonly visitedAtMs: number;
+      readonly kind: ThreadNotificationKind;
+      readonly attention: string | null;
+    }>
+  >();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
+    const remaining = (openToasts.get(key) ?? []).filter((entry) => entry.toastId !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
   };
   const closeToasts = (shouldClose: (key: string) => boolean) => {
-    for (const [key, toastIds] of openToasts) {
+    for (const [key, entries] of openToasts) {
       if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+      for (const entry of entries) toastManager.close(entry.toastId);
       openToasts.delete(key);
+    }
+  };
+  // Close pending desktop notifications and open in-app toasts once the thread is visited elsewhere,
+  // archived, settled, snoozed, or its pending approval/input attention clears remotely.
+  const closeResolvedPending = (
+    environmentId: EnvironmentId,
+    state: NotificationState,
+    now: number,
+  ) => {
+    const tag = threadNotificationTag(environmentId, state.thread.id);
+    const entry = pending.get(tag);
+    if (entry !== undefined && isNotificationResolved(entry, state, now)) {
+      entry.notification.close();
+      pending.delete(tag);
+      setNotificationBadge(pending.size);
+    }
+    const toastKey = threadKey({ environmentId, threadId: state.thread.id });
+    const toasts = openToasts.get(toastKey);
+    if (toasts !== undefined) {
+      const remaining = [];
+      for (const toast of toasts) {
+        if (isNotificationResolved(toast, state, now)) {
+          toastManager.close(toast.toastId);
+        } else {
+          remaining.push(toast);
+        }
+      }
+      if (remaining.length === 0) openToasts.delete(toastKey);
+      else if (remaining.length !== toasts.length) openToasts.set(toastKey, remaining);
     }
   };
   const activeThread = () =>
@@ -157,6 +194,13 @@ export function startThreadNotifications(
     if (environmentId === undefined || threadId === undefined) return;
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
+    const tag = threadNotificationTag(environmentId, threadId);
+    const pendingEntry = pending.get(tag);
+    if (pendingEntry !== undefined) {
+      pendingEntry.notification.close();
+      pending.delete(tag);
+      setNotificationBadge(pending.size);
+    }
   };
   // A notification shown before the tag filter turned on must not stay on screen. While hiding,
   // one whose thread left the live list (archived) cannot be judged, so it closes too.
@@ -232,6 +276,8 @@ export function startThreadNotifications(
         isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
+      // Replace any earlier open toast for this thread rather than stacking duplicates.
+      closeToasts((key) => key === toastKey);
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -264,7 +310,15 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      openToasts.set(toastKey, [
+        ...(openToasts.get(toastKey) ?? []),
+        {
+          toastId,
+          visitedAtMs: visitedAtMs(state.thread),
+          kind,
+          attention: state.attention,
+        },
+      ]);
       return;
     }
     if (
@@ -319,6 +373,7 @@ export function startThreadNotifications(
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
+    const now = Date.now();
     for (const rawThread of threads) {
       if (
         isShownUnderParent(
@@ -369,7 +424,7 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
-      closeResolvedPending(environmentId, state);
+      closeResolvedPending(environmentId, state, now);
     }
     const pendingBeforePrune = pending.size;
     for (const [tag, pendingEntry] of pending) {
@@ -387,7 +442,6 @@ export function startThreadNotifications(
     entry.reconnecting = false;
     entry.previous = next;
     entry.gate.retain(new Set(next.keys()));
-    const now = Date.now();
     for (const [prior, state] of changed) {
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,

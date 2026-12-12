@@ -131,3 +131,26 @@ export function workspaceDetailLinkAction(
     return undefined;
   return selectWorkspaceDetail({ name: page.name, params: page.params } as WorkspaceDetail);
 }
+
+type WorkspaceDetailLinkPreparer = (detail: WorkspaceDetail) => void;
+let detailLinkPreparer: WorkspaceDetailLinkPreparer | null = null;
+
+/**
+ * Registers the mounted workspace layout's handler so deep links and notification taps settle
+ * panes, sync the active workspace tab, and preload the thread just like a list-row tap.
+ */
+export function registerWorkspaceDetailLinkPreparer(
+  preparer: WorkspaceDetailLinkPreparer,
+): () => void {
+  detailLinkPreparer = preparer;
+  return () => {
+    if (detailLinkPreparer === preparer) detailLinkPreparer = null;
+  };
+}
+
+/** Runs the registered workspace preparer if mounted; returns whether one handled the link. */
+export function prepareWorkspaceDetailLink(detail: WorkspaceDetail): boolean {
+  if (detailLinkPreparer === null) return false;
+  detailLinkPreparer(detail);
+  return true;
+}

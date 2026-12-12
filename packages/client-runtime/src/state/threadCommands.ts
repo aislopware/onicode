@@ -161,6 +161,40 @@ function applySnooze(
       };
 }
 
+function applyVisit(
+  thread: OrchestrationV2ThreadShell,
+  visitedAt: string,
+): OrchestrationV2ThreadShell {
+  // Legacy servers omit lastVisitedAt so clients fall back to local visit tracking.
+  if (thread.lastVisitedAt === undefined) return thread;
+  const parsed = DateTime.make(visitedAt);
+  if (Option.isNone(parsed)) return thread;
+  if (
+    thread.lastVisitedAt !== null &&
+    DateTime.toEpochMillis(parsed.value) <= DateTime.toEpochMillis(thread.lastVisitedAt)
+  ) {
+    return thread;
+  }
+  return { ...thread, lastVisitedAt: parsed.value };
+}
+
+function applyMarkUnread(
+  thread: OrchestrationV2ThreadShell,
+  now: DateTime.Utc,
+): OrchestrationV2ThreadShell {
+  if (thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null) return thread;
+  const snoozeExpired =
+    thread.snoozedUntil != null &&
+    DateTime.toEpochMillis(thread.snoozedUntil) <= DateTime.toEpochMillis(now);
+  return {
+    ...thread,
+    lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+    ...(snoozeExpired
+      ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
+      : {}),
+  };
+}
+
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
@@ -363,13 +397,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     visit: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:visit",
-      execute: visitThread,
+      execute: withShellReceipt(visitThread),
       scheduler,
       concurrency,
     }),
     markUnread: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:mark-unread",
-      execute: markThreadUnread,
+      execute: withShellReceipt(markThreadUnread),
       scheduler,
       concurrency,
     }),
@@ -609,6 +643,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    markUnread: rowAction(sent.markUnread),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -754,5 +789,14 @@ export function createThreadEnvironmentAtoms<R, E>(
       modelSelection: input.modelSelection,
       ...(input.accountRouting !== undefined ? { accountRouting: input.accountRouting } : {}),
     })),
+    // Advance/rewind read state immediately so Back navigation and Mark as unread never flash stale badges.
+    visit: optimistic.wrap(commands.visit, (thread, input) => applyVisit(thread, input.visitedAt), {
+      trackPending: false,
+    }),
+    markUnread: optimistic.wrap(
+      commands.markUnread,
+      (thread, _input, now) => applyMarkUnread(thread, now),
+      { trackPending: false },
+    ),
   };
 }

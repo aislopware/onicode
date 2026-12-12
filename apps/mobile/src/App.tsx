@@ -114,7 +114,11 @@ import {
   recordWorkspaceSelections,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
-import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
+import {
+  prepareWorkspaceDetailLink,
+  workspaceDetailLinkAction,
+} from "./features/layout/workspace/workspace-detail-selection";
+import { startOpeningDetail } from "./features/layout/workspace/useSelectWorkspaceDetail";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
   markCrashReportingAppLoaded,
@@ -178,8 +182,13 @@ const appLinking = {
   ): ReturnType<typeof getActionFromState> => {
     const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
     const selection = workspaceDetailLinkAction(state);
-    // A link to a chat is a choice of that chat, also when the app had reopened that same chat.
-    if (selection?.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+    if (selection) {
+      if (!prepareWorkspaceDetailLink(selection.payload.detail)) {
+        // Cold start before AdaptiveWorkspaceLayout mounts: clear reopened marker and preload thread.
+        if (selection.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+        startOpeningDetail(selection.payload.detail);
+      }
+    }
     return (
       // Our router handles the selection; React Navigation's type only lists its own actions.
       (selection as ReturnType<typeof getActionFromState>) ??
@@ -238,6 +247,8 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+const MISSING_THREAD_STALE_GRACE_MS = 30_000;
+
 const appServiceDisposers = [
   installCrashReporting(),
   installUiRuntimeMemoryWarningGc(),
@@ -257,7 +268,7 @@ const appServiceDisposers = [
   startIncomingShareInbox(),
   installAppShortcuts(linkToAppPath),
   installAgentNotificationNavigation(linkToAppPath, {
-    isThreadStale: ({ environmentId, threadId }) => {
+    isThreadStale: ({ environmentId, threadId, deliveredAtMs }) => {
       const envId = environmentId as EnvironmentId;
       const tid = threadId as ThreadId;
       const shell = appAtomRegistry.get(
@@ -270,7 +281,9 @@ const appServiceDisposers = [
         });
       }
       const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
-      return envShell.status === "live" && envShell.removedAt.has(tid);
+      if (envShell.status !== "live") return false;
+      if (envShell.removedAt.has(tid)) return true;
+      return deliveredAtMs != null && Date.now() - deliveredAtMs >= MISSING_THREAD_STALE_GRACE_MS;
     },
     subscribeThreadUpdates: (trigger) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
