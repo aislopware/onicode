@@ -8789,3 +8789,4 @@ cb752a60bd	take	restore workspaceStrategy on project switch-back in web and clas
 dd6b97ae2f	take	take-adapted: preserved Onicode clearProviderRetryWatch/providerRetryWatch fiber cancellation in watchProviderRetry, heldAppContext option threaded into prepareNativeTurn, codexRefusedRequest additionalContext rollback in startNativeTurn, and keep-steered-notes test case
 7479caa6bf	skip	removed surface: telemetry/ToolFailures.FailureCode absent in Onicode; zero user/agent/Code-Mode behavior change
 68369c3dde	take	take: resolved Fiber import conflict in McpClientOAuth.test.ts; preserved #1014 callbackPort
+f871132971	take	fix(client-runtime): decode UTF-8 byte escapes in work-log command text (#53912)
