@@ -8650,3 +8650,4 @@ d1d555af3a	take	Ported Legal search term on open-source-licenses; dropped remove
 dca7dca53b	take	Ported embedded EPUB clip mediaFragment preservation on OfficeArchive
 563a6821b7	take	Ported atomic worktree removal with moveTree rollback, preserving Onicode removeFolder timeout/forceKillAfter/collectStderrTail and removeEmptyDirectory.ts
 9bbcfe1b92	take	fix(web): Copy as PNG keeps punctuation beside its word in mixed-direction cells (#53506)
+dca0a88f02	take	fix(web): thread context chip lays an RTL title out right to left (#53505)
