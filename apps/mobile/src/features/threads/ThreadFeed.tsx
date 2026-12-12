@@ -2432,7 +2432,10 @@ function renderFeedEntry(
             onPress={props.onOpenAgents}
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
-            <Text numberOfLines={1} className="shrink font-oni-medium text-sm text-foreground-muted">
+            <Text
+              numberOfLines={1}
+              className="shrink font-oni-medium text-sm text-foreground-muted"
+            >
               {agentsLabel}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />

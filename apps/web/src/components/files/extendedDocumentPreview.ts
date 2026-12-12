@@ -530,6 +530,10 @@ function odsParagraphText(node: XmlNode): string {
     if (fieldHidden) return "";
     if (fieldHidden === false && value !== undefined) return value;
   }
+  if (node.name === "text:ruby-text") {
+    const reading = node.children.map(odsParagraphText).join("");
+    return reading.trim() ? `(${reading})` : "";
+  }
   return node.children.length ? node.children.map(odsParagraphText).join("") : text(node);
 }
 function odsCellText(cell: XmlNode): string {

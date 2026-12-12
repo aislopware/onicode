@@ -1738,7 +1738,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             }
           >
             {history ? (
-              <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
+              <QuestionAnswerHistory
+                environmentId={props.environmentId}
+                entries={history.entries}
+              />
             ) : null}
             {viewedImagePath ? (
               <View className="pb-1.5">

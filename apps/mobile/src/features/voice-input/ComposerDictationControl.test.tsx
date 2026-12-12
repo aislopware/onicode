@@ -57,6 +57,13 @@ vi.mock("../../components/ui/useAndroidControlSizing", () => ({
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ session: { showSilenceNote: () => false } }),
 }));
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ navigate: vi.fn() }),
+}));
+vi.mock("../layout/workspace-inspector-sheet", async () => {
+  const { createContext } = await import("react");
+  return { InspectorSheetContext: createContext(null) };
+});
 vi.mock("./VoiceInputProvider", () => ({
   voiceInputAtom: {},
 }));
