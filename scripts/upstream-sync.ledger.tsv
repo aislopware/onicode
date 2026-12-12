@@ -9078,3 +9078,4 @@ feb9328cb2	take	also removed duplicate driverKind/configSchema/defaultConfig fro
 b4a938febc	take	preserved Onicode interactive div branch alongside Usage Limits link preference
 ff273bb91d	take	preserved Capy text-foreground/80 token in SidebarThreadTooltip
 c7cf6ecf7c	take	preserved ProjectFavicon fallbackProjects
+7986bf8a1a	take	clean port
