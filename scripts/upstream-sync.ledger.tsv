@@ -8691,3 +8691,4 @@ e974ff50ba	take	applied to classic RN threadListV2, omitted absent client-runtim
 46e43d3fec	take	clean
 4cba472ed2	take	preserved mergeAppImageFreeEnv & oni-homebrew-curl- prefix
 1020b3e05f	take	clean
+106a59ce7d	take	omitted removed pendingGuestMessageCount & preserved canFastSettleDelegated
