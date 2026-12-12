@@ -8656,3 +8656,4 @@ dca0a88f02	take	fix(web): thread context chip lays an RTL title out right to lef
 038f19cc93	take	Ported 15-min watchdog swarm background activity tracking; seeded lastBackgroundProgressTokens at all 3 watchPromptInactivity sites and preserved Onicode replacementScope/steer guards
 512f458beb	take	fix(shared): preview structured YAML suffix attachments as text (#53516)
 5ae735d02d	take	fix(web): play EPUB WAV sources labeled audio/wave (#53518)
+7f20d8ac4e	take	Ported RTL PR title layout in ThreadDetailsPrRow and kept live-title + issue-row tests
