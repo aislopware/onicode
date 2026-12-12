@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@onicode/contracts";
+import { ThreadId, WORKTREE_SETUP_ERROR_MAX_LENGTH } from "@onicode/contracts";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as WorktreeSetupTracker from "./WorktreeSetupTracker.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -92,5 +95,76 @@ describe("WorktreeSetupTracker", () => {
       expect(yield* tracker.cancel(threadId)).toBe(false);
       expect(yield* tracker.cancel(ThreadId.make("unknown"))).toBe(false);
     }),
+  );
+
+  it.effect(
+    "persists workspace failures across restarts, clamps details, and clears them on hold or clear",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const persistedId = ThreadId.make("thread-persisted");
+        const clearedId = ThreadId.make("thread-cleared");
+        const heldId = ThreadId.make("thread-held");
+        const oversized = "x".repeat(WORKTREE_SETUP_ERROR_MAX_LENGTH + 50);
+
+        const first = yield* WorktreeSetupTracker.make;
+        yield* first.failWorkspace(persistedId, oversized);
+        yield* first.failWorkspace(clearedId, "cleared failure");
+        yield* first.failWorkspace(heldId, "held failure");
+
+        const clamped = yield* first.workspaceFailure(persistedId);
+        expect(clamped).not.toBeNull();
+        expect(clamped?.length).toBeLessThanOrEqual(WORKTREE_SETUP_ERROR_MAX_LENGTH);
+
+        yield* first.clearWorkspaceFailure(clearedId);
+        expect(yield* first.workspaceFailure(clearedId)).toBeNull();
+
+        const release = yield* first.holdWorkspace(heldId);
+        expect(yield* first.workspaceFailure(heldId)).toBeNull();
+        yield* release;
+
+        // Simulate a server restart with a fresh tracker instance against the same SQLite database.
+        const restarted = yield* WorktreeSetupTracker.make;
+        expect(yield* restarted.workspaceFailure(persistedId)).toBe(clamped);
+        expect(yield* restarted.workspaceFailure(clearedId)).toBeNull();
+        expect(yield* restarted.workspaceFailure(heldId)).toBeNull();
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "prunes persisted workspace failures for deleted or already-bound threads on startup",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const activeId = ThreadId.make("thread-active");
+        const deletedId = ThreadId.make("thread-deleted");
+        const boundId = ThreadId.make("thread-bound");
+
+        const first = yield* WorktreeSetupTracker.make;
+        yield* first.failWorkspace(activeId, "still broken");
+        yield* first.failWorkspace(deletedId, "deleted later");
+        yield* first.failWorkspace(boundId, "bound later");
+
+        const now = "2026-12-12T00:00:00.000Z";
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
+        VALUES
+          (${activeId}, 'proj-1', 'Active', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":null}'),
+          (${deletedId}, 'proj-1', 'Deleted', 'claude', 'auto', 'default', ${now}, ${now}, ${now}, '{"worktreePath":null}'),
+          (${boundId}, 'proj-1', 'Bound', 'claude', 'auto', 'default', ${now}, ${now}, NULL, '{"worktreePath":"/wt/bound"}')
+      `;
+
+        const restarted = yield* WorktreeSetupTracker.make;
+        expect(yield* restarted.workspaceFailure(activeId)).toBe("still broken");
+        expect(yield* restarted.workspaceFailure(deletedId)).toBeNull();
+        expect(yield* restarted.workspaceFailure(boundId)).toBeNull();
+
+        const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM worktree_setup_failures
+      `;
+        expect(rows.map((row) => row.thread_id)).toEqual([activeId]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

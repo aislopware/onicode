@@ -1,15 +1,13 @@
-import type {
-  ThreadId,
-  WorktreeSetupSnapshot,
-  WorktreeSetupStage,
-  WorktreeSetupStageId,
-  WorktreeSetupStageStatus,
-} from "@onicode/contracts";
 import {
+  ThreadId,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
+  type WorktreeSetupSnapshot,
+  type WorktreeSetupStage,
+  type WorktreeSetupStageId,
+  type WorktreeSetupStageStatus,
 } from "@onicode/contracts";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as Context from "effect/Context";
@@ -19,10 +17,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 export class WorkspaceRetryStopped extends Context.Reference<Effect.Effect<boolean>>(
@@ -72,8 +72,9 @@ export class WorktreeSetupTracker extends Context.Service<
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
-    /** Why a launch with no run could not make its worktree; a new hold clears it. */
+    /** Why a launch with no run could not make its worktree; a new hold or clear removes it. */
     readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
+    readonly clearWorkspaceFailure: (threadId: ThreadId) => Effect.Effect<void>;
     readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
@@ -141,6 +142,7 @@ function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
 }
 
 export const make = Effect.gen(function* () {
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
   const workspaceHolds = new Map<
     ThreadId,
@@ -148,6 +150,34 @@ export const make = Effect.gen(function* () {
   >();
   const workspaceRetries = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
   const workspaceFailures = new Map<ThreadId, string>();
+  let failuresHydrated = true;
+  if (Option.isSome(sql)) {
+    const db = sql.value;
+    // Prune rows whose thread was deleted or already bound a worktree before a crash.
+    yield* db`
+      DELETE FROM worktree_setup_failures
+      WHERE thread_id IN (
+        SELECT thread_id
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NOT NULL
+           OR json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      )
+    `.pipe(Effect.ignore({ log: true }));
+    const rows = yield* db<{ readonly threadId: string; readonly detail: string }>`
+      SELECT thread_id AS "threadId", detail
+      FROM worktree_setup_failures
+    `.pipe(
+      Effect.catchCause((cause) => {
+        failuresHydrated = false;
+        return Effect.logWarning("reading failed worktree setups failed", { cause }).pipe(
+          Effect.as([]),
+        );
+      }),
+    );
+    for (const row of rows) {
+      workspaceFailures.set(ThreadId.make(row.threadId), row.detail);
+    }
+  }
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
@@ -349,25 +379,49 @@ export const make = Effect.gen(function* () {
   const get: WorktreeSetupTracker["Service"]["get"] = (threadId) =>
     Ref.get(setups).pipe(Effect.map((current) => current.get(threadId)?.snapshot ?? null));
 
+  const deleteWorkspaceFailureRow = (threadId: ThreadId) =>
+    Option.isNone(sql)
+      ? Effect.void
+      : sql.value`
+          DELETE FROM worktree_setup_failures
+          WHERE thread_id = ${threadId}
+        `.pipe(Effect.ignore({ log: true }));
+
+  const clearWorkspaceFailure: WorktreeSetupTracker["Service"]["clearWorkspaceFailure"] = (
+    threadId,
+  ) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const had = workspaceFailures.delete(threadId);
+        if (!had && failuresHydrated) return;
+        yield* deleteWorkspaceFailureRow(threadId);
+      }),
+    );
+
   const holdWorkspace = (threadId: ThreadId) =>
-    Effect.sync(() => {
-      workspaceFailures.delete(threadId);
-      const hold = workspaceHolds.get(threadId) ?? {
-        count: 0,
-        released: Deferred.makeUnsafe<void>(),
-      };
-      hold.count += 1;
-      workspaceHolds.set(threadId, hold);
-      let released = false;
-      return Effect.sync(() => {
-        if (released) return;
-        released = true;
-        hold.count -= 1;
-        if (hold.count > 0) return;
-        workspaceHolds.delete(threadId);
-        Deferred.doneUnsafe(hold.released, Effect.void);
-      });
-    });
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const hadFailure = workspaceFailures.delete(threadId);
+        const hold = workspaceHolds.get(threadId) ?? {
+          count: 0,
+          released: Deferred.makeUnsafe<void>(),
+        };
+        hold.count += 1;
+        workspaceHolds.set(threadId, hold);
+        if (hadFailure || !failuresHydrated) {
+          yield* deleteWorkspaceFailureRow(threadId);
+        }
+        let released = false;
+        return Effect.sync(() => {
+          if (released) return;
+          released = true;
+          hold.count -= 1;
+          if (hold.count > 0) return;
+          workspaceHolds.delete(threadId);
+          Deferred.doneUnsafe(hold.released, Effect.void);
+        });
+      }),
+    );
 
   const workspaceIsHeld = (threadId: ThreadId) => Effect.sync(() => workspaceHolds.has(threadId));
 
@@ -378,9 +432,19 @@ export const make = Effect.gen(function* () {
     });
 
   const failWorkspace = (threadId: ThreadId, detail: string) =>
-    Effect.sync(() => {
-      workspaceFailures.set(threadId, detail);
-    });
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const clamped = clampText(detail, WORKTREE_SETUP_ERROR_MAX_LENGTH);
+        workspaceFailures.set(threadId, clamped);
+        if (Option.isSome(sql)) {
+          yield* sql.value`
+            INSERT INTO worktree_setup_failures (thread_id, detail)
+            VALUES (${threadId}, ${clamped})
+            ON CONFLICT (thread_id) DO UPDATE SET detail = excluded.detail
+          `.pipe(Effect.ignore({ log: true }));
+        }
+      }),
+    );
 
   const workspaceFailure = (threadId: ThreadId) =>
     Effect.sync(() => workspaceFailures.get(threadId) ?? null);
@@ -457,6 +521,7 @@ export const make = Effect.gen(function* () {
     workspaceIsHeld,
     awaitWorkspaceRelease,
     failWorkspace,
+    clearWorkspaceFailure,
     workspaceFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,
@@ -465,4 +530,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorktreeSetupTracker, make);
+export const layer: Layer.Layer<WorktreeSetupTracker, never, SqlClient.SqlClient> = Layer.effect(
+  WorktreeSetupTracker,
+  Effect.andThen(SqlClient.SqlClient, () => make),
+);

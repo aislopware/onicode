@@ -1535,7 +1535,16 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           // No run carries this failure, so the next message must not start in the checkout.
           runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
-            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
+            ? threads.getThreadShell(threadId).pipe(
+                Effect.flatMap((shell) =>
+                  shell === null || shell.deletedAt !== null || shell.worktreePath !== null
+                    ? Effect.void
+                    : setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause))),
+                ),
+                Effect.catchCause(() =>
+                  setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause))),
+                ),
+              )
             : Effect.void,
           failPreparedRun(
             input,

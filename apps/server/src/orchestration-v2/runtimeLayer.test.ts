@@ -100,6 +100,15 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as PullRequestsHandlers from "../mcp/toolkits/pullRequests/handlers.ts";
+import { PullRequestsToolkit } from "../mcp/toolkits/pullRequests/tools.ts";
+import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -6494,6 +6503,419 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           "messages",
         ])).messages.flatMap((message) => message.notification?.summary ?? []);
         assert.sameMembers(wakes, [...expected]);
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "merge",
+      action: "merge" as const,
+      wakes: ["#20: closed, stopped watching"],
+    },
+    {
+      name: "close",
+      action: "close" as const,
+      wakes: ["#20: closed, stopped watching"],
+    },
+    {
+      name: "stack-merge",
+      action: "stack-merge" as const,
+      wakes: [],
+    },
+    {
+      name: "auto-merge",
+      action: "auto-merge" as const,
+      wakes: ["#19: merged, stopped watching; #20: closed, stopped watching"],
+    },
+    {
+      name: "merge-error",
+      action: "merge-error" as const,
+      wakes: ["#19: merged, stopped watching; #20: closed, stopped watching"],
+    },
+  ] as const)(
+    "ends a watch without a wake when run_code calls the server PR merge/close handler ($name)",
+    ({ name: key, action, wakes: expected }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`runtime-pull-request-watch-codemode-${key}`);
+        const projectId = ProjectId.make(`pr-watch-codemode-${key}-project`);
+        const repoIdentity = {
+          canonicalKey: "github.com/aislopware/onicode",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: "git@github.com:aislopware/onicode.git",
+          },
+          provider: "github" as never,
+          displayName: "aislopware/onicode",
+          owner: "aislopware",
+          name: "onicode",
+        };
+        const projectShell = {
+          id: projectId,
+          title: "Watch code mode merge",
+          workspaceRoot: `/workspace/watch-codemode-${key}`,
+          defaultModelSelection: null,
+          scripts: [],
+          repositoryIdentity: repoIdentity,
+          createdAt: "2026-10-01T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+        };
+        yield* seedProject({
+          projectId,
+          title: projectShell.title,
+          workspaceRoot: projectShell.workspaceRoot,
+          defaultModelSelection: null,
+          createdAt: projectShell.createdAt,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`pr-watch-codemode-${key}-create`),
+          threadId,
+          projectId,
+          title: "Watch code mode merge",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        for (const number of [19, 20]) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`pr-watch-codemode-${key}-start-${number}`),
+            threadId,
+            host: "github.com",
+            repository: "aislopware/onicode",
+            number,
+            watching: true,
+            link: { url: `https://github.com/aislopware/onicode/pull/${number}`, source: "agent" },
+          });
+        }
+
+        const states = new Map<number, PullRequestDetail["state"]>([
+          [19, "open"],
+          [20, "open"],
+        ]);
+        let fingerprintVersion = 0;
+        const detailReads = yield* Queue.unbounded<number>();
+        const agentEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
+        const prServiceLayer = Layer.mock(PullRequestService.PullRequestService)({
+          addressedProject: (id) => Effect.succeed(id === projectId ? projectShell : undefined),
+          addressedProjects: Effect.succeed([projectShell]),
+          withSharedProjectReads: (effect) => effect,
+          detail: (input) =>
+            Effect.sync(() => states.get(input.number)!).pipe(
+              Effect.tap(() => Queue.offer(detailReads, input.number)),
+              Effect.map((state) => ({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: input.number,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+                state,
+              })),
+            ),
+          summary: (input) =>
+            Effect.sync(() => ({
+              ...watchedPullRequestDetail({
+                projectId,
+                number: input.number,
+                at: "2026-10-02T12:00:00.000Z",
+              }),
+              state: states.get(input.number)!,
+            })),
+          stack: () =>
+            Effect.succeed({
+              number: 20,
+              layers: [
+                { number: 19, state: "open" as const, headSha: "1111111" },
+                { number: 20, state: "open" as const, headSha: "2222222" },
+              ],
+            } as never),
+          runAction: (input) => {
+            if (action === "merge-error") {
+              return Effect.fail(
+                new PullRequestOperationError({
+                  operation: "runAction",
+                  detail: "PR #19 is not mergeable.",
+                  cause: new Error("PR #19 is not mergeable."),
+                }),
+              );
+            }
+            if (input.action === "merge") {
+              states.set(input.number, "merged");
+              for (const layer of input.expectedStackHeads ?? []) {
+                states.set(layer.number, "merged");
+              }
+            } else if (input.action === "close") {
+              states.set(input.number, "closed");
+            }
+            return Effect.undefined;
+          },
+          activity: () =>
+            Effect.succeed({
+              comments: [],
+              commentCount: 0,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            }),
+          watchFingerprint: () =>
+            Effect.sync(() => ({ status: `v${fingerprintVersion}`, remarks: "" })),
+          invalidate: () => Effect.void,
+          changes: () => Stream.never,
+        });
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          prServiceLayer,
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            ...orchestrator,
+            streamDomainEvents: Stream.fromPubSub(agentEvents),
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* reactor.start();
+        // Wait for initial sweep of #19 and #20.
+        yield* Queue.take(detailReads);
+        yield* Queue.take(detailReads);
+
+        const grants = yield* CodeModeGrants.CodeModeGrants.pipe(
+          Effect.provide(CodeModeGrants.layer),
+        );
+        const handlerDeps = Layer.mergeAll(
+          host,
+          Layer.succeed(PullRequestWatchReactor.PullRequestWatchReactor, reactor),
+          Layer.succeed(CodeModeGrants.CodeModeGrants, grants),
+          Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+          ForgeRetryKeys.layer,
+          Layer.mock(ProjectService.ProjectService)({
+            getShell: () => Effect.succeedSome(projectShell),
+            listShells: () => Effect.succeed([projectShell]),
+          }),
+          Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
+          Layer.mock(GitManager.GitManager)({}),
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+          }),
+          ServerSettings.layerTest({}),
+          McpToolAccessTestkit.liveThreadsLayer,
+        );
+        const toolkit = yield* PullRequestsToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
+              Layer.provide(handlerDeps),
+            ),
+          ),
+        );
+        const scope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment-1"),
+          requestNamespace: "provider-session-1",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session-1",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["pull-requests"]),
+          issuedAt: 1,
+        };
+        const callTool = <Name extends keyof typeof PullRequestsToolkit.tools>(
+          name: Name,
+          params: Parameters<typeof toolkit.handle<Name>>[1],
+        ) =>
+          toolkit
+            .handle(name, params)
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provide(handlerDeps),
+            );
+
+        // Emit a run_code turn item (not pull_request_merge / pull_request_update), matching Code Mode.
+        const runId = RunId.make(`run:${threadId}:1`);
+        const runCodeEvent = (status: "running" | "completed") =>
+          Effect.map(DateTime.now, (at): OrchestrationV2DomainEvent => ({
+            type: "turn-item.updated",
+            id: EventId.make(`event:${threadId}:run-code-${status}`),
+            threadId,
+            runId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:${threadId}:run-code`),
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status,
+              title: null,
+              startedAt: at,
+              completedAt: status === "completed" ? at : null,
+              updatedAt: at,
+              type: "dynamic_tool",
+              toolName: "run_code",
+              input: { code: "await oni.pullRequests.merge(...)" },
+            },
+          }));
+        yield* PubSub.publish(agentEvents, yield* runCodeEvent("running"));
+
+        if (action === "merge") {
+          yield* callTool("pull_request_merge", { number: 19, expectedHeadSha: "1111111" });
+          states.set(20, "closed");
+        } else if (action === "close") {
+          yield* callTool("pull_request_update", { number: 19, state: "closed" });
+          states.set(20, "closed");
+        } else if (action === "stack-merge") {
+          yield* callTool("pull_request_merge", {
+            number: 20,
+            expectedHeadSha: "2222222",
+            stack: true,
+          });
+        } else if (action === "auto-merge") {
+          yield* callTool("pull_request_merge", {
+            number: 19,
+            expectedHeadSha: "1111111",
+            auto: true,
+          });
+          states.set(19, "merged");
+          states.set(20, "closed");
+        } else {
+          yield* Effect.exit(
+            callTool("pull_request_merge", { number: 19, expectedHeadSha: "1111111" }),
+          );
+          states.set(19, "merged");
+          states.set(20, "closed");
+        }
+
+        yield* PubSub.publish(agentEvents, yield* runCodeEvent("completed"));
+        // For direct agent close/merge actions, verify the watch ended without waiting for a fingerprint change.
+        if (action === "merge" || action === "close" || action === "stack-merge") {
+          yield* Queue.take(detailReads);
+          if (action === "stack-merge") {
+            yield* Queue.take(detailReads);
+          }
+        }
+        // Advance fingerprint so the next sweep also picks up external closes/auto-merges.
+        fingerprintVersion += 1;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const thread = yield* orchestrator.getThreadShell(threadId);
+        assert.isTrue(thread?.pullRequests?.every((link) => link.watch === undefined));
+        const wakes = (yield* orchestrator.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.flatMap((message) => message.notification?.summary ?? []);
+        assert.sameMembers(wakes, [...expected]);
+      }),
+  );
+
+  it.effect(
+    "clears direct merge suppression after immediate read when a PR stays open in a merge queue",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-pull-request-watch-codemode-merge-queue");
+        const projectId = ProjectId.make("pr-watch-codemode-merge-queue-project");
+        yield* seedProject({
+          projectId,
+          title: "Watch merge queue",
+          workspaceRoot: "/workspace/watch-codemode-merge-queue",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("pr-watch-codemode-merge-queue-create"),
+          threadId,
+          projectId,
+          title: "Watch merge queue",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-watch-codemode-merge-queue-start"),
+          threadId,
+          host: "github.com",
+          repository: "aislopware/onicode",
+          number: 19,
+          watching: true,
+          link: { url: "https://github.com/aislopware/onicode/pull/19", source: "agent" },
+        });
+        let state: PullRequestDetail["state"] = "open";
+        let fingerprintVersion = 0;
+        const detailReads = yield* Queue.unbounded<number>();
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            detail: (input) =>
+              Effect.sync(() => state).pipe(
+                Effect.tap(() => Queue.offer(detailReads, input.number)),
+                Effect.map((currentState) => ({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: input.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  state: currentState,
+                })),
+              ),
+            activity: () =>
+              Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+            watchFingerprint: () =>
+              Effect.sync(() => ({ status: `v${fingerprintVersion}`, remarks: "" })),
+            invalidate: () => Effect.void,
+            changes: () => Stream.never,
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* reactor.start();
+        yield* Queue.take(detailReads);
+
+        // Merge request succeeds by enqueuing into the merge queue, so the PR stays open.
+        yield* reactor.trackAgentClose(
+          threadId,
+          [{ host: "github.com", repository: "aislopware/onicode", number: 19 }],
+          Effect.void,
+        );
+        yield* Queue.take(detailReads);
+        // Sweep waits for the immediate read (and its cleanup) to finish.
+        yield* reactor.sweep;
+        assert.exists((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+
+        // Later, the merge queue merges the PR: suppression is cleared, so the thread wakes.
+        state = "merged";
+        fingerprintVersion += 1;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+        const wakes = (yield* orchestrator.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.flatMap((message) => message.notification?.summary ?? []);
+        assert.deepEqual(wakes, ["#19: merged, stopped watching"]);
       }),
   );
 
