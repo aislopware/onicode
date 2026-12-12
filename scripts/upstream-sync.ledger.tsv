@@ -8799,3 +8799,4 @@ d16324bb0b	take	prune low-signal tests (omitted mobile-nitro and shardWeights.js
 0c79c8413f	take	fix(shared): clicking a stacked html_render image opens the visible image (#53916)
 405e43c9b0	take	pasted text filename avoids queued-edit collisions (omitted mobile-nitro)
 5586e14280	take	outline-none in sidebar.tsx preserving Onicode focus-visible:outline-ring-inset
+eea23ed79f	skip	mobile-nitro only (removed surface); classic RN apps/mobile already previews HTML in-app via WorkspaceFileWebPreview
