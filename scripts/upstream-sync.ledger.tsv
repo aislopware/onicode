@@ -8996,3 +8996,4 @@ d530c4bf0d	take	cancel audio download on unmount + AudioPreview browser test
 0944ef22b3	take	fix(web): a right-to-left usage source label reads in order while typing it (#54456)
 6254482a51	take	fix(web): a right-to-left provider display name reads in order while editing it (#54455)
 e8b0bb2408	take	fix(cli): keep the completed reply after a Codex reconnect (#54469)
+731e6b9c1c	take	fix(server): file glob searches match paths with uppercase letters (#54462)
