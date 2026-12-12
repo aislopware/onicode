@@ -13684,8 +13684,9 @@
   "41795c0bd18cfc26": "Pokazuj wszystkie środowiska na jednej karcie",
   "52af2a6684970257": "Jedna karta na środowisko",
   "86278338501a7970": "Powiadamiaj mnie o",
+  "59371882df9c7d83": "Wysyłanie testu…",
   "92090429a93a12a2": "Środowisko dołącza do wybranej karty, gdy zostanie z nim połączone.",
-  "d1f89dac50e37b16": "Stuknij zarejestrowane środowisko, aby wysłać powiadomienie testowe.",
+  "171e5a1b243a494c": "Stuknij zarejestrowane środowisko, aby wysłać powiadomienie testowe, lub nieudane, aby spróbować ponownie.",
   "e6a12b29a5c2e085": "Szukaj pakietów",
   "5446e5374cd0f737": "Szukaj licencji open source",
   "4a80e125de9c47ab": "Wyczyść wyszukiwanie pakietów",
@@ -16677,6 +16678,8 @@
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
   "31bba4f1e8eedc76": "Synchronizowanie wiadomości…",
   "df4264a13829e7f0": "Ładowanie wiadomości…",
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż",
   "99176868269d7231": "Więcej",
   "ed12ae36a17a12b7": [
     [
@@ -17885,7 +17888,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

@@ -36,6 +36,27 @@ function identifierFromNotificationResponse(response: unknown): string | null {
   return typeof identifier === "string" ? identifier : null;
 }
 
+function dateFromNotificationResponse(response: unknown): number | null {
+  if (typeof response !== "object" || response === null) {
+    return null;
+  }
+  const notification = (response as { readonly notification?: unknown }).notification;
+  if (typeof notification !== "object" || notification === null) {
+    return null;
+  }
+  const date = (notification as { readonly date?: unknown }).date;
+  return typeof date === "number" && Number.isFinite(date) && date > 0 ? date : null;
+}
+
+/** Delivery timestamp of an Expo notification in epoch milliseconds, handling iOS seconds or ms. */
+export function notificationDateMs(response: unknown): number | null {
+  const date = dateFromNotificationResponse(response);
+  if (date === null) return null;
+  return date < 1e12 ? Math.round(date * 1000) : Math.round(date);
+}
+
+const MAX_HANDLED_RESPONSE_IDS = 128;
+
 function encodeThreadDeepLink(input: {
   readonly environmentId: string;
   readonly threadId: string;
@@ -116,15 +137,49 @@ export function notificationIdsForThread(
   });
 }
 
+/** All delivered notifications belonging to `environmentId` (thread, grouped, or test alerts). */
+export function notificationIdsForEnvironment(
+  presented: ReadonlyArray<unknown>,
+  environmentId: string,
+): ReadonlyArray<string> {
+  if (environmentId.length === 0) return [];
+  return presented.flatMap((notification) => {
+    const identifier = identifierFromNotificationResponse({ notification });
+    if (identifier === null) return [];
+    const data = dataFromNotificationResponse({ notification });
+    if (data?.environmentId === environmentId) return [identifier];
+    const deepLink = extractAgentNotificationDeepLink({ notification });
+    const parsed = deepLink === null ? null : parseThreadDeepLink(deepLink);
+    return parsed?.environmentId === environmentId ? [identifier] : [];
+  });
+}
+
+/** All delivered Onicode agent notifications (thread, grouped, or test alerts). */
+export function agentNotificationIds(presented: ReadonlyArray<unknown>): ReadonlyArray<string> {
+  return presented.flatMap((notification) => {
+    const identifier = identifierFromNotificationResponse({ notification });
+    if (identifier === null) return [];
+    const data = dataFromNotificationResponse({ notification });
+    const hasEnvironmentId =
+      typeof data?.environmentId === "string" && data.environmentId.length > 0;
+    return hasEnvironmentId || extractAgentNotificationDeepLink({ notification }) !== null
+      ? [identifier]
+      : [];
+  });
+}
+
 /**
  * What tells one tapped alert from the next. iOS names a delivered alert by its collapse id, which
- * every alert of a thread shares, so the id the environment gave the alert comes first.
+ * every alert of a thread shares, so the id the environment gave the alert comes first; without
+ * one, pair the identifier with the delivery timestamp so later alerts for that thread still route.
  */
 function alertIdFromNotificationResponse(response: unknown): string | null {
   const alertId = dataFromNotificationResponse(response)?.id;
-  return typeof alertId === "string" && alertId.length > 0
-    ? alertId
-    : identifierFromNotificationResponse(response);
+  if (typeof alertId === "string" && alertId.length > 0) return alertId;
+  const identifier = identifierFromNotificationResponse(response);
+  if (identifier === null) return null;
+  const date = dateFromNotificationResponse(response);
+  return date === null ? identifier : `${identifier}@${date}`;
 }
 
 export function routeAgentNotificationResponseOnce(input: {
@@ -141,6 +196,10 @@ export function routeAgentNotificationResponseOnce(input: {
     input.navigate(deepLink);
   }
   if (responseId) {
+    if (input.handledResponseIds.size >= MAX_HANDLED_RESPONSE_IDS) {
+      const oldest = input.handledResponseIds.values().next().value;
+      if (oldest !== undefined) input.handledResponseIds.delete(oldest);
+    }
     input.handledResponseIds.add(responseId);
   }
 }
@@ -176,23 +235,34 @@ function toEpochMs(value: unknown): number | null {
   return null;
 }
 
+/** Grace window so a freshly delivered push whose live WS delta is still arriving isn't swept as non-terminal stale. */
+const RECENT_PUSH_RACE_GRACE_MS = 15_000;
+
 /**
  * True when a thread's current shell proves any previously delivered OS alert for it is stale
- * (read/visited on another client, archived, deleted, settled, or stopped with no pending request).
+ * (read/visited on another client, archived, deleted, settled, snoozed, or stopped with no pending request).
  */
-export function isThreadNotificationStale(shell: {
-  readonly status: string;
-  readonly archivedAt: unknown;
-  readonly deletedAt?: unknown;
-  readonly settledOverride: string | null;
-  readonly pendingRuntimeRequest: { readonly kind: string } | null;
-  readonly pendingSubagentRequest?: unknown;
-  readonly pendingBackgroundTasks?: ReadonlyArray<{
-    readonly needsUserAction?: true | undefined;
-  }>;
-  readonly lastVisitedAt?: unknown;
-  readonly latestRunCompletedAt?: unknown;
-}): boolean {
+export function isThreadNotificationStale(
+  shell: {
+    readonly status: string;
+    readonly activityRunStatus?: string | null;
+    readonly latestRunStopRequested?: boolean | null;
+    readonly archivedAt: unknown;
+    readonly deletedAt?: unknown;
+    readonly settledOverride: string | null;
+    readonly snoozedUntil?: unknown;
+    readonly snoozedAt?: unknown;
+    readonly pendingRuntimeRequest: { readonly kind: string } | null;
+    readonly pendingSubagentRequest?: unknown;
+    readonly pendingBackgroundTasks?: ReadonlyArray<{
+      readonly needsUserAction?: true | undefined;
+    }>;
+    readonly lastVisitedAt?: unknown;
+    readonly latestRunCompletedAt?: unknown;
+  },
+  nowMs = Date.now(),
+  deliveredAtMs?: number | null,
+): boolean {
   if (shell.archivedAt != null || shell.deletedAt != null) return true;
   if (
     shell.pendingSubagentRequest != null ||
@@ -202,20 +272,38 @@ export function isThreadNotificationStale(shell: {
     return false;
   }
   if (shell.settledOverride === "settled") return true;
-  if (shell.status === "completed" || shell.status === "failed") {
+  if (shell.latestRunStopRequested === true) return true;
+  const status = shell.activityRunStatus ?? shell.status;
+  const completedMs = toEpochMs(shell.latestRunCompletedAt);
+  const isActiveOrIdleStatus =
+    status === "idle" ||
+    status === "preparing" ||
+    status === "starting" ||
+    status === "queued" ||
+    status === "running" ||
+    status === "waiting";
+  // A freshly delivered alert (including a failure/approval on a snoozed running thread) may arrive
+  // ahead of the live WebSocket delta; wait out the grace window before sweeping non-terminal states.
+  if (
+    isActiveOrIdleStatus &&
+    deliveredAtMs != null &&
+    nowMs - deliveredAtMs < RECENT_PUSH_RACE_GRACE_MS
+  ) {
+    return false;
+  }
+  const snoozedUntilMs = toEpochMs(shell.snoozedUntil);
+  if (snoozedUntilMs !== null && snoozedUntilMs > nowMs) {
+    // A fresh failure after snoozing wakes a snoozed thread early and alerts intentionally.
+    if (status !== "failed") return true;
+    const snoozedAtMs = toEpochMs(shell.snoozedAt);
+    if (snoozedAtMs !== null && completedMs !== null && completedMs <= snoozedAtMs) return true;
+  }
+  if (status === "completed" || status === "failed") {
     const visitedMs = toEpochMs(shell.lastVisitedAt);
-    const completedMs = toEpochMs(shell.latestRunCompletedAt);
     return visitedMs !== null && completedMs !== null && visitedMs >= completedMs;
   }
-  return (
-    shell.status === "idle" ||
-    shell.status === "preparing" ||
-    shell.status === "starting" ||
-    shell.status === "queued" ||
-    shell.status === "running" ||
-    shell.status === "waiting" ||
-    shell.status === "interrupted" ||
-    shell.status === "cancelled" ||
-    shell.status === "rolled_back"
-  );
+  if (status === "interrupted" || status === "cancelled" || status === "rolled_back") {
+    return true;
+  }
+  return isActiveOrIdleStatus;
 }

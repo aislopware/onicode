@@ -720,4 +720,74 @@ describe("createSteadyShellAtoms", () => {
     releaseRows();
     releaseHeader();
   });
+
+  it("shows fresh rows at once when a replacement socket caught up while the list was off screen", () => {
+    const preBackground = rows(1, [thread("done")]);
+    const visited = rows(2, [{ ...thread("done"), lastVisitedAt: v2ThreadShell.updatedAt }]);
+    const oldSession = { id: "socket-1" };
+    const newSession = { id: "socket-2" };
+
+    // Before background: list shows preBackground on socket-1.
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [{ ...shell(A, preBackground, "live", 1), synchronizedSession: oldSession }],
+      0,
+    );
+    expect(shown(state, A)).toBe(preBackground);
+
+    // User taps a notification from background -> app opens Thread (Home off-screen) -> dead socket-1
+    // is replaced by socket-2 and thread.visit updates the snapshot -> user taps Back to Home.
+    // Even without observing an intermediate synchronizing step, the new session confirms liveness.
+    state = stepSteadyShells(
+      state,
+      [{ ...shell(A, visited, "live", 1), synchronizedSession: newSession }],
+      1_000,
+      signals(1),
+    );
+    expect(shown(state, A)).toBe(visited);
+    expect(state.shells.get(A)?.unconfirmed).toBe(false);
+    expect(state.releaseAt).toBeNull();
+  });
+
+  it("keeps a held replacement socket unconfirmed on a second foreground resume", () => {
+    const [oldA, freshA, oldB] = [
+      rows(1, [thread("a")]),
+      rows(2, [thread("a", "New")]),
+      rows(1, [thread("b")]),
+    ];
+    const s1 = { id: "s1" };
+    const s2 = { id: "s2" };
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [
+        { ...shell(A, oldA, "live", 1), synchronizedSession: s1 },
+        { ...shell(B, oldB, "live", 1), synchronizedSession: s1 },
+      ],
+      0,
+    );
+    // Resume #1: A replaces its socket (gen 2, s2), while B is still connecting so A is held.
+    state = stepSteadyShells(
+      state,
+      [
+        { ...shell(A, freshA, "live", 2), synchronizedSession: s2 },
+        shell(B, oldB, "connecting", 1),
+      ],
+      1_000,
+      signals(1),
+    );
+    expect(shown(state, A)).toBe(oldA);
+    expect(state.shells.get(A)?.unconfirmed).toBe(false);
+
+    // Resume #2 before the release window finishes: s2 is now a pre-background socket and must be unconfirmed.
+    state = stepSteadyShells(
+      state,
+      [
+        { ...shell(A, freshA, "live", 2), synchronizedSession: s2 },
+        shell(B, oldB, "connecting", 1),
+      ],
+      1_500,
+      signals(2),
+    );
+    expect(state.shells.get(A)?.unconfirmed).toBe(true);
+  });
 });

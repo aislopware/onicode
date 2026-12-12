@@ -12,6 +12,10 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 // broadcast to all shell subscribers. Unseen completions and wakes still send at once.
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
 export const VISIT_RETRY_THROTTLE_MS = 10_000;
+// Urgent visits (initial open, unseen completion, unseen wake) retry at once on the first
+// reconnects so opening a thread from a push notification while the socket wakes clears
+// Done/Woke immediately; repeated failures still fall back to VISIT_RETRY_THROTTLE_MS.
+const MAX_IMMEDIATE_URGENT_RETRIES = 2;
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -50,6 +54,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * True while any unconfirmed optimistic `visit` overlay is in flight for this thread
+   * (including dispatches from outside this tracker such as Command Palette or sibling windows).
+   */
+  readonly hasUnconfirmedVisitAtom?: (ref: ScopedThreadRef) => Atom.Atom<boolean>;
 }
 
 /**
@@ -70,12 +79,18 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       let lastDispatchedUpdatedAt: string | null = null;
       let lastAcceptedUpdatedAt: string | null = null;
       let retryPending = false;
+      let consecutiveRetryFailures = 0;
+      let inFlightDispatches = 0;
       let pendingOpenConfirmation: {
         readonly openedAtBefore: number | null;
         readonly alreadySeenBefore: boolean;
       } | null = null;
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
-      let lastDispatchGeneration = registry.get(sessionGenerationAtom);
+      const unconfirmedVisitAtom = options.hasUnconfirmedVisitAtom?.(ref);
+      let lastDispatchGeneration = 0;
+      const isOptimisticVisitInFlight = () =>
+        inFlightDispatches > 0 ||
+        (unconfirmedVisitAtom !== undefined && registry.get(unconfirmedVisitAtom));
       let active = true;
       let lastDispatchAt = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -147,6 +162,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         lastDispatchedUpdatedAt = visitedAt;
         lastDispatchAt = Date.now();
         lastDispatchGeneration = registry.get(sessionGenerationAtom);
+        inFlightDispatches += 1;
         void runAtomCommand(
           registry,
           options.visit,
@@ -161,27 +177,40 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           // A background sync; a server that cannot take it answers with a defect.
           { reportFailure: false, reportDefect: false },
         ).then((result) => {
+          inFlightDispatches = Math.max(0, inFlightDispatches - 1);
           if (!active) return;
           if (!AsyncResult.isFailure(result)) {
+            consecutiveRetryFailures = 0;
             accept(requestVisitedAt);
             return;
           }
           const currentShell = registry.get(options.threadShellAtom(ref));
+          // Optimistic visit overlays have already rolled back on failure, so any watermark
+          // still on the shell when nothing else is in flight came from the server (lost ack or peer).
+          if (!isOptimisticVisitInFlight() && currentShell?.lastVisitedAt) {
+            accept(currentShell.lastVisitedAt);
+          }
           const baseline = { openedAtBefore, alreadySeenBefore };
           const openConfirmed =
             !opened || openConfirmedByShell(currentShell, baseline, visitedAtMs);
           const watermarkConfirmed =
             lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= visitedAtMs;
           // Keep acceptance across a subsequent mark-unread, even if the ack was lost.
-          if (openConfirmed && watermarkConfirmed) return;
-          if (opened && openAdvanced(currentShell, openedAtBefore) && markedUnread(currentShell))
+          if (openConfirmed && watermarkConfirmed) {
+            consecutiveRetryFailures = 0;
             return;
+          }
+          if (opened && openAdvanced(currentShell, openedAtBefore) && markedUnread(currentShell)) {
+            consecutiveRetryFailures = 0;
+            return;
+          }
           if (lastDispatchedUpdatedAt !== visitedAt) return;
           if (opened && !openConfirmed) {
             openPending = true;
             pendingOpenConfirmation = baseline;
           }
           retryPending = true;
+          consecutiveRetryFailures += 1;
           onShell(currentShell);
         });
       };
@@ -202,14 +231,30 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const shellUpdatedAtMs = Date.parse(shell.updatedAt);
         if (Number.isNaN(shellUpdatedAtMs)) return;
         const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
-        const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
-        const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
-        const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+        const completedAtMs = shell.latestRun?.completedAt
+          ? Date.parse(shell.latestRun.completedAt)
+          : NaN;
+        let visitedAt = shell.updatedAt;
+        let updatedAtMs = shellUpdatedAtMs;
+        if (!Number.isNaN(wokeAtMs) && wokeAtMs > updatedAtMs && shell.wokeAt) {
+          visitedAt = shell.wokeAt;
+          updatedAtMs = wokeAtMs;
+        }
+        if (
+          !Number.isNaN(completedAtMs) &&
+          completedAtMs > updatedAtMs &&
+          shell.latestRun?.completedAt
+        ) {
+          visitedAt = shell.latestRun.completedAt;
+          updatedAtMs = completedAtMs;
+        }
         if (shell.lastVisitedAt === undefined) {
           options.markLocalVisit?.(ref, visitedAt);
           return;
         }
-        if (shell.lastVisitedAt) accept(shell.lastVisitedAt);
+        const optimisticVisitInFlight = isOptimisticVisitInFlight();
+        // Ignore optimistic watermarks echoed while any visit is unconfirmed in flight so a failed RPC still retries.
+        if (!optimisticVisitInFlight && shell.lastVisitedAt) accept(shell.lastVisitedAt);
         if (
           openPending &&
           pendingOpenConfirmation !== null &&
@@ -217,7 +262,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         ) {
           openPending = false;
           pendingOpenConfirmation = null;
-          if (markedUnread(shell)) retryPending = false;
+          if (markedUnread(shell)) {
+            retryPending = false;
+            consecutiveRetryFailures = 0;
+          }
         }
         if (
           retryPending &&
@@ -234,12 +282,31 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             openPending = false;
             pendingOpenConfirmation = null;
             retryPending = false;
+            consecutiveRetryFailures = 0;
           }
         }
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
+        const lastVisitedAtMs = shell.lastVisitedAt ? Date.parse(shell.lastVisitedAt) : NaN;
+        const hasUnseenCompletion =
+          !Number.isNaN(completedAtMs) &&
+          (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
+        // A sent or accepted wake visit covers the wake before its echo lands,
+        // so streaming in that window stays throttled.
+        const wakeSeenAtMs = Math.max(
+          Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
+          lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
+          !retryPending && lastDispatchedUpdatedAt !== null
+            ? Date.parse(lastDispatchedUpdatedAt)
+            : -Infinity,
+        );
+        const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
         const elapsed = Date.now() - lastDispatchAt;
-        if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
+        const immediateUrgentRetry =
+          retryPending &&
+          consecutiveRetryFailures <= MAX_IMMEDIATE_URGENT_RETRIES &&
+          (openPending || hasUnseenCompletion || hasUnseenWake);
+        if (retryPending && !immediateUrgentRetry && elapsed < VISIT_RETRY_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
             VISIT_RETRY_THROTTLE_MS - elapsed,
@@ -266,11 +333,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           );
           return;
         }
-        const lastVisitedAtMs = shell.lastVisitedAt ? Date.parse(shell.lastVisitedAt) : NaN;
         if (!Number.isNaN(lastVisitedAtMs) && lastVisitedAtMs >= updatedAtMs) {
-          // Already seen, so a later mark-unread stays sticky even when no open was sent.
-          if (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
+          // Only record as seen once no unconfirmed optimistic visit could roll this watermark back.
+          if (
+            !optimisticVisitInFlight &&
+            (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
+          ) {
             lastDispatchedUpdatedAt = visitedAt;
+          }
           return;
         }
         if (
@@ -280,20 +350,6 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         )
           return;
 
-        const completedAtMs = shell.latestRun?.completedAt
-          ? Date.parse(shell.latestRun.completedAt)
-          : NaN;
-        const hasUnseenCompletion =
-          !Number.isNaN(completedAtMs) &&
-          (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-        // A sent or accepted wake visit covers the wake before its echo lands,
-        // so streaming in that window stays throttled.
-        const wakeSeenAtMs = Math.max(
-          Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
-          lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
-          lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
-        );
-        const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
         if (
           retryPending ||
           hasUnseenCompletion ||
@@ -310,15 +366,21 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       };
 
       // `subscribe`, not `get`: a rebuild would reset the open and throttle
-      // state on every streaming tick.
-      get.subscribe(options.threadShellAtom(ref), onShell, { immediate: true });
+      // state on every streaming tick. Mount session & viewing atoms before the
+      // immediate shell check so initial dispatch records the live generation.
       get.subscribe(sessionGenerationAtom, () =>
         onShell(registry.get(options.threadShellAtom(ref))),
       );
+      lastDispatchGeneration = registry.get(sessionGenerationAtom);
       if (options.viewingAtom)
         get.subscribe(options.viewingAtom, () =>
           onShell(registry.get(options.threadShellAtom(ref))),
         );
+      if (unconfirmedVisitAtom)
+        get.subscribe(unconfirmedVisitAtom, () =>
+          onShell(registry.get(options.threadShellAtom(ref))),
+        );
+      get.subscribe(options.threadShellAtom(ref), onShell, { immediate: true });
     }).pipe(Atom.withLabel(`thread-visit-tracker:${key}`));
   });
   return (ref: ScopedThreadRef | null) => (ref === null ? IDLE_TRACKER : family(threadKey(ref)));

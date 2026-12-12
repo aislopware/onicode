@@ -149,6 +149,16 @@ object AgentNotifications {
       .filter { it.tag == ALERT_TAG }
       .mapNotNull { it.notification.extras.getString(EXTRA_ALERT_PATH) }
 
+  @Synchronized
+  fun activeAlerts(context: Context): List<Map<String, Any>> =
+    manager(context).activeNotifications
+      .filter { it.tag == ALERT_TAG }
+      .mapNotNull { notification ->
+        val path = notification.notification.extras.getString(EXTRA_ALERT_PATH)
+          ?: return@mapNotNull null
+        mapOf("path" to path, "deliveredAtMs" to notification.postTime.toDouble())
+      }
+
   /** Someone looking at a thread has seen its news, so the alert it left behind goes. */
   @Synchronized
   fun clearThread(context: Context, path: String) {
@@ -295,11 +305,13 @@ object AgentNotifications {
           "${extras.getCharSequence(Notification.EXTRA_TEXT)}"
       )
     }
-    val lead = children.first().notification.extras
+    val leadNotification = children.first().notification
+    val lead = leadNotification.extras
     val title = lead.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
     val body = lead.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
     val path = lead.getString(EXTRA_ALERT_PATH)
     val summary = base(context, ALERT_CHANNEL)
+      .setWhen(leadNotification.`when`)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(style)
@@ -519,7 +531,7 @@ object AgentNotifications {
       .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setShowWhen(false)
+      .setShowWhen(channel == ALERT_CHANNEL)
 
   private fun contentIntent(
     context: Context,

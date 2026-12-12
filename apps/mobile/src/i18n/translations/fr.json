@@ -12467,8 +12467,9 @@
   "41795c0bd18cfc26": "Afficher tous les environnements sur une carte",
   "52af2a6684970257": "Une carte par environnement",
   "86278338501a7970": "M'avertir pour",
+  "59371882df9c7d83": "Envoi du test…",
   "92090429a93a12a2": "Un environnement rejoint la carte choisie dès qu’il est lié à celui-ci.",
-  "d1f89dac50e37b16": "Touchez un environnement enregistré pour envoyer une notification de test.",
+  "171e5a1b243a494c": "Touchez un environnement enregistré pour envoyer une notification de test, ou un environnement en échec pour réessayer.",
   "e6a12b29a5c2e085": "Rechercher des paquets",
   "5446e5374cd0f737": "Rechercher dans les licences open source",
   "4a80e125de9c47ab": "Effacer la recherche de paquets",
@@ -15388,6 +15389,8 @@
   "b93a0fc300745519": "Impossible de synchroniser les messages",
   "31bba4f1e8eedc76": "Synchronisation des messages…",
   "df4264a13829e7f0": "Chargement des messages…",
+  "41c31c6ea26aba37": "Organiser",
+  "cdba86ce40c29852": "Transférer",
   "99176868269d7231": "Plus",
   "ed12ae36a17a12b7": [
     [
@@ -16580,7 +16583,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

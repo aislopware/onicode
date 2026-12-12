@@ -12337,8 +12337,9 @@
   "41795c0bd18cfc26": "Visa alla miljöer på ett kort",
   "52af2a6684970257": "Ett kort per miljö",
   "86278338501a7970": "Meddela mig om",
+  "59371882df9c7d83": "Skickar test…",
   "92090429a93a12a2": "En miljö visas på det valda kortet när den är länkad till den.",
-  "d1f89dac50e37b16": "Tryck på en registrerad miljö för att skicka en testavisering.",
+  "171e5a1b243a494c": "Tryck på en registrerad miljö för att skicka en testavisering, eller en misslyckad för att försöka igen.",
   "e6a12b29a5c2e085": "Sök paket",
   "5446e5374cd0f737": "Sök licenser för öppen källkod",
   "4a80e125de9c47ab": "Rensa paketsökningen",
@@ -15217,6 +15218,8 @@
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
   "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "df4264a13829e7f0": "Läser in meddelanden…",
+  "41c31c6ea26aba37": "Organisera",
+  "cdba86ce40c29852": "Lämna över",
   "99176868269d7231": "Mer",
   "ed12ae36a17a12b7": [
     [
@@ -16376,7 +16379,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

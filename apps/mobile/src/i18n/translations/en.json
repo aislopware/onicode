@@ -12265,8 +12265,9 @@
   "41795c0bd18cfc26": "Show every environment on one card",
   "52af2a6684970257": "One card per environment",
   "86278338501a7970": "Notify me about",
+  "59371882df9c7d83": "Sending test…",
   "92090429a93a12a2": "An environment joins the chosen card once it is linked to that one.",
-  "d1f89dac50e37b16": "Tap a registered environment to send a test notification.",
+  "171e5a1b243a494c": "Tap a registered environment to send a test notification, or a failed one to retry.",
   "e6a12b29a5c2e085": "Search packages",
   "5446e5374cd0f737": "Search open-source licenses",
   "4a80e125de9c47ab": "Clear package search",
@@ -15131,6 +15132,8 @@
   "b93a0fc300745519": "Could not sync messages",
   "31bba4f1e8eedc76": "Syncing messages…",
   "df4264a13829e7f0": "Loading messages…",
+  "41c31c6ea26aba37": "Organize",
+  "cdba86ce40c29852": "Hand off",
   "99176868269d7231": "More",
   "ed12ae36a17a12b7": [
     [
@@ -16315,7 +16318,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

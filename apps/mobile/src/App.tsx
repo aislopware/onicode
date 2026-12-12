@@ -62,7 +62,12 @@ import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
 import { environmentCatalog } from "./connection/catalog";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
-import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
+import {
+  environmentThreadShells,
+  foregroundReturnsAtom,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import {
@@ -114,7 +119,11 @@ import {
   recordWorkspaceSelections,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
-import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
+import {
+  prepareWorkspaceDetailLink,
+  workspaceDetailLinkAction,
+} from "./features/layout/workspace/workspace-detail-selection";
+import { startOpeningDetail } from "./features/layout/workspace/useSelectWorkspaceDetail";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
   markCrashReportingAppLoaded,
@@ -178,8 +187,13 @@ const appLinking = {
   ): ReturnType<typeof getActionFromState> => {
     const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
     const selection = workspaceDetailLinkAction(state);
-    // A link to a chat is a choice of that chat, also when the app had reopened that same chat.
-    if (selection?.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+    if (selection) {
+      if (!prepareWorkspaceDetailLink(selection.payload.detail)) {
+        // Cold start before AdaptiveWorkspaceLayout mounts: clear reopened marker and preload thread.
+        if (selection.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+        startOpeningDetail(selection.payload.detail);
+      }
+    }
     return (
       // Our router handles the selection; React Navigation's type only lists its own actions.
       (selection as ReturnType<typeof getActionFromState>) ??
@@ -238,6 +252,8 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+const MISSING_THREAD_STALE_GRACE_MS = 30_000;
+
 const appServiceDisposers = [
   installCrashReporting(),
   installUiRuntimeMemoryWarningGc(),
@@ -257,20 +273,41 @@ const appServiceDisposers = [
   startIncomingShareInbox(),
   installAppShortcuts(linkToAppPath),
   installAgentNotificationNavigation(linkToAppPath, {
-    isThreadStale: ({ environmentId, threadId }) => {
+    isThreadStale: ({ environmentId, threadId, deliveredAtMs }) => {
       const envId = environmentId as EnvironmentId;
       const tid = threadId as ThreadId;
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
       const shell = appAtomRegistry.get(
         environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
       );
       if (shell !== null) {
-        return isThreadNotificationStale({
-          ...shell.source,
-          pendingSubagentRequest: shell.pendingSubagentRequest,
-        });
+        return isThreadNotificationStale(
+          {
+            ...shell.source,
+            pendingSubagentRequest: shell.pendingSubagentRequest,
+          },
+          Date.now(),
+          deliveredAtMs,
+        );
       }
+      if (envShell.removedAt.has(tid)) return true;
+      return deliveredAtMs != null && Date.now() - deliveredAtMs >= MISSING_THREAD_STALE_GRACE_MS;
+    },
+    isForegroundAlertSuppressed: ({ environmentId, threadId }) => {
+      const envId = environmentId as EnvironmentId;
+      const tid = threadId as ThreadId;
       const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
-      return envShell.status === "live" && envShell.removedAt.has(tid);
+      if (envShell.status !== "live" || appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))) {
+        return false;
+      }
+      if (envShell.removedAt.has(tid)) return true;
+      const shell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
+      );
+      return shell !== null && (shell.source.archivedAt != null || shell.source.deletedAt != null);
     },
     subscribeThreadUpdates: (trigger) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -294,12 +331,32 @@ const appServiceDisposers = [
         }
         for (const envId of saved) {
           if (shellSubs.has(envId)) continue;
-          shellSubs.set(
-            envId,
-            appAtomRegistry.subscribe(environmentShell.stateValueAtom(envId), (state) => {
-              if (state.status === "live") schedule();
-            }),
+          const stopShell = appAtomRegistry.subscribe(
+            environmentShell.stateValueAtom(envId),
+            (state) => {
+              if (
+                state.status === "live" &&
+                !appAtomRegistry.get(unconfirmedEnvironmentAtom(envId))
+              ) {
+                schedule();
+              }
+            },
           );
+          const stopUnconfirmed = appAtomRegistry.subscribe(
+            unconfirmedEnvironmentAtom(envId),
+            (unconfirmed) => {
+              if (
+                !unconfirmed &&
+                appAtomRegistry.get(environmentShell.stateValueAtom(envId)).status === "live"
+              ) {
+                schedule();
+              }
+            },
+          );
+          shellSubs.set(envId, () => {
+            stopShell();
+            stopUnconfirmed();
+          });
         }
       };
       const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, syncSubs, {

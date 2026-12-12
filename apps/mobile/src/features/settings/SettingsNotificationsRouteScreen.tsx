@@ -1,12 +1,15 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import type { EnvironmentId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import * as Notifications from "expo-notifications";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -22,6 +25,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   agentAwarenessStatusAtom,
   DEFAULT_AGENT_NOTIFICATION_PREFERENCES,
+  retryAgentAwarenessEnvironment,
   sendAgentNotificationTest,
   type AgentAwarenessEnvironmentStatus,
 } from "../agent-awareness/agentAwareness";
@@ -122,25 +126,26 @@ function permissionText(
   }
 }
 
-function showTestResult(environmentId: EnvironmentId, resolve: MessageResolver) {
-  void sendAgentNotificationTest(environmentId).then((result) => {
-    switch (result.outcome) {
-      case "delivered":
-        Dialog.alert(resolve(msg("Test sent")), resolve(msg("A test notification is on its way.")));
-        return;
-      case "unregistered":
-        Dialog.alert(
-          resolve(msg("Not registered")),
-          resolve(msg("This environment has no registration for this phone.")),
-        );
-        return;
-      case "failed":
-        Dialog.alert(
-          resolve(msg("Test failed")),
-          result.detail ?? resolve(msg("The environment could not deliver it.")),
-        );
-    }
-  });
+function showTestResultDialog(
+  result: Awaited<ReturnType<typeof sendAgentNotificationTest>>,
+  resolve: MessageResolver,
+) {
+  switch (result.outcome) {
+    case "delivered":
+      Dialog.alert(resolve(msg("Test sent")), resolve(msg("A test notification is on its way.")));
+      return;
+    case "unregistered":
+      Dialog.alert(
+        resolve(msg("Not registered")),
+        resolve(msg("This environment has no registration for this phone.")),
+      );
+      return;
+    case "failed":
+      Dialog.alert(
+        resolve(msg("Test failed")),
+        result.detail ?? resolve(msg("The environment could not deliver it.")),
+      );
+  }
 }
 
 export function SettingsNotificationsRouteScreen() {
@@ -153,7 +158,20 @@ export function SettingsNotificationsRouteScreen() {
   const setPermission = useAtomSet(notificationPermissionAtom);
   const status = useAtomValue(agentAwarenessStatusAtom);
   const { environments } = useEnvironments();
-  const saved = new Set(useAtomValue(environmentCatalog.catalogValueAtom).entries.keys());
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const saved = new Set(catalog.entries.keys());
+  const enabledEnvironments = new Set(enabledEnvironmentIds(catalog));
+  const [testingEnvironments, setTestingEnvironments] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- tracks unmount so a late test push alert is not presented after leaving this screen
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const ready = AsyncResult.isSuccess(preferencesResult);
   const preferences =
@@ -170,6 +188,24 @@ export function SettingsNotificationsRouteScreen() {
 
   const save = (patch: Partial<AgentNotificationPreferences>) =>
     savePreferences({ agentNotifications: { ...preferences, ...patch } });
+
+  const handleTestEnvironment = (environmentId: EnvironmentId) => {
+    if (testingEnvironments.has(environmentId)) return;
+    setTestingEnvironments((current) => new Set(current).add(environmentId));
+    void sendAgentNotificationTest(environmentId)
+      .then((result) => {
+        if (mountedRef.current) showTestResultDialog(result, m);
+      })
+      .finally(() => {
+        if (!mountedRef.current) return;
+        setTestingEnvironments((current) => {
+          if (!current.has(environmentId)) return current;
+          const next = new Set(current);
+          next.delete(environmentId);
+          return next;
+        });
+      });
+  };
 
   const handleEnabledChange = (next: boolean) => {
     if (!next) {
@@ -214,11 +250,20 @@ export function SettingsNotificationsRouteScreen() {
           <SettingsSwitchRow
             icon="bell.badge"
             label={gt`Notifications`}
-            subtitle={enabled ? permissionText(permission, m) : undefined}
+            subtitle={
+              enabled || permission === "denied" ? permissionText(permission, m) : undefined
+            }
             disabled={!available || !ready || permission === "checking"}
             value={enabled}
             onValueChange={handleEnabledChange}
           />
+          {available && permission === "denied" ? (
+            <SettingsRow
+              icon="gearshape"
+              label={gt`Open Settings`}
+              onPress={() => void Linking.openSettings()}
+            />
+          ) : null}
           <SettingsSwitchRow
             icon="bolt.circle"
             label={m(ACTIVITY_LABEL)}
@@ -271,15 +316,26 @@ export function SettingsNotificationsRouteScreen() {
           <SettingsSection title={gt`Environments`}>
             {environments.map((environment) => {
               const environmentStatus = status.environments.get(environment.environmentId);
+              const testing = testingEnvironments.has(environment.environmentId);
+              const canTest = environmentStatus?._tag === "registered";
+              const canRetry =
+                enabledEnvironments.has(environment.environmentId) &&
+                (environmentStatus === undefined ||
+                  environmentStatus._tag === "unreachable" ||
+                  environmentStatus._tag === "failed");
               return (
                 <SettingsRow
                   key={environment.environmentId}
                   icon="desktopcomputer"
                   label={environment.label}
-                  value={environmentStatusText(environmentStatus, m)}
+                  value={testing ? gt`Sending test…` : environmentStatusText(environmentStatus, m)}
                   valuePosition="below"
-                  disabled={environmentStatus?._tag !== "registered"}
-                  onPress={() => showTestResult(environment.environmentId, m)}
+                  badge={testing ? <AppActivityIndicator size={16} /> : undefined}
+                  disabled={testing || (!canTest && !canRetry)}
+                  onPress={() => {
+                    if (canTest) handleTestEnvironment(environment.environmentId);
+                    else if (canRetry) retryAgentAwarenessEnvironment(environment.environmentId);
+                  }}
                 />
               );
             })}
@@ -290,7 +346,9 @@ export function SettingsNotificationsRouteScreen() {
         ) : null}
         {enabled ? (
           <Text className="px-2 text-sm text-foreground-muted">
-            <T>Tap a registered environment to send a test notification.</T>
+            <T>
+              Tap a registered environment to send a test notification, or a failed one to retry.
+            </T>
           </Text>
         ) : null}
       </ScrollView>

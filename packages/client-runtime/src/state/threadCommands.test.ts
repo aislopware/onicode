@@ -509,6 +509,100 @@ describe("remote thread lifecycle commands", () => {
       }),
   );
 
+  it.effect(
+    "optimistically advances visit and rewinds markUnread without holding pendingThreadIdsAtom",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const source = h.snapshotAtom(ENVIRONMENT_ID);
+        const completedAt = DateTime.makeUnsafe("2026-09-12T10:05:00.000Z");
+        const initial = {
+          ...SNAPSHOT,
+          threads: [
+            {
+              ...SNAPSHOT.threads[0]!,
+              status: "completed" as const,
+              latestRunCompletedAt: completedAt,
+              lastVisitedAt: null,
+            },
+          ],
+        };
+        h.registry.set(source, initial);
+
+        // Optimistic visit advances lastVisitedAt immediately and rolls back cleanly on failure.
+        const failedVisit = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.visit.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, visitedAt: DateTime.formatIso(completedAt) },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lastVisitedAt).toEqual(completedAt);
+        expect(h.registry.get(h.commands.pendingThreadIdsAtom(ENVIRONMENT_ID)).has(THREAD_ID)).toBe(
+          false,
+        );
+        const unconfirmedVisitAtom = h.commands.hasUnconfirmedVisitAtom({
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+        });
+        expect(h.registry.get(unconfirmedVisitAtom)).toBe(true);
+        const visitReq = yield* Queue.take(h.requests);
+        yield* Deferred.fail(visitReq.reply, new Error("Disconnected"));
+        expect((yield* Fiber.join(failedVisit))._tag).toBe("Failure");
+        expect(h.registry.get(unconfirmedVisitAtom)).toBe(false);
+        expect(h.registry.get(h.visibleAtom)).toBe(initial);
+
+        // Successful visit clears hasUnconfirmedVisitAtom on ack even before snapshot catches up.
+        const okVisit = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.visit.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID, visitedAt: DateTime.formatIso(completedAt) },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        expect(h.registry.get(unconfirmedVisitAtom)).toBe(true);
+        const okVisitReq = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(okVisitReq.reply, { sequence: 2 });
+        expect((yield* Fiber.join(okVisit))._tag).toBe("Success");
+        expect(h.registry.get(unconfirmedVisitAtom)).toBe(false);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lastVisitedAt).toEqual(completedAt);
+
+        // Successful visit holds until the server snapshot catches up, then markUnread rewinds it immediately.
+        const visitedSnapshot = {
+          ...initial,
+          snapshotSequence: 2,
+          threads: [{ ...initial.threads[0]!, lastVisitedAt: completedAt }],
+        };
+        h.registry.set(source, visitedSnapshot);
+        const beforeRowActions = h.registry.get(h.commands.rowActionsAtom(ENVIRONMENT_ID));
+        const markUnread = yield* Effect.forkChild(
+          Effect.exit(
+            h.commands.markUnread.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lastVisitedAt).toEqual(
+          DateTime.subtract(completedAt, { milliseconds: 1 }),
+        );
+        expect(h.registry.get(h.commands.rowActionsAtom(ENVIRONMENT_ID))).toBe(
+          beforeRowActions + 1,
+        );
+        expect(h.registry.get(h.commands.pendingThreadIdsAtom(ENVIRONMENT_ID)).has(THREAD_ID)).toBe(
+          false,
+        );
+        const unreadReq = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(unreadReq.reply, { sequence: 3 });
+        expect((yield* Fiber.join(markUnread))._tag).toBe("Success");
+      }),
+  );
+
   it.effect.each(["early", "late", "resume"])("shows restored placement after %s", (when) =>
     Effect.scoped(
       Effect.gen(function* () {

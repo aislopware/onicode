@@ -7,13 +7,16 @@ import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import {
   clearAndroidThreadNotification,
-  getAndroidActiveAlertPaths,
+  getAndroidActiveAlerts,
   setAndroidThreadOnScreen,
 } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import {
+  agentNotificationIds,
   extractAgentNotificationDeepLink,
   isThreadNotificationStale,
+  notificationDateMs,
+  notificationIdsForEnvironment,
   notificationIdsForThread,
   parseThreadDeepLink,
   routeAgentNotificationResponseOnce,
@@ -28,12 +31,21 @@ export interface ThreadNotificationStatus {
   readonly stale: boolean;
 }
 
+export interface ThreadNotificationCheckRef {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly deliveredAtMs?: number | null;
+}
+
 export interface AgentNotificationNavigationOptions {
   /** Reads whether a thread's previously delivered OS alert is stale (visited/archived/resolved). */
-  readonly isThreadStale?: (ref: {
-    readonly environmentId: string;
-    readonly threadId: string;
-  }) => boolean;
+  readonly isThreadStale?: (ref: ThreadNotificationCheckRef) => boolean;
+  /**
+   * Authoritative foreground suppression for incoming pushes (e.g. archived/deleted on a
+   * confirmed-live shell). Never suppresses on non-terminal or prior-visit states that could
+   * race ahead of a WebSocket delta.
+   */
+  readonly isForegroundAlertSuppressed?: (ref: ThreadNotificationCheckRef) => boolean;
   /** Fires when synced thread state changes so cross-client dismissals clear OS alerts. */
   readonly subscribeThreadUpdates?: (trigger: () => void) => () => void;
 }
@@ -61,15 +73,41 @@ function dismissNotificationsOnScreen(): void {
     });
 }
 
+/** Dismisses delivered iOS notifications for one environment (e.g. after removing it). */
+export async function dismissEnvironmentAgentNotifications(environmentId: string): Promise<void> {
+  if (Platform.OS !== "ios" || environmentId.length === 0) return;
+  const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  const ids = notificationIdsForEnvironment(presented, environmentId);
+  if (ids.length === 0) return;
+  await Promise.all(
+    ids.map((identifier) => Notifications.dismissNotificationAsync(identifier)),
+  ).catch((cause: unknown) => {
+    console.error(new NotificationNavigationError({ operation: "dismiss", cause }));
+  });
+}
+
+/** Dismisses all delivered Onicode agent notifications on iOS (e.g. when notifications are turned off). */
+export async function dismissAllAgentNotifications(): Promise<void> {
+  if (Platform.OS !== "ios") return;
+  const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  const ids = agentNotificationIds(presented);
+  if (ids.length === 0) return;
+  await Promise.all(
+    ids.map((identifier) => Notifications.dismissNotificationAsync(identifier)),
+  ).catch((cause: unknown) => {
+    console.error(new NotificationNavigationError({ operation: "dismiss", cause }));
+  });
+}
+
 /** Dismisses delivered OS alerts for threads already read, archived, deleted, or resolved elsewhere. */
 export async function dismissStalePresentedNotifications(
-  isThreadStale: (ref: { readonly environmentId: string; readonly threadId: string }) => boolean,
+  isThreadStale: (ref: ThreadNotificationCheckRef) => boolean,
 ): Promise<void> {
   if (Platform.OS === "android") {
-    for (const path of getAndroidActiveAlertPaths()) {
-      const ref = parseThreadDeepLink(path);
-      if (ref !== null && isThreadStale(ref)) {
-        clearAndroidThreadNotification(path);
+    for (const alert of getAndroidActiveAlerts()) {
+      const ref = parseThreadDeepLink(alert.path);
+      if (ref !== null && isThreadStale({ ...ref, deliveredAtMs: alert.deliveredAtMs })) {
+        clearAndroidThreadNotification(alert.path);
       }
     }
     return;
@@ -82,7 +120,12 @@ export async function dismissStalePresentedNotifications(
     const deepLink = extractAgentNotificationDeepLink({ notification });
     if (deepLink === null) continue;
     const ref = parseThreadDeepLink(deepLink);
-    if (ref === null || !isThreadStale(ref)) continue;
+    if (
+      ref === null ||
+      !isThreadStale({ ...ref, deliveredAtMs: notificationDateMs({ notification }) })
+    ) {
+      continue;
+    }
     const id = notification?.request?.identifier;
     if (typeof id === "string" && id.length > 0) staleIds.push(id);
   }
@@ -115,9 +158,13 @@ export function installAgentNotificationNavigation(
 ): () => void {
   let disposed = false;
   const handledResponseIds = new Set<string>();
+  const isThreadStale = options?.isThreadStale;
+  const isForegroundAlertSuppressed = options?.isForegroundAlertSuppressed;
   Notifications.setNotificationHandler({
     handleNotification: (notification) =>
-      Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
+      Promise.resolve(
+        foregroundNotificationBehavior(notification, deepLinkOnScreen, isForegroundAlertSuppressed),
+      ),
   });
 
   const handleResponse = (response: Notifications.NotificationResponse): void => {
@@ -140,7 +187,6 @@ export function installAgentNotificationNavigation(
     handleResponse,
   });
 
-  const isThreadStale = options?.isThreadStale;
   const runStaleDismissal = isThreadStale
     ? coalescedRun(() => dismissStalePresentedNotifications(isThreadStale))
     : undefined;
