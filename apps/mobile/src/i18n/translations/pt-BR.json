@@ -15884,5 +15884,6 @@
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
   "c58b93a7d1fc5b54": "Issue",
-  "af3f008d527296eb": "Parar a entrada de voz"
+  "af3f008d527296eb": "Parar a entrada de voz",
+  "875130258f1dc96e": ["Não foi possível enviar '",["name"],"'. Verifique a conexão e tente novamente."]
 }

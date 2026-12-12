@@ -15908,5 +15908,6 @@
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "c58b93a7d1fc5b54": "Issue",
-  "af3f008d527296eb": "Spracheingabe stoppen"
+  "af3f008d527296eb": "Spracheingabe stoppen",
+  "875130258f1dc96e": ["„",["name"],"“ konnte nicht hochgeladen werden. Prüfe die Verbindung und versuche es erneut."]
 }

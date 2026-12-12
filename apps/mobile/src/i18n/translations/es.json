@@ -15907,5 +15907,6 @@
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "c58b93a7d1fc5b54": "Issue",
-  "af3f008d527296eb": "Detener la entrada de voz"
+  "af3f008d527296eb": "Detener la entrada de voz",
+  "875130258f1dc96e": ["No se pudo subir '",["name"],"'. Comprueba la conexión y vuelve a intentarlo."]
 }

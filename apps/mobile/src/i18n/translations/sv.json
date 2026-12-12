@@ -15736,5 +15736,6 @@
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "c58b93a7d1fc5b54": "Ärende",
-  "af3f008d527296eb": "Stoppa röstinmatning"
+  "af3f008d527296eb": "Stoppa röstinmatning",
+  "875130258f1dc96e": ["Det gick inte att ladda upp ”",["name"],"”. Kontrollera anslutningen och försök igen."]
 }
