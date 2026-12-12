@@ -8492,3 +8492,4 @@ a1189116e6	take	preserved Onicode Capy CommandItem wash classes and added forced
 1e37ea4d89	take	ported scheduled-task gate scripts as migration 156; skipped deferMcpTools proxy (retired by #968 Unified Code Mode), mobile-nitro, docs/internals/04_environment-auth.md, and unrelated pnpm-lock.yaml
 af94bda8a8	skip	removed Relay surface (infra/relay & docs/operations/05_relay-observability.md)
 5202305c48	skip	kept Onicode markdownHeadingPiece + revealLinkedHeading over upstream HAST pieceFragments: O(text) line scan without per-chunk wordsHast parsing
+5429f36c6a	take	fix(web): start video previews at frame 0 instead of 0.1s (#53191)
