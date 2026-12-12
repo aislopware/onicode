@@ -122,8 +122,10 @@ import type * as ProviderContinuationRequests from "@onicode/provider-core/serve
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import {
+  CLAUDE_COMPACTION_TITLE,
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
+  isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -4180,6 +4182,35 @@ describe("ClaudeAdapterV2 background compaction", () => {
           rolledBackAfterSwitches.providerThread.nativeConversationHeadRef?.nativeId,
           newest.uuid,
         );
+
+        // Once committed, `onPreparedCompactionCommitted` clears the temporary compaction title so
+        // co-located servers never mistake an idle `/compact` session for an orphaned fork.
+        assert.isTrue(isUnusedClaudeCompaction(yield* fileSystem.readFileString(forkPath)));
+        yield* runtime.onPreparedCompactionCommitted!({
+          prepared,
+          title: "Fix auth timeout",
+        });
+        const renamedAfterCommit = yield* fileSystem.readFileString(forkPath);
+        assert.isFalse(isUnusedClaudeCompaction(renamedAfterCommit));
+        assert.equal(
+          JSON.parse(renamedAfterCommit.trim().split("\n").at(-1)!).customTitle,
+          "Fix auth timeout",
+        );
+        // Does not overwrite a transcript that already moved past the unused compaction shape.
+        yield* runtime.onPreparedCompactionCommitted!({
+          prepared,
+          title: "Should not overwrite",
+        });
+        assert.equal(yield* fileSystem.readFileString(forkPath), renamedAfterCommit);
+        // Blank titles or a literal CLAUDE_COMPACTION_TITLE fall back to "Onicode".
+        yield* fileSystem.writeFileString(forkPath, original);
+        yield* runtime.onPreparedCompactionCommitted!({
+          prepared,
+          title: CLAUDE_COMPACTION_TITLE,
+        });
+        const fallbackRenamed = yield* fileSystem.readFileString(forkPath);
+        assert.isFalse(isUnusedClaudeCompaction(fallbackRenamed));
+        assert.equal(JSON.parse(fallbackRenamed.trim().split("\n").at(-1)!).customTitle, "Onicode");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

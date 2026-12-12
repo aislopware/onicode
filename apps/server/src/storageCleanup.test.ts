@@ -4086,16 +4086,24 @@ describe("orphaned Claude background compaction cleanup", () => {
           expect(yield* fixture.compactions.reserve(start)).toBe(true);
           const skipped = yield* fixture.service.runNow;
           expect(skipped.bytesFreed).toBe(0);
+          expect(skipped.claudeCompactions).toBeUndefined();
           expect(yield* fixture.fs.exists(orphanPath)).toBe(true);
 
           // Once preparing completes/drops, the next sweep removes both the transcript and sibling dir.
           yield* fixture.compactions.dropWhere(() => true);
           const cleaned = yield* fixture.service.runNow;
-          expect(cleaned.bytesFreed).toBe(
-            Buffer.byteLength(orphanText) + Buffer.byteLength(siblingText),
-          );
+          const expectedBytes = Buffer.byteLength(orphanText) + Buffer.byteLength(siblingText);
+          expect(cleaned.bytesFreed).toBe(expectedBytes);
+          expect(cleaned.claudeCompactions).toEqual({
+            sessions: 1,
+            files: 2,
+            bytes: expectedBytes,
+          });
           expect(yield* fixture.fs.exists(orphanPath)).toBe(false);
           expect(yield* fixture.fs.exists(orphanSiblingDir)).toBe(false);
+
+          const secondPass = yield* fixture.service.runNow;
+          expect(secondPass.claudeCompactions).toBeUndefined();
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );

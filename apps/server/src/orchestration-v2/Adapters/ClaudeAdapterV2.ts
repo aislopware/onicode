@@ -18600,6 +18600,49 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
         );
 
+        // Marks a committed compaction fork away from `CLAUDE_COMPACTION_TITLE` so an idle
+        // `/compact` session cannot be mistaken for an orphan by a co-located server.
+        const onPreparedCompactionCommitted = Effect.fn(
+          "ClaudeAdapterV2.onPreparedCompactionCommitted",
+        )(
+          function* (commitInput: {
+            readonly prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+            readonly title?: string | undefined;
+          }) {
+            if (commitInput.prepared.nativeThreadId === commitInput.prepared.sourceNativeThreadId) {
+              return;
+            }
+            const copy = yield* readTranscript(commitInput.prepared.nativeThreadId);
+            if (!copy || !isUnusedClaudeCompaction(copy.text)) return;
+            const normalized = normalizeClaudeSessionTitle(commitInput.title);
+            const customTitle =
+              normalized !== null && normalized !== CLAUDE_COMPACTION_TITLE
+                ? normalized
+                : "Onicode";
+            yield* fileSystem.writeFileString(
+              copy.path,
+              `${copy.text.endsWith("\n") ? "" : "\n"}${encodeClaudeJson({
+                type: "custom-title",
+                customTitle,
+                sessionId: commitInput.prepared.nativeThreadId,
+              })}\n`,
+              { flag: "a" },
+            );
+          },
+          (effect, commitInput) =>
+            effect.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning(
+                  "orchestration-v2.claude-prepared-compaction-commit-rename-failed",
+                  {
+                    nativeThreadId: commitInput.prepared.nativeThreadId,
+                    cause,
+                  },
+                ),
+              ),
+            ),
+        );
+
         const backgroundCompactionError = (detail: string, cause?: unknown) =>
           new ProviderAdapter.ProviderAdapterProtocolError({
             driver: CLAUDE_PROVIDER,
@@ -19091,6 +19134,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           compactionRequiresUnpinnedHead: true,
           prepareCompaction,
           applyPreparedCompaction,
+          onPreparedCompactionCommitted,
           discardPreparedCompaction,
           compactionThreshold: (nativeThreadId: string) =>
             backgroundCompactionEnabled.pipe(

@@ -1463,6 +1463,10 @@ export const StorageCleanupReport = Schema.Struct({
   codeModeState: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, blobs: Schema.Number }),
   ),
+  /** Orphaned Claude background-compaction transcripts removed after an unclean crash. */
+  claudeCompactions: Schema.optional(
+    Schema.Struct({ bytes: Schema.Number, sessions: Schema.Number, files: Schema.Number }),
+  ),
 });
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 
