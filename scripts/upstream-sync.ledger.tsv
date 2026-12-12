@@ -8902,3 +8902,4 @@ e2b99fc3fb	take	clean port
 e37861dccd	take	clean port, preserved ~/icons
 facad8a353	take	adapted: omitted mobile-nitro ScheduledTasksScreen/scheduledTaskForm
 3a2606e3b0	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already preserves follow-up text on failed send via mergeComposerDraftContent (use-thread-composer-state.ts:986)
+4801dfc6b4	skip	removed apps/mobile-nitro surface; verified classic RN apps/mobile already shows the Settings environment filter menu unconditionally with All connected environments
