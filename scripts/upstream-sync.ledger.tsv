@@ -8939,3 +8939,4 @@ c388040174	take	fix(web): right-to-left workflow thread titles keep their start 
 8d6879c780	skip	--note removed mobile-nitro surface (verified classic RN SettingsScheduledTasksRouteScreen + scheduled-task-editor-state snapshot draft once on onEdit and guard saves with expected)
 2eca90e084	take	Ported device-level dictation toggle; omitted mobile-nitro, scrubbed docs/user/voice-input.md (desktop + mobile only), added 3d73d849ff490318 across 11 mobile locales
 3350c92fba	skip	T3 Code release version bump (v0.1.16); Onicode uses independent versioning (0.37.0+)
+535974969d	take	fix(web): right-to-left names in the chat header read in order (#54254)
