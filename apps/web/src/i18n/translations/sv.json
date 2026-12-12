@@ -25494,5 +25494,6 @@
     ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
-  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode"
+  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
+  "0a669d9783403000": "Öppna diff"
 }
